@@ -9298,7 +9298,12 @@ async fn what_the_operator_left_in_the_panes_own_composer_reaches_the_phone_befo
     h._session
         .call("pane.send_text", json!({ "pane_id": local, "text": "clear\n" }))
         .await;
-    let gone = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    let mut gone = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    // The tty echoes the `^C` onto the row before the screen clears, and a loaded machine shows
+    // that frame to the reader.
+    if gone["text"] == "push the branch when^C" {
+        gone = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    }
     assert!(
         gone["text"].is_null(),
         "an emptied composer left the strip standing: {gone}",

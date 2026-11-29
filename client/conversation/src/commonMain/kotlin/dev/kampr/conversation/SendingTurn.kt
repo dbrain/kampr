@@ -73,10 +73,10 @@ fun SendingCard(
     DisableSelection {
         Row(
             Modifier.fillMaxWidth().padding(bottom = BLOCK_GAP),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            send.why?.let { KText(it, Kampr.tokens.type.caption, Kampr.tokens.color.dim, Modifier.weight(1f), maxLines = 3) }
+            send.why?.let { KText(it, Kampr.tokens.type.caption, Kampr.tokens.color.dim, Modifier.weight(1f, fill = false), maxLines = 3) }
             for ((word, label, act) in offers) QuietAction(word, act, label = label)
         }
     }

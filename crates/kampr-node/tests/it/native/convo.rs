@@ -32,7 +32,9 @@ if [ "$marker" = yes ]; then
   printf '{"pid":%s,"sessionId":"%s","cwd":"%s","procStart":"%s","version":"2.1.239","kind":"interactive","entrypoint":"cli","status":"idle"}' $$ "$id" "$cwd" "$start" > "$home/.claude/sessions/$$.json"
 fi
 stty -icanon
+[ -f said ] && cat said
 printf '\342\235\257\302\240'
+[ -f said ] && printf '\0337\r\n────────────\0338'
 while :; do dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' >> keys; done
 "#;
     std::fs::write(&path, script).unwrap();
@@ -49,10 +51,18 @@ struct Claude {
 
 impl Claude {
     async fn start(marker: bool) -> Self {
+        Self::start_under(marker, None).await
+    }
+
+    /// Its box drawn between two rules, with `said` above it.
+    async fn start_under(marker: bool, said: Option<&str>) -> Self {
         let h = Harness::start().await;
         let home = h.home.as_ref().unwrap().path().to_path_buf();
         let work = h.work();
         let claude = claude_at_its_box(&work);
+        if let Some(said) = said {
+            std::fs::write(work.join("said"), format!("{said}\n\n────────────\n")).unwrap();
+        }
         let mut client = h.client().await;
         let pane = client
             .create(
@@ -236,6 +246,24 @@ async fn a_key_typed_into_the_box_follows_its_frame_to_the_reply_box() {
         slowest < Duration::from_millis(40),
         "the box lagged its frame by {slowest:?}"
     );
+}
+
+/// **A reply that ends in a numbered list hides nothing of the box under it**: read as a dialog, it
+/// left the reply box not knowing what the pane held, and its message went on the end of that.
+#[tokio::test]
+async fn a_box_under_a_numbered_list_is_published_as_it_is_typed() {
+    let list = "Questions for you?\n  1. Release it?\n  2. Delete it?";
+    let mut c = Claude::start_under(true, Some(list)).await;
+    let pane = c.pane.clone();
+    c.client.type_text(&pane, "half a line").await;
+    c.client
+        .until("the half-typed line published", |c| {
+            c.others
+                .iter()
+                .any(|v| v["t"] == "convo.composer" && v["pane"] == pane && v["text"] == "half a line")
+                .then_some(())
+        })
+        .await;
 }
 
 /// **A pane watched again goes on publishing its box.** A re-watch starts from the pump before it

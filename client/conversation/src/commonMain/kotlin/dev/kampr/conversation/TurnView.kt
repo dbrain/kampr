@@ -269,8 +269,8 @@ fun TurnView(
     }
 }
 
-// Past this a bubble is as wide as it gets, and measuring its words twice buys nothing.
-private const val FIT_LONGEST = 400
+// Past this a bubble is as wide as any page, and measuring its words twice buys nothing.
+private const val FIT_LONGEST = 1000
 
 @Composable
 private fun Body(

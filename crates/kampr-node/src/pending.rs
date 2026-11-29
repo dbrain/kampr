@@ -96,10 +96,12 @@ impl Screen {
 ///
 /// **Claude is read both ways, numbers first.** Its permission and question dialogs are numbered,
 /// and since 2.1.282 its trust prompt is not (#550): a numbered run proves itself, so the cursor
-/// read is only what is left when no numbered one is on the screen.
+/// read is only what is left when no numbered one is on the screen. Neither is tried while its box
+/// is drawn: a dialog takes the box's place, so a numbered run above one is a list in a reply.
 pub fn detect_for(agent: Option<&str>, screen: &str) -> Option<Pending> {
     match agent {
         Some(kampr_journal::omp::AGENT) => detect_marked(screen),
+        Some("claude") if kampr_journal::claude::box_drawn(screen) => None,
         Some("claude") => {
             detect(screen).or_else(|| confirming(screen).then(|| detect_marked(screen)).flatten())
         }
@@ -1087,6 +1089,51 @@ mod tests {
     #[test]
     fn a_sent_message_above_a_box_in_shell_mode_is_not_a_dialog() {
         assert_eq!(detect_for(Some("claude"), &fixture("claude-shell-mode")), None);
+    }
+
+    const LISTED: &str = "\
+● Released. What I need from you:
+
+  Questions for you
+  1. Commit and release kampr as 0.1.161, and update the nodes?
+  2. Should I find the CPU spin before releasing? I would.
+  3. Can I delete ~/.cache/.muffit?
+
+✻ Worked for 1h 2m
+
+────────────────────────────────────────────────
+❯\u{a0}{box}
+────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+";
+
+    /// **A numbered list ending Claude's reply, over a box still drawn, is not a dialog**: a dialog
+    /// is drawn where the box was. Read as one, the box's half-typed words were never published,
+    /// so the next message from the reply box was typed onto the end of them and sent with them.
+    #[test]
+    fn a_numbered_list_above_a_standing_box_is_not_a_dialog() {
+        assert!(
+            detect(LISTED).is_some(),
+            "the numbered detector does find it, which is the hazard"
+        );
+        for held in [
+            "",
+            "another one maybe for an agent",
+            "1. yes please\n  2. yes please",
+            "4. and one more",
+            "half a line\n\n  and after a blank one",
+        ] {
+            let screen = LISTED.replace("{box}", held);
+            assert_eq!(detect_for(Some("claude"), &screen), None, "{held:?}");
+        }
+    }
+
+    #[test]
+    fn a_dialogs_own_option_under_a_rule_is_not_a_box() {
+        let screen = fixture("claude-single")
+            .replace("❯ 1. Tabs", "  1. Tabs")
+            .replace("  5. Chat about this", "❯ 5. Chat about this");
+        assert!(detect_for(Some("claude"), &screen).is_some());
     }
 
     /// Claude's own dialogs must read exactly as they did: the marked detector is a fallback for

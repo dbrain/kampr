@@ -23,16 +23,20 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 
 @Composable
-fun Spinner(label: String, size: Dp = 22.dp, modifier: Modifier = Modifier) {
-    val tint = Kampr.tokens.color.mute
+fun Spinner(label: String, size: Dp = 22.dp, modifier: Modifier = Modifier) = SpinnerRing(Kampr.tokens.color.mute, size, modifier.announce(label))
+
+// Turns whatever `LocalReduceMotion` says: the turning is the whole of what it says, and stood
+// still it reads as hung.
+@Composable
+fun SpinnerRing(tint: Color, size: Dp, modifier: Modifier = Modifier, stroke: Dp = 2.dp) {
     val turn = rememberInfiniteTransition("spinner").animateFloat(
         0f,
         360f,
         infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
         "turn",
     )
-    Canvas(modifier.size(size).announce(label)) {
-        val width = 2.dp.toPx()
+    Canvas(modifier.size(size)) {
+        val width = stroke.toPx()
         drawArc(tint.copy(alpha = 0.25f), 0f, 360f, false, style = Stroke(width))
         drawArc(tint, turn.value, 90f, false, style = Stroke(width, cap = StrokeCap.Round))
     }

@@ -728,6 +728,16 @@ pub fn composer(screen: &[&str], caret: Caret, frame: Frame) -> Option<Composed>
     crate::composer::read(screen, caret, frame, &LAYOUT, &MEASURED)
 }
 
+/// Claude's box on the screen: its last `❯` between two rules. A dialog's option can have the rule
+/// above it (`Chat about this`) and never one below.
+pub fn box_drawn(screen: &str) -> bool {
+    let rows: Vec<&str> = screen.lines().collect();
+    let rule = |line: &&str| line.starts_with('─');
+    rows.iter()
+        .rposition(|line| line.starts_with(LAYOUT.prompt))
+        .is_some_and(|at| at > 0 && rule(&rows[at - 1]) && rows[at + 1..].iter().any(rule))
+}
+
 pub fn listening(screen: &[&str], caret: Caret) -> bool {
     crate::composer::listening(screen, caret, &LAYOUT)
 }

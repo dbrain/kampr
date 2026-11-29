@@ -10,6 +10,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.theme.BrutalistFamily
 import dev.kampr.shared.theme.Ground
@@ -29,6 +31,7 @@ import kotlin.test.assertTrue
 
 private const val ASKED =
     "which keys does the grammar accept, and does it take the ones the review strip already draws?"
+private const val SHORT = "Go on."
 private const val ANSWERED =
     "Six, and they are documented in the probe log beside the measurement that established each one."
 
@@ -42,6 +45,7 @@ private fun bothSpeakers(): KamprStore {
             turns = listOf(
                 proseTurn("u-1", ASKED, role = "user"),
                 proseTurn("a-2", ANSWERED),
+                proseTurn("u-3", SHORT, role = "user"),
             ),
         ),
     )
@@ -49,12 +53,12 @@ private fun bothSpeakers(): KamprStore {
 }
 
 @Composable
-private fun Transcript(store: KamprStore) {
+private fun Transcript(store: KamprStore, size: DpSize = DpSize(PORTRAIT.first, PORTRAIT.second)) {
     CompositionLocalProvider(
         LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone),
         LocalPaneIo provides RecordingIo,
     ) {
-        Box(Modifier.size(PORTRAIT.first, PORTRAIT.second)) {
+        Box(Modifier.size(size)) {
             ConversationView(store.pane(PANE_ID), demoInfo(), Modifier.fillMaxSize())
         }
     }
@@ -62,22 +66,33 @@ private fun Transcript(store: KamprStore) {
 
 @OptIn(ExperimentalTestApi::class)
 class TurnFrameSurfaceTest {
-    // Who spoke is which side of the page it is on: a person's words are a bubble held off the left
-    // edge and ending where the agent's column ends, and the agent's are the column itself.
+    // Both speakers start at the column's left edge: who spoke is the box a person's words are in.
     @Test
-    fun anAskIsABubbleOnTheRightAndAReplyIsTheColumn() = runComposeUiTest {
+    fun anAskIsABoxAtTheLeftAndAReplyIsTheColumn() = runComposeUiTest {
         setContent { Transcript(bothSpeakers()) }
         waitForIdle()
         val ask = onNodeWithText(ASKED, substring = true).fetchSemanticsNode().boundsInRoot
+        val short = onNodeWithText(SHORT, substring = true).fetchSemanticsNode().boundsInRoot
         val head = onNodeWithContentDescription("Put away the reply of", substring = true)
             .fetchSemanticsNode().boundsInRoot
         val copy = onNodeWithContentDescription("Copy the last message of the reply of", substring = true)
             .fetchSemanticsNode().boundsInRoot
         val step = onNodeWithText(ANSWERED, substring = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(ask.left - head.left >= 40f, "an ask starts where a reply does: ${ask.left} and ${head.left}")
+        assertEquals(head.left + 14f, ask.left, "an ask's box does not start where a reply does")
+        assertEquals(ask.left, short.left, "a short ask does not start where a long one does")
         assertEquals(head.left, step.left, "a step is indented out of the box its head draws")
         assertEquals(head.right + 12f, copy.left, "the copy glyph, rather than its target, does not end the column")
-        assertTrue(ask.right <= copy.right && copy.right - ask.right < 40f, "an ask ends at ${ask.right} and the column at ${copy.right}")
+    }
+
+    // A message takes the width its words need, up to the whole column, so one the page has room
+    // for on a line is on a line.
+    @Test
+    fun anAskTakesTheWidthItsWordsNeed() = runComposeUiTest {
+        setContent { Transcript(bothSpeakers(), DpSize(1800.dp, 900.dp)) }
+        waitForIdle()
+        val ask = onNodeWithText(ASKED, substring = true).fetchSemanticsNode().boundsInRoot
+        val short = onNodeWithText(SHORT, substring = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(short.height, ask.height, "an ask wrapped with room beside it: ${ask.width} wide")
     }
 
     // The trap this walked into twice: `accent` and `working` are the *same colour* in Phosphor and
@@ -93,7 +108,7 @@ class TurnFrameSurfaceTest {
                 val where = "${family.id.key} on $ground"
                 assertNotEquals(you.tone, agent.tone, "one colour for both speakers in $where")
                 assertNotEquals(you.label, agent.label, "one label for both speakers in $where")
-                assertTrue(you.bubble && !agent.bubble, "both speakers stand on the same side in $where")
+                assertTrue(you.bubble && !agent.bubble, "both speakers are boxed alike in $where")
                 assertTrue(you.tone.alpha > 0f && agent.tone.alpha > 0f, "an invisible label in $where")
             }
         }

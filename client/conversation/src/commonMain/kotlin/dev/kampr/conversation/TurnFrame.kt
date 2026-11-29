@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -49,8 +47,8 @@ fun typedByHand(turn: Turn): Boolean = when (speakerOf(turn)) {
 }
 
 // What tells the two apart, and it has to survive four themes: `accent` and `working` are the same
-// colour in Phosphor and in Warm, and `done` is `text` in Brutalist. So a person's words are a
-// bubble on the right and the agent's are the page itself, which no palette can flatten.
+// colour in Phosphor and in Warm, and `done` is `text` in Brutalist. So a person's words are in
+// a box and the agent's are the page itself, which no palette can flatten.
 @Immutable
 class SpeakerSkin(val tone: Color, val label: String, val bubble: Boolean = true, val mark: Color? = null, val ground: Color? = null)
 
@@ -93,8 +91,6 @@ fun blockEdge(before: String?, block: String, after: String?): BlockEdge = when 
 val BLOCK_GAP = 24.dp
 private val ASK_GAP = 6.dp
 private val PIECE_GAP = 4.dp
-private val BUBBLE_INSET = 48.dp
-private val BUBBLE_MOST = 720.dp
 
 // `fit` narrows a bubble to its words. Only for prose: a table is a subcompose layout, which has
 // no intrinsics to answer with.
@@ -122,10 +118,9 @@ fun BlockFrame(
         return
     }
     val shape = RoundedCornerShape(tokens.radii.lg)
-    Box(modifier.fillMaxWidth().padding(start = BUBBLE_INSET, bottom = below), contentAlignment = Alignment.TopEnd) {
+    Box(modifier.fillMaxWidth().padding(bottom = below)) {
         Column(
             Modifier
-                .widthIn(max = BUBBLE_MOST)
                 .then(if (fit) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth())
                 .background(skin.ground ?: tokens.color.raise, shape)
                 .edge(skin.mark?.let { BorderSpec(1.dp, it) } ?: tokens.card, shape)
