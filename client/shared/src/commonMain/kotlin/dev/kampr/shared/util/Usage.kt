@@ -5,15 +5,13 @@ import dev.kampr.shared.wire.Limits
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-// What the billing line says of a session. `provider` is who the session runs on, `key` is which
-// key pays, and `rateLimited` is the provider saying it is throttling: each is its own fact and
-// only the ones present are said.
-fun billingWord(billing: Billing): String? {
-    val who = payer(billing) ?: return null
-    return if (billing.rateLimited) "$who, rate-limited" else "billed by $who"
+// Why a session's usage needs looking at, and nothing where its own provider pays as usual.
+fun usageAlert(billing: Billing?): String? = when {
+    billing == null -> null
+    billing.rateLimited -> "Rate-limited"
+    billing.key != null -> "Billed to a key"
+    else -> null
 }
-
-private fun payer(billing: Billing): String? = billing.provider ?: billing.key?.let { "key $it" }
 
 // `usage` is an open value the provider counts in its own units, so it is said only where it is a
 // single readable number or word — an object the client did not ask for is not one it guesses at.
@@ -60,13 +58,12 @@ fun limitsWord(limits: Limits, nowMillis: Double, offsetOf: (Double) -> Double =
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-// The header's chip: how much is used, when it comes back and who pays, in as few words as say it.
+// The header's chip: how much is used and when it comes back.
 // A clock face rather than a countdown, because the header is not drawn again every second.
-fun usageChip(limits: Limits?, billing: Billing?, nowMillis: Double, offsetOf: (Double) -> Double = ::localOffsetMillis): String? {
+fun usageChip(limits: Limits, nowMillis: Double, offsetOf: (Double) -> Double = ::localOffsetMillis): String? {
     val parts = buildList {
-        limits?.let(::usageWord)?.let { add(it) }
-        limits?.resetsAt?.let(::parseIsoMillis)?.let { add("resets " + clockFace(it, nowMillis, offsetOf(it))) }
-        billing?.let(::payer)?.let { add(if (billing.rateLimited) "$it, rate-limited" else it) }
+        usageWord(limits)?.let { add(it) }
+        limits.resetsAt?.let(::parseIsoMillis)?.let { add("resets " + clockFace(it, nowMillis, offsetOf(it))) }
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }

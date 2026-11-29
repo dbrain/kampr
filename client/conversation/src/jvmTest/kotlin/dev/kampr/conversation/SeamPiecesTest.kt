@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -26,6 +27,7 @@ import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.wire.Abilities
 import dev.kampr.shared.wire.Action
+import dev.kampr.shared.wire.ArgSpec
 import dev.kampr.shared.wire.Billing
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Control
@@ -62,13 +64,64 @@ private fun ComposeUiTest.texts(): List<String> = onAllNodes(SemanticsMatcher.ke
 
 @OptIn(ExperimentalTestApi::class)
 class SeamPiecesTest {
-    // src-headless-claude-phone.png: the one line was cut before "billed by", the fact it is for.
+    // A muffit pane's reply box said "billed by" and the provider its model already named.
     @Test
-    fun theFactsLineSaysWhoPaysFirst() = runComposeUiTest {
-        seamView(PORTRAIT, seamPane(*FACTS))
-        val line = texts().single { "billed by Anthropic" in it }
-        assertTrue(line.startsWith("billed by Anthropic"), line)
-        assertTrue("claude-sonnet-4-5" in texts(), texts().toString())
+    fun whoPaysIsASymbolOnlyWhenItIsUnusualAndAPressSaysTheRest() {
+        for ((billing, said) in listOf(
+            Billing(provider = "Anthropic") to null,
+            Billing(provider = "Anthropic", key = "work") to "Billed to a key",
+            Billing(provider = "Anthropic", rateLimited = true) to "Rate-limited",
+        )) {
+            runComposeUiTest {
+                val session = ServerMsg.ConvoSession(PANE_ID, SessionFacts("s1", model = "claude-sonnet-4-5", billing = billing))
+                seamView(PORTRAIT, seamPane(session, FACTS[1]))
+                assertEquals(billing.rateLimited, texts().none { "Max 5x" in it }, "${texts()}")
+                assertTrue(texts().none { "Anthropic" in it || "work" in it || "imited" in it }, texts().toString())
+                val marks = onAllNodesWithContentDescription("Show the usage", substring = true)
+                assertEquals(if (said == null) 0 else 1, marks.fetchSemanticsNodes().size, "$billing")
+                if (said != null) {
+                    onNodeWithContentDescription("$said. Show the usage").performClick()
+                    waitForIdle()
+                    assertTrue(texts().containsAll(listOfNotNull("Usage", said, "Anthropic", billing.key, "Max 5x", "72%")), texts().toString())
+                }
+            }
+        }
+    }
+
+    // The buttons said "Run" or a bare "…", which read as a word cut short, and a command with both
+    // arguments and a confirm was confirmed before it could be filled in.
+    @Test
+    fun aCommandsRowRunsItAndAsksForWhatItNeedsFirst() = runComposeUiTest {
+        val actions = listOf(
+            Action("cost", "/cost", "Show this session's tokens and cost"),
+            Action("rewind", "/rewind", "Go back to an earlier message", listOf(ArgSpec("to_seq", "Message", false)), confirm = "The work after it is moved to a backup."),
+            Action("revert", "/revert", "Put back every file", confirm = "Every file goes back."),
+        )
+        val pane = seamPane(ServerMsg.ConvoActions(PANE_ID, actions), ServerMsg.ConvoActed(PANE_ID, "cost", true, "2 cents"))
+        fun sent() = RecordingIo.sent.filterIsInstance<ClientMsg.ConvoAct>().map { it.action to it.args.toString() }
+        RecordingIo.sent.clear()
+        seamScreen(PORTRAIT) { SessionSheet(pane, RecordingIo, Breakpoint.Portrait, onDismiss = {}, now = SEAM_NOW) }
+        assertTrue(texts().containsAll(listOf("/cost", "Show this session's tokens and cost", "/cost: 2 cents")), texts().toString())
+        assertTrue(texts().none { it == "Run" || it == "…" }, texts().toString())
+
+        onNodeWithContentDescription("Run /cost").performClick()
+        assertEquals(listOf("cost" to "{}"), sent())
+
+        onNodeWithContentDescription("Fill in /rewind").performClick()
+        waitForIdle()
+        assertTrue("The work after it is moved to a backup." !in texts(), "confirmed before it is filled in")
+        onNodeWithContentDescription("Message").performTextInput("12")
+        onNodeWithText("Run /rewind").performClick()
+        waitForIdle()
+        assertEquals(1, sent().size, "sent before it was confirmed")
+        onNodeWithText("Confirm").performClick()
+        assertEquals("rewind" to """{"to_seq":"12"}""", sent().last())
+
+        waitForIdle()
+        onNodeWithContentDescription("Run /revert").performClick()
+        waitForIdle()
+        onNodeWithText("Cancel").performClick()
+        assertEquals(2, sent().size)
     }
 
     // hl-permission-phone.png: a headless agent's question said it was answered by keys into a
@@ -287,10 +340,9 @@ class SeamPiecesTest {
             Control("plan", "Plan", "toggle", JsonPrimitive(true)),
             Control("budget", "Budget", "number", JsonPrimitive(4)),
         )
-        val actions = listOf(Action("compact", "Compact"))
-        val pane = seamPane(ServerMsg.ConvoControls(PANE_ID, controls), ServerMsg.ConvoActions(PANE_ID, actions))
+        val pane = seamPane(ServerMsg.ConvoControls(PANE_ID, controls))
         seamScreen(PORTRAIT) { SessionSheet(pane, RecordingIo, Breakpoint.Portrait, onDismiss = {}, now = SEAM_NOW) }
-        for ((button, said) in listOf("Turn Plan off" to "on", "Change Budget" to "Change", "Run Compact" to "Run")) {
+        for ((button, said) in listOf("Turn Plan off" to "on", "Change Budget" to "Change")) {
             val box = onNodeWithContentDescription(button).getUnclippedBoundsInRoot()
             val word = onNode(hasText(said) and hasAnyAncestor(hasContentDescription(button)), useUnmergedTree = true).getUnclippedBoundsInRoot()
             val off = (word.top + word.bottom) / 2 - (box.top + box.bottom) / 2

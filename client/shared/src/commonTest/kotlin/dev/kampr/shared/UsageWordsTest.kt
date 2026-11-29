@@ -4,6 +4,7 @@ import dev.kampr.shared.util.dueWord
 import dev.kampr.shared.util.limitsWord
 import dev.kampr.shared.util.remainingSpan
 import dev.kampr.shared.util.untilWord
+import dev.kampr.shared.util.usageAlert
 import dev.kampr.shared.util.usageChip
 import dev.kampr.shared.wire.Billing
 import dev.kampr.shared.wire.Limits
@@ -39,10 +40,16 @@ class UsageWordsTest {
     }
 
     @Test
-    fun theHeadersChipSaysUsageResetAndWhoPays() {
-        val limits = Limits("Max 5x", JsonPrimitive(72), "2026-11-27T14:30:00Z")
-        assertEquals("72% · resets 14:30 · Anthropic", usageChip(limits, Billing(provider = "Anthropic"), NOON, UTC))
-        assertEquals("key work, rate-limited", usageChip(null, Billing(key = "work", rateLimited = true), NOON, UTC))
-        assertEquals(null, usageChip(Limits(), Billing(), NOON, UTC))
+    fun theHeadersChipSaysUsageAndReset() {
+        assertEquals("72% · resets 14:30", usageChip(Limits("Max 5x", JsonPrimitive(72), "2026-11-27T14:30:00Z"), NOON, UTC))
+        assertEquals(null, usageChip(Limits(), NOON, UTC))
+    }
+
+    @Test
+    fun onlyAKeyOrAThrottleNeedsLookingAt() {
+        assertEquals(null, usageAlert(null))
+        assertEquals(null, usageAlert(Billing(provider = "Anthropic")))
+        assertEquals("Billed to a key", usageAlert(Billing(provider = "Anthropic", key = "work")))
+        assertEquals("Rate-limited", usageAlert(Billing(key = "work", rateLimited = true)))
     }
 }

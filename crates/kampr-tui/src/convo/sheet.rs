@@ -354,10 +354,11 @@ impl Sheet {
         }
         if let Some(acted) = &self.acted {
             lines.push(Line::default());
-            lines.push(Line::from(Span::styled(
-                acted.clone(),
-                Style::default().fg(t.done),
-            )));
+            lines.extend(
+                acted
+                    .lines()
+                    .map(|said| Line::from(Span::styled(said.to_string(), Style::default().fg(t.done)))),
+            );
         }
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = Rect {

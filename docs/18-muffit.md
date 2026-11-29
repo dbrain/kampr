@@ -133,10 +133,15 @@ greets as 3.9 and always asks for `events`.
 | 3.5 | A worker's `attach?observe=true` | Opened beside `convo.sub`; each event it pushes re-reads the worker's transcript at once. The 1.5 s poll stays as the floor |
 | 3.6 | `shell_tasks`, `job.stop` | `convo.tasks` rows `kind: "shell"`, titled by the command; `stoptask` sends `job.stop` with the id as a string (`"job1"`, whatever kampr.md's example shows). Their output is not on the wire |
 | 3.7 | `tool_call_delta`; `rename`, `clear`, `queue.unqueue`, `fork` | The call being typed in `convo.live`; the verbs as steers and actions |
-| 3.8 | `commands.list` | The session sheet's actions (controls, answers and `commands.list` itself left out; arguments from `handle_control`), `/` completion, and a `/<action> words` line run as that verb instead of being sent to the model. Before 3.8 the seven verbs every 3.x takes |
-| 3.9 | `billed_to`, `rate_limit` | `convo.session` billing (the catalog name) and `rate_limited`; `convo.limits` says `rate-limited` and when it lifts |
+| 3.8 | `commands.list` | The session sheet's actions, each named as it is typed (`/compact`) with what it does under it (controls, answers and `commands.list` itself left out; arguments from `handle_control`), `/` completion, and a `/<action> words` line run as that verb instead of being sent to the model. Before 3.8 the seven verbs every 3.x takes |
+| 3.9 | `billed_to`, `rate_limit` | `convo.session` billing (the catalog name) and `rate_limited`; `convo.limits` says `rate-limited` and when it lifts, and nothing once it has. A rate-limited pane shows a symbol by its reply box, and a press on it says the rest |
 | 3.10 | `PromptRaised` / `PromptSettled` events | The `pending` raised and cleared without waiting for the next status push. The daemon that records them still greets as 309, so this is read whatever the version says |
 | 3.12 | `input` on a worker | `convo.say` posts to `/sessions/<worker>/input` under the client's id, and `convo.said` carries the answer: taken, or the daemon's reason (`it has finished`). REST because the worker's socket acknowledges nothing and can lose a frame sent as it closes. The worker is told the user is speaking and reads it before its next model call; its parent is not told. Declared as `workers` in `input`; nothing is sent to an older daemon |
+
+**Undoing.** `/revert` puts back every file the session changed. `/rewind` is the one that goes by turn:
+`/changesets` numbers the turns that changed files, and `/rewind 2` undoes the second and every later one,
+files and conversation, keeping the undone changes as a patch. The sheet asks first; typed, it only says what
+it would do until it ends in `yes`, as in muffit's own terminal.
 
 `context` carries the strategy's budget (`pressure.budget`) as the total; with none the facts line
 says the size alone. Pause, resume and stop are REST verbs only: the socket's `handle_control`

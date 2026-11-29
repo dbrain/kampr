@@ -56,10 +56,7 @@ fn arg(name: &str, label: &str, required: bool) -> ArgSpec {
 /// The arguments `handle_control` in muffit's `ws.rs` reads for a verb; the catalog names none.
 fn args_of(verb: &str) -> Vec<ArgSpec> {
     match verb {
-        "rewind" => vec![
-            arg("changeset", "Changeset", false),
-            arg("to_seq", "Message", false),
-        ],
+        "rewind" => vec![arg("changeset", "Changeset number, from /changesets", true)],
         "fork" => vec![
             arg("changeset", "Changeset", false),
             arg("to_seq", "Message", false),
@@ -82,37 +79,61 @@ fn args_of(verb: &str) -> Vec<ArgSpec> {
     }
 }
 
-fn label_of(verb: &str) -> Option<&'static str> {
-    Some(match verb {
-        "context.compact" => "Compact the context",
-        "cost" => "Show the cost",
-        "revert" => "Revert the last change",
-        "changesets" => "List the changesets",
-        "rewind" => "Rewind",
-        "btw" => "Ask a side question",
-        "context" => "Explain the context",
-        _ => return None,
-    })
+fn detail_of(verb: &str, summary: Option<&str>) -> Option<String> {
+    let said = match verb {
+        "context.compact" => "Summarise the conversation so far to free up context",
+        "cost" => "Show this session's tokens and cost",
+        "revert" => "Put back every file this session changed; /rewind goes back by turn",
+        "changesets" => "List the turns that changed files, numbered for /rewind",
+        "rewind" => "Undo a changeset and every one after it, files and conversation",
+        "btw" => "Ask an aside that stays out of the history",
+        "context" => "Show or switch the context strategy",
+        _ => return summary.map(sentence),
+    };
+    Some(said.into())
+}
+
+fn sentence(words: &str) -> String {
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn action(verb: &str, summary: Option<&str>) -> Action {
+    let id = id_of(verb);
     Action {
-        id: id_of(verb).into(),
-        label: label_of(verb)
-            .map(str::to_string)
-            .or_else(|| summary.map(str::to_string))
-            .unwrap_or_else(|| verb.to_string()),
-        detail: match verb {
-            "rewind" => Some("to a changeset or a message".into()),
-            _ => None,
-        },
+        id: id.into(),
+        label: format!("/{id}"),
+        detail: detail_of(verb, summary),
         args: args_of(verb),
         group: None,
         confirm: match verb {
-            "rewind" => Some("The work after it is moved to a backup.".into()),
+            "rewind" => Some("That changeset and all after it are undone, files and conversation. The undone file changes are kept as a patch.".into()),
+            "revert" => Some("Every file this session changed goes back to how it was.".into()),
             _ => None,
         },
     }
+}
+
+/// What the daemon is sent for an action: it reads numbers where a field and a typed line give text,
+/// and keeps a rewind's undone changes only when asked to. A rewind to nowhere lists where it could go.
+pub fn request(id: &str, mut args: Value) -> (&str, Value) {
+    let verb = verb_of(id);
+    for name in ["changeset", "to_seq"] {
+        if let Some(n) = args[name].as_str().and_then(|s| s.trim().parse::<u64>().ok()) {
+            args[name] = n.into();
+        }
+    }
+    if verb != "rewind" {
+        return (verb, args);
+    }
+    if args.get("changeset").is_none() && args.get("to_seq").is_none() {
+        return ("changesets", json!({}));
+    }
+    args["backup"] = true.into();
+    (verb, args)
 }
 
 pub fn fallback() -> Vec<Action> {
@@ -137,8 +158,8 @@ pub fn suggestions(actions: &[Action], query: &str) -> Vec<Suggestion> {
         .filter(|a| a.id.starts_with(query))
         .map(|a| Suggestion {
             id: a.id.clone(),
-            label: format!("/{}", a.id),
-            detail: Some(a.label.clone()),
+            label: a.label.clone(),
+            detail: a.detail.clone(),
         })
         .collect()
 }
@@ -150,7 +171,14 @@ pub fn slash(actions: &[Action], text: &str) -> Option<(String, Value)> {
     let (id, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let action = actions.iter().find(|a| a.id == id)?;
     let rest = rest.trim();
+    // Nothing typed is confirmed, so as in muffit's own terminal a typed rewind only shows what it
+    // would do until it ends in `yes`.
+    let (rest, sure) = match (action.id.as_str(), rest.strip_suffix("yes")) {
+        ("rewind", Some(target)) => (target.trim(), true),
+        _ => (rest, action.id != "rewind"),
+    };
     let args = match action.args.first() {
+        Some(first) if !rest.is_empty() && !sure => json!({ first.name.clone(): rest, "dry_run": true }),
         Some(first) if !rest.is_empty() => json!({ first.name.clone(): rest }),
         _ => json!({}),
     };
@@ -160,6 +188,85 @@ pub fn slash(actions: &[Action], text: &str) -> Option<(String, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A row's name was the whole summary, so nothing on it said what to type; and muffit's revert
+    // puts back the session's every change, not the last.
+    #[test]
+    fn an_action_is_named_as_it_is_typed_and_says_what_it_does() {
+        let listed = from_catalog(&json!({ "commands": [
+            { "verb": "revert", "summary": "revert the working tree to a checkpoint" },
+            { "verb": "fork", "summary": "fork the conversation into a new session" },
+            { "verb": "context.compact" },
+            { "verb": "novel" }
+        ] }))
+        .unwrap();
+        let said: Vec<_> = listed
+            .iter()
+            .map(|a| (a.label.as_str(), a.detail.as_deref(), a.confirm.is_some()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "/revert",
+                    Some("Put back every file this session changed; /rewind goes back by turn"),
+                    true
+                ),
+                ("/fork", Some("Fork the conversation into a new session"), false),
+                (
+                    "/compact",
+                    Some("Summarise the conversation so far to free up context"),
+                    false
+                ),
+                ("/novel", None, false),
+            ]
+        );
+        let suggested = suggestions(&listed, "re");
+        assert_eq!(
+            (suggested[0].label.as_str(), suggested[0].detail.as_deref()),
+            (
+                "/revert",
+                Some("Put back every file this session changed; /rewind goes back by turn")
+            )
+        );
+    }
+
+    // The daemon reads a changeset as a number and was sent the field's text, so every rewind from
+    // here was refused; and it keeps the undone changes only when told to.
+    #[test]
+    fn a_rewind_is_sent_as_the_daemon_reads_it() {
+        for (id, args, verb, sent) in [
+            (
+                "rewind",
+                json!({ "changeset": " 2 " }),
+                "rewind",
+                json!({ "changeset": 2, "backup": true }),
+            ),
+            ("rewind", json!({}), "changesets", json!({})),
+            ("fork", json!({ "to_seq": "7" }), "fork", json!({ "to_seq": 7 })),
+            (
+                "rename",
+                json!({ "title": "2" }),
+                "rename",
+                json!({ "title": "2" }),
+            ),
+            ("compact", json!({}), "context.compact", json!({})),
+        ] {
+            assert_eq!(request(id, args), (verb, sent), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_typed_rewind_is_a_look_until_it_says_yes() {
+        let actions = fallback();
+        for (line, args) in [
+            ("/rewind", json!({})),
+            ("/rewind 2", json!({ "changeset": "2", "dry_run": true })),
+            ("/rewind 2 yes", json!({ "changeset": "2" })),
+        ] {
+            assert_eq!(slash(&actions, line), Some(("rewind".into(), args)), "{line}");
+        }
+    }
 
     #[test]
     fn a_slash_line_names_an_action_and_fills_its_first_argument() {

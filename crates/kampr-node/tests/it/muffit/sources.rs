@@ -299,6 +299,16 @@ async fn the_command_catalog_is_the_actions_and_the_slash_completion() {
         fake.attach_frames("input").is_empty(),
         "a command is not a message to the model"
     );
+
+    client
+        .send(json!({ "t": "convo.act", "pane": id, "action": "rewind", "args": { "changeset": "2" } }))
+        .await;
+    let rewind = eventually("the rewind ran", || control_frame(&fake, "rewind")).await;
+    assert_eq!(
+        rewind["args"],
+        json!({ "changeset": 2, "backup": true }),
+        "{rewind}"
+    );
 }
 
 #[tokio::test]
@@ -327,6 +337,11 @@ async fn billing_rate_limit_and_the_window_reach_their_frames() {
     let limits = client.frame("the limits", |f| f["t"] == "convo.limits").await;
     assert_eq!(limits["limits"]["usage"], "rate-limited", "{limits}");
     assert_eq!(limits["limits"]["resets_at"], "in 30 s", "{limits}");
+    fake.snapshot(snapshot(json!({ "rate_limit": { "limited": false } })));
+    let lifted = client
+        .frame("the limit lifted", |f| f["t"] == "convo.limits")
+        .await;
+    assert!(lifted["limits"]["usage"].is_null(), "{lifted}");
     let context = client.frame("the context", |f| f["t"] == "convo.context").await;
     assert_eq!(
         context["context"],

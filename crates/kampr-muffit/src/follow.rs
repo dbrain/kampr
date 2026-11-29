@@ -812,10 +812,7 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 return false;
             }
         }
-        let text = payload
-            .as_str()
-            .map(str::to_string)
-            .or_else(|| payload.get("text").and_then(Value::as_str).map(str::to_string));
+        let text = crate::said::said(&verb, &payload);
         (self.emit)(Update::Acted {
             action: verb,
             ok,
@@ -990,7 +987,8 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 text: Some("no such action".into()),
             });
         }
-        self.control_verb(catalog::verb_of(&action), args, socket).await
+        let (verb, args) = catalog::request(&action, args);
+        self.control_verb(verb, args, socket).await
     }
 
     fn refused(&mut self, action: &str) -> bool {
@@ -1379,11 +1377,7 @@ fn tasks_of(subagents: &[crate::wire::Subagent], shells: &[crate::wire::ShellTas
 fn limits_of(limit: crate::wire::RateLimit) -> Limits {
     Limits {
         plan: None,
-        usage: Some(Value::from(if limit.limited {
-            "rate-limited"
-        } else {
-            "not rate-limited"
-        })),
+        usage: limit.limited.then(|| Value::from("rate-limited")),
         resets_at: limit
             .limited
             .then_some(limit.retry_after_ms)

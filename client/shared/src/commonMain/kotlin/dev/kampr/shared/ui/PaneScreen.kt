@@ -45,7 +45,6 @@ import dev.kampr.shared.model.watchersTag
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.keyRowNeeded
 import dev.kampr.shared.theme.Kampr
-import dev.kampr.shared.util.billingWord
 import dev.kampr.shared.util.limitsWord
 import dev.kampr.shared.util.usageChip
 import dev.kampr.shared.wire.PaneInfo
@@ -215,19 +214,16 @@ private fun paneStatuses(pane: PaneState, info: PaneInfo?, readOnly: Boolean, go
     )
 }
 
-// What the plan has used, when it comes back and who pays, on a source that declares limits or
-// billing. Not a warning — unless the provider says it is throttling.
+// What the plan has used and when it comes back. A session being throttled says so by the reply box.
 @Composable
 private fun usageStatus(pane: PaneState): PaneStatus? {
-    if (pane.abilities.facts.none { it == "limits" || it == "billing" }) return null
-    val billing = pane.session?.billing
-    val words = usageChip(pane.limits, billing, wallClockMillis()) ?: return null
+    if (pane.abilities.facts.none { it == "limits" || it == "billing" } || pane.session?.billing?.rateLimited == true) return null
+    val limits = pane.limits ?: return null
+    val words = usageChip(limits, wallClockMillis()) ?: return null
     val tokens = Kampr.tokens
-    val throttled = billing?.rateLimited == true
-    val tone = if (throttled) tokens.color.working else tokens.color.dim
-    val said = listOfNotNull(pane.limits?.let { limitsWord(it, wallClockMillis()) }, billing?.let(::billingWord)).joinToString(", ")
-    return PaneStatus(words, tone, warns = throttled) {
-        StatusBadge(words, tone, tokens.color.surface, label = "Usage: $said", outlined = true)
+    val said = limitsWord(limits, wallClockMillis())
+    return PaneStatus(words, tokens.color.dim, warns = false) {
+        StatusBadge(words, tokens.color.dim, tokens.color.surface, label = "Usage: $said", outlined = true)
     }
 }
 

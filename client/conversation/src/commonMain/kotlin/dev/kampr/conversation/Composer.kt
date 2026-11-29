@@ -114,6 +114,7 @@ fun Composer(
     midTurn: MidTurn? = null,
     tools: ComposerTools? = null,
     onTool: (String?) -> Unit = {},
+    onUsage: () -> Unit = {},
     onStop: (() -> Unit)? = null,
     takesFiles: Boolean = true,
 ) {
@@ -423,6 +424,7 @@ fun Composer(
                 }
                 if (oneRow) {
                     session?.let { SessionChip(it, onTool, Modifier.widthIn(max = 160.dp)) }
+                    tools?.usage?.let { UsageMark(it, onUsage) }
                     trail()
                 }
             }
@@ -439,6 +441,7 @@ fun Composer(
                         tools?.permission?.let { PermissionChip(it, onTool, Modifier.widthIn(max = 150.dp)) }
                         session?.let { SessionChip(it, onTool, Modifier.weight(1f, fill = false)) }
                     }
+                    tools?.usage?.let { UsageMark(it, onUsage) }
                     trail()
                 }
             }

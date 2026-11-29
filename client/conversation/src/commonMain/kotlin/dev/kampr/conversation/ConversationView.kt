@@ -281,6 +281,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // and a task's live output. Both are the source's descriptions, so both are offered only
     // where the source has given something to show.
     var sessionOpen by remember(pane.id) { mutableStateOf(false) }
+    var usageOpen by remember(pane.id) { mutableStateOf(false) }
     var sessionFocus by remember(pane.id) { mutableStateOf<String?>(null) }
     var taskSheet by remember(pane.id) { mutableStateOf<Task?>(null) }
     // The breakpoint a sheet is drawn at: the sheet sizes itself by it, and the pane is the one
@@ -913,6 +914,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                 sessionFocus = control
                                 sessionOpen = true
                             },
+                            onUsage = { usageOpen = true },
                             onStop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }.takeIf { stoppable },
                         )
                     }
@@ -927,6 +929,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                         openTask(it)
                     })
                 }
+                if (usageOpen) UsageSheet(pane, breakpoint, onDismiss = { usageOpen = false }, now = paneClock.now)
                 taskSheet?.let { task ->
                     TaskOutputSheet(pane, task, io, breakpoint, onDismiss = { taskSheet = null }, now = paneClock.now)
                 }

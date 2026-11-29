@@ -169,6 +169,88 @@ fn the_environment_reaches_the_child_and_is_not_left_on_disk() {
     live.exit(SOON);
 }
 
+// A Mac's /tmp sweep took spec.json from a session three days old, and the next update's re-exec ended
+// the shell over it.
+#[test]
+fn a_re_execd_keeper_whose_spec_was_swept_keeps_its_child() {
+    for pipe in [false, true] {
+        let root = root();
+        let mut spec = sh("echo READY; exec cat");
+        spec.mode = if pipe { Mode::Pipe } else { Mode::Pty };
+        spec.cwd = Some(root.path().to_string_lossy().into_owned());
+        let live = Live::spawn(root.path(), spec.clone(), Launch::Detached);
+        let (keeper, child) = (live.keeper_pid(), live.child());
+        live.wait_for_log("READY", SOON);
+        std::fs::remove_file(live.session.path().join("spec.json")).expect("sweep");
+
+        unsafe { libc::kill(keeper as i32, libc::SIGUSR1) };
+        assert!(
+            until(SOON, || live
+                .session
+                .keeper()
+                .is_some_and(|k| k.how == How::ReExec)),
+            "pipe {pipe}: no re-exec: {:?}",
+            std::fs::read_to_string(live.session.path().join("keeper.err"))
+        );
+        assert_eq!((live.keeper_pid(), live.child()), (keeper, child));
+        assert!(live.session.alive(), "pipe {pipe}");
+        let written = live.session.spec().expect("spec.json is written again");
+        assert_eq!((written.id, written.mode), (spec.id, spec.mode));
+        assert_eq!(written.argv, ["cat"], "pipe {pipe}: what the child runs now");
+        kampr_keep::close(&live.session).expect("close");
+        live.exit(SOON);
+    }
+}
+
+// A sweep that took the spec of a session that then ended left a directory nothing listed or removed.
+#[test]
+fn what_is_left_of_a_swept_session_is_an_orphan_once_it_has_ended() {
+    let root = root();
+    let live = Live::spawn(root.path(), sh("echo READY; exec cat"), Launch::Detached);
+    live.wait_for_log("READY", SOON);
+    let orphans = |idle| kampr_keep::orphans(root.path(), idle).expect("orphans").len();
+    std::fs::remove_file(live.session.path().join("spec.json")).expect("sweep");
+    assert_eq!(orphans(Duration::ZERO), 0, "still running");
+
+    kampr_keep::close(&live.session).expect("close");
+    live.exit(SOON);
+    assert!(list(root.path()).expect("list").is_empty());
+    assert_eq!(orphans(Duration::from_secs(3600)), 0, "only just ended");
+    assert_eq!(orphans(Duration::ZERO), 1);
+}
+
+// What the first start of a release that left /tmp does to a Mac's open shells (kampr-keep/src/boot.rs).
+#[test]
+fn a_session_whose_root_moved_behind_a_link_goes_on_under_both_paths() {
+    let at = root();
+    let (old, new) = (at.path().join("old"), at.path().join("new"));
+    kampr_keep::make_private_dir(&old).expect("root");
+    let live = Live::spawn(&old, sh("echo READY; exec cat"), Launch::Detached);
+    live.wait_for_log("READY", SOON);
+    std::fs::rename(&old, &new).expect("move");
+    std::os::unix::fs::symlink(&new, &old).expect("link");
+
+    let moved = list(&new).expect("list").remove(0);
+    let (keeper, child) = (live.keeper_pid(), live.child());
+    for how in [How::Spawn, How::ReExec] {
+        assert!(
+            until(SOON, || moved.keeper().is_some_and(|k| k.how == how)),
+            "{how:?}"
+        );
+        assert!(
+            until(SOON, || borrow(&moved).is_ok() && borrow(&live.session).is_ok()),
+            "{how:?}"
+        );
+        unsafe { libc::kill(keeper as i32, libc::SIGUSR1) };
+    }
+    assert_eq!(
+        (live.keeper_pid(), moved.keeper().expect("keeper").child),
+        (keeper, child)
+    );
+    close(&moved).expect("close");
+    live.exit(SOON);
+}
+
 #[test]
 fn usr1_re_execs_the_keeper_with_the_same_child_and_no_lost_bytes() {
     let root = root();

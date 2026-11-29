@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SPEC: &str = "spec.json";
 pub const KEEPER: &str = "keeper.json";
@@ -250,10 +250,22 @@ pub fn runtime() -> io::Result<PathBuf> {
 }
 
 fn runtime_path() -> PathBuf {
+    let tmp = PathBuf::from(format!("/tmp/kampr-{}", rustix::process::getuid().as_raw()));
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(run) => PathBuf::from(run).join("kampr"),
-        None => PathBuf::from(format!("/tmp/kampr-{}", rustix::process::getuid().as_raw())),
+        None => home_runtime(&tmp).unwrap_or(tmp),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn home_runtime(tmp: &Path) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    crate::boot::runtime(&home, tmp, &crate::boot::session()?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn home_runtime(_tmp: &Path) -> Option<PathBuf> {
+    None
 }
 
 pub fn make_private_dir(path: &Path) -> io::Result<()> {
@@ -372,8 +384,8 @@ impl SessionDir {
 
 pub fn list(root: &Path) -> io::Result<Vec<SessionDir>> {
     check_private(root)?;
-    // A Mac's /tmp sweep deletes a file nobody touched in three days, and spec.json is written
-    // once: a session whose keeper still runs is listed without it, or `[native] resume = "auto"`
+    // A sweep of old files takes spec.json, which is written once: a session whose keeper still
+    // runs is listed without it, or `[native] resume = "auto"`
     // would start a second copy of it.
     let mut found: Vec<SessionDir> = fs::read_dir(root)?
         .flatten()
@@ -382,6 +394,23 @@ pub fn list(root: &Path) -> io::Result<Vec<SessionDir>> {
         .collect();
     found.sort_by(|a, b| a.id().cmp(b.id()));
     Ok(found)
+}
+
+/// Ended sessions that lost their spec, which [`list`] leaves out, so nobody can forget them. The log
+/// is all that is left to read of one, so it stays for `idle`.
+pub fn orphans(root: &Path, idle: Duration) -> io::Result<Vec<SessionDir>> {
+    check_private(root)?;
+    Ok(fs::read_dir(root)?
+        .flatten()
+        .filter(|e| {
+            let untouched = e.metadata().and_then(|m| m.modified()).ok();
+            untouched
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= idle)
+        })
+        .map(|e| SessionDir::at(e.path()))
+        .filter(|s| s.keeper().is_some() && !s.path().join(SPEC).exists() && !s.alive())
+        .collect())
 }
 
 // Fleet runs keep their sessions in roots of their own below this one, and an upgrade or a doctor

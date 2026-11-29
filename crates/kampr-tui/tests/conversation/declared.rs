@@ -88,10 +88,8 @@ async fn the_facts_row_and_the_stop_key_are_there_only_once_the_source_declares_
     )
     .await;
     let screen = painted(&mut app, 110, 24);
-    assert!(
-        screen.contains("opus-9 · context 12k/200k · billed by plan"),
-        "{screen}"
-    );
+    assert!(screen.contains("opus-9 · context 12k/200k"), "{screen}");
+    assert!(!screen.contains("plan"), "where it runs is not news: {screen}");
     assert!(screen.contains("alt+k stop"), "{screen}");
     alt(&mut app, 'k');
     let frames = conn.heard().await;

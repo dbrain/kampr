@@ -325,16 +325,17 @@ fn limits(l: &Limits) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+// Where the session runs is not news; a key paying for it, or the provider throttling it, is.
 fn billing(s: &SessionFacts) -> Option<String> {
-    let who = match (&s.billing.provider, &s.billing.key) {
-        (Some(p), _) => format!("billed by {p}"),
-        (None, Some(k)) => format!("key {k}"),
-        (None, None) => return s.billing.rate_limited.then(|| "rate-limited".into()),
-    };
-    Some(match s.billing.rate_limited {
-        true => format!("{who}, rate-limited"),
-        false => who,
-    })
+    let b = &s.billing;
+    let key = b.key.as_ref().map(|k| format!("key {k}"));
+    match b.rate_limited {
+        false => key,
+        true => Some(match key.or_else(|| b.provider.clone()) {
+            Some(who) => format!("{who}, rate-limited"),
+            None => "rate-limited".into(),
+        }),
+    }
 }
 
 fn tokens(n: u64) -> String {

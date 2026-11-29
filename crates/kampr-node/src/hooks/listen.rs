@@ -11,6 +11,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 
 const MOST: u64 = 4 << 20;
+const ABANDONED: Duration = Duration::from_secs(60 * 60);
 const LOOK: Duration = Duration::from_millis(250);
 const NOW: Timespec = Timespec {
     tv_sec: 0,
@@ -30,7 +31,33 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     }
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    if let Some(dir) = path.parent() {
+        sweep(dir, ABANDONED);
+    }
     Ok(listener)
+}
+
+// A node that is killed leaves its socket, and a test suite's nodes leave one each.
+fn sweep(dir: &Path, idle: Duration) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let named = name
+            .to_str()
+            .is_some_and(|n| n.starts_with("hooks-") && n.ends_with(".sock"));
+        // A socket between its bind and its listen refuses as a dead one does, so only an old one goes.
+        let old = || {
+            let made = entry.metadata().and_then(|m| m.modified()).ok();
+            made.and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= idle)
+        };
+        let refused = || {
+            std::os::unix::net::UnixStream::connect(entry.path())
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+        };
+        if named && old() && refused() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub async fn serve(hooks: Weak<Hooks>, listener: UnixListener) {
@@ -114,5 +141,31 @@ async fn hung_up(stream: &UnixStream) {
     .await;
     if !matches!(watched, Ok(true)) {
         std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_dead_nodes_socket_is_swept_and_a_live_ones_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let live = bind(&at("hooks-live.sock")).unwrap();
+        for dead in ["hooks-dead.sock", "other.sock"] {
+            drop(std::os::unix::net::UnixListener::bind(at(dead)).unwrap());
+        }
+        std::fs::write(at("hooks-file.sock"), "").unwrap();
+
+        let _own = bind(&at("hooks.sock")).unwrap();
+        assert!(at("hooks-dead.sock").exists(), "only just made");
+
+        sweep(dir.path(), Duration::ZERO);
+        assert!(!at("hooks-dead.sock").exists());
+        for kept in ["hooks-live.sock", "hooks.sock", "other.sock"] {
+            assert!(at(kept).exists(), "{kept}");
+        }
+        drop(live);
     }
 }

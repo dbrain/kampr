@@ -29,6 +29,7 @@ import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.touchable
+import dev.kampr.shared.util.usageAlert
 import kotlinx.coroutines.delay
 
 // A setting on the composer itself: what it is set to, and the control the sheet opens on.
@@ -36,10 +37,14 @@ import kotlinx.coroutines.delay
 data class ComposerChip(val control: String?, val says: String, val label: String, val loose: Boolean = false)
 
 @Immutable
+data class UsageAlert(val says: String, val limited: Boolean)
+
+@Immutable
 data class ComposerTools(
     val permission: ComposerChip?,
     val session: ComposerChip?,
     val facts: String?,
+    val usage: UsageAlert? = null,
 )
 
 private val PERMISSION_CONTROLS = listOf("permissions", "permission", "mode")
@@ -64,7 +69,9 @@ fun toolsOf(pane: PaneState, now: Double): ComposerTools? {
     } else {
         ComposerChip(model?.id, named ?: "Session", "Model")
     }
-    return if (permission == null && session == null && facts == null) null else ComposerTools(permission, session, facts?.rest)
+    val billing = pane.session?.billing
+    val usage = usageAlert(billing)?.let { UsageAlert(it, billing?.rateLimited == true) }
+    return if (permission == null && session == null && facts == null && usage == null) null else ComposerTools(permission, session, facts?.rest, usage)
 }
 
 @Composable

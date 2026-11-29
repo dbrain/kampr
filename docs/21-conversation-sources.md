@@ -196,7 +196,7 @@ taps away.
 | **Tasks sheet** | Every running shell, agent and monitor as a tree, a subagent's shell under its agent. Selecting one shows its output or its conversation live, with copy all, background, stop, find, and "go to its call" | The strip being a read with no way in |
 | **Ask dock** | Directly above the reply box, under the activity bar, with the transcript ending at its edge. The standing request with its full command (copyable), allow, deny, always, and beneath them deny-with-a-reason, edit the input, answer at the terminal. Says "1 of 2" and names the next and whose it is | `PendingStrip`, one ask at a time |
 | **Trouble banner** | Under the header, one line and one button: retrying with attempt and countdown, logged out, limit reached and held. The header mark turns with it | Nothing |
-| **Session sheet** | Billing and limits first; a search box over everything below; the source's controls as rows (choice, toggle, segmented); its actions as buttons; its commands as a list. The same search is `/` in the composer | Typing commands blind |
+| **Session sheet** | Account and limits first; a search box over everything below; the source's controls as rows (choice, toggle, segmented); its commands as rows, a press on one running it or opening what it has to be told. The same search is `/` in the composer | Typing commands blind |
 | **Composer** | Reply box, send. While a turn runs the button queues and a second sends now. A row of `/`, `@`, attach, the mode as a tappable word, and stop | Stop and mode living in the terminal |
 | **Copy** | A copy control on every turn, every code block, every tool command and tool output. Long-press a turn to select; extend to more turns, to the end, or all; then copy as written, as Markdown, code only, or with tool output, share, or quote into the reply | One glyph per block and no way to take a span |
 | **Wide screens** | The transcript keeps a readable measure and the tasks, session, files and search panels sit in a column beside it, so a subagent or a shell is read next to the turn that started it. Header facts become buttons | The phone layout stretched |
@@ -341,6 +341,8 @@ The guards:
 9. **Billing is on the screen.** `SessionFacts.billing` is `{paid_by: Plan | ApiKey | Provider |
    Unknown, label, overage: bool}`. The pane's header details show it, and anything but `Plan` is
    a standing badge. muffit fills it from its provider.
+   The footer and header say it only where a key pays or the provider throttles; the session sheet
+   says which provider it is.
 10. **The side channel is cheap by construction.** The limits poll (#658) runs no turn; it is one
     process per login per minute at most, and only while a Claude pane is watched.
 11. **No test reaches Anthropic.** Every harness that can start a Claude sets `ANTHROPIC_BASE_URL`

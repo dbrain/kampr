@@ -190,7 +190,7 @@ native session. Two checks keep another uid out of it:
 
 - **The root and each session directory must be 0700 and owned by your uid, and no directory above
   them may be writable by anyone but your uid or root unless it is sticky** (`kampr-keep/src/dir.rs`
-  `check_private`). The `/tmp/kampr-<uid>/s` fallback for a host with no `XDG_RUNTIME_DIR` is the
+  `check_private`). The `/tmp/kampr-<uid>/s` fallback for a host with no `XDG_RUNTIME_DIR` (a Mac uses `~/.kampr`) is the
   reason: another uid could create `/tmp/kampr-<uid>` first, swap in a `ctl.sock` of its own, and
   receive every keystroke the node writes to the "master" it handed back. Spawning or listing under
   such a root is refused.
@@ -225,7 +225,8 @@ not do by typing into the pane. Installing the hooks writes the operator's own C
 executable and socket; it is a write-gated, audited `manage` op, and the command is
 `[ -x <exe> ] && <exe> hook … 2>/dev/null; exit 0` so a removed or older Kampr is silent and never
 returns the exit 2 Claude reads as a decision (#630). A node whose state
-directory is not the default names its socket `hooks-<hash>.sock`, so a test node or a second node
+directory is not the default names its socket `hooks-<hash>.sock` (a node starting removes those an hour old that
+nobody answers on), so a test node or a second node
 of the same uid never takes the socket the operator's sessions are pointed at.
 
 **Not chmod'ed:** `config.toml`, which relies on its 0700 parent. It holds no secrets today (node id,

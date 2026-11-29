@@ -92,6 +92,16 @@ jobs:
           # binary (v0.1.90-v0.1.92 all shipped 0.1.89). A manifest bump is fingerprinted.
           "$builder" build --release --locked -p kampr-cli \
             --features vendored-tls --target ${{ matrix.target }}
+      # The linker signs ad hoc under `kampr-<hash>`, a new name every build, and macOS files its Local
+      # Network permission under path and identifier (#703): each update asked again, and the node
+      # could not reach a hub on the LAN until somebody at the Mac answered.
+      - name: sign under one identifier
+        if: contains(matrix.target, 'darwin')
+        run: |
+          set -eu
+          binary="target/${{ matrix.target }}/release/kampr"
+          codesign --force --sign - --identifier dev.kampr.node "$binary"
+          codesign --verify --strict "$binary"
       - name: package
         run: |
           set -eu
@@ -112,6 +122,11 @@ jobs:
           set -eu
           tar -xzf "dist/kampr-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP"
           grep -qa "kamprWeb.js" "$RUNNER_TEMP/kampr"
+      - name: a darwin artefact carries the one identifier
+        if: contains(matrix.target, 'darwin')
+        run: |
+          set -eu
+          codesign -dv "$RUNNER_TEMP/kampr" 2>&1 | grep -qx "Identifier=dev.kampr.node"
       - name: a linux artefact is static, so it has no glibc floor to get wrong
         if: contains(matrix.target, 'linux')
         run: |

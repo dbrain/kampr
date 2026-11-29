@@ -31,6 +31,7 @@ const READ_CAP: u32 = 1000;
 const LOST_DEPTH: usize = 64;
 /// The herdr provider's cap on listed hits, for the same reason: `total` still counts them all.
 const LISTED: usize = 32;
+const ORPHANED: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 /// Left in a session by `close`, so its end is one somebody asked for and not one to read about.
 const CLOSED: &str = "closed";
 
@@ -594,12 +595,23 @@ impl Inner {
         }
     }
 
+    fn sweep_orphans(&self) {
+        for session in kampr_keep::orphans(&self.config.root, ORPHANED).unwrap_or_default() {
+            if let Err(e) = remove_settled(session.path()) {
+                tracing::warn!(session = session.id(), error = %e, "cannot remove what is left of a session");
+            }
+        }
+    }
+
     fn rescan(&self) {
         let Ok(found) = kampr_keep::list(&self.config.root) else {
             return;
         };
         for session in &found {
             self.sweep(session);
+        }
+        if self.config.forget_ended {
+            self.sweep_orphans();
         }
         let found: Vec<SessionDir> = found.into_iter().filter(|s| s.path().exists()).collect();
         let ids: BTreeSet<String> = found.iter().map(|s| s.id().to_string()).collect();

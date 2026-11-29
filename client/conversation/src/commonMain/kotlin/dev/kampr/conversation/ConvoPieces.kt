@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -54,7 +55,6 @@ import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.edgeBottom
 import dev.kampr.shared.ui.readingOrder
 import dev.kampr.shared.ui.touchable
-import dev.kampr.shared.util.billingWord
 import dev.kampr.shared.util.elapsedSpan
 import dev.kampr.shared.util.limitsWord
 import dev.kampr.shared.util.parseIsoMillis
@@ -230,16 +230,14 @@ private fun FixButton(label: String, onFix: () -> Unit, tokens: KamprTokens) {
     )
 }
 
-// The model on a line of its own, because a local one's name is a line long, and under it who pays
-// first: that is the fact a phone must not cut off.
+// The model on a line of its own, because a local one's name is a line long.
 data class FooterFacts(val model: String?, val rest: String?)
 
 fun factsOf(pane: PaneState, now: Double): FooterFacts? {
     if (pane.abilities.facts.none { it in AbilityWords.FACTS_DRAWN }) return null
     val rest = buildList {
-        pane.session?.billing?.let { billingWord(it) }?.let { add(it) }
         pane.context?.let { add(contextWord(it)) }
-        pane.limits?.let { limitsWord(it, now) }?.let { add(it) }
+        pane.limits?.takeIf { pane.session?.billing?.rateLimited != true }?.let { limitsWord(it, now) }?.let { add(it) }
     }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     val model = pane.session?.model
     return if (model == null && rest == null) null else FooterFacts(model, rest)
@@ -488,6 +486,8 @@ fun TaskOutputSheet(
 // the source listed. Every row is a description the source gave; a section with nothing in it
 // takes no room, and a control with a `confirm` shows the sentence before it fires, which is the
 // guard the wire exists to carry.
+private const val UNFILTERED = 6
+
 @Composable
 fun SessionSheet(
     pane: PaneState,
@@ -504,7 +504,9 @@ fun SessionSheet(
     var confirmAction by remember { mutableStateOf<Action?>(null) }
     val needle = query.trim().lowercase()
     val controls = pane.controls.filter { needle.isEmpty() || it.label.lowercase().contains(needle) || it.id.lowercase().contains(needle) }.sortedByDescending { it.id == focus }
-    val actions = pane.actions.filter { needle.isEmpty() || it.label.lowercase().contains(needle) || it.id.lowercase().contains(needle) }
+    val actions = pane.actions.filter { action ->
+        needle.isEmpty() || listOfNotNull(action.label, action.id, action.detail).any { needle in it.lowercase() }
+    }
     val facts = pane.session
     BottomSheet(breakpoint, onDismiss) {
         SheetHeader(
@@ -519,30 +521,29 @@ fun SessionSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // The facts first, and only the ones present: who pays, what the plan says, who the
-            // session is. A source that has not said any of them takes no room for it.
-            if (facts != null || pane.limits != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    facts?.let { f ->
-                        billingWord(f.billing)?.let {
-                            KText(it, Kampr.tokens.type.meta, Kampr.tokens.color.text)
-                        }
-                        f.account?.let {
-                            KText(it, Kampr.tokens.type.meta, Kampr.tokens.color.dim)
-                        }
-                    }
-                    pane.limits?.let { limitsWord(it, now) }?.let {
-                        KText(it, Kampr.tokens.type.meta, Kampr.tokens.color.dim)
-                    }
-                }
+            val plan = listOfNotNull(facts?.account, pane.limits?.let { limitsWord(it, now) })
+            if (plan.isNotEmpty()) KText(plan.joinToString(" · "), Kampr.tokens.type.meta, Kampr.tokens.color.dim)
+            if (pane.controls.size + pane.actions.size > UNFILTERED) {
+                KField(
+                    "filter",
+                    query,
+                    Modifier.fillMaxWidth(),
+                    label = "Filter the controls and commands",
+                    onText = { query = it },
+                )
             }
-            KField(
-                "search the session",
-                query,
-                Modifier.fillMaxWidth(),
-                label = "Search the controls and actions",
-                onText = { query = it },
-            )
+            // Above the rows, because the press that asked for it is on one of them and the end of
+            // the list is off the screen.
+            pane.acted?.let { acted ->
+                KText(
+                    listOfNotNull(
+                        pane.actions.firstOrNull { it.id == acted.action }?.label,
+                        acted.text ?: if (acted.ok) "done" else "refused",
+                    ).joinToString(": "),
+                    Kampr.tokens.type.meta,
+                    if (acted.ok) Kampr.tokens.color.dim else Kampr.tokens.color.blocked,
+                )
+            }
             if (controls.isNotEmpty()) {
                 LabelText("Controls", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
                 controls.forEach { control ->
@@ -572,37 +573,36 @@ fun SessionSheet(
                 }
             }
             if (actions.isNotEmpty()) {
-                LabelText("Actions", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
-                actions.forEach { action ->
-                    ActionRow(
-                        action,
-                        confirming = confirmAction == action,
-                        onFire = { args ->
-                            confirmAction = null
-                            io.send(ClientMsg.ConvoAct(pane.id, action.id, args))
-                        },
-                        onAskConfirm = { args ->
-                            confirmAction = action
-                            confirmValue = args
-                        },
-                        onCancel = {
-                            confirmAction = null
-                            confirmValue = null
-                        },
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LabelText("Commands", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
+                    val typed = pane.abilities.canSlash && actions.all { it.label.startsWith("/") }
+                    KText(
+                        if (typed) "Tap to run, or type one in the reply box" else "Tap to run",
+                        Kampr.tokens.type.micro,
+                        Kampr.tokens.color.dim,
                     )
+                }
+                val shape = RoundedCornerShape(Kampr.tokens.radii.sm)
+                Column(Modifier.fillMaxWidth().background(Kampr.tokens.color.surface, shape).edge(Kampr.tokens.card, shape)) {
+                    actions.forEachIndexed { index, action ->
+                        if (index > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(Kampr.tokens.color.raise))
+                        ActionRow(
+                            action,
+                            confirming = confirmAction == action,
+                            onFire = { args ->
+                                confirmAction = null
+                                io.send(ClientMsg.ConvoAct(pane.id, action.id, args))
+                            },
+                            onAskConfirm = { confirmAction = action },
+                            onCancel = { confirmAction = null },
+                        )
+                    }
                 }
             }
             val finished = pane.tasks.filter { it.state == "ended" }
             if (finished.isNotEmpty() && needle.isEmpty()) {
                 LabelText("Finished", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
                 finished.forEach { TaskRow(it, finished, now, onOpenTask) }
-            }
-            pane.acted?.let { acted ->
-                KText(
-                    acted.text ?: if (acted.ok) "done" else "refused",
-                    Kampr.tokens.type.micro,
-                    if (acted.ok) Kampr.tokens.color.dim else Kampr.tokens.color.blocked,
-                )
             }
         }
     }
@@ -776,93 +776,61 @@ private fun ConfirmRow(sentence: String, onConfirm: () -> Unit, onCancel: () -> 
     }
 }
 
-// One action, and its arguments where the source described some. An argument with options is a
-// choice from the list; one without is a line. A confirm is read before the fire, the same way a
-// control's is.
+// One command, and the whole row is the press. One with arguments opens them under it first, and a
+// confirm is read last, over what they were filled with.
 @Composable
 private fun ActionRow(
     action: Action,
     confirming: Boolean,
     onFire: (JsonObject) -> Unit,
-    onAskConfirm: (JsonObject) -> Unit,
+    onAskConfirm: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val tokens = Kampr.tokens
     var editing by remember(action.id) { mutableStateOf(false) }
     var args by remember(action.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    val shape = RoundedCornerShape(tokens.radii.sm)
-    val fireArgs: () -> JsonObject = {
-        buildJsonObject {
-            args.forEach { (k, v) -> put(k, v) }
-        }
+    val filled = { buildJsonObject { args.filterValues { it.isNotBlank() }.forEach { (k, v) -> put(k, v) } } }
+    val fire = {
+        onFire(filled())
+        editing = false
+        args = emptyMap()
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(tokens.color.surface, shape)
-            .edge(tokens.card, shape)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (confirming) {
-            ConfirmRow(
-                action.confirm.orEmpty(),
-                { onFire(fireArgs()) },
-                onCancel,
-                tokens,
-            )
-            return@Column
-        }
+    val go = { if (action.confirm != null) onAskConfirm() else fire() }
+    val takes = action.args.isNotEmpty()
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .touchable(LocalTouch.current)
+                .action(
+                    if (takes) "Fill in ${action.label}" else "Run ${action.label}",
+                    { if (takes) editing = !editing else go() },
+                    selected = editing,
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 KText(action.label, tokens.type.bodyStrong, tokens.color.text)
-                action.detail?.let {
-                    KText(it, tokens.type.micro, tokens.color.dim, maxLines = 2)
-                }
+                action.detail?.let { KText(it, tokens.type.micro, tokens.color.dim, maxLines = 2) }
             }
-            WordButton(
-                if (action.args.isEmpty()) "Run" else "…",
-                tokens.color.onAccent,
-                Modifier
-                    .background(tokens.color.accent, shape)
-                    .touchable(LocalTouch.current)
-                    .action(
-                        "Run ${action.label}",
-                        {
-                            if (action.args.isEmpty() && action.confirm == null) {
-                                onFire(fireArgs())
-                            } else if (action.confirm != null) {
-                                onAskConfirm(fireArgs())
-                            } else {
-                                editing = true
-                            }
-                        },
-                        shape,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            if (takes) IconGlyph(if (editing) ConversationIcons.chevronUp else ConversationIcons.chevronDown, 12.dp, tokens.color.mute)
         }
-        if (action.args.isNotEmpty() && editing) {
+        if (!confirming && !editing) return@Column
+        Column(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (confirming) {
+                ConfirmRow(action.confirm.orEmpty(), fire, onCancel, tokens)
+                return@Column
+            }
             action.args.forEach { spec ->
-                ArgField(spec, args[spec.name].orEmpty()) { value ->
-                    args = args + (spec.name to value)
-                }
+                ArgField(spec, args[spec.name].orEmpty()) { value -> args = args + (spec.name to value) }
             }
             val missing = action.args.any { it.required && args[it.name].isNullOrBlank() }
-            PrimaryAction(
-                "Run ${action.label}",
-                {
-                    if (action.confirm != null) onAskConfirm(fireArgs()) else onFire(fireArgs())
-                },
-                Modifier.fillMaxWidth(),
-                tokens.type.buttonSmall,
-                8.dp,
-                enabled = !missing,
-            )
+            PrimaryAction("Run ${action.label}", go, Modifier.fillMaxWidth(), tokens.type.buttonSmall, 8.dp, enabled = !missing)
         }
     }
 }

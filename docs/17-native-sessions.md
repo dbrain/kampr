@@ -381,15 +381,19 @@ the only place any of it is exercised. What differs:
 - **A presence lock is a lock file held open**, since no macOS kernel lists its locks.
 - **A run's `PATH` adds what `-ic` adds to `-lic`**: a Mac's bash login shell never reads
   `.bashrc`.
-- **A keeper's `ctl.sock` must fit in 104 bytes.** The default root, `/tmp/kampr-<uid>/s`, does; a
-  root under `$TMPDIR` (`/var/folders/…`) does not.
-- **The default root stays under `/tmp` on a Mac.** `/private/tmp` is emptied at boot, which is the
-  intent, and may also be swept of files nothing has touched for days (not measured: no Mac was in reach).
-  `~/Library/Caches/kampr/s` would survive the sweep, and `<root>/<26-character id>/ctl.sock` there is
-  65 bytes plus the user's name. It is not the default because a node upgrade would stop seeing every
-  session under the old root, and a home on a long path would need a length check and a fallback, none of
-  which can be tested without a Mac. A Mac that wants it sets `native.root` in `config.toml` to an
-  absolute path that keeps `<root>/<id>/ctl.sock` under 104 bytes.
+- **A keeper's `ctl.sock` must fit in 104 bytes.** The default root does; a root under `$TMPDIR`
+  (`/var/folders/…`) does not.
+- **The default root is `~/.kampr/<boot>/s`**, `<boot>` being eight digits of `kern.bootsessionuuid`.
+  `/tmp` was the root until 0.1.163, and macOS sweeps it every midnight of files untouched for three
+  days (#702): an idle session lost its `spec.json`, and the next update's re-exec ended its shell. A
+  new boot starts an empty directory and deletes the ended ones, which is what `/tmp` gave. The first
+  start moves `/tmp/kampr-<uid>` in and leaves a link, so open shells come along. A home too long to
+  leave a socket its room (over 40 bytes with the boot) falls back to `/tmp`. An ended session with no
+  `spec.json` cannot be listed or forgotten, so the node removes it after seven days untouched. Whatever takes a live
+  session's `spec.json`, its re-exec writes it again from the handover and the child.
+- **A release is signed ad hoc as `dev.kampr.node`.** macOS files the Local Network permission under
+  path and identifier (#703), and the linker's own identifier is new every build, so each update asked
+  again and the node could not reach a LAN hub until it was answered.
 - **A keeper that crashes ends its session.** Linux hands the PTY to systemd's fd store (#590) and a
   restarted keeper takes it back; launchd has no equivalent. The keepers outlive the node
   because they double-fork with `setsid`; the plist's `AbandonProcessGroup` is the counterpart of the

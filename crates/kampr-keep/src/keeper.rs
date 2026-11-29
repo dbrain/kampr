@@ -11,6 +11,7 @@ use crate::procs;
 use crate::sizes::write_size;
 use crate::sys::{self, Usr1};
 use anyhow::{Context, Result, anyhow, bail};
+use kampr_proc::Table as _;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{Errno, FdFlags, fcntl_getfd, fcntl_setfd};
 use rustix::process::{Pid, WaitOptions, getpid, getuid, waitpid};
@@ -87,7 +88,10 @@ pub fn serve(dir: &Path) -> Result<()> {
     let signals = Usr1::open()?;
     let exe = sys::own_exe()?;
     let session = SessionDir::at(&dir);
-    let spec = session.spec().context("reading spec.json")?;
+    let spec = session
+        .spec()
+        .or_else(|e| respecified(&session).unwrap_or(Err(e)))
+        .context("reading spec.json")?;
 
     let started = match recover(&session, spec.mode).and_then(|found| match found {
         Some(started) => Ok(started),
@@ -348,6 +352,23 @@ fn ready_pipe() -> Option<OwnedFd> {
     let fd: RawFd = std::env::var(READY_FD).ok()?.parse().ok()?;
     fcntl_setfd(unsafe { BorrowedFd::borrow_raw(fd) }, FdFlags::CLOEXEC).ok()?;
     Some(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+// The child is already running, so a spec.json that something swept away is no reason to end it: what
+// a re-exec needs of the spec is in the handover, and the rest is read off the child.
+fn respecified(session: &SessionDir) -> Option<io::Result<Spec>> {
+    let handover = std::env::var_os(HANDOVER)?;
+    let (_, _, child, mode) = parse_handover(&handover.to_string_lossy()).ok()?;
+    let table = kampr_proc::here();
+    let mut spec = Spec::new(table.argv(child).unwrap_or_default());
+    spec.id = session.id().to_string();
+    spec.env.clear();
+    spec.cwd = table.cwd(child).map(|cwd| cwd.to_string_lossy().into_owned());
+    spec.mode = mode;
+    if let Some(size) = session.size() {
+        (spec.cols, spec.rows) = (size.cols, size.rows);
+    }
+    Some(write_json(&session.path().join(SPEC), &spec).map(|()| spec))
 }
 
 fn recover(session: &SessionDir, mode: Mode) -> Result<Option<Started>> {

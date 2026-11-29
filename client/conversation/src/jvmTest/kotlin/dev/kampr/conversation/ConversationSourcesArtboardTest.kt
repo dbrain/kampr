@@ -43,6 +43,7 @@ import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SessionFacts
 import dev.kampr.shared.wire.Task
 import dev.kampr.shared.wire.Turn
+import dev.kampr.shared.wire.Wire
 import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -443,6 +444,25 @@ class ConversationSourcesArtboardTest {
                         ConversationView(pane, demoInfo(agent = "muffit", status = "working", converses = true), Modifier.fillMaxSize())
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun theSessionSheetListsTheCommandsAsRows() {
+        val actions = """{"t":"convo.actions","pane":"$PANE_ID","actions":[
+            {"id":"compact","label":"/compact","detail":"Summarise the conversation so far to free up context","args":[]},
+            {"id":"cost","label":"/cost","detail":"Show this session's tokens and cost","args":[]},
+            {"id":"revert","label":"/revert","detail":"Put back every file this session changed","args":[],"confirm":"Every file this session changed goes back to how it was."},
+            {"id":"changesets","label":"/changesets","detail":"List the turns that changed files","args":[]},
+            {"id":"rewind","label":"/rewind","detail":"Go back to an earlier changeset or message","args":[{"name":"changeset","label":"Changeset","required":false,"options":[]},{"name":"to_seq","label":"Message","required":false,"options":[]}]},
+            {"id":"btw","label":"/btw","detail":"Ask an aside that stays out of the history","args":[{"name":"question","label":"Question","required":true,"options":[]}]},
+            {"id":"fork","label":"/fork","detail":"Fork the conversation into a new session","args":[]}]}"""
+        for (frame in SourceFrame.entries) {
+            val store = sourceStore(HEADLESS_ABILITIES, emptyList(), agent = "muffit")
+            store.accept(requireNotNull(Wire.decode(actions)))
+            shoot("muffit-sheet", frame) {
+                SessionSheet(store.pane(PANE_ID), RecordingIo, Breakpoint.Portrait, onDismiss = {})
             }
         }
     }
