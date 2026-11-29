@@ -9,8 +9,8 @@ websocket. Its contract is `../muffit/docs/api/kampr.md` (wire 3.3, read up to 3
 
 **A node talks to the muffit daemon on its own machine, and the mesh does the rest.** The node
 lists that daemon's live sessions as panes of its own herd. A hub relays them like any other peer
-pane, because `convo`, `convo.turn`, `pending` and `convo.facets` already pass through the relay by
-pane id and `input`/`answer` are relayed back. Muffit's own hub (`muffit.oldug.com`) is never needed:
+pane, because `convo`, every `convo.*` frame and `pending` pass through the relay by
+pane id and `input`/`answer` and the `convo.*` verbs are relayed back. Muffit's own hub (`muffit.oldug.com`) is never needed:
 its `remote` rows would show every session twice.
 
 - **Reaching it.** `[muffit]` in the node's config: `url` (default: `[server] host` and `port` from muffit's

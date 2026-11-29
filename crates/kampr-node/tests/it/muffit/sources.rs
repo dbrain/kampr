@@ -65,6 +65,44 @@ async fn until_posted(client: &mut Client, fake: &fake::Fake, path: &str, count:
     }
 }
 
+/// Steering is writing, so a demotion bites on the socket that is already open.
+#[tokio::test]
+async fn a_device_demoted_mid_connection_steers_nothing() {
+    let fake = daemon().await;
+    let (h, mut client, id) = watched(&fake).await;
+    let device = h.node.auth.devices().await.unwrap().pop().unwrap();
+    for verb in super::writes(&id) {
+        h.node
+            .auth
+            .store()
+            .set_role(&device.id, kampr_auth::Role::Readonly)
+            .await
+            .unwrap();
+        client.send(verb.clone()).await;
+        client
+            .frame(&format!("a refusal of {verb}"), |f| {
+                f["t"] == "error" && f["code"] == "not_writer" && f["pane"] == id
+            })
+            .await;
+        client.frames.retain(|f| f["t"] != "role");
+        h.node
+            .auth
+            .set_role(&device.id, kampr_auth::Role::Full, &device)
+            .await
+            .unwrap();
+        client
+            .frame("writing again", |f| f["t"] == "role" && f["role"] == "full")
+            .await;
+    }
+    let steered: Vec<Value> = fake
+        .attach_frames("control")
+        .into_iter()
+        .filter(|f| f["verb"] != "commands.list" && f["verb"] != "models.list")
+        .collect();
+    assert!(steered.is_empty(), "the daemon was told {steered:?}");
+    assert!(fake.posts("/sessions/s1/stop").is_empty());
+}
+
 #[tokio::test]
 async fn the_models_question_is_an_ask_answered_by_option_or_in_words() {
     let fake = daemon().await;

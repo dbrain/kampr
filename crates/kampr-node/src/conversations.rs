@@ -1,6 +1,6 @@
 use crate::wire::Wire;
 use kampr_core::conversation::ask::Ask;
-use kampr_core::conversation::{Command, Source, Update};
+use kampr_core::conversation::{Command, Live, RunState, Source, Update};
 use kampr_core::wire::{ErrorCode, PendingKind, PendingOption, PendingSource, ServerMsg};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -196,6 +196,22 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
         Update::Failed(message) => wire.error(ErrorCode::SessionUnavailable, &message, Some(pane)),
         // The seam's wider vocabulary has no wire frame until the wire learns it.
         _ => true,
+    }
+}
+
+/// Takes down what a source left on a terminal that outlives it. The terminal's own conversation
+/// only speaks when these change, so it never would.
+pub(crate) fn withdraw(wire: &Wire, pane: &str) {
+    for update in [
+        Update::Live(Live::default()),
+        Update::State(RunState::Idle),
+        Update::Trouble(None),
+        Update::Tasks(Vec::new()),
+        Update::Controls(Vec::new()),
+        Update::Actions(Vec::new()),
+        Update::Asks(Vec::new()),
+    ] {
+        emit(wire, pane, update);
     }
 }
 

@@ -808,7 +808,19 @@ impl Session {
         // an arbitrary read.
         if matches!(
             tag.as_deref(),
-            Some("manage" | "input" | "paste" | "answer" | "att.fetch" | "up.open")
+            Some(
+                "manage"
+                    | "input"
+                    | "input.unqueue"
+                    | "paste"
+                    | "answer"
+                    | "answer.submit"
+                    | "convo.steer"
+                    | "convo.set"
+                    | "convo.act"
+                    | "att.fetch"
+                    | "up.open"
+            )
         ) && !self.refresh().await
         {
             return false;
@@ -1076,6 +1088,9 @@ impl Session {
             }
             if let Some(old) = self.conversations.take(&pane) {
                 old.stop();
+            }
+            if linked.0.is_some() {
+                crate::conversations::withdraw(&self.wire, &pane);
             }
             let Some(handle) = self.panes.get(&pane) else {
                 continue;
@@ -1431,6 +1446,10 @@ impl Session {
     }
 
     fn input_unqueue(&self, pane: &str, id: &str) {
+        if !self.may_write("input.unqueue", Some(pane)) {
+            return;
+        }
+        self.audit("input.unqueue", Some(pane), None);
         if self.node.resolve(pane).is_none() {
             let via = self.relayed_as(pane);
             self.relay_to_peer(pane, json!({ "t": "input.unqueue", "pane": via, "id": id }));
@@ -1445,6 +1464,10 @@ impl Session {
     }
 
     fn convo_steer(&self, pane: &str, steer: Steer, text: Option<String>) {
+        if !self.may_write("convo.steer", Some(pane)) {
+            return;
+        }
+        self.audit("convo.steer", Some(pane), Some(json!({ "steer": steer })));
         if self.node.resolve(pane).is_none() {
             let via = self.relayed_as(pane);
             self.relay_to_peer(
@@ -1457,6 +1480,10 @@ impl Session {
     }
 
     fn convo_set(&self, pane: &str, control: String, value: Value) {
+        if !self.may_write("convo.set", Some(pane)) {
+            return;
+        }
+        self.audit("convo.set", Some(pane), Some(json!({ "control": control })));
         if self.node.resolve(pane).is_none() {
             let via = self.relayed_as(pane);
             self.relay_to_peer(
@@ -1469,6 +1496,10 @@ impl Session {
     }
 
     fn convo_act(&self, pane: &str, action: String, args: Value) {
+        if !self.may_write("convo.act", Some(pane)) {
+            return;
+        }
+        self.audit("convo.act", Some(pane), Some(json!({ "action": action })));
         if self.node.resolve(pane).is_none() {
             let via = self.relayed_as(pane);
             self.relay_to_peer(

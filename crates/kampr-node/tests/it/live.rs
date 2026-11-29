@@ -2191,7 +2191,9 @@ async fn a_node_told_to_report_names_puts_one_on_the_pane_at_the_desk() {
     // which can move a process under the provider on demand where this cannot.
     let mut title = Value::Null;
     let mut saw: Vec<String> = Vec::new();
-    for _ in 0..60 {
+    // Longer than the provider's 30 s sweep: a prompt tool caught by the first read holds the name
+    // until the next one.
+    for _ in 0..180 {
         title = h._session.call("pane.get", json!({ "pane_id": local })).await["pane"]["title"].clone();
         if title == "kampr · bash" {
             break;

@@ -29,7 +29,10 @@ impl Wire {
 
     pub fn send(&self, msg: &ServerMsg) -> bool {
         match serde_json::to_string(msg) {
-            Ok(json) => self.outbox.push(Frame::plain(json)),
+            Ok(json) => self.outbox.push(match msg {
+                ServerMsg::ConvoLive { pane, .. } => live(pane, json),
+                _ => Frame::plain(json),
+            }),
             Err(e) => {
                 tracing::error!(error = %e, "a server message would not serialise");
                 true
@@ -38,7 +41,12 @@ impl Wire {
     }
 
     pub fn send_json(&self, value: &Value) -> bool {
-        self.outbox.push(Frame::plain(value.to_string()))
+        let json = value.to_string();
+        self.outbox
+            .push(match (value["t"].as_str(), value["pane"].as_str()) {
+                (Some("convo.live"), Some(pane)) => live(pane, json),
+                _ => Frame::plain(json),
+            })
     }
 
     /// Encodes and enqueues under one lock, so the `styles` message that introduces a pen always
@@ -107,6 +115,11 @@ impl Wire {
             node: Some(node.to_string()),
         })
     }
+}
+
+/// The message being written is said whole on every delta.
+fn live(pane: &str, json: String) -> Frame {
+    Frame::latest(format!("convo.live {pane}"), json)
 }
 
 #[cfg(test)]

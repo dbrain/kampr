@@ -9,17 +9,32 @@ pub struct Frame {
     /// stopped pane may be refused: dropping a `styles` frame would leave the connection's pen
     /// table behind the encoder's for good.
     pub pane: Option<String>,
+    /// Set on a frame that says all of something again: a queued one under the same key is replaced.
+    pub latest: Option<String>,
     pub json: String,
 }
 
 impl Frame {
     pub fn plain(json: String) -> Self {
-        Self { pane: None, json }
+        Self {
+            pane: None,
+            latest: None,
+            json,
+        }
+    }
+
+    pub fn latest(key: String, json: String) -> Self {
+        Self {
+            pane: None,
+            latest: Some(key),
+            json,
+        }
     }
 
     pub fn grid(pane: &str, json: String) -> Self {
         Self {
             pane: Some(pane.to_string()),
+            latest: None,
             json,
         }
     }
@@ -87,6 +102,11 @@ impl Outbox {
             .is_some_and(|pane| inner.stopped.contains(pane))
         {
             return false;
+        }
+        if let Some(key) = frame.latest.as_deref()
+            && let Some(at) = inner.queue.iter().position(|f| f.latest.as_deref() == Some(key))
+        {
+            inner.queue.remove(at);
         }
         if inner.queue.len() >= self.hard_cap {
             inner.closed = true;
@@ -274,6 +294,25 @@ mod tests {
         o.push(patch("p1", 1));
         assert_eq!(o.next().await.unwrap(), patch("p1", 1));
         assert_eq!(o.next().await.unwrap().json, r#"{"t":"att.chunk","seq":0}"#);
+    }
+
+    /// A reply streaming to a phone on a slow link is one message said again and again, and it must
+    /// neither close the connection nor overtake another pane's.
+    #[tokio::test]
+    async fn only_the_newest_of_a_message_being_written_waits() {
+        let o = Outbox::new(4);
+        let live = |pane: &str, n: usize| Frame::latest(format!("convo.live {pane}"), format!("{pane}{n}"));
+        o.push(live("p2", 0));
+        for n in 0..64 {
+            assert!(o.push(live("p1", n)));
+        }
+        o.push(Frame::plain("after".into()));
+        assert_eq!(o.depth(), 3);
+        for want in ["p20", "p163", "after"] {
+            assert_eq!(o.next().await.unwrap().json, want);
+        }
+        o.push(live("p1", 64));
+        assert_eq!(o.next().await.unwrap().json, "p164");
     }
 
     /// Bulk frames are not the client falling behind on its panes, so they must not trip the rule

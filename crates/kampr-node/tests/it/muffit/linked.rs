@@ -180,6 +180,61 @@ async fn a_tui_started_in_a_watched_terminal_brings_the_session_s_controls() {
         .await;
 }
 
+/// The terminal goes back to being a terminal: what muffit was writing and offering goes with it,
+/// or the phone keeps a half-written reply and controls nothing answers.
+#[tokio::test]
+async fn a_tui_that_leaves_a_watched_terminal_takes_its_controls_and_its_reply_with_it() {
+    let fake = Fake::start(vec![]).await;
+    fake.set_transcript("t1", vec![text(1, "user", "hello")]);
+    let h = Harness::start(&fake).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = h.client().await;
+    let (terminal, pid) = client.terminal(dir.path()).await;
+    let mut row = session("t1", "running", Some("from the tui"));
+    row["clients"] = tui(pid);
+    fake.insert(row);
+    client.pane(&terminal, |p| p["agent"] == "muffit").await;
+    client.watch(&terminal).await;
+    eventually("the node attaches", || (fake.attached() > 0).then_some(())).await;
+    fake.status(
+        json!({ "action": "run `make`", "id": 4, "tool": "bash" }),
+        json!([{ "id": "t1.s1", "liveness": "Alive", "role": "TaskChimp", "state": "running", "title": "dig" }]),
+    );
+    fake.push(json!({ "type": "content", "blocks": [{ "type": "text", "text": "half a rep" }] }));
+    type Held = fn(&Value) -> bool;
+    let held: [(&str, Held); 4] = [
+        ("convo.controls", |f| f["controls"] != json!([])),
+        ("convo.tasks", |f| f["tasks"] != json!([])),
+        ("convo.live", |f| f["live"]["text"] == "half a rep"),
+        ("pending", |f| f["question"] == "run `make`"),
+    ];
+    for (tag, held) in held {
+        client
+            .frame(tag, |f| f["t"] == tag && f["pane"] == terminal && held(f))
+            .await;
+    }
+
+    fake.update("t1", |row| row["clients"] = json!([]));
+    client.pane(&terminal, |p| p["agent"] != "muffit").await;
+    let gone: [(&str, Held); 6] = [
+        ("convo.controls", |f| f["controls"] == json!([])),
+        ("convo.actions", |f| f["actions"] == json!([])),
+        ("convo.tasks", |f| f["tasks"] == json!([])),
+        ("convo.live", |f| {
+            f["live"]["text"] == "" && f["live"]["tools"] == json!([])
+        }),
+        ("convo.state", |f| f["state"] == "idle"),
+        ("pending", |f| f["question"].is_null()),
+    ];
+    for (tag, gone) in gone {
+        client
+            .frame(&format!("{tag} withdrawn"), |f| {
+                f["t"] == tag && f["pane"] == terminal && gone(f)
+            })
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn a_node_that_goes_takes_the_terminals_it_started_with_it() {
     let fake = Fake::start(vec![]).await;

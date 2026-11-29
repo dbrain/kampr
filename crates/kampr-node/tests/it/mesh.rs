@@ -1597,6 +1597,93 @@ async fn a_viewer_joining_a_relayed_conversation_another_client_already_has_is_s
     hub.stop();
 }
 
+/// Whatever a pane's own node says about its conversation reaches the client through the hub. A
+/// source's whole surface is these frames, so one the hub drops is a control the phone never draws
+/// on every pane but the hub's own; the last row is a frame a newer peer may send.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_conversation_frame_of_a_relayed_pane_reaches_the_client() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JSEAM", "agentic").await;
+    let pane = "01JSEAM/w1:p1";
+    peer.advertise(&[("01JSEAM", "agentic")], &[pane]).await;
+    mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+
+    let mut client = hub.connect().await;
+    until(&mut client, "hello", 10).await;
+    send(
+        &mut client,
+        json!({ "t": "watch", "pane": pane, "scrollback": true, "conversation": true }),
+    )
+    .await;
+    peer.next_but_ping().await;
+
+    let frames = [
+        "convo",
+        "convo.turn",
+        "convo.facets",
+        "convo.composer",
+        "convo.heard",
+        "convo.find",
+        "convo.abilities",
+        "convo.live",
+        "convo.tasks",
+        "convo.task",
+        "convo.state",
+        "convo.trouble",
+        "convo.session",
+        "convo.controls",
+        "convo.actions",
+        "convo.limits",
+        "convo.context",
+        "convo.suggested",
+        "convo.acted",
+        "convo.of_a_newer_build",
+    ];
+    for tag in frames {
+        peer.say(json!({ "t": tag, "pane": pane, "said": tag })).await;
+    }
+    let mut missing: Vec<&str> = frames.to_vec();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !missing.is_empty() && tokio::time::Instant::now() < deadline {
+        if let Some(frame) = recv(&mut client, Duration::from_millis(200)).await
+            && frame["pane"] == pane
+        {
+            missing.retain(|tag| !(frame["t"] == *tag && frame["said"] == *tag));
+        }
+    }
+    assert!(missing.is_empty(), "the hub dropped {missing:?}");
+
+    hub.stop();
+}
+
+/// Steering a session is writing to it, so a read-only device is refused at the hub and the peer,
+/// which trusts whatever its hub relays, is never asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_device_steers_no_relayed_conversation() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JROLE", "agentic").await;
+    let pane = "01JROLE/w1:p1";
+    peer.advertise(&[("01JROLE", "agentic")], &[pane]).await;
+    mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+
+    let readonly = hub.token_for(Role::Readonly).await;
+    let mut socket = hub.socket_for(&readonly).await;
+    until(&mut socket, "hello", 10).await;
+    for verb in crate::muffit::writes(pane) {
+        send(&mut socket, verb.clone()).await;
+        let told = until(&mut socket, "error", 10).await;
+        assert_eq!(told["code"], "not_writer", "{verb} answered {told}");
+    }
+    let asked = peer.next_within(Duration::from_millis(500)).await;
+    assert!(asked.is_none(), "the peer was asked {asked:?}");
+
+    hub.stop();
+}
+
 /// The same revocation from the other end of the herd: an operator with a phone rather than a
 /// shell, spending a device token on the hub's own API. This one must not wait for a keepalive at
 /// all — the handler ends the link itself — so the test is armed just after a tick, where a hub

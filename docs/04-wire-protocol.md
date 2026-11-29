@@ -1384,7 +1384,8 @@ claiming `png` while holding something else is the entire shape of the problem. 
 path cannot climb out of the directory it is joined to — separators, `..` and a leading dot are
 dropped rather than escaped.
 
-Gated exactly as `input` is, in the same dispatch-time device refresh, because it **is** typing: a
+Gated exactly as `input` is (as are `convo.steer`, `convo.set`, `convo.act` and `input.unqueue`), in
+the same dispatch-time device refresh, because it **is** typing: a
 device that may not type is refused with `not_writer`. A pane on a peer is relayed rather than
 written here — the file has to land on the machine the harness will read it from.
 
