@@ -190,7 +190,7 @@ impl Declared {
             ConvoUpdate::Suggested { kind, query, items } => {
                 held.suggested = Some(Suggested { kind, query, items })
             }
-            ConvoUpdate::Acted { .. } | ConvoUpdate::Said { .. } => {}
+            ConvoUpdate::Acted { .. } | ConvoUpdate::Said { .. } | ConvoUpdate::Input { .. } => {}
         }
     }
 
@@ -206,8 +206,15 @@ impl Declared {
             .push((id, text));
     }
 
-    pub fn take_back(&mut self, pane: &str) -> Option<(String, String)> {
-        self.panes.get_mut(pane)?.queued.pop()
+    pub fn newest(&self, pane: &str) -> Option<String> {
+        self.panes.get(pane)?.queued.last().map(|(id, _)| id.clone())
+    }
+
+    /// The words of a message that waits no longer, if it was this client's.
+    pub fn settled(&mut self, pane: &str, id: &str) -> Option<String> {
+        let queued = &mut self.panes.get_mut(pane)?.queued;
+        let at = queued.iter().position(|(held, _)| held == id)?;
+        Some(queued.remove(at).1)
     }
 
     /// The rows above the reply box, top to bottom: trouble, the turn being written, what is

@@ -1,6 +1,6 @@
 use crate::wire::Wire;
 use kampr_core::conversation::ask::Ask;
-use kampr_core::conversation::{Command, Live, RunState, Source, Update};
+use kampr_core::conversation::{Command, InputState, Live, RunState, Source, Update};
 use kampr_core::wire::{ErrorCode, PendingKind, PendingOption, PendingSource, ServerMsg};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -210,6 +210,7 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
             ok,
             text,
         }),
+        Update::Input { msg_id, state, text } => wire.send(&input(pane, msg_id, state, text)),
         Update::Missing(message) => wire.error(ErrorCode::NotFound, &message, Some(pane)),
         Update::Failed(message) => wire.error(ErrorCode::SessionUnavailable, &message, Some(pane)),
         // The seam's wider vocabulary has no wire frame until the wire learns it.
@@ -230,6 +231,15 @@ pub(crate) fn withdraw(wire: &Wire, pane: &str) {
         Update::Asks(Vec::new()),
     ] {
         emit(wire, pane, update);
+    }
+}
+
+pub(crate) fn input(pane: &str, id: String, state: InputState, text: Option<String>) -> ServerMsg {
+    ServerMsg::ConvoInput {
+        pane: pane.into(),
+        id,
+        state,
+        text,
     }
 }
 

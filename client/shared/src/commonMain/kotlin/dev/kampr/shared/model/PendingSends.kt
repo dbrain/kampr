@@ -26,7 +26,10 @@ class PendingSend(
     internal val replies: Set<String> = emptySet(),
     val why: String? = null,
 ) {
-    enum class State { Sending, Undelivered, Unseen, Delivered }
+    // `Queued` is a source's own word that it holds the message and may not have read it;
+    // `Withdrawing` is one asked back for, which it may yet read, and `Kept` one it would not give
+    // back. A reply to what came before it may still be on its way, so only its record retires it.
+    enum class State { Sending, Queued, Withdrawing, Kept, Undelivered, Unseen, Delivered }
 
     internal fun with(state: State, replies: Set<String> = this.replies, why: String? = null) = PendingSend(id, text, state, at, key, known, queuedBefore, replies, why)
 }
@@ -60,8 +63,37 @@ class PendingSends {
     }
 
     fun unseen(id: String) {
-        val at = sends.indexOfFirst { it.id == id && it.state == PendingSend.State.Sending }
+        val at = sends.indexOfFirst { it.id == id && (it.state == PendingSend.State.Sending || it.state == PendingSend.State.Queued) }
         if (at >= 0) sends[at] = sends[at].with(PendingSend.State.Unseen)
+    }
+
+    fun withdrawing(id: String) = move(id) { it.with(PendingSend.State.Withdrawing) }
+
+    fun unwithdrawn(id: String, why: String) = move(id) { if (it.state == PendingSend.State.Withdrawing) it.with(PendingSend.State.Queued, why = why) else it }
+
+    // `convo.input`. The words of a message this client asked back for and now has.
+    fun stands(id: String, state: String, why: String?): String? {
+        val send = sends.firstOrNull { it.id == id } ?: return null
+        when (state) {
+            "queued" -> if (send.state == PendingSend.State.Sending || send.state == PendingSend.State.Unseen) move(id) { it.with(PendingSend.State.Queued) }
+
+            "refused" -> move(id) { it.with(PendingSend.State.Undelivered, why = why) }
+
+            "kept" -> move(id) { it.with(PendingSend.State.Kept, why = why) }
+
+            "done" -> dismiss(id)
+
+            "withdrawn" -> {
+                dismiss(id)
+                return send.text.takeIf { send.state == PendingSend.State.Withdrawing }
+            }
+        }
+        return null
+    }
+
+    private fun move(id: String, to: (PendingSend) -> PendingSend) {
+        val at = sends.indexOfFirst { it.id == id }
+        if (at >= 0) sends[at] = to(sends[at])
     }
 
     // The harness saying it took a prompt (`convo.heard`). Its record still retires the send, so a
@@ -87,7 +119,7 @@ class PendingSends {
     }
 
     fun expired(id: String) {
-        sends.removeAll { it.id == id && it.state == PendingSend.State.Delivered }
+        sends.removeAll { it.id == id && (it.state == PendingSend.State.Delivered || it.state == PendingSend.State.Kept) }
     }
 
     fun dismiss(id: String) {
@@ -97,6 +129,7 @@ class PendingSends {
     fun heard(turns: List<Turn>, queued: List<Queued>) {
         if (sends.isEmpty() && owed.isEmpty()) {
             spent.clear()
+            unclaimed.clear()
             return
         }
         for (turn in turns) {
@@ -104,7 +137,10 @@ class PendingSends {
             val key = recordedKey(turn)
             val claim = owed.firstOrNull { it.key == key && turn.id !in it.known }
                 ?: sends.firstOrNull { it.key == key && turn.id !in it.known }
-                ?: continue
+            if (claim == null) {
+                claimParts(turn)
+                continue
+            }
             spent += turn.id
             owed.remove(claim)
             sends.remove(claim)
@@ -122,24 +158,25 @@ class PendingSends {
         }
     }
 
-    // A worker is handed whatever waited for it as one turn, its messages joined by a blank line.
     fun read(turns: List<Turn>) {
         if (sends.isEmpty()) {
             unclaimed.clear()
             return
         }
-        for (turn in turns) {
-            if (turn.role != "user" || turn.kind != null) continue
-            var left = unclaimed[turn.id] ?: wordsOf(turn).flatMap(::paragraphs)
-            for (send in sends.toList()) {
-                if (turn.id in send.known) continue
-                val words = paragraphs(send.text).ifEmpty { continue }
-                val at = left.windowed(words.size).indexOf(words)
-                if (at < 0) continue
-                left = left.take(at) + left.drop(at + words.size)
-                unclaimed[turn.id] = left
-                sends.remove(send)
-            }
+        for (turn in turns) if (turn.role == "user" && turn.kind == null) claimParts(turn)
+    }
+
+    // muffit hands over whatever waited as one turn, its messages joined by a blank line.
+    private fun claimParts(turn: Turn) {
+        val waiting = sends.filter { turn.id !in it.known }.ifEmpty { return }
+        var left = unclaimed[turn.id] ?: wordsOf(turn).flatMap(::paragraphs)
+        for (send in waiting) {
+            val words = paragraphs(send.text).ifEmpty { continue }
+            val at = left.windowed(words.size).indexOf(words)
+            if (at < 0) continue
+            left = left.take(at) + left.drop(at + words.size)
+            unclaimed[turn.id] = left
+            sends.remove(send)
         }
     }
 

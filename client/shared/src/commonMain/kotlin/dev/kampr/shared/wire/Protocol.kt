@@ -901,6 +901,9 @@ sealed interface ServerMsg {
 
     data class ConvoSaid(val pane: String, val sub: String, val id: String, val ok: Boolean, val text: String? = null) : ServerMsg
 
+    // `state` is an open string: a value this client does not know moves nothing.
+    data class ConvoInput(val pane: String, val id: String, val state: String, val text: String? = null) : ServerMsg
+
     // docs/12 W11. `state` is an open string: a value this client does not know is offered nothing.
     data class ClaudeHooks(
         val pane: String,

@@ -53,7 +53,7 @@ fun turnFolded(turn: Turn, expanded: List<String>): Boolean {
 //
 // The size test decides for both speakers: a pasted stack trace is a reply.
 fun foldable(turn: Turn): Boolean {
-    if (turn.id == LIVE_TURN_ID || isQueued(turn)) return false
+    if (turn.id == LIVE_TURN_ID || isQueued(turn) || turn.id.startsWith(SENDING_ID)) return false
     // A summary is drawn shut, so its chevron is the only way back to it whatever it is made of.
     if (isSummary(turn)) return true
     val pieces = groupBlocks(turn.blocks)
@@ -137,6 +137,7 @@ fun TurnHeader(
     folded: Boolean,
     onToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    offers: (@Composable () -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
     val held = headerLabel(skin, stamp, gist, parts)
@@ -169,6 +170,7 @@ fun TurnHeader(
             } else {
                 Box(Modifier.weight(1f))
             }
+            offers?.invoke()
             if (onToggle != null) {
                 IconGlyph(
                     if (folded) ConversationIcons.chevronDown else ConversationIcons.chevronUp,

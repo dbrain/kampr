@@ -119,6 +119,7 @@ private const val PAGE_WITHIN_MS = 6_000L
 
 // Of the transcript's box: what the question card and the task panel may cover between them, and
 // what the panel alone may, with and without a question beside it. The rest is the conversation's.
+private const val UNANSWERED_AFTER_MS = 8_000L
 private const val OVERLAY_SHARE = 0.65f
 private const val TASKS_SHARE = 0.4f
 
@@ -312,7 +313,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
             val waits = pane.abilities.canUnqueue && pane.runState == "running"
             LaunchedEffect(send.state, send.at, waits) {
                 when (send.state) {
-                    PendingSend.State.Sending -> if (!waits) {
+                    PendingSend.State.Sending, PendingSend.State.Queued -> if (!waits) {
                         delay((send.at + UNSEEN_AFTER_MS - clock()).toLong().coerceAtLeast(0))
                         pane.sends.unseen(send.id)
                     }
@@ -322,6 +323,16 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     PendingSend.State.Delivered -> {
                         delay(UNSEEN_AFTER_MS)
                         pane.sends.expired(send.id)
+                    }
+
+                    PendingSend.State.Kept -> if (!waits) {
+                        delay(UNSEEN_AFTER_MS)
+                        pane.sends.expired(send.id)
+                    }
+
+                    PendingSend.State.Withdrawing -> {
+                        delay(UNANSWERED_AFTER_MS)
+                        pane.sends.unwithdrawn(send.id, "no answer, so it may still be read")
                     }
 
                     else -> Unit
@@ -713,13 +724,15 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                             pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
                                         },
                                         onDismiss = { pane.sends.dismiss(send.id) },
-                                        // Only while the source has not taken it: once heard it is
-                                        // the turn's, and the words go back to the box to be edited.
-                                        onUnqueue = if (pane.abilities.canUnqueue && !io.readOnly && send.state == PendingSend.State.Sending && pane.runState == "running") {
+                                        // The words go back to the box to be edited when the source
+                                        // says it has let them go (`convo.input`), and not before: they
+                                        // would be in the box and read as well.
+                                        onUnqueue = if (pane.abilities.canUnqueue && !io.readOnly && pane.runState == "running" &&
+                                            (send.state == PendingSend.State.Sending || send.state == PendingSend.State.Queued)
+                                        ) {
                                             {
                                                 io.send(ClientMsg.InputUnqueue(pane.id, send.id))
-                                                pane.sends.dismiss(send.id)
-                                                pane.draft = send.text
+                                                pane.sends.withdrawing(send.id)
                                             }
                                         } else {
                                             null

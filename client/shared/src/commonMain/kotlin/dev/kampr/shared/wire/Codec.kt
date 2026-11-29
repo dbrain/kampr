@@ -162,6 +162,13 @@ object Wire {
                 text = obj.str("text"),
             )
 
+            "convo.input" -> ServerMsg.ConvoInput(
+                pane = obj.str("pane") ?: return null,
+                id = obj.str("id") ?: return null,
+                state = obj.str("state") ?: return null,
+                text = obj.str("text"),
+            )
+
             "claude.hooks" -> ServerMsg.ClaudeHooks(
                 pane = obj.str("pane") ?: return null,
                 state = obj.str("state") ?: return null,

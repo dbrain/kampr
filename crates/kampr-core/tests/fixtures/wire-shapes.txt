@@ -278,6 +278,12 @@ server convo.heard .pane: string
 server convo.heard .t: string
 server convo.heard .text: string
 server convo.heard : object
+server convo.input .id: string
+server convo.input .pane: string
+server convo.input .state: string
+server convo.input .t: string
+server convo.input .text: string
+server convo.input : object
 server convo.limits .limits.plan: string
 server convo.limits .limits.resets_at: string
 server convo.limits .limits.usage: object

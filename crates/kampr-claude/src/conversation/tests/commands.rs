@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use kampr_core::conversation::abilities::{Fact, Steer};
-use kampr_core::conversation::{Command, FileRef, SuggestKind, Suggestion, Update, When};
+use kampr_core::conversation::{Command, FileRef, InputState, SuggestKind, Suggestion, Update, When};
 use serde_json::{Value, json};
 
 use super::*;
@@ -234,16 +234,37 @@ fn files_become_at_refs_and_images_become_blocks() {
     assert_eq!(content[1]["source"]["media_type"], "image/png");
 }
 
+fn stands(rig: &Rig) -> Vec<(String, InputState)> {
+    rig.updates()
+        .iter()
+        .filter_map(|u| match u {
+            Update::Input { msg_id, state, .. } => Some((msg_id.clone(), *state)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn an_unqueue_cancels_the_queued_message_and_drops_a_held_copy() {
     let mut rig = Rig::allowed(Opts::default());
     rig.command(Command::Unqueue { msg_id: "m9".into() });
     let sent = rig.requests("cancel_async_message");
     assert_eq!(sent[0]["request"]["message_uuid"], "m9");
+    for (cancelled, state) in [(true, InputState::Withdrawn), (false, InputState::Kept)] {
+        rig.command(Command::Unqueue { msg_id: "m9".into() });
+        rig.clear();
+        rig.line(&format!(
+            r#"{{"type":"control_response","response":{{"subtype":"success","response":{{"cancelled":{cancelled}}}}}}}"#
+        ));
+        assert_eq!(stands(&rig), [("m9".to_string(), state)]);
+    }
 
     let mut held = Rig::started(Opts::default());
     held.command(input("held"));
+    assert_eq!(stands(&held), [("m1".to_string(), InputState::Queued)]);
+    held.clear();
     held.command(Command::Unqueue { msg_id: "m1".into() });
+    assert_eq!(stands(&held), [("m1".to_string(), InputState::Withdrawn)]);
     held.line(&initialize_response("t.1", PLAN_ACCOUNT));
     assert!(held.words().is_empty(), "a word the pane took back was sent");
 }

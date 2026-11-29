@@ -23,6 +23,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.wire.Abilities
@@ -170,7 +171,8 @@ class SeamPiecesTest {
     @Test
     fun aQueuedMessageCanBeTakenBackWhereTheSourceSaysSo() = runComposeUiTest {
         RecordingIo.sent.clear()
-        val pane = seamPane(ServerMsg.ConvoState(PANE_ID, "running"))
+        val store = seamStore(ServerMsg.ConvoState(PANE_ID, "running"))
+        val pane = store.pane(PANE_ID)
         pane.draft = "and then run the client gate too"
         seamView(PORTRAIT, pane)
         onNodeWithContentDescription("Queue this reply", substring = true).performClick()
@@ -181,7 +183,66 @@ class SeamPiecesTest {
         onNodeWithContentDescription("Take this queued message back").performClick()
         waitForIdle()
         assertEquals(listOf(ClientMsg.InputUnqueue(PANE_ID, id)), RecordingIo.sent.filterIsInstance<ClientMsg.InputUnqueue>())
-        assertEquals("and then run the client gate too", pane.draft)
+        assertEquals("", pane.draft, "it may still be read")
+        assertTrue(texts().any { it.equals("taking back…", ignoreCase = true) }, texts().toString())
+        assertEquals(0, onAllNodesWithContentDescription("Take this queued message back").fetchSemanticsNodes().size, "asked for twice")
+        pane.draft = "typed since"
+        store.accept(ServerMsg.ConvoInput(PANE_ID, id, "withdrawn"))
+        waitForIdle()
+        assertEquals("and then run the client gate too\n\ntyped since", pane.draft)
+        assertEquals(0, pane.sends.all.size)
+    }
+
+    // The report of 2026-11-30: a message the source had taken was drawn as removed, then sent.
+    @Test
+    fun aMessageTooLateToTakeBackStaysAndSaysSo() = runComposeUiTest {
+        RecordingIo.sent.clear()
+        val store = seamStore(ServerMsg.ConvoState(PANE_ID, "running"))
+        val pane = store.pane(PANE_ID)
+        pane.draft = "one more thing"
+        seamView(PORTRAIT, pane)
+        onNodeWithContentDescription("Queue this reply", substring = true).performClick()
+        waitForIdle()
+        val id = requireNotNull(RecordingIo.sent.filterIsInstance<ClientMsg.InputText>().single().id)
+        store.accept(ServerMsg.ConvoInput(PANE_ID, id, "queued"))
+        waitForIdle()
+        assertTrue(texts().any { it.equals("queued", ignoreCase = true) }, texts().toString())
+        onNodeWithContentDescription("Take this queued message back").performClick()
+        store.accept(ServerMsg.ConvoInput(PANE_ID, id, "kept", "muffit had already taken it"))
+        waitForIdle()
+        assertEquals("", pane.draft)
+        onNodeWithText("one more thing", useUnmergedTree = true).assertExists()
+        onNodeWithText("muffit had already taken it", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aTakeBackNobodyAnswersGoesBackToQueued() = runComposeUiTest {
+        RecordingIo.sent.clear()
+        val pane = seamPane(ServerMsg.ConvoState(PANE_ID, "running"))
+        pane.draft = "one more thing"
+        seamView(PORTRAIT, pane)
+        onNodeWithContentDescription("Queue this reply", substring = true).performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Take this queued message back").performClick()
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        assertEquals("", pane.draft)
+        onNodeWithText("no answer, so it may still be read", useUnmergedTree = true).assertExists()
+        onNodeWithContentDescription("Take this queued message back").assertExists()
+    }
+
+    // The button stood outside the bubble, under it.
+    @Test
+    fun whatCanBeDoneAboutAMessageIsInItsBubble() = runComposeUiTest {
+        val pane = seamPane(ServerMsg.ConvoState(PANE_ID, "running"))
+        pane.draft = "one more thing"
+        seamView(PORTRAIT, pane)
+        onNodeWithContentDescription("Queue this reply", substring = true).performClick()
+        waitForIdle()
+        val words = onNodeWithText("one more thing", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val glyph = onNodeWithContentDescription("Take this queued message back").getUnclippedBoundsInRoot()
+        assertTrue((glyph.top + glyph.bottom) / 2 < words.top, "at $glyph, under or beside the words at $words")
+        assertTrue(glyph.bottom - glyph.top >= LANDSCAPE_TOUCH, "a target of ${glyph.bottom - glyph.top}")
     }
 
     @Test

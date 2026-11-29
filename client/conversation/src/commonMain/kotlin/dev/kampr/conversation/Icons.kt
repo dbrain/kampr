@@ -15,6 +15,7 @@ object ConversationIcons {
     val search = Icon(18f, 1.7f, listOf(Glyph.Round(7.6f, 7.6f, 5.4f)) + trace("M11.6 11.6 16 16"))
     val payment = Icon(16f, 1.6f, listOf(Glyph.Frame(1.5f, 3.2f, 13f, 9.6f, 1.8f)) + trace("M1.5 6.6h13"))
     val close = Icon(14f, 1.7f, trace("M3 3l8 8M11 3l-8 8"))
+    val resend = Icon(14f, 1.6f, trace("M12 7a5 5 0 1 1-1.5-3.6", "M12.2 1.4v3h-3"))
     val send = Icon(20f, 1.9f, trace("M10 16V4M4.8 9.2 10 4l5.2 5.2"))
     val chevronDown = Icon(14f, 1.8f, trace("M2.5 4.5 7 9l4.5-4.5"))
     val chevronUp = Icon(14f, 1.8f, trace("M2.5 9.5 7 5l4.5 4.5"))

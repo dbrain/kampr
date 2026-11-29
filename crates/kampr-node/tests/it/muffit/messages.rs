@@ -10,6 +10,22 @@ impl Client {
         self.send(json!({ "t": "input", "pane": pane, "id": id, "text": text }))
             .await;
     }
+
+    /// What became of the message `id`, which only its own answer says.
+    async fn stands(&mut self, pane: &str, id: &str) -> Value {
+        let frame = self
+            .frame(&format!("an answer to {id}"), |f| {
+                f["t"] == "convo.input" && f["pane"] == pane && f["id"] == id
+            })
+            .await;
+        frame["state"].clone()
+    }
+
+    async fn unqueue(&mut self, pane: &str, id: &str) -> Value {
+        self.send(json!({ "t": "input.unqueue", "pane": pane, "id": id }))
+            .await;
+        self.stands(pane, id).await
+    }
 }
 
 async fn sent(fake: &Daemon, n: usize) -> Vec<(Value, Value)> {
@@ -44,17 +60,49 @@ async fn a_message_sent_while_the_session_runs_goes_whole_and_under_its_own_id()
     client.message(&id, "m1", "and the tests").await;
     client.message(&id, "m2", "then\nstop").await;
     assert_eq!(sent(&fake, 2).await, two_messages());
+    for message in ["m1", "m2"] {
+        assert_eq!(client.stands(&id, message).await, "queued");
+    }
 
-    client
-        .send(json!({ "t": "input.unqueue", "pane": id, "id": "m2" }))
-        .await;
-    eventually("the daemon is asked for the message back", || {
+    assert_eq!(client.unqueue(&id, "m2").await, "withdrawn");
+    assert_eq!(client.unqueue(&id, "m2").await, "kept");
+    assert_eq!(client.unqueue(&id, "never").await, "kept");
+    assert_eq!(client.unqueue(&id, "m1").await, "withdrawn");
+    assert!(
+        !client
+            .frames
+            .iter()
+            .any(|f| f["t"] == "convo.acted" && f["action"] == "queue.unqueue"),
+        "a take-back was also said on the session sheet: {:?}",
+        client.frames
+    );
+}
+
+#[tokio::test]
+async fn a_command_typed_as_a_message_is_done_with_and_never_queued() {
+    let fake = Fake::start(vec![session("s1", "running", Some("busy"))]).await;
+    fake.set_transcript("s1", vec![text(1, "user", "hello")]);
+    fake.speak(308);
+    let h = Harness::start(&fake).await;
+    let mut client = h.client().await;
+    let id = pane("s1");
+    client.watch(&id).await;
+    client.convo(&id).await;
+    eventually("the node reads the catalog", || {
         fake.attach_frames("control")
             .iter()
-            .any(|f| f["verb"] == "queue.unqueue" && f["args"]["msg_id"] == "m2")
+            .any(|f| f["verb"] == "commands.list")
             .then_some(())
     })
     .await;
+    client
+        .frame("the catalog's actions", |f| {
+            f["t"] == "convo.actions" && f.to_string().contains("mcp")
+        })
+        .await;
+    client.message(&id, "m1", "/cost").await;
+    assert_eq!(client.stands(&id, "m1").await, "done");
+    assert!(fake.attach_frames("input").is_empty());
 }
 
 #[tokio::test]
@@ -74,5 +122,10 @@ async fn a_message_to_the_terminal_running_the_tui_is_the_session_s_and_not_type
     client.message(&terminal, "m1", "and the tests").await;
     client.message(&terminal, "m2", "then\nstop").await;
     assert_eq!(sent(&fake, 2).await, two_messages());
+    assert_eq!(client.unqueue(&terminal, "never").await, "kept");
+    for message in ["m1", "m2"] {
+        assert_eq!(client.stands(&terminal, message).await, "queued");
+        assert_eq!(client.unqueue(&terminal, message).await, "withdrawn");
+    }
     assert_eq!(super::linked::typed(dir.path()), "");
 }

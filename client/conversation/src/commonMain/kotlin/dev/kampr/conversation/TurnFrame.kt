@@ -25,12 +25,13 @@ import dev.kampr.shared.wire.Turn
 // nor typed, and calling it either of the other two is the lie this exists to stop. The fourth is
 // a person again — whoever typed it — before the harness has started on it, and the last three are
 // this client's own reply before the harness has been seen to take it at all.
-enum class Speaker { You, Queued, Agent, Summary, Sending, Undelivered, Unseen }
+enum class Speaker { You, Queued, Agent, Summary, Sending, Withdrawing, Undelivered, Unseen }
 
 fun speakerOf(turn: Turn): Speaker = when {
     isSummary(turn) -> Speaker.Summary
     isQueued(turn) -> Speaker.Queued
     turn.kind == SENDING -> Speaker.Sending
+    turn.kind == WITHDRAWING -> Speaker.Withdrawing
     turn.kind == UNDELIVERED -> Speaker.Undelivered
     turn.kind == UNSEEN -> Speaker.Unseen
     turn.role == "user" -> Speaker.You
@@ -42,7 +43,7 @@ fun speakerOf(turn: Turn): Speaker = when {
 // break, and a person's is a break they typed. The summary is the one turn filed under a user
 // record that nobody typed — the harness wrote it, as markdown, like any reply.
 fun typedByHand(turn: Turn): Boolean = when (speakerOf(turn)) {
-    Speaker.You, Speaker.Queued, Speaker.Sending, Speaker.Undelivered, Speaker.Unseen -> true
+    Speaker.You, Speaker.Queued, Speaker.Sending, Speaker.Withdrawing, Speaker.Undelivered, Speaker.Unseen -> true
     Speaker.Agent, Speaker.Summary -> false
 }
 
@@ -63,6 +64,8 @@ fun speakerSkin(tokens: KamprTokens, speaker: Speaker, agent: String?): SpeakerS
         Speaker.Queued -> SpeakerSkin(color.mute, "queued", mark = color.line, ground = color.bg)
 
         Speaker.Sending -> SpeakerSkin(color.mute, "sending…", mark = color.line, ground = color.bg)
+
+        Speaker.Withdrawing -> SpeakerSkin(color.mute, "taking back…", mark = color.line, ground = color.bg)
 
         Speaker.Undelivered -> SpeakerSkin(color.blocked, "not delivered", mark = color.blocked)
 

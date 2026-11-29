@@ -437,10 +437,22 @@ const CATALOG: &[(&str, &str)] = &[
     ("mcp.remove", "remove an MCP server"),
 ];
 
-fn command_result(id: &str, verb: &str, version: u32) -> Value {
+/// Whether a message sent under `id` is still queued: it went, and has not been taken back.
+fn waits(frames: &[Value], id: &Value) -> bool {
+    frames.iter().any(|f| f["type"] == "input" && &f["msg_id"] == id)
+        && !frames
+            .iter()
+            .any(|f| f["verb"] == "queue.unqueue" && &f["args"]["msg_id"] == id)
+}
+
+fn command_result(id: &str, verb: &str, version: u32, waits: bool) -> Value {
     if verb_since(verb).is_none_or(|since| version < since) {
         return json!({ "type": "command_result", "verb": verb, "ok": false,
                        "payload": format!("unknown verb: {verb}") });
+    }
+    if verb == "queue.unqueue" && !waits {
+        return json!({ "type": "command_result", "verb": verb, "ok": false,
+                       "payload": "no queued input with that msg_id" });
     }
     let payload = match verb {
         "models.list" => json!({ "providers": [
@@ -530,10 +542,15 @@ async fn attach_socket(
                         return;
                     };
                     let frame: Value = serde_json::from_str(&text).unwrap_or_default();
-                    fake.inner.lock().unwrap().attach_frames.push(frame.clone());
+                    let waits = {
+                        let held = &mut fake.inner.lock().unwrap().attach_frames;
+                        let waits = waits(held, &frame["args"]["msg_id"]);
+                        held.push(frame.clone());
+                        waits
+                    };
                     if frame["type"] == "control" {
                         let verb = frame["verb"].as_str().unwrap_or_default();
-                        if !send(&mut socket, command_result(&id, verb, version)).await {
+                        if !send(&mut socket, command_result(&id, verb, version, waits)).await {
                             return;
                         }
                     }

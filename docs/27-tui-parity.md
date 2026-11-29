@@ -32,6 +32,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.suggested` | chips | no | `tab` row for the current `/` or `@` word |
 | `convo.acted` | sheet line | no | sheet line and status note |
 | `convo.said` | ack a send to a worker | no | a refusal says why and puts the words back in that worker's box; a taken message waits as `queued` at the foot of the worker's transcript until a user turn there holds it |
+| `convo.input` | says where a send stands, and gives its words back | no | gives a withdrawn or refused send's words back; says why one was kept |
 
 ## Client verbs
 
@@ -39,7 +40,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 |---|---|---|---|
 | `watch`, `unwatch`, `find`, `done.read`, `resync`, `ping`, `paste` | yes | yes | unchanged |
 | `input` | text | text then `\r` | to a source declaring `queuenext`, `sendnow` or `unqueue`: one `input` with a minted `id`, `when: next` while a turn runs, `now` for send-now; otherwise unchanged |
-| `input.unqueue` | no | no | `alt+u`: the newest send the harness has not heard, its words back in the box |
+| `input.unqueue` | no | no | `alt+u`: the newest send the harness has not heard, its words back in the box once `convo.input` says it is withdrawn |
 | `answer`, `answer.submit` | yes, `reply` allow/deny only | yes, no `reply` | unchanged (the node maps 1/2/3 itself) |
 | `convo.load`, `convo.sub`, `convo.find` | yes | yes | `convo.sub` also from the tasks sheet |
 | `convo.steer` | interrupt only | no | `alt+k` interrupt; every other declared steer from the session sheet (`rename`, `aside` ask for words); `stoptask` from the tasks sheet |

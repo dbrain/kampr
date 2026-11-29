@@ -154,6 +154,14 @@ and posts it as one `input` when the `"\r"` arrives, with a `msg_id` so a resend
 runs once. `ctrl-c` and `esc` interrupt the running turn. Everything else a terminal would take
 (arrows, bracketed paste framing) is dropped.
 
+**A message says where it stands.** muffit reads a message at its next model call, and until then no
+screen but the sender's shows it. The node answers each with `convo.input` (docs/04): `queued` once
+the daemon has it, `done` for one that ran as a command, and for a take-back `withdrawn` or `kept`.
+The daemon's refusal of `queue.unqueue` names no message, so the node matches answers in order. A
+daemon from before 2026-11-30 takes a message out of its queue the moment a reply streams or a tool
+runs, so there nearly every take-back is `kept`. Messages that waited through one model call are one
+record joined by blank lines, and each is retired by its part of it.
+
 **Pictures go with the message.** A paste is written to the node's pastes directory and its path
 typed, as on any pane. When the line is sent, each word that is one of those pasted images (png,
 jpg, gif, webp) goes as an `images` entry instead, and leaves `[image N: <file>]` where it stood

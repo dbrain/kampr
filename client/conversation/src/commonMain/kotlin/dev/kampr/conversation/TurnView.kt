@@ -228,6 +228,8 @@ fun TurnView(
     framed: Boolean = true,
     head: TurnHead = TurnHead.Full,
     edge: BlockEdge = BlockEdge.Only,
+    note: String? = null,
+    offers: (@Composable () -> Unit)? = null,
 ) {
     val hand = typedByHand(turn)
     val pieces = groupBlocks(turn.blocks, pictures = hand)
@@ -259,6 +261,7 @@ fun TurnView(
                 parts = pieces.size,
                 folded = folded,
                 onToggle = fold?.let { key -> { onToggle(key) } },
+                offers = offers,
             )
 
             is TurnHead.Stamp -> StepStamp(head.text)
@@ -266,6 +269,7 @@ fun TurnView(
             TurnHead.None -> Unit
         }
         if (head !is TurnHead.Full || !folded) Body(turn, pieces, query, expanded, onToggle, attachments, hand)
+        if (note != null) DisableSelection { KText(note, Kampr.tokens.type.caption, Kampr.tokens.color.dim, maxLines = 3) }
     }
 }
 

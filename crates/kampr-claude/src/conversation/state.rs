@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use kampr_core::conversation::facts::{Cost, Limits, RunState, Task, Trouble};
 use kampr_core::conversation::{Action, ContextUse, Control};
@@ -51,6 +51,8 @@ pub(super) struct State {
     pub followed: HashMap<String, u64>,
     pub standing: Vec<Standing>,
     pub inflight: HashMap<String, Request>,
+    /// The messages asked back for, oldest first: the answer names no request (#676).
+    pub unqueues: VecDeque<String>,
     pub requests: u64,
     pub hold: Option<Hold>,
     /// The lines kept while words are held, in the order they were asked for.
@@ -85,6 +87,7 @@ impl State {
             followed: HashMap::new(),
             standing: Vec::new(),
             inflight: HashMap::new(),
+            unqueues: VecDeque::new(),
             requests: 0,
             hold: None,
             held: Vec::new(),

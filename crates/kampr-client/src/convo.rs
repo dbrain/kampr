@@ -157,6 +157,12 @@ pub enum ConvoUpdate {
         ok: bool,
         text: Option<String>,
     },
+    /// Where a message this client sent stands.
+    Input {
+        id: String,
+        state: String,
+        text: Option<String>,
+    },
 }
 
 fn field<T: serde::de::DeserializeOwned>(message: &Value, name: &str) -> Option<T> {
@@ -201,6 +207,11 @@ pub fn decode(t: &str, message: &Value) -> Option<(String, ConvoUpdate)> {
             sub: text(message, "sub")?,
             id: text(message, "id")?,
             ok: message["ok"].as_bool().unwrap_or_default(),
+            text: text(message, "text"),
+        },
+        "convo.input" => ConvoUpdate::Input {
+            id: text(message, "id")?,
+            state: text(message, "state")?,
             text: text(message, "text"),
         },
         _ => return None,

@@ -1,4 +1,4 @@
-use kampr_core::conversation::Update;
+use kampr_core::conversation::{InputState, Update};
 use serde_json::Value;
 
 use super::controls::Catalog;
@@ -13,6 +13,16 @@ impl Machine {
     /// The binary's answer to a request of ours. One whose id this run never sent is another
     /// run's, still in the log, and is not read.
     pub(super) fn control_response(&mut self, response: ControlResponse) {
+        if let Some(cancelled) = response.body.get("cancelled").and_then(Value::as_bool) {
+            if let Some(msg_id) = self.st.unqueues.pop_front() {
+                let state = match cancelled {
+                    true => InputState::Withdrawn,
+                    false => InputState::Kept,
+                };
+                self.stands(&msg_id, state);
+            }
+            return;
+        }
         let Some(kind) = self.st.inflight.remove(&response.request_id) else {
             return;
         };

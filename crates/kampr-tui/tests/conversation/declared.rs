@@ -155,6 +155,26 @@ async fn a_reply_to_a_source_that_queues_goes_whole_with_its_id_and_its_queue_wo
         [&json!({ "t": "input.unqueue", "pane": PANE, "id": queued })],
         "the one the harness has not heard yet: {frames:?}"
     );
+    assert_eq!(app.composer.text(PANE), "", "it may still be read");
+    let stands = |id: &str, state: &str, text: Option<&str>| json!({ "t": "convo.input", "pane": PANE, "id": id, "state": state, "text": text });
+    told(
+        &conn,
+        &mut app,
+        &mut events,
+        vec![
+            stands(&queued, "queued", None),
+            stands("another's", "withdrawn", None),
+        ],
+    )
+    .await;
+    assert_eq!(app.composer.text(PANE), "");
+    told(
+        &conn,
+        &mut app,
+        &mut events,
+        vec![stands(&queued, "withdrawn", None)],
+    )
+    .await;
     assert_eq!(
         app.composer.text(PANE),
         "run the tests",

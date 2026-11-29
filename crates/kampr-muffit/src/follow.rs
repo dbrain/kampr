@@ -8,14 +8,14 @@ use crate::wire::{
     BASELINE, Image, PermissionPrompt, Question, ServerFrame, StatusSnapshot, TranscriptEntry, TranscriptPage,
 };
 use kampr_core::conversation::{
-    Abilities, Action, Billing, ContextUse, Control, ControlKind, ControlOption, Cost, Limits,
+    Abilities, Action, Billing, ContextUse, Control, ControlKind, ControlOption, Cost, InputState, Limits,
     Live as SeamLive, LiveTool, Reply, RunState, SessionFacts, Steer, SuggestKind, Suggestion, Task, TaskEnd,
     TaskState, Trouble,
 };
 use kampr_journal::facet::{Running, Title, TitleSource};
 use kampr_journal::{ConvoFound, Facets, Page, Turn};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -23,6 +23,7 @@ use tracing::debug;
 
 pub const PAGE: u32 = 100;
 const READ_ALL: u32 = 500;
+const UNQUEUE: &str = "queue.unqueue";
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(5);
@@ -148,6 +149,11 @@ pub enum Update {
         sub: String,
         msg_id: String,
         ok: bool,
+        text: Option<String>,
+    },
+    Input {
+        msg_id: String,
+        state: InputState,
         text: Option<String>,
     },
     Missing(String),
@@ -280,6 +286,8 @@ struct State<E> {
     followed: Option<(String, u64)>,
     trouble: Option<Trouble>,
     last: Option<StatusSnapshot>,
+    /// The messages asked back for and not answered yet. The daemon's refusal names none.
+    unqueues: VecDeque<String>,
 }
 
 impl Follow {
@@ -320,6 +328,7 @@ impl Follow {
             followed: None,
             trouble: None,
             last: None,
+            unqueues: VecDeque::new(),
         };
         if !(state.emit)(Update::Abilities(state.abilities.clone()))
             || !(state.emit)(Update::Actions(state.actions.clone()))
@@ -370,7 +379,7 @@ impl Follow {
                         None => {
                             socket = None;
                             next_try = Instant::now() + retry;
-                            state.withdraw_live()
+                            state.unqueues_unanswered() && state.withdraw_live()
                         }
                     };
                     if !keep {
@@ -812,12 +821,68 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 return false;
             }
         }
+        if verb == UNQUEUE {
+            return self.unqueued(ok);
+        }
         let text = crate::said::said(&verb, &payload);
         (self.emit)(Update::Acted {
             action: verb,
             ok,
             text,
         })
+    }
+
+    fn stands(&mut self, msg_id: String, state: InputState, text: Option<String>) -> bool {
+        (self.emit)(Update::Input { msg_id, state, text })
+    }
+
+    fn unqueued(&mut self, ok: bool) -> bool {
+        let Some(msg_id) = self.unqueues.pop_front() else {
+            return true;
+        };
+        match ok {
+            true => self.stands(msg_id, InputState::Withdrawn, None),
+            false => self.stands(
+                msg_id,
+                InputState::Kept,
+                Some("muffit had already taken it".into()),
+            ),
+        }
+    }
+
+    fn unqueues_unanswered(&mut self) -> bool {
+        std::mem::take(&mut self.unqueues)
+            .into_iter()
+            .all(|id| self.stands(id, InputState::Kept, Some("muffit did not answer".into())))
+    }
+
+    async fn unqueue(&mut self, msg_id: String, socket: &mut Option<Socket>) -> bool {
+        if self.version < abilities::VERBS {
+            return self.stands(
+                msg_id,
+                InputState::Kept,
+                Some("this muffit daemon is too old for that".into()),
+            );
+        }
+        let frame = json!({ "type": "control", "verb": UNQUEUE, "args": { "msg_id": msg_id } });
+        match self.attached(socket, true).await {
+            Ok(false) => return false,
+            Ok(true) => {}
+            Err(e) => debug!(session = %self.session, error = %format!("{e:#}"), "attaching to unqueue"),
+        }
+        let asked = match socket.as_mut() {
+            Some(open) => client::send(open, &frame).await.is_ok(),
+            None => false,
+        };
+        if asked {
+            self.unqueues.push_back(msg_id);
+            return true;
+        }
+        self.stands(
+            msg_id,
+            InputState::Kept,
+            Some("muffit could not be reached".into()),
+        )
     }
 
     fn prompt(&mut self, permission: Option<PermissionPrompt>, question: Option<Question>) -> bool {
@@ -896,7 +961,8 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                     && images.is_empty()
                     && let Some((action, args)) = catalog::slash(&self.actions, &text)
                 {
-                    return self.act(action, args, socket).await;
+                    return self.act(action, args, socket).await
+                        && self.stands(msg_id, InputState::Done, None);
                 }
                 let mut frame = json!({ "type": "input", "text": text, "msg_id": msg_id });
                 if !images.is_empty() {
@@ -920,8 +986,12 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                     }
                 };
                 match sent {
-                    Ok(()) => true,
-                    Err(e) => (self.emit)(Update::Failed(format!("muffit did not take the message: {e:#}"))),
+                    Ok(()) => self.stands(msg_id, InputState::Queued, None),
+                    Err(e) => {
+                        let why = format!("muffit did not take the message: {e:#}");
+                        self.stands(msg_id, InputState::Refused, Some(why.clone()))
+                            && (self.emit)(Update::Failed(why))
+                    }
                 }
             }
             Command::Older { before } => self.older(before).await,
@@ -955,13 +1025,7 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 };
                 (self.emit)(Update::Suggested { kind, query, items })
             }
-            Command::Unqueue { msg_id } => match self.version >= abilities::VERBS {
-                true => {
-                    self.control_verb("queue.unqueue", json!({ "msg_id": msg_id }), socket)
-                        .await
-                }
-                false => self.refused("queue.unqueue"),
-            },
+            Command::Unqueue { msg_id } => self.unqueue(msg_id, socket).await,
             Command::FollowTask { id, from } => {
                 self.followed = Some((id, from));
                 true

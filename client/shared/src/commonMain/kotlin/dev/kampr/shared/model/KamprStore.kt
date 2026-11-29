@@ -410,6 +410,8 @@ class KamprStore {
 
             is ServerMsg.ConvoSaid -> paneStates[msg.pane]?.subOrNull(msg.sub)?.sends?.said(msg.id, msg.ok, msg.text)
 
+            is ServerMsg.ConvoInput -> paneStates[msg.pane]?.inputStands(msg)
+
             is ServerMsg.ClaudeHooks -> pane(msg.pane).hooks.heard(msg)
         }
     }

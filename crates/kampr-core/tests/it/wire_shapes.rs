@@ -584,6 +584,12 @@ fn server() -> Vec<ServerMsg> {
             ok: false,
             text: Some("t".into()),
         },
+        ServerMsg::ConvoInput {
+            pane: pane(),
+            id: "i".into(),
+            state: kampr_core::conversation::InputState::Queued,
+            text: Some("t".into()),
+        },
         ServerMsg::Error {
             code: ErrorCode::BadRequest,
             message: "m".into(),

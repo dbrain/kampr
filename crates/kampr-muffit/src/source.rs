@@ -205,6 +205,7 @@ fn update_of(update: follow::Update) -> Update {
             ok,
             text,
         },
+        follow::Update::Input { msg_id, state, text } => Update::Input { msg_id, state, text },
         follow::Update::Missing(message) => Update::Missing(message),
         follow::Update::Failed(message) => Update::Failed(message),
     }

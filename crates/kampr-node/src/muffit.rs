@@ -6,7 +6,7 @@ pub mod standing;
 use crate::conversations::Conversations;
 use crate::wire::Wire;
 use kampr_core::conversation::composer::Line;
-use kampr_core::conversation::{Command, Image, Reply, When};
+use kampr_core::conversation::{Command, Image, InputState, Reply, When};
 use kampr_core::provider::Input;
 use kampr_core::wire::ErrorCode;
 use kampr_muffit::{MuffitProvider, answers};
@@ -131,10 +131,18 @@ pub async fn input(
                 {
                     Ok(()) => Ok(()),
                     Err(_) => {
-                        provider
+                        let sent = provider
                             .client()
                             .input(session, &text, &images, id.as_deref())
-                            .await
+                            .await;
+                        if let Some(id) = id.clone() {
+                            let (state, why) = match &sent {
+                                Ok(()) => (InputState::Queued, None),
+                                Err(e) => (InputState::Refused, Some(format!("{e:#}"))),
+                            };
+                            wire.send(&crate::conversations::input(pane, id, state, why));
+                        }
+                        sent
                     }
                 }
             }

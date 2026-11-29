@@ -9,7 +9,7 @@ use crate::wire::Wire;
 use base64::Engine;
 use kampr_auth::{Device, Entry, Role};
 use kampr_core::PaneRegistry;
-use kampr_core::conversation::{Reply, Steer, SuggestKind};
+use kampr_core::conversation::{InputState, Reply, Steer, SuggestKind};
 use kampr_core::provider::Input;
 use kampr_core::registry::{PaneHold, Source, Written};
 use kampr_core::wire::{ClientMsg, ErrorCode, PROTOCOL, PendingSource, ServerMsg};
@@ -1152,25 +1152,19 @@ impl Session {
     }
 
     /// The conversation a verb about a pane's conversation goes to, or the refusal every
-    /// unwatched pane gets.
-    fn convo_command(&self, pane: &str, command: kampr_core::conversation::Command) {
-        match self.conversations.command(pane, command) {
-            Ok(()) => {}
+    /// unwatched pane gets and its words.
+    fn convo_command(&self, pane: &str, command: kampr_core::conversation::Command) -> Option<&'static str> {
+        let (code, why) = match self.conversations.command(pane, command) {
+            Ok(()) => return None,
             Err(crate::conversations::CommandError::Busy) => {
-                self.wire.error(
-                    ErrorCode::SessionUnavailable,
-                    "this conversation is busy",
-                    Some(pane),
-                );
+                (ErrorCode::SessionUnavailable, "this conversation is busy")
             }
             Err(crate::conversations::CommandError::Closed) => {
-                self.wire.error(
-                    ErrorCode::NotFound,
-                    "no conversation open for this pane",
-                    Some(pane),
-                );
+                (ErrorCode::NotFound, "no conversation open for this pane")
             }
-        }
+        };
+        self.wire.error(code, why, Some(pane));
+        Some(why)
     }
 
     /// A paste the composer held is a path in the text: the image becomes a content block, and what
@@ -1180,11 +1174,11 @@ impl Session {
         use kampr_core::conversation::{Command, FileRef, When};
         let (text, images) = lifted(&self.node.state_dir, text);
         let files = crate::paste::paste_files(&self.node.state_dir, &text);
-        self.convo_command(
+        let refused = self.convo_command(
             pane,
             Command::Input {
                 text,
-                msg_id: id.unwrap_or_else(|| ulid::Ulid::generate().to_string()),
+                msg_id: id.clone().unwrap_or_else(|| ulid::Ulid::generate().to_string()),
                 images,
                 files: files
                     .into_iter()
@@ -1197,6 +1191,14 @@ impl Session {
                 },
             },
         );
+        if let (Some(why), Some(id)) = (refused, id) {
+            self.input_stands(pane, &id, InputState::Refused, why);
+        }
+    }
+
+    fn input_stands(&self, pane: &str, id: &str, state: InputState, why: &str) {
+        let frame = crate::conversations::input(pane, id.into(), state, Some(why.into()));
+        self.wire.send(&frame);
     }
 
     fn has_conversation(&self, pane: &str) -> bool {
@@ -1486,12 +1488,15 @@ impl Session {
             self.relay_to_peer(pane, json!({ "t": "input.unqueue", "pane": via, "id": id }));
             return;
         }
-        self.convo_command(
+        let refused = self.convo_command(
             pane,
             kampr_core::conversation::Command::Unqueue {
                 msg_id: id.to_string(),
             },
         );
+        if let Some(why) = refused {
+            self.input_stands(pane, id, InputState::Kept, why);
+        }
     }
 
     fn convo_steer(&self, pane: &str, steer: Steer, text: Option<String>) {

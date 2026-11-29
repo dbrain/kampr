@@ -1,5 +1,5 @@
 use kampr_core::conversation::abilities::{Fact, Steer};
-use kampr_core::conversation::{Command, FileRef, Image, SuggestKind, Suggestion, Update, When};
+use kampr_core::conversation::{Command, FileRef, Image, InputState, SuggestKind, Suggestion, Update, When};
 use serde_json::{Value, json};
 
 use super::controls::{self, BYPASS};
@@ -20,10 +20,15 @@ impl Machine {
                 when,
             } => self.input(&text, &msg_id, &images, &files, when),
             Command::Unqueue { msg_id } => {
+                let held = self.st.held.len();
                 self.st
                     .held
                     .retain(|line| uuid_of(line).as_deref() != Some(msg_id.as_str()));
                 self.fire("cancel_async_message", json!({ "message_uuid": msg_id }));
+                match self.st.held.len() < held {
+                    true => self.stands(&msg_id, InputState::Withdrawn),
+                    false => self.st.unqueues.push_back(msg_id),
+                }
             }
             Command::Answer { ask, reply } => self.answer(&ask, reply),
             Command::Press { ask, key, text } => self.press(&ask, &key, text.as_deref()),
@@ -70,7 +75,24 @@ impl Machine {
             When::Idle => None,
         };
         self.st.unattended = 0;
-        self.send_word(request::user_message(&text, &images, Some(msg_id), priority));
+        let state = match self.send_word(request::user_message(&text, &images, Some(msg_id), priority)) {
+            true => InputState::Queued,
+            false => InputState::Refused,
+        };
+        self.stands(msg_id, state);
+    }
+
+    pub(super) fn stands(&mut self, msg_id: &str, state: InputState) {
+        let why = match state {
+            InputState::Kept => Some("Claude had already taken it"),
+            InputState::Refused => Some("Claude did not take it"),
+            _ => None,
+        };
+        self.say(Update::Input {
+            msg_id: msg_id.to_string(),
+            state,
+            text: why.map(str::to_string),
+        });
     }
 
     /// A slash command goes in as the text of a prompt: the binary reads `/compact`, `/clear` and

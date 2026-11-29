@@ -43,6 +43,31 @@ impl App {
             let why = text.as_deref().unwrap_or("refused");
             self.said(pane, sub, id, (!ok).then_some(why));
         }
+        if let Event::ConvoUpdate {
+            pane,
+            update: ConvoUpdate::Input { id, state, text },
+        } = event
+        {
+            self.input_stands(pane, id, state, text.as_deref());
+        }
+    }
+
+    /// A taken-back message's words come to the box only once the source says it has let it go, so
+    /// they are never both sent and waiting to be sent again.
+    fn input_stands(&mut self, pane: &str, id: &str, state: &str, why: Option<&str>) {
+        if state == "queued" {
+            return;
+        }
+        let Some(words) = self.declared.settled(pane, id) else {
+            return;
+        };
+        match state {
+            "withdrawn" | "refused" => self.composer.take(pane, &words),
+            _ => {}
+        }
+        if let Some(why) = why {
+            self.note(why);
+        }
     }
 
     /// The keys the declared vocabulary answers in a conversation view, each only where the source
@@ -69,10 +94,9 @@ impl App {
                     return true;
                 }
                 'u' if own && writes && held.can(InputAbility::Unqueue) => {
-                    match self.declared.take_back(pane) {
-                        Some((id, text)) => {
+                    match self.declared.newest(pane) {
+                        Some(id) => {
                             self.client.unqueue(pane, &id);
-                            self.composer.take(pane, &text);
                         }
                         None => self.note("nothing of yours is queued"),
                     }

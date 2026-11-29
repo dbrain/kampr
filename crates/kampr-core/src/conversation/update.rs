@@ -67,9 +67,30 @@ pub enum Update {
         ok: bool,
         text: Option<String>,
     },
+    /// Where a message the composer sent stands, named by the id it was sent under.
+    Input {
+        msg_id: String,
+        state: InputState,
+        text: Option<String>,
+    },
     Notice(Notice),
     Missing(String),
     Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputState {
+    /// The source has it, and may not have read it.
+    Queued,
+    /// It was a command, which has been run: it leaves no record.
+    Done,
+    /// The source did not take it.
+    Refused,
+    /// Taken back before it was read.
+    Withdrawn,
+    /// Too late to take back: it has been read, or will be.
+    Kept,
 }
 
 /// The message being written: its text so far, and its tool calls as their arguments arrive.
@@ -202,6 +223,11 @@ mod tests {
                 sub: "s".into(),
                 msg_id: "m".into(),
                 ok: true,
+                text: None,
+            },
+            Update::Input {
+                msg_id: "m".into(),
+                state: InputState::Queued,
                 text: None,
             },
             Update::Notice(Notice { text: "n".into() }),

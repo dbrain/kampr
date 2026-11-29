@@ -1652,6 +1652,25 @@ without `sub` is the pane's own and looks precisely as it always did.
 under the session tree of the transcript *this node* derived for *this pane*, which is a fact the
 request has no say in. Everything else is `not_found`, in the one wording every refusal here uses.
 
+### `convo.input`
+```jsonc
+node -> client  { "t": "convo.input", "pane": "01J/m:s1", "id": "m-7f3a", "state": "kept", "text": "muffit had already taken it" }
+```
+
+Where an `input` that carried an `id` stands, to the socket that sent it. A conversation source that
+takes `input.unqueue` answers every such message and every take-back. `state` is an open word:
+
+| | |
+|---|---|
+| `queued` | the source has it, and may not have read it |
+| `done` | it was a command, which has been run and leaves no record |
+| `refused` | the source did not take it; `text` is why |
+| `withdrawn` | taken back before it was read |
+| `kept` | too late to take back: it has been read, or will be |
+
+A client puts a message's words back in its box on `withdrawn` and never on the press: until then they
+may be read as well. A node that predates the frame answers nothing.
+
 ### `convo.say`
 ```jsonc
 client -> node  { "t": "convo.say", "pane": "01J/m:s1", "sub": "s1.s1", "text": "use tabs", "id": "<client id>" }

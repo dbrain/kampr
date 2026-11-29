@@ -449,6 +449,26 @@ class ConversationSourcesArtboardTest {
     }
 
     @Test
+    fun aMessageSaysWhereItStandsAndWhatCanBeDoneAboutIt() {
+        for (frame in SourceFrame.entries) {
+            val store = sourceStore(MUFFIT_ABILITIES.copy(input = MUFFIT_ABILITIES.input + "unqueue"), agent = "muffit", turns = EXCHANGE)
+            store.accept(ServerMsg.ConvoState(PANE_ID, "running"))
+            val pane = store.pane(PANE_ID)
+            val states = listOf("queued", "withdrawing", "kept", "refused")
+            for (state in states) {
+                pane.sends.sent("please queue up phase 2 if not already", pane.turns, emptyList(), true, System.currentTimeMillis().toDouble(), state)
+                if (state == "withdrawing") pane.sends.withdrawing(state)
+            }
+            store.accept(ServerMsg.ConvoInput(PANE_ID, "queued", "queued"))
+            store.accept(ServerMsg.ConvoInput(PANE_ID, "kept", "kept", "muffit had already taken it"))
+            store.accept(ServerMsg.ConvoInput(PANE_ID, "refused", "refused", "muffit did not take the message: connection refused"))
+            shoot("sends", frame) {
+                ConversationView(pane, demoInfo(agent = "muffit", status = "working", converses = true), Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    @Test
     fun theSessionSheetListsTheCommandsAsRows() {
         val actions = """{"t":"convo.actions","pane":"$PANE_ID","actions":[
             {"id":"compact","label":"/compact","detail":"Summarise the conversation so far to free up context","args":[]},

@@ -712,6 +712,12 @@ class PaneState(val id: String, val styles: StyleTable) {
         revision++
     }
 
+    // Words taken back go in front of whatever has been typed since, never over it.
+    internal fun inputStands(msg: ServerMsg.ConvoInput) {
+        val words = sends.stands(msg.id, msg.state, msg.text) ?: return
+        draft = if (draft.isBlank()) words else "$words\n\n$draft"
+    }
+
     fun markStale() {
         refusal = null
         if (painted) stale = true

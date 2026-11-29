@@ -1073,6 +1073,15 @@ pub enum ServerMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Where an `input` that carried an id stands, and what came of an `input.unqueue`.
+    #[serde(rename = "convo.input")]
+    ConvoInput {
+        pane: String,
+        id: String,
+        state: crate::conversation::InputState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     #[serde(rename = "error")]
     Error {
         code: ErrorCode,
