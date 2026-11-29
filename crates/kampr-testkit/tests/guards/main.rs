@@ -4,5 +4,6 @@
 mod claim_sites;
 mod crate_graph;
 mod herdr_tests;
+mod keepers;
 mod probe_log;
 mod repo;

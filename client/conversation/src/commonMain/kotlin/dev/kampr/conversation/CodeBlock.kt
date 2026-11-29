@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.md.markPaths
 import dev.kampr.conversation.md.markUrls
@@ -42,7 +44,7 @@ fun CodeCard(lang: String?, code: String, query: String, modifier: Modifier = Mo
     Surface(modifier.fitContent(), background = palette.codeGround, radius = tokens.radii.md) {
         Column {
             Row(
-                Modifier.fillMaxWidth().background(palette.codeBar).padding(horizontal = 11.dp, vertical = 7.dp),
+                Modifier.fillMaxWidth().background(palette.codeBar, RoundedCornerShape(topStart = tokens.radii.md, topEnd = tokens.radii.md)).padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -52,7 +54,7 @@ fun CodeCard(lang: String?, code: String, query: String, modifier: Modifier = Mo
                 DisableSelection { CopyButton(code, lang) }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.rule))
-            val style = tokens.type.caption.copy(fontFamily = tokens.fonts.mono, color = palette.plain)
+            val style = tokens.type.caption.copy(fontFamily = tokens.fonts.mono, fontWeight = FontWeight.W400, color = palette.plain)
             BasicText(
                 text = marked.glyphFallback(style),
                 modifier = Modifier

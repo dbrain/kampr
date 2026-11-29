@@ -67,12 +67,23 @@ private fun Card(
 class ToolOutputTest {
     @Test
     fun the_count_says_which_thing_it_is_counting() = runComposeUiTest {
-        setContent { Card(BASH, listOf(COMMAND), output = null, expanded = false) }
+        setContent { Card(BASH, listOf(COMMAND), output = null, expanded = true) }
         onNodeWithText("13 lines of output").assertExists()
         assertTrue(
             onAllNodesWithText("13 lines", substring = false).fetchSemanticsNodes().isEmpty(),
             "the bare count that has to be guessed at is still on the card",
         )
+    }
+
+    @Test
+    fun the_count_is_said_as_a_reader_would_say_it() {
+        for ((lines, said) in listOf(0 to "no output", 1 to "1 line of output", 2 to "2 lines of output")) {
+            runComposeUiTest {
+                setContent { Card(BASH.copy(lines = lines), listOf(COMMAND), output = null, expanded = true) }
+                onNodeWithText(said).assertExists()
+                onNodeWithContentDescription("Hide what was sent to Bash, run the tests, $said").assertExists()
+            }
+        }
     }
 
     // A card with no result carried cannot offer one, and must not say it is offering one.

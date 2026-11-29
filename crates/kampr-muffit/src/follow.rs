@@ -57,6 +57,12 @@ pub enum Command {
         id: String,
         before: Option<String>,
     },
+    Say {
+        sub: String,
+        text: String,
+        msg_id: String,
+        images: Vec<Image>,
+    },
     Steer {
         kind: Steer,
         text: Option<String>,
@@ -135,6 +141,12 @@ pub enum Update {
     },
     Acted {
         action: String,
+        ok: bool,
+        text: Option<String>,
+    },
+    Said {
+        sub: String,
+        msg_id: String,
         ok: bool,
         text: Option<String>,
     },
@@ -663,9 +675,12 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
         }
         // muffit names no model window; the budget its context strategy cuts back from is the
         // size it keeps the window to. With no budget the total is 0, which the pane leaves out.
-        let context = snapshot.context.as_ref().map(|c| ContextUse {
-            used: c.measured_prompt_tokens.unwrap_or(0) as u64,
-            total: c.pressure.as_ref().and_then(|p| p.budget).unwrap_or(0) as u64,
+        // Until a turn has measured one there is no size to say.
+        let context = snapshot.context.as_ref().and_then(|c| {
+            Some(ContextUse {
+                used: c.measured_prompt_tokens? as u64,
+                total: c.pressure.as_ref().and_then(|p| p.budget).unwrap_or(0) as u64,
+            })
         });
         if self.context != context {
             self.context = context;
@@ -919,6 +934,12 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 (self.emit)(Update::Found { query, found })
             }
             Command::Sub { id, before } => self.open_worker(id, before).await,
+            Command::Say {
+                sub,
+                text,
+                msg_id,
+                images,
+            } => self.say(sub, &text, msg_id, &images).await,
             Command::Steer { kind, text } => self.steer(kind, text, socket).await,
             Command::Set { control, value } => match set_verb(&control, &value) {
                 Some((verb, args)) => self.control_verb(&verb, args, socket).await,
@@ -1200,8 +1221,30 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
         changes.revised.is_empty() || (self.emit)(Update::Turns(changes.revised))
     }
 
+    fn launched(&self, id: &str) -> bool {
+        id.starts_with(&format!("{}.s", self.session))
+    }
+
+    /// Over REST, which answers whether the worker took it; its socket acknowledges nothing.
+    async fn say(&mut self, sub: String, text: &str, msg_id: String, images: &[Image]) -> bool {
+        let refused = if !self.launched(&sub) {
+            Some("no such conversation".into())
+        } else if self.version < abilities::WORKER_INPUT {
+            Some("this muffit daemon is too old for that".into())
+        } else {
+            let sent = self.client.input(&sub, text, images, Some(&msg_id)).await;
+            sent.err().map(|e| format!("{e:#}"))
+        };
+        (self.emit)(Update::Said {
+            sub,
+            msg_id,
+            ok: refused.is_none(),
+            text: refused,
+        })
+    }
+
     async fn open_worker(&mut self, id: String, before: Option<String>) -> bool {
-        if !id.starts_with(&format!("{}.s", self.session)) {
+        if !self.launched(&id) {
             return (self.emit)(Update::Missing("no such conversation".into()));
         }
         let before = before.as_deref().and_then(mapper::seq_of);
@@ -1309,10 +1352,11 @@ fn tasks_of(subagents: &[crate::wire::Subagent], shells: &[crate::wire::ShellTas
     subagents
         .iter()
         .map(|subagent| {
-            let ended = subagent
-                .state
-                .as_deref()
-                .is_some_and(|state| state == "completed" || state == "failed");
+            let ended = subagent.liveness == crate::wire::Liveness::Dead
+                || subagent
+                    .state
+                    .as_deref()
+                    .is_some_and(|state| state == "completed" || state == "failed");
             Task {
                 id: subagent.id.clone(),
                 kind: "worker".into(),

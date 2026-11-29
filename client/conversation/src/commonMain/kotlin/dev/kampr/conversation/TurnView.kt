@@ -1,9 +1,10 @@
 package dev.kampr.conversation
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -19,7 +20,6 @@ import dev.kampr.shared.net.pathOfAttachmentId
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.KText
-import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.wire.Attachment
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.Turn
@@ -242,14 +242,15 @@ fun TurnView(
     // Nested inside an expanded run, the run's own card is already the frame — a second one around
     // every call in it is a box drawn inside a box.
     if (!framed) {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier.fillMaxWidth()) {
             if (head is TurnHead.Stamp) StepStamp(head.text)
             Body(turn, pieces, query, expanded, onToggle, attachments, hand)
         }
         return
     }
 
-    BlockFrame(skin, edge, modifier) {
+    val fit = pieces.all { it is Piece.Prose && '|' !in it.text && "```" !in it.text && it.text.length < FIT_LONGEST }
+    BlockFrame(skin, edge, modifier, fit) {
         when (head) {
             is TurnHead.Full -> TurnHeader(
                 skin = skin,
@@ -268,6 +269,9 @@ fun TurnView(
     }
 }
 
+// Past this a bubble is as wide as it gets, and measuring its words twice buys nothing.
+private const val FIT_LONGEST = 400
+
 @Composable
 private fun Body(
     turn: Turn,
@@ -280,6 +284,8 @@ private fun Body(
 ) {
     val nears = remember(pieces) { pieces.runningFold(emptyList<String>()) { seen, piece -> nearer(piece.mentioned(), seen) } }
     for ((index, piece) in pieces.withIndex()) {
+        // Calls stack as one list; words stand clear of whatever is not words.
+        if (index > 0 && !(piece.row && pieces[index - 1].row)) Spacer(Modifier.height(if (hand) 4.dp else 8.dp))
         PieceView(turn.id, index, piece, query, expanded, onToggle, attachments, hand, nears[index])
     }
     if (!hand) {
@@ -297,6 +303,8 @@ fun StepStamp(stamp: String?) {
     val tokens = Kampr.tokens
     DisableSelection { KText(stamp, tokens.type.micro, tokens.color.mute) }
 }
+
+private val Piece.row: Boolean get() = this is Piece.Call && sub == null
 
 private fun Piece.mentioned(): List<String> = when (this) {
     is Piece.Prose -> mentionedDirs(text)
@@ -337,11 +345,7 @@ private fun PieceView(
 
         is Piece.Patch -> DiffCard(piece.path, piece.text, query, attachments = attachments)
 
-        is Piece.Launch -> Surface(
-            Modifier.fitContent(),
-            background = Kampr.tokens.color.raise,
-            radius = Kampr.tokens.radii.md,
-        ) { SubCard(piece.sub) }
+        is Piece.Launch -> SubCard(piece.sub)
 
         is Piece.Call -> {
             val key = "$turnId#$index"

@@ -151,6 +151,12 @@ pub enum ConvoUpdate {
         ok: bool,
         text: Option<String>,
     },
+    Said {
+        sub: String,
+        id: String,
+        ok: bool,
+        text: Option<String>,
+    },
 }
 
 fn field<T: serde::de::DeserializeOwned>(message: &Value, name: &str) -> Option<T> {
@@ -188,6 +194,12 @@ pub fn decode(t: &str, message: &Value) -> Option<(String, ConvoUpdate)> {
         },
         "convo.acted" => ConvoUpdate::Acted {
             action: text(message, "action")?,
+            ok: message["ok"].as_bool().unwrap_or_default(),
+            text: text(message, "text"),
+        },
+        "convo.said" => ConvoUpdate::Said {
+            sub: text(message, "sub")?,
+            id: text(message, "id")?,
             ok: message["ok"].as_bool().unwrap_or_default(),
             text: text(message, "text"),
         },
@@ -229,6 +241,11 @@ impl Client {
             message["when"] = json!(when);
         }
         self.send(message)
+    }
+
+    /// The same to a conversation the pane's agent launched, answered by [`ConvoUpdate::Said`].
+    pub fn convo_say(&self, pane: &str, sub: &str, text: &str, id: &str) -> bool {
+        self.send(json!({ "t": "convo.say", "pane": pane, "sub": sub, "text": text, "id": id }))
     }
 
     pub fn unqueue(&self, pane: &str, id: &str) -> bool {

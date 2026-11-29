@@ -6,26 +6,39 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
-import dev.kampr.shared.model.SubConversation
+import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.net.wallClockMillis
+import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.BackAction
 import dev.kampr.shared.ui.IconGlyph
@@ -33,10 +46,13 @@ import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LabelText
+import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.asHeading
+import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.edgeBottom
 import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.readingOrder
@@ -57,27 +73,42 @@ fun subHeadline(sub: Block.Sub): String {
     return listOfNotNull(kind, title).joinToString(" — ").ifEmpty { "a conversation this turn launched" }
 }
 
-// The affordance the operator asked for: *see what the agent is doing by selecting it*. It rides
-// beside the tool card that launched it rather than replacing it, because the call and what the
-// call started are two different facts about the turn.
+private val WORKER_MOST = 520.dp
+
+// The affordance the operator asked for: *see what the agent is doing by selecting it*. A worker is
+// the one call drawn as a card: it is somebody else's conversation, and the card is its door.
 @Composable
-fun SubCard(sub: Block.Sub, modifier: Modifier = Modifier) {
+fun SubCard(sub: Block.Sub, modifier: Modifier = Modifier, state: String? = null, trailing: @Composable RowScope.() -> Unit = {}) {
     val open = LocalOpenSub.current ?: return
     val tokens = Kampr.tokens
-    val headline = subHeadline(sub)
+    val shape = RoundedCornerShape(tokens.radii.md)
+    val kind = sub.kind?.trim()?.takeIf { it.isNotEmpty() }
+    val title = sub.title?.trim()?.takeIf { it.isNotEmpty() }
     DisableSelection {
         Row(
             modifier
+                .widthIn(max = WORKER_MOST)
                 .fillMaxWidth()
-                .touchable(LANDSCAPE_TOUCH)
-                .action("Open the conversation with $headline", { open(sub) })
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .background(tokens.color.surface, shape)
+                .edge(BorderSpec(1.dp, tokens.color.line), shape)
+                .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            IconGlyph(ConversationIcons.branch, 14.dp, tokens.color.dim)
-            KText(headline, tokens.type.meta, tokens.color.text, Modifier.weight(1f), maxLines = 2)
-            IconGlyph(KamprIcons.chevronRight, 12.dp, tokens.color.mute)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .touchable()
+                    .action("Open the conversation with ${subHeadline(sub)}", { open(sub) }, shape, state = state)
+                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ToolGlyph(ConversationIcons.branch, tokens.color.dim)
+                if (kind != null && title != null) KText(kind, tokens.type.caption, tokens.color.dim, maxLines = 1)
+                KText(title ?: subHeadline(sub), tokens.type.buttonSmall, tokens.color.text, Modifier.weight(1f), maxLines = 1)
+                IconGlyph(ConversationIcons.openOut, 13.dp, tokens.color.dim)
+            }
+            trailing()
         }
     }
 }
@@ -88,7 +119,7 @@ fun SubCard(sub: Block.Sub, modifier: Modifier = Modifier) {
 @Composable
 fun SubConversationView(
     sub: Block.Sub,
-    state: SubConversation?,
+    pane: PaneState,
     agent: String?,
     now: Double,
     onBack: () -> Unit,
@@ -97,16 +128,52 @@ fun SubConversationView(
     clock: () -> Double = ::wallClockMillis,
 ) {
     val tokens = Kampr.tokens
+    val io = LocalPaneIo.current
+    val sides = LocalSafeArea.current
+    val state = pane.subOrNull(sub.id)
+    val sending = state?.sends?.all.orEmpty()
+    val foot = workerFoot(pane, sub.id, io.readOnly)
     val headline = subHeadline(sub)
     val turns = state?.turns?.filter { it.isVisible() }.orEmpty()
     val expanded = remember(sub.id) { mutableStateListOf<String>() }
     val toggle: (String) -> Unit = { key -> if (key in expanded) expanded.remove(key) else expanded.add(key) }
     val attachments = rememberAttachmentStore("${sub.id}:launched")
-    val listState = rememberLazyListState()
     val rows by remember(turns, expanded) { derivedStateOf { transcriptRows(turns, "", expanded) } }
     val stamps = remember(rows, now) { stepStamps(rows, now) }
+    val cursor = state?.cursor?.takeIf { state.more }
+    val leading = if (cursor != null) 1 else 0
+    val left = remember(sub.id) { state?.place?.let { (key, into) -> rows.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { it + leading to into } } }
+    val listState = remember(sub.id) { LazyListState(left?.first ?: 0, left?.second ?: 0) }
+    var following by remember(sub.id) { mutableStateOf(left == null) }
+    var viewport by remember { mutableStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow { Triple(listState.lastScrolledBackward, listState.canScrollForward, listState.layoutInfo.totalItemsCount) }
+            .collect { (backward, below, count) ->
+                following = when {
+                    count == 0 -> following
+                    !below -> true
+                    backward -> false
+                    else -> following
+                }
+            }
+    }
+    val last = rows.lastIndex + leading + sending.size
+    LaunchedEffect(turns, last, sending.map { it.state }, viewport, following) {
+        if (following && last >= 0) listState.requestScrollToItem(last, Int.MAX_VALUE)
+    }
+    state?.let { UnseenInTime(it, clock) }
+    val standing by rememberUpdatedState(state)
+    val drawn by rememberUpdatedState(rows to leading)
+    DisposableEffect(sub.id) {
+        onDispose {
+            val (held, above) = drawn
+            standing?.place = held.getOrNull((listState.firstVisibleItemIndex - above).coerceAtLeast(0))
+                ?.takeIf { !following }
+                ?.let { it.key to listState.firstVisibleItemScrollOffset }
+        }
+    }
 
-    Column(modifier.fillMaxSize().background(tokens.color.bg)) {
+    ConversationColumn(modifier.fillMaxSize().background(tokens.color.bg), bar = {
         DisableSelection {
             Row(
                 Modifier
@@ -114,7 +181,7 @@ fun SubConversationView(
                     .background(tokens.color.bar)
                     .edgeBottom()
                     .readingOrder(-1f)
-                    .padding(end = 16.dp, top = 3.dp, bottom = 3.dp),
+                    .absolutePadding(left = sides.left, right = 16.dp + sides.right, top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -131,10 +198,10 @@ fun SubConversationView(
                 }
             }
         }
-
-        SelectionContainer(Modifier.weight(1f)) {
+    }, transcript = {
+        SelectionContainer(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
-                if (turns.isEmpty()) {
+                if (turns.isEmpty() && sending.isEmpty()) {
                     KText(
                         if (state?.loaded == true) "no messages yet" else "fetching the conversation",
                         tokens.type.caption,
@@ -146,12 +213,16 @@ fun SubConversationView(
                 }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                    modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it.height },
+                    contentPadding = PaddingValues.Absolute(
+                        left = 16.dp + sides.left,
+                        right = 16.dp + sides.right,
+                        top = 12.dp,
+                        bottom = 16.dp + if (foot == null) sides.bottom else 0.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    val cursor = state?.cursor
-                    if (state?.more == true && cursor != null) {
+                    if (cursor != null) {
                         item(key = "older") {
                             DisableSelection {
                                 QuietAction(
@@ -169,8 +240,23 @@ fun SubConversationView(
                             attachments = attachments, now = now, agent = agent, clock = clock,
                         )
                     }
+                    items(sending, key = { "sending:${it.id}" }) { send ->
+                        SendingCard(
+                            send,
+                            agent,
+                            now,
+                            attachments,
+                            onResend = { state?.let { tellAgain(pane, it, io, send, clock()) } },
+                            onDismiss = { state?.sends?.dismiss(send.id) },
+                        )
+                    }
+                }
+                if (!following && rows.isNotEmpty()) {
+                    ToEnd({ following = true }, Modifier.align(Alignment.BottomEnd).padding(12.dp))
                 }
             }
         }
-    }
+    }, composer = {
+        foot?.let { WorkerReply(pane, sub.id, io, it, clock, onSent = { following = true }) }
+    })
 }

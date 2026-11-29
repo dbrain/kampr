@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +34,7 @@ import dev.kampr.shared.ui.LabelText
 import dev.kampr.shared.ui.Mark
 import dev.kampr.shared.ui.MarkShape
 import dev.kampr.shared.ui.PrimaryAction
+import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edge
@@ -53,6 +56,9 @@ private val FORM_CEILING = 420.dp
 private val CONTEXT_FLOOR = 72.dp
 
 private val GAP = 9.dp
+
+private val CARD_MOST = 640.dp
+private val ANSWER_LEAST = 120.dp
 
 // Side by side wherever both halves are still wide enough to read.
 private val SIDE_BY_SIDE_WIDTH = 560.dp
@@ -97,6 +103,7 @@ fun PendingStrip(
     val shape = RoundedCornerShape(tokens.radii.md)
     CardStack(
         modifier
+            .widthIn(max = CARD_MOST)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 9.dp)
             .heightIn(max = maxHeight)
@@ -148,10 +155,10 @@ fun PendingStrip(
                             .then(if (filling) Modifier else Modifier.weight(1f, fill = false))
                             .heightIn(max = OPTIONS_CEILING),
                     ) {
-                        Column(
-                            Modifier.fillMaxWidth().verticalScroll(optionsScroll),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
+                        // Short of height, a list of bare answers is laid beside itself: stacked, the last
+                        // one — the refusal — was the one under the fold.
+                        val beside = LocalTouch.current < TOUCH && pending.options.none { it.detail != null }
+                        AnswerList(beside, Modifier.fillMaxWidth().verticalScroll(optionsScroll)) {
                             pending.options.forEachIndexed { index, option ->
                                 // The first option is the recommended one on every dialog measured, and it
                                 // is never the highlighted one on a multiple-answer question — there the
@@ -169,10 +176,10 @@ fun PendingStrip(
                                             else -> typing = option.key
                                         }
                                     },
-                                    Modifier.fillMaxWidth(),
+                                    if (beside) Modifier.widthIn(min = ANSWER_LEAST) else Modifier.fillMaxWidth(),
                                 ) { ink ->
                                     Row(
-                                        Modifier.fillMaxWidth(),
+                                        if (beside) Modifier else Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
@@ -184,7 +191,7 @@ fun PendingStrip(
                                         }
                                         // Three lines: "don't ask again" options carry their scope at the
                                         // end of the label, and the scope is the part that matters.
-                                        KText("${option.key} · ${option.label}", tokens.type.buttonSmall, ink, Modifier.weight(1f), maxLines = 3)
+                                        KText("${option.key} · ${option.label}", tokens.type.buttonSmall, ink, Modifier.weight(1f, fill = !beside), maxLines = 3)
                                     }
                                     option.detail?.let {
                                         KText(
@@ -355,4 +362,17 @@ private fun spoken(pending: ServerMsg.Pending): String {
     if (pending.terminalOnly) return "${title}The agent is asking: ${pending.question}. ${about}Answer this at the terminal."
     return "${title}The agent is asking: ${pending.question}$kind. $about" +
         "${pending.options.size} answers: $options"
+}
+
+@Composable
+private fun AnswerList(beside: Boolean, modifier: Modifier, answers: @Composable () -> Unit) {
+    if (beside) {
+        FlowRow(
+            modifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) { answers() }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) { answers() }
+    }
 }

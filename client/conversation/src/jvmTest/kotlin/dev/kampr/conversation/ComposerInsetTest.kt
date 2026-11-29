@@ -13,11 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -32,6 +34,7 @@ import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.ui.BottomEdgeHeldBelow
 import dev.kampr.shared.ui.BottomNav
+import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -176,11 +179,11 @@ class ComposerInsetTest {
         var safe by mutableStateOf(BARS)
         setContent { Phone(safe) { ConversationView(pane, demoInfo(), Modifier.fillMaxSize()) } }
         waitForIdle()
-        val closed = onNodeWithContentDescription(REPLY).getUnclippedBoundsInRoot()
+        val closed = onNodeWithContentDescription(SEND, substring = true).getUnclippedBoundsInRoot()
         assertTrue(lastTurnIsComposed(), "the transcript did not start at its end")
         safe = KEYBOARD
         waitForIdle()
-        val open = onNodeWithContentDescription(REPLY).getUnclippedBoundsInRoot()
+        val open = onNodeWithContentDescription(SEND, substring = true).getUnclippedBoundsInRoot()
         assertTrue(
             open.bottom <= closed.bottom - KEYBOARD.ime + BARS.ime,
             "the reply box was at ${closed.bottom} and the keyboard moved it only to ${open.bottom}",
@@ -345,13 +348,14 @@ class ComposerInsetTest {
     fun aReplyBoxIsNoTallerThanTheRoomReservedForIt() = runComposeUiTest {
         setContent {
             Phone(BARS.copy(ime = 0.dp), nav = false) {
-                Composer(agent = "claude", enabled = true, onSend = {}, modifier = Modifier)
+                CompositionLocalProvider(LocalTouch provides LANDSCAPE_TOUCH) {
+                    Composer(agent = "claude", enabled = true, onSend = {}, modifier = Modifier.testTag("box"))
+                }
             }
         }
         waitForIdle()
-        val reply = onNodeWithContentDescription(REPLY).getUnclippedBoundsInRoot()
-        val send = onNodeWithContentDescription(SEND, substring = true).getUnclippedBoundsInRoot()
-        val tallest = maxOf(reply.bottom, send.bottom) - minOf(reply.top, send.top)
+        val box = onNodeWithTag("box").getUnclippedBoundsInRoot()
+        val tallest = box.bottom - box.top - BARS.bottom
         assertTrue(
             tallest <= REPLY_ROOM,
             "the reply box wants $tallest and the pane header only stands down by $REPLY_ROOM",

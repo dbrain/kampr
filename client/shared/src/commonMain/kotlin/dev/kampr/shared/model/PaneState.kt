@@ -208,11 +208,27 @@ class SubConversation(val handle: String) {
     var loaded by mutableStateOf(false)
         private set
 
+    // The row the reader left it on, and how far into it. Null is the end, which is where one opens.
+    var place: Pair<String, Int>? = null
+
+    val sends = PendingSends()
+    var draft = ""
+
+    internal fun released(): Boolean {
+        turns.clear()
+        cursor = null
+        more = false
+        loaded = false
+        place = null
+        return draft.isEmpty() && sends.all.isEmpty()
+    }
+
     fun apply(msg: ServerMsg.Convo) {
         mergeTurns(turns, msg.turns)
         cursor = msg.cursor
         more = msg.more
         loaded = true
+        sends.read(turns)
     }
 
     // What the conversation has grown by since it was opened, anchored against what is drawn and
@@ -227,6 +243,7 @@ class SubConversation(val handle: String) {
     fun apply(turns: List<Turn>) {
         mergeTurns(this.turns, turns, Unanchored.Below)
         loaded = true
+        sends.read(this.turns)
     }
 }
 
@@ -459,7 +476,7 @@ class PaneState(val id: String, val styles: StyleTable) {
     // Only ever on a pane that has been left. Pruning one on screen would race the conversation's
     // own "load earlier", which re-asks whenever the cursor moves and the reader is near the top.
     fun pruneConversation(keep: Int = CONVO_KEEP) {
-        subs.clear()
+        subs.entries.filter { it.value.released() }.map { it.key }.forEach(subs::remove)
         val over = turns.size - keep
         if (over > 0) {
             turns.subList(0, over).clear()
@@ -472,6 +489,8 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun sub(handle: String): SubConversation = subs.getOrPut(handle) { SubConversation(handle) }
 
     fun subOrNull(handle: String): SubConversation? = subs[handle]
+
+    internal fun refuseSaying(why: String) = subs.values.forEach { it.sends.refused(why) }
 
     // What the harness has recorded about the session, replaced wholesale by every frame that
     // carries it. See [`ServerMsg.ConvoFacets`]: the node republishes when the queue moves, so the
@@ -703,6 +722,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         // answer it into a pane with nothing matching to answer.
         pending = null
         hooks.dropped()
+        subs.values.forEach { it.sends.dropped() }
         // The seam's live edges go with the socket: a turn may have finished, a trouble may have
         // cleared, and a suggestion list is an answer to a line that is about to change. The
         // pane's descriptions (abilities, tasks, session, controls, actions, limits, context)

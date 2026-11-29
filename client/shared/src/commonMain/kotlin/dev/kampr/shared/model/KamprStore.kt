@@ -378,6 +378,7 @@ class KamprStore {
                 msg.pane?.let { paneStates[it] }?.let { pane ->
                     pane.refusal = msg.message
                     pane.files.refuseSending(msg.message)
+                    pane.refuseSaying(msg.message)
                 }
                 if (msg.code == "stream_unavailable") {
                     msg.pane?.let { paneStates[it]?.noteStreamStopped() }
@@ -406,6 +407,8 @@ class KamprStore {
 
             // Read without creating: a send is only ever held on a pane somebody has open.
             is ServerMsg.ConvoHeard -> paneStates[msg.pane]?.let { it.sends.acknowledged(msg.text, it.turns) }
+
+            is ServerMsg.ConvoSaid -> paneStates[msg.pane]?.subOrNull(msg.sub)?.sends?.said(msg.id, msg.ok, msg.text)
 
             is ServerMsg.ClaudeHooks -> pane(msg.pane).hooks.heard(msg)
         }

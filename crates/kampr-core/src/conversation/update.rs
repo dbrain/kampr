@@ -61,6 +61,12 @@ pub enum Update {
         ok: bool,
         text: Option<String>,
     },
+    Said {
+        sub: String,
+        msg_id: String,
+        ok: bool,
+        text: Option<String>,
+    },
     Notice(Notice),
     Missing(String),
     Failed(String),
@@ -189,6 +195,12 @@ mod tests {
             },
             Update::Acted {
                 action: "a".into(),
+                ok: true,
+                text: None,
+            },
+            Update::Said {
+                sub: "s".into(),
+                msg_id: "m".into(),
                 ok: true,
                 text: None,
             },

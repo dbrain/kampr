@@ -6,6 +6,7 @@ mod docker;
 mod headless;
 mod host;
 mod tiles;
+mod worker;
 
 pub use chrome::{Chips, Layout, Placed};
 
@@ -543,6 +544,7 @@ impl App {
                 self.sync_watches();
                 self.watch_alerts();
                 self.ask_resumes();
+                self.follow_workers();
             }
             Event::Herd => {
                 self.refocus();
@@ -578,6 +580,7 @@ impl App {
                 self.convo.absorb(event);
                 self.absorb_declared(event);
                 self.settle_answers();
+                self.unanswered(None);
             }
             // Not a second greeting: only the write affordances move, and they are gated on the
             // live role rather than on the one the greeting carried. A modal collecting an op a
@@ -591,6 +594,11 @@ impl App {
             Event::Error(failure) => {
                 self.note(failure.message.clone());
                 self.manage.observe(event);
+                if let (Some(pane), "not_writer" | "node_offline") =
+                    (failure.pane.as_deref(), failure.code.as_str())
+                {
+                    self.unanswered(Some(pane));
+                }
             }
             Event::Found {
                 pane,

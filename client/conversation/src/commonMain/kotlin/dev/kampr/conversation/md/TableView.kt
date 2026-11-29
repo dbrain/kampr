@@ -40,11 +40,14 @@ import dev.kampr.shared.ui.glyphFallback
 private val CELL_PAD_X = 10.dp
 private val CELL_PAD_Y = 9.dp
 
-// A column wider than this is not readable on a phone anyway, so it wraps inside its own cell
-// and the table scrolls for the rest. Without a cap one prose column pushes every other column
-// off the far side of a very wide scroll.
+// What a column may ask of a pane with no room to spare: past it the cell wraps and the table
+// scrolls for the rest. Without it one prose column pushes every other off the far side of a very
+// wide scroll.
 private val MAX_COLUMN = 230.dp
 private val MIN_COLUMN = 44.dp
+
+// Halvings of the share: a float has no finer answer than this.
+private const val SHARE_STEPS = 24
 
 @Composable
 fun MarkdownTable(table: MdBlock.Table, query: String, modifier: Modifier = Modifier, near: List<String> = emptyList()) {
@@ -65,6 +68,9 @@ fun MarkdownTable(table: MdBlock.Table, query: String, modifier: Modifier = Modi
     val body = remember(table, inline, query, palette, near) {
         table.rows.map { row -> row.map { inlineMarkdown(it, inline, near).markMatches(query, palette.match) } }
     }
+    // Measured as drawn: a glyph borrowed from another face is not the width it has in this one.
+    val drawnHead = head.map { it.glyphFallback(headStyle) }
+    val drawnBody = body.map { row -> row.map { it.glyphFallback(cellStyle) } }
 
     val shape = RoundedCornerShape(tokens.radii.md)
     // Sized to its columns, never to the pane. A two-column table stretched across a desktop is a
@@ -75,8 +81,8 @@ fun MarkdownTable(table: MdBlock.Table, query: String, modifier: Modifier = Modi
     // offering, and what the box measures to is what the columns came to inside it.
     BoxWithConstraints(modifier) {
         val available = with(density) { maxWidth.toPx() }
-        val widths = remember(head, body, headStyle, cellStyle, available, density) {
-            columnWidths(head, body, headStyle, cellStyle, measurer, density)
+        val widths = remember(drawnHead, drawnBody, headStyle, cellStyle, available, density) {
+            columnWidths(drawnHead, drawnBody, headStyle, cellStyle, measurer, density, available)
         }
         val scroll = rememberScrollState()
         Column(Modifier.width(with(density) { minOf(widths.sum(), available).toDp() })) {
@@ -138,10 +144,25 @@ private fun Modifier.ruleBottom(color: Color): Modifier = drawBehind {
     drawRect(color, Offset(0f, size.height - 1f), Size(size.width, 1f))
 }
 
-// Natural width per column, capped. Never scaled *down*: shrinking to fit is what turns a table
-// back into mush, so the overflow goes to the table's own scroller and the page stays put. Never
-// scaled *up* either — a column is as wide as the widest thing in it, and a table grown to fill
-// the pane is the defect this pairs with.
+// Never scaled *down* past the cap: shrinking to fit is what turns a table back into mush, so the
+// overflow goes to the table's own scroller and the page stays put. Never past a column's own
+// words either — a table grown to fill the pane is a table with a hole in the middle of it.
+//
+// Between the two, room is shared in proportion to what each column holds, which is what evens out
+// how many lines they wrap to: the tallest cell is what a row costs.
+internal fun shareRoom(natural: List<Float>, cap: Float, available: Float): List<Float> {
+    fun at(scale: Float) = natural.map { maxOf(minOf(it, cap), it * scale) }
+    if (natural.sum() <= available) return natural
+    if (at(0f).sum() >= available) return at(0f)
+    var low = 0f
+    var high = 1f
+    repeat(SHARE_STEPS) {
+        val mid = (low + high) / 2
+        if (at(mid).sum() <= available) low = mid else high = mid
+    }
+    return at(low)
+}
+
 internal fun columnWidths(
     head: List<AnnotatedString>,
     body: List<List<AnnotatedString>>,
@@ -149,18 +170,21 @@ internal fun columnWidths(
     cellStyle: TextStyle,
     measurer: TextMeasurer,
     density: Density,
+    available: Float = 0f,
 ): List<Float> {
     fun px(dp: Dp) = with(density) { dp.toPx() }
     val pad = px(CELL_PAD_X) * 2
     val cap = px(MAX_COLUMN)
     val floor = px(MIN_COLUMN)
 
-    return head.indices.map { column ->
+    val natural = head.indices.map { column ->
         val header = measurer.measure(head[column], headStyle, softWrap = false, maxLines = 1).size.width.toFloat()
         val widest = body.fold(header) { acc, row ->
             val cell = row.getOrNull(column) ?: return@fold acc
             maxOf(acc, measurer.measure(cell, cellStyle, softWrap = false, maxLines = 1).size.width.toFloat())
         }
-        (widest + pad).coerceIn(floor, cap)
+        // A pixel over: the width goes out through a Dp and back, and one lost to rounding is a wrap.
+        (widest + pad + 1f).coerceAtLeast(floor)
     }
+    return shareRoom(natural, cap, available)
 }

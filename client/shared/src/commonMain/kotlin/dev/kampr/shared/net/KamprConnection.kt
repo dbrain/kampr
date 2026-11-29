@@ -55,6 +55,7 @@ private val ClientMsg.typing: String?
         is ClientMsg.Answer -> pane
         is ClientMsg.AnswerSubmit -> pane
         is ClientMsg.Paste -> pane
+        is ClientMsg.ConvoSay -> pane
         else -> null
     }
 

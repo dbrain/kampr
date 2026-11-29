@@ -71,6 +71,7 @@ fn initialize(account: Value) -> Value {
 }
 
 struct Rig {
+    _keepers: kampr_testkit::Keepers,
     dir: tempfile::TempDir,
     root: tempfile::TempDir,
     config: Config,
@@ -111,6 +112,7 @@ impl Rig {
             shell,
         );
         Rig {
+            _keepers: kampr_testkit::Keepers::under(root.path()),
             dir,
             root,
             config,

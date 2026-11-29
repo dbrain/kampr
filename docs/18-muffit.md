@@ -2,7 +2,7 @@
 
 [muffit](../../muffit) is a coding agent with its own daemon. It has no terminal: a session is a
 structured conversation (messages, tool calls, permission prompts, workers) served over REST and a
-websocket. Its contract is `../muffit/docs/api/kampr.md` (wire 3.3, read up to 3.9) with the frame types in
+websocket. Its contract is `../muffit/docs/api/kampr.md` (wire 3.3, read up to 3.12) with the frame types in
 `../muffit/docs/api/events.schema.json`. This brief is how Kampr shows one.
 
 ## The shape
@@ -91,13 +91,16 @@ what the socket pushes after it.
   - `tool_call` of `delegate` → also a `sub {id: <worker id>, kind: "worker", title}` once the
     worker is known (`snapshot.subagents` by `call_id`)
   - `image` → `md` with the `[image · <mime>]` marker; `thinking` is dropped
+- **Times.** An entry's `time_unix_ms` is its turn's `at`. A daemon from before it, and a message
+  recorded before it, dates nothing.
 - **Live.** `content` frames while a turn runs build the reserved `live` turn (text, tool calls,
   tool output). A `recorded {seq}` block means the transcript covers it: the node re-reads the
   transcript after its watermark, sends the new turns, and withdraws `live`.
 - **Paging and search.** `convo.load` pages with `before_seq`. `convo.find` searches the
   transcript the node fetched.
 - **Workers.** `convo.sub` with a worker id serves `GET /sessions/<worker>/transcript` and follows
-  it while it is open. A worker can't be attached (kampr.md §6), so the follow is a poll.
+  it while it is open. A worker can't be attached (kampr.md §6), so the follow is a poll. One
+  opens on its end, or where the reader left it. From 3.12 `convo.say` sends it a message.
 - **Facets.** `title`, and `running` from `snapshot.subagents` whose liveness isn't `Dead`
   (`kind: "worker"`, `title`, `call`).
 
@@ -133,6 +136,7 @@ greets as 3.9 and always asks for `events`.
 | 3.8 | `commands.list` | The session sheet's actions (controls, answers and `commands.list` itself left out; arguments from `handle_control`), `/` completion, and a `/<action> words` line run as that verb instead of being sent to the model. Before 3.8 the seven verbs every 3.x takes |
 | 3.9 | `billed_to`, `rate_limit` | `convo.session` billing (the catalog name) and `rate_limited`; `convo.limits` says `rate-limited` and when it lifts |
 | 3.10 | `PromptRaised` / `PromptSettled` events | The `pending` raised and cleared without waiting for the next status push. The daemon that records them still greets as 309, so this is read whatever the version says |
+| 3.12 | `input` on a worker | `convo.say` posts to `/sessions/<worker>/input` under the client's id, and `convo.said` carries the answer: taken, or the daemon's reason (`it has finished`). REST because the worker's socket acknowledges nothing and can lose a frame sent as it closes. The worker is told the user is speaking and reads it before its next model call; its parent is not told. Declared as `workers` in `input`; nothing is sent to an older daemon |
 
 `context` carries the strategy's budget (`pressure.budget`) as the total; with none the facts line
 says the size alone. Pause, resume and stop are REST verbs only: the socket's `handle_control`

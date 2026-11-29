@@ -1,6 +1,9 @@
 package dev.kampr.conversation
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import dev.kampr.shared.net.wallClockMillis
 
 // One row of a transcript, drawn the same way wherever the transcript came from. A conversation
@@ -40,10 +43,10 @@ fun TranscriptRowView(
             collapsed = row.key in expanded,
             onToggle = { onToggle(row.key) },
             edge = edge,
+            working = (rows.lastOrNull { it is TranscriptRow.Working } as? TranscriptRow.Working)?.reply?.key == row.key,
         )
 
-        // A step is not a card of its own — it is content inside the one box its whole reply is
-        // drawn as, and the box's own piece supplies the ground, the rail and the margins.
+        // A step is not a card of its own: it is content in the column its whole reply is drawn as.
         is TranscriptRow.One -> TurnView(
             row.turn, query, expanded, onToggle,
             attachments = attachments, now = now,
@@ -51,7 +54,7 @@ fun TranscriptRowView(
         )
 
         is TranscriptRow.Working -> BlockFrame(speakerSkin(Speaker.Agent, agent), edge) {
-            WorkingStrip(row.reply, clock = clock)
+            WorkingStrip(row.reply, Modifier.padding(top = 10.dp), clock = clock)
         }
 
         is TranscriptRow.Run -> BlockFrame(speakerSkin(Speaker.Agent, agent), edge) {

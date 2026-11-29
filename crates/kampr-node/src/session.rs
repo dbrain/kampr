@@ -121,7 +121,7 @@ const SUB_PAGE: usize = 200;
 /// reached by a narrower query rather than by a longer frame.
 const CONVO_MATCHES: usize = 50;
 
-const CLIENT_VERBS: [&str; 19] = [
+const CLIENT_VERBS: [&str; 20] = [
     "watch",
     "unwatch",
     "answer.submit",
@@ -131,6 +131,7 @@ const CLIENT_VERBS: [&str; 19] = [
     "answer",
     "convo.load",
     "convo.sub",
+    "convo.say",
     "convo.find",
     "convo.steer",
     "convo.set",
@@ -911,6 +912,7 @@ impl Session {
             } => self.find(&pane, &query, backward, from).await,
             ClientMsg::ConvoFind { pane, query } => self.convo_find(&pane, &query),
             ClientMsg::ConvoSub { pane, id, before } => self.convo_sub(&pane, &id, before.as_deref()),
+            ClientMsg::ConvoSay { pane, sub, text, id } => self.convo_say(&pane, sub, &text, id),
             ClientMsg::ConvoSteer { pane, steer, text } => self.convo_steer(&pane, steer, text),
             ClientMsg::ConvoSet { pane, control, value } => self.convo_set(&pane, control, value),
             ClientMsg::ConvoAct { pane, action, args } => self.convo_act(&pane, action, args),
@@ -963,6 +965,9 @@ impl Session {
             Some(pane),
             Some(json!({ "scrollback": scrollback, "conversation": conversation, "reflow": reflow })),
         );
+        if let Some(old) = self.conversations.take(pane) {
+            old.stop();
+        }
         let hold = hand_over(
             &mut self.panes,
             self.wire.outbox(),
@@ -1166,6 +1171,32 @@ impl Session {
                 );
             }
         }
+    }
+
+    /// A paste the composer held is a path in the text: the image becomes a content block, and what
+    /// is left is a file the agent reads by its @-ref. The id the client minted is the one an
+    /// `input.unqueue` can name.
+    fn convo_submit(&self, pane: &str, text: &str, id: Option<String>, when: Option<&str>) {
+        use kampr_core::conversation::{Command, FileRef, When};
+        let (text, images) = lifted(&self.node.state_dir, text);
+        let files = crate::paste::paste_files(&self.node.state_dir, &text);
+        self.convo_command(
+            pane,
+            Command::Input {
+                text,
+                msg_id: id.unwrap_or_else(|| ulid::Ulid::generate().to_string()),
+                images,
+                files: files
+                    .into_iter()
+                    .map(|path| FileRef { path: path.into() })
+                    .collect(),
+                when: match when {
+                    Some("now") => When::Now,
+                    Some("next") => When::Next,
+                    _ => When::Idle,
+                },
+            },
+        );
     }
 
     fn has_conversation(&self, pane: &str) -> bool {
@@ -1477,6 +1508,35 @@ impl Session {
             return;
         }
         self.convo_command(pane, kampr_core::conversation::Command::Steer(steer, text));
+    }
+
+    fn convo_say(&self, pane: &str, sub: String, text: &str, id: String) {
+        if !self.may_write("convo.say", Some(pane)) {
+            return;
+        }
+        self.audit(
+            "convo.say",
+            Some(pane),
+            Some(json!({ "sub": sub, "bytes": text.len() })),
+        );
+        if self.node.resolve(pane).is_none() {
+            let via = self.relayed_as(pane);
+            self.relay_to_peer(
+                pane,
+                json!({ "t": "convo.say", "pane": via, "sub": sub, "text": text, "id": id }),
+            );
+            return;
+        }
+        let (text, images) = lifted(&self.node.state_dir, text);
+        self.convo_command(
+            pane,
+            kampr_core::conversation::Command::Say {
+                sub,
+                text,
+                msg_id: id,
+                images,
+            },
+        );
     }
 
     fn convo_set(&self, pane: &str, control: String, value: Value) {
@@ -1877,6 +1937,15 @@ impl Session {
             Input::Keys(keys) => json!({ "keys": keys.len() }),
         };
         self.audit("input", Some(pane), Some(detail));
+        // Beside the terminal a conversation is taken over, so a whole message is its source's and
+        // never keys for the program in the terminal: no carriage return comes with one.
+        if let Some(id) = &id
+            && session.conversation(&local).is_some_and(|c| c.terminal)
+            && let Some(text) = whole(&input)
+        {
+            self.convo_submit(pane, &text, Some(id.clone()), when.as_deref());
+            return true;
+        }
         if let Some(provider) = session.muffit_of(&local) {
             let typist = from.filter(|_| self.caller == Caller::Hub);
             crate::muffit::input(
@@ -1886,6 +1955,7 @@ impl Session {
                 &local,
                 input,
                 typist,
+                id,
                 &self.conversations,
                 &self.wire,
                 &self.node.state_dir,
@@ -1926,34 +1996,7 @@ impl Session {
                         continue;
                     }
                 };
-                // A paste the composer held is a path in the text: the image becomes a content
-                // block, and what is left is a file the agent reads by its @-ref.
-                let (text, images) = crate::paste::lift_images(&self.node.state_dir, &text);
-                let files = crate::paste::paste_files(&self.node.state_dir, &text);
-                self.convo_command(
-                    pane,
-                    kampr_core::conversation::Command::Input {
-                        text,
-                        // The id the client minted is the one an `input.unqueue` can name.
-                        msg_id: id.clone().unwrap_or_else(|| ulid::Ulid::generate().to_string()),
-                        images: images
-                            .into_iter()
-                            .map(|image| kampr_core::conversation::Image {
-                                mime: image.mime,
-                                data: image.data,
-                            })
-                            .collect(),
-                        files: files
-                            .into_iter()
-                            .map(|path| kampr_core::conversation::FileRef { path: path.into() })
-                            .collect(),
-                        when: match when.as_deref() {
-                            Some("now") => kampr_core::conversation::When::Now,
-                            Some("next") => kampr_core::conversation::When::Next,
-                            _ => kampr_core::conversation::When::Idle,
-                        },
-                    },
-                );
+                self.convo_submit(pane, &text, id.clone(), when.as_deref());
             }
             return true;
         }
@@ -3522,8 +3565,7 @@ pub async fn pump_pane(ctx: PaneStreamCtx) {
     // thirty seconds. The operator's phone exists to answer blocked agents; it cannot be the last
     // thing to hear that one is. This is the same reading the fault above already does, and for
     // the same reason: the herd is state, and a client joining is arriving at it.
-    let mut blocked = herd.borrow().pane(&herd_pane).map(|p| p.agent_status)
-        == Some(kampr_core::provider::AgentStatus::Blocked);
+    let mut blocked = asks_on_screen(&herd.borrow(), &herd_pane);
     // The harness the pane is running, read once: it decides how a question is spelled and how an
     // answer is pressed, and a pane cannot change harness without the pane itself changing.
     let harness = herd.borrow().pane(&herd_pane).and_then(|p| p.agent.clone());
@@ -3718,9 +3760,13 @@ pub async fn pump_pane(ctx: PaneStreamCtx) {
                 if changed.is_err() {
                     return;
                 }
-                let (status, detail) = {
+                let (now_blocked, conversed, detail) = {
                     let model = herd.borrow_and_update();
-                    (model.pane(&herd_pane).map(|p| p.agent_status), pane_fault(&model, &herd_pane))
+                    (
+                        asks_on_screen(&model, &herd_pane),
+                        asks_in_conversation(&model, &herd_pane),
+                        pane_fault(&model, &herd_pane),
+                    )
                 };
                 if detail != fault {
                     fault = detail;
@@ -3732,7 +3778,15 @@ pub async fn pump_pane(ctx: PaneStreamCtx) {
                         return;
                     }
                 }
-                let now_blocked = status == Some(kampr_core::provider::AgentStatus::Blocked);
+                // The conversation that took the pane over publishes its own standing ask, so the
+                // screen's is forgotten rather than cleared over the top of it.
+                if conversed {
+                    blocked = false;
+                    asking = 0;
+                    grace = None;
+                    asked = None;
+                    continue;
+                }
                 if now_blocked != blocked {
                     blocked = now_blocked;
                     asking = if blocked { PENDING_ATTEMPTS } else { 0 };
@@ -3838,6 +3892,35 @@ fn keep_asking(published: bool, asking: u32) -> u32 {
     }
 }
 
+/// The words of an input that is a message and not keys.
+pub(crate) fn whole(input: &Input) -> Option<String> {
+    use kampr_core::conversation::composer::{Line, Step};
+    let text = match input {
+        Input::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        Input::Paste(text) => text.clone(),
+        Input::Keys(_) => return None,
+    };
+    let mut line = Line::default();
+    let steps = line.feed(&(text.replace("\r\n", "\n").replace('\r', "\n") + "\r"));
+    steps.into_iter().find_map(|step| match step {
+        Step::Submit(text) => Some(text),
+        Step::Interrupt => None,
+    })
+}
+
+/// A muffit session's daemon says what it waits on, and the conversation publishes that. Its TUI's
+/// screen is never read for it: whatever numbered list the turn printed would go out as the ask.
+fn asks_in_conversation(model: &crate::herd::HerdModel, pane: &str) -> bool {
+    model
+        .pane(pane)
+        .is_some_and(|p| p.agent.as_deref() == Some(kampr_muffit::AGENT))
+}
+
+fn asks_on_screen(model: &crate::herd::HerdModel, pane: &str) -> bool {
+    !asks_in_conversation(model, pane)
+        && model.pane(pane).map(|p| p.agent_status) == Some(kampr_core::provider::AgentStatus::Blocked)
+}
+
 /// Claude publishes nothing about a pending request until after it is answered (probe #42), so
 /// the question comes off the screen and `source` says so. A cleared prompt is the same message
 /// with no question, which is the only way a client can tell the strip to go away.
@@ -3884,6 +3967,19 @@ async fn send_pending(
         source: PendingSource::Screen,
     });
     sent.then_some(true)
+}
+
+/// A line with the pictures pasted into it taken out, for a source that takes them as themselves.
+fn lifted(state_dir: &std::path::Path, line: &str) -> (String, Vec<kampr_core::conversation::Image>) {
+    let (text, images) = crate::paste::lift_images(state_dir, line);
+    let images = images
+        .into_iter()
+        .map(|image| kampr_core::conversation::Image {
+            mime: image.mime,
+            data: image.data,
+        })
+        .collect();
+    (text, images)
 }
 
 /// A headless Claude pane answers through its conversation, not a terminal keystroke. A muffit

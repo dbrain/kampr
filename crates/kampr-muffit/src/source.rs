@@ -126,17 +126,22 @@ async fn commands_to_follow(mut commands: mpsc::Receiver<Command>, outgoing: mps
             } => Some(follow::Command::Input {
                 text,
                 msg_id,
-                images: images
-                    .into_iter()
-                    .map(|image| Image {
-                        mime: image.mime,
-                        data: image.data,
-                    })
-                    .collect(),
+                images: images.into_iter().map(image_of).collect(),
             }),
             Command::Older { before } => Some(follow::Command::Older { before }),
             Command::Find { query, cap } => Some(follow::Command::Find { query, cap }),
             Command::Sub { id, before } => Some(follow::Command::Sub { id, before }),
+            Command::Say {
+                sub,
+                text,
+                msg_id,
+                images,
+            } => Some(follow::Command::Say {
+                sub,
+                text,
+                msg_id,
+                images: images.into_iter().map(image_of).collect(),
+            }),
             Command::Steer(kind, text) => Some(follow::Command::Steer { kind, text }),
             Command::Set { control, value } => Some(follow::Command::Set { control, value }),
             Command::Act { action, args } => Some(follow::Command::Act { action, args }),
@@ -153,6 +158,13 @@ async fn commands_to_follow(mut commands: mpsc::Receiver<Command>, outgoing: mps
         if outgoing.send(mapped).await.is_err() {
             return;
         }
+    }
+}
+
+fn image_of(image: kampr_core::conversation::Image) -> Image {
+    Image {
+        mime: image.mime,
+        data: image.data,
     }
 }
 
@@ -182,6 +194,17 @@ fn update_of(update: follow::Update) -> Update {
         follow::Update::Cost(cost) => Update::Cost(cost),
         follow::Update::Live(live) => Update::Live(live),
         follow::Update::Acted { action, ok, text } => Update::Acted { action, ok, text },
+        follow::Update::Said {
+            sub,
+            msg_id,
+            ok,
+            text,
+        } => Update::Said {
+            sub,
+            msg_id,
+            ok,
+            text,
+        },
         follow::Update::Missing(message) => Update::Missing(message),
         follow::Update::Failed(message) => Update::Failed(message),
     }

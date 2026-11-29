@@ -15,6 +15,7 @@ mod convo;
 pub(crate) mod fake;
 mod linked;
 mod live;
+mod messages;
 mod refused;
 mod roles;
 mod sources;
@@ -244,8 +245,9 @@ impl Client {
 }
 
 /// Every conversation verb that changes the session rather than reading it.
-pub(crate) fn writes(pane: &str) -> [Value; 4] {
+pub(crate) fn writes(pane: &str) -> [Value; 5] {
     [
+        json!({ "t": "convo.say", "pane": pane, "sub": "s1.s1", "text": "use tabs", "id": "w1" }),
         json!({ "t": "convo.steer", "pane": pane, "steer": "stop" }),
         json!({ "t": "convo.set", "pane": pane, "control": "permissions", "value": "auto" }),
         json!({ "t": "convo.act", "pane": pane, "action": "context.compact", "args": {} }),

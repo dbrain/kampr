@@ -157,3 +157,12 @@ fun FileAffordance(path: String, attachments: AttachmentStore, modifier: Modifie
         }
     }
 }
+
+// The target of a call that names a file, as the name itself. Null is a path there is no pressing:
+// a read-only device, or a recording, whose press is the player's own row.
+@Composable
+fun fileLink(path: String?, attachments: AttachmentStore): (() -> Unit)? {
+    if (path == null || LocalPaneIo.current.readOnly || soundType(path) != null) return null
+    val openPlace = LocalOpenPlace.current
+    return { openPlace(filePlace(attachments.pane, path)) }
+}

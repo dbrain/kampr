@@ -24,10 +24,11 @@ class PendingSend(
     // The replies already on the pane when the harness said it took this one: any other is the
     // answer to it, which retires a send whose own record never matches (a slash command's).
     internal val replies: Set<String> = emptySet(),
+    val why: String? = null,
 ) {
     enum class State { Sending, Undelivered, Unseen, Delivered }
 
-    internal fun with(state: State, replies: Set<String> = this.replies) = PendingSend(id, text, state, at, key, known, queuedBefore, replies)
+    internal fun with(state: State, replies: Set<String> = this.replies, why: String? = null) = PendingSend(id, text, state, at, key, known, queuedBefore, replies, why)
 }
 
 // Replies this client has sent and the harness has not yet been seen to take, held on the pane
@@ -43,6 +44,7 @@ class PendingSends {
     // for a later identical send.
     private val owed = mutableListOf<PendingSend>()
     private val spent = mutableSetOf<String>()
+    private val unclaimed = mutableMapOf<String, List<String>>()
 
     val all: List<PendingSend> get() = sends
 
@@ -68,6 +70,20 @@ class PendingSends {
         val key = sentKey(text)
         val at = sends.indexOfFirst { it.key == key && it.state != PendingSend.State.Delivered }
         if (at >= 0) sends[at] = sends[at].with(PendingSend.State.Delivered, replies = repliesIn(turns))
+    }
+
+    fun said(id: String, ok: Boolean, why: String?) {
+        val at = sends.indexOfFirst { it.id == id }
+        if (at < 0) return
+        sends[at] = if (ok) sends[at].with(PendingSend.State.Delivered) else sends[at].with(PendingSend.State.Undelivered, why = why)
+    }
+
+    fun refused(why: String) = onTheirWay { it.with(PendingSend.State.Undelivered, why = why) }
+
+    fun dropped() = onTheirWay { it.with(PendingSend.State.Unseen) }
+
+    private fun onTheirWay(move: (PendingSend) -> PendingSend) {
+        for (at in sends.indices) if (sends[at].state == PendingSend.State.Sending) sends[at] = move(sends[at])
     }
 
     fun expired(id: String) {
@@ -102,6 +118,27 @@ class PendingSends {
                 taken++
                 sends.remove(send)
                 owed += send
+            }
+        }
+    }
+
+    // A worker is handed whatever waited for it as one turn, its messages joined by a blank line.
+    fun read(turns: List<Turn>) {
+        if (sends.isEmpty()) {
+            unclaimed.clear()
+            return
+        }
+        for (turn in turns) {
+            if (turn.role != "user" || turn.kind != null) continue
+            var left = unclaimed[turn.id] ?: wordsOf(turn).flatMap(::paragraphs)
+            for (send in sends.toList()) {
+                if (turn.id in send.known) continue
+                val words = paragraphs(send.text).ifEmpty { continue }
+                val at = left.windowed(words.size).indexOf(words)
+                if (at < 0) continue
+                left = left.take(at) + left.drop(at + words.size)
+                unclaimed[turn.id] = left
+                sends.remove(send)
             }
         }
     }
@@ -147,6 +184,10 @@ fun sentKey(text: String): String = text
     .filter { it.isNotEmpty() && "/pastes/" !in it && !IMAGE_MARKER.matches(it) }
     .joinToString(" ")
 
-private fun recordedKey(turn: Turn): String = sentKey(
-    turn.blocks.filterIsInstance<Block.Md>().filter { it.att == null }.joinToString(" ") { it.text },
-)
+private fun recordedKey(turn: Turn): String = sentKey(wordsOf(turn).joinToString(" "))
+
+private fun wordsOf(turn: Turn): List<String> = turn.blocks.filterIsInstance<Block.Md>().filter { it.att == null }.map { it.text }
+
+private val BLANK_LINE = Regex("""\n[ \t\r]*\n""")
+
+private fun paragraphs(text: String): List<String> = text.split(BLANK_LINE).map(::sentKey).filter { it.isNotEmpty() }

@@ -307,6 +307,9 @@ async fn billing_rate_limit_and_the_window_reach_their_frames() {
     let (_h, mut client, id) = watched(&fake).await;
     abilities(&mut client, &id, "facts", "billing").await;
     fake.snapshot(snapshot(json!({
+        "context": { "measured_prompt_tokens": null, "pressure": { "estimated_tokens": 0, "budget": 32000 } }
+    })));
+    fake.snapshot(snapshot(json!({
         "billed_to": "openai-main: gpt-4",
         "rate_limit": { "limited": true, "retry_after_ms": 30000 },
         "context": { "measured_prompt_tokens": 1200, "pressure": { "estimated_tokens": 1000, "budget": 200000 } }
@@ -336,7 +339,7 @@ async fn billing_rate_limit_and_the_window_reach_their_frames() {
 async fn prompt_events_raise_and_settle_the_pending_ask() {
     let fake = daemon().await;
     let (_h, mut client, id) = watched(&fake).await;
-    let hello = &fake.attach_frames("hello")[0];
+    let hello = eventually("the hello", || fake.attach_frames("hello").into_iter().next()).await;
     assert!(has(&hello["capabilities"], "events"), "{hello}");
     let prompt = json!({ "id": 5, "tool": "bash", "action": "run rm -rf target" });
     fake.push(
@@ -472,4 +475,62 @@ async fn a_question_nobody_is_watching_is_the_warm_reads_pending() {
     assert_eq!(pending["question"], "Which approach?", "{warm}");
     assert_eq!(pending["id"], "q3", "{warm}");
     assert_eq!(pending["options"][1]["label"], "Patch", "{warm}");
+}
+
+async fn said(client: &mut Client, id: &str, msg: &str) -> Value {
+    client
+        .frame(&format!("an answer to {msg}"), |f| {
+            f["t"] == "convo.said" && f["pane"] == id && f["id"] == msg
+        })
+        .await
+}
+
+fn say(pane: &str, worker: &str, msg: &str) -> Value {
+    json!({ "t": "convo.say", "pane": pane, "sub": worker, "text": "use tabs", "id": msg })
+}
+
+#[tokio::test]
+async fn a_message_to_a_worker_goes_to_the_worker_and_is_answered_for() {
+    let fake = daemon().await;
+    fake.speak(312);
+    let (_h, mut client, id) = watched(&fake).await;
+    abilities(&mut client, &id, "input", "workers").await;
+
+    client.send(say(&id, "s1.s1", "w1")).await;
+    let taken = said(&mut client, &id, "w1").await;
+    assert_eq!(
+        (&taken["ok"], &taken["sub"], &taken["text"]),
+        (&json!(true), &json!("s1.s1"), &Value::Null),
+        "{taken}"
+    );
+    assert_eq!(
+        fake.posts("/sessions/s1.s1/input"),
+        [json!({ "text": "use tabs", "msg_id": "w1" })]
+    );
+
+    fake.finish_worker("s1.s1");
+    for (worker, msg, why) in [
+        ("s1.s1", "w2", "it has finished"),
+        ("other.s1", "w3", "no such conversation"),
+    ] {
+        client.send(say(&id, worker, msg)).await;
+        let refused = said(&mut client, &id, msg).await;
+        assert_eq!(refused["ok"], json!(false), "{refused}");
+        assert!(refused["text"].as_str().unwrap().contains(why), "{refused}");
+    }
+    assert!(fake.posts("/sessions/other.s1/input").is_empty());
+    assert!(fake.posts("/sessions/s1/input").is_empty(), "the parent was told");
+}
+
+#[tokio::test]
+async fn a_daemon_whose_workers_take_no_messages_is_sent_none() {
+    let fake = daemon().await;
+    fake.speak(311);
+    let (_h, mut client, id) = watched(&fake).await;
+    let declared = abilities(&mut client, &id, "input", "unqueue").await;
+    assert!(!has(&declared["abilities"]["input"], "workers"), "{declared}");
+    client.send(say(&id, "s1.s1", "w1")).await;
+    let refused = said(&mut client, &id, "w1").await;
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert!(fake.posts("/sessions/s1.s1/input").is_empty());
 }

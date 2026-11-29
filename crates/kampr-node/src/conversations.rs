@@ -30,6 +30,12 @@ impl ConversationLink {
     }
 }
 
+impl Drop for ConversationLink {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// One per socket, keyed by the pane the socket is watching: the conversation it has open.
 #[derive(Default)]
 pub struct Conversations(HashMap<String, ConversationLink>);
@@ -192,6 +198,18 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
             ok,
             text,
         }),
+        Update::Said {
+            sub,
+            msg_id,
+            ok,
+            text,
+        } => wire.send(&ServerMsg::ConvoSaid {
+            pane: pane.into(),
+            sub,
+            id: msg_id,
+            ok,
+            text,
+        }),
         Update::Missing(message) => wire.error(ErrorCode::NotFound, &message, Some(pane)),
         Update::Failed(message) => wire.error(ErrorCode::SessionUnavailable, &message, Some(pane)),
         // The seam's wider vocabulary has no wire frame until the wire learns it.
@@ -252,6 +270,22 @@ pub fn session_pane(local: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use kampr_core::conversation::{Ask, AskAbility};
+
+    // A socket cancelled rather than closed drops its conversations without stopping them.
+    #[tokio::test]
+    async fn a_dropped_conversation_ends() {
+        let (commands, received) = tokio::sync::mpsc::channel(1);
+        let (alive, mut ended) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let _held = (received, alive);
+            std::future::pending::<()>().await;
+        });
+        drop(super::ConversationLink { commands, task });
+        tokio::time::timeout(std::time::Duration::from_secs(5), &mut ended)
+            .await
+            .expect("the conversation outlived its link")
+            .expect_err("nothing is sent");
+    }
 
     // The conversation seam answers its own questions — a headless Claude, Codex or muffit is
     // told the answer, never typed at — so its card must not say it came off a transcript.

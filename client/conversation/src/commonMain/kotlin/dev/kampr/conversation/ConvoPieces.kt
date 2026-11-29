@@ -48,7 +48,6 @@ import dev.kampr.shared.ui.PaneClock
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PrimaryAction
 import dev.kampr.shared.ui.SheetHeader
-import dev.kampr.shared.ui.SheetSection
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edge
@@ -130,6 +129,14 @@ fun liveTurnOf(live: LiveTurn?): Turn? {
     return if (blocks.isEmpty()) null else Turn(id = LIVE_TURN_ID, role = "assistant", blocks = blocks)
 }
 
+// A source that says the message being written both ways — muffit, for clients that read only one
+// of them — is drawn from the seam's, which carries the calls still being typed. Both have the one
+// id, and a list drawing an id twice throws.
+fun withLiveEdge(turns: List<Turn>, live: LiveTurn?): List<Turn> {
+    val edge = liveTurnOf(live) ?: return turns
+    return turns.filter { it.id != LIVE_TURN_ID } + edge
+}
+
 // A permission-style answer, as the seam's own `Reply`: the node's `key_of` maps the same three
 // keys to the same words, so a node that has never heard of the field behaves exactly as it did,
 // and one that routes the reply receives the structured answer the dock meant.
@@ -203,11 +210,17 @@ fun TroubleBanner(
 }
 
 @Composable
+private fun WordButton(word: String, color: Color, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        KText(word, Kampr.tokens.type.buttonSmall, color)
+    }
+}
+
+@Composable
 private fun FixButton(label: String, onFix: () -> Unit, tokens: KamprTokens) {
     val shape = RoundedCornerShape(tokens.radii.sm)
-    KText(
+    WordButton(
         label,
-        tokens.type.buttonSmall,
         tokens.color.onAccent,
         Modifier
             .background(tokens.color.blocked, shape)
@@ -217,51 +230,26 @@ private fun FixButton(label: String, onFix: () -> Unit, tokens: KamprTokens) {
     )
 }
 
-// The facts line under the composer: one line that says what the header details would say at
-// length, and takes no room at all where the source declares no drawn fact or the facts have
-// not arrived. A tap opens the session sheet, which is the whole of the detail.
-@Composable
-fun FactsLine(
-    pane: PaneState,
-    now: Double,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = Kampr.tokens
-    if (pane.abilities.facts.none { it in AbilityWords.FACTS_DRAWN }) return
-    // Who pays first: it is the fact a phone's one line must not cut off, and the model and the
-    // window are what the reader already knows best.
-    val parts = buildList {
+// The model on a line of its own, because a local one's name is a line long, and under it who pays
+// first: that is the fact a phone must not cut off.
+data class FooterFacts(val model: String?, val rest: String?)
+
+fun factsOf(pane: PaneState, now: Double): FooterFacts? {
+    if (pane.abilities.facts.none { it in AbilityWords.FACTS_DRAWN }) return null
+    val rest = buildList {
         pane.session?.billing?.let { billingWord(it) }?.let { add(it) }
-        pane.session?.model?.let { add(it) }
         pane.context?.let { add(contextWord(it)) }
         pane.limits?.let { limitsWord(it, now) }?.let { add(it) }
-    }
-    if (parts.isEmpty()) return
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(tokens.color.bar)
-            .edgeBottom()
-            .touchable()
-            .action("Open the session details", onOpen)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        IconGlyph(ConversationIcons.speech, 11.dp, tokens.color.dim)
-        KText(
-            parts.joinToString(" · "),
-            tokens.type.micro,
-            tokens.color.dim,
-            Modifier.weight(1f),
-            maxLines = 1,
-        )
-        IconGlyph(ConversationIcons.chevronUp, 10.dp, tokens.color.mute)
-    }
+    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    val model = pane.session?.model
+    return if (model == null && rest == null) null else FooterFacts(model, rest)
 }
 
+fun canStop(pane: PaneState): Boolean = pane.runState == "running" && pane.abilities.canInterrupt
+
 const val TASKS_OPEN = "tasks:open"
+
+fun runningTasks(pane: PaneState): List<Task> = pane.tasks.filter { it.state != "ended" }
 
 // What a task's row says out loud: the name, the kind, and how long it has been running.
 fun taskSpoken(task: Task, nowMillis: Double): String {
@@ -285,16 +273,15 @@ fun ActivityBar(
     now: Double = wallClockMillis(),
     maxHeight: Dp = Dp.Unspecified,
 ) {
-    val tasks = pane.tasks
+    val tasks = runningTasks(pane)
     if (tasks.isEmpty()) return
     val tokens = Kampr.tokens
-    val running = tasks.count { it.state != "ended" }
     val shape = RoundedCornerShape(tokens.radii.md)
     val foldable = tasks.size > 1
     val shown = if (foldable && !open) emptyList() else tasks
     // Folded, the bar names the newest thing running: a count alone says something is happening
     // and not what.
-    val newest = tasks.filter { it.state != "ended" }.maxByOrNull { parseIsoMillis(it.since) ?: 0.0 }
+    val newest = tasks.maxByOrNull { parseIsoMillis(it.since) ?: 0.0 }
     DisableSelection {
         Column(
             modifier
@@ -305,40 +292,30 @@ fun ActivityBar(
                 .edge(tokens.card, shape)
                 .announce(
                     if (shown.isEmpty()) {
-                        "$running running, folded: ${tasks.joinToString { taskSpoken(it, now) }}"
+                        "${tasks.size} running, folded: ${tasks.joinToString { taskSpoken(it, now) }}"
                     } else {
                         tasks.joinToString("; ") { taskSpoken(it, now) }
                     },
                 )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 12.dp),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (!foldable) {
-                            Modifier
-                        } else {
-                            Modifier
-                                .touchable(LocalTouch.current)
-                                .action(if (open) "Hide the tasks" else "Show the tasks", onFold, selected = open)
-                        },
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LabelText(
-                    if (running == 1) "1 running" else "$running running",
-                    tokens.type.metaSmall,
-                    tokens.color.mute,
-                )
-                if (shown.isEmpty() && newest != null) {
-                    KText("· ${taskLabel(newest)}", tokens.type.meta, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
-                } else {
-                    Box(Modifier.weight(1f))
-                }
-                if (foldable) {
+            // One task names itself on its own row, so there is no count to say and nothing to fold.
+            if (foldable) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .touchable(LocalTouch.current)
+                        .action(if (open) "Hide the tasks" else "Show the tasks", onFold, selected = open),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Mark(tokens.color.working, MarkShape.Circle, 7.dp)
+                    LabelText("${tasks.size} running", tokens.type.metaSmall, tokens.color.text)
+                    if (shown.isEmpty() && newest != null) {
+                        KText("· ${taskLabel(newest)}", tokens.type.meta, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
+                    } else {
+                        Box(Modifier.weight(1f))
+                    }
                     IconGlyph(
                         if (open) ConversationIcons.chevronUp else ConversationIcons.chevronDown,
                         12.dp,
@@ -351,10 +328,9 @@ fun ActivityBar(
             if (shown.isNotEmpty()) {
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     shown.forEach { task ->
-                        TaskRow(task, pane.tasks, now, onOpenTask)
+                        TaskRow(task, tasks, now, onOpenTask)
                     }
                 }
             }
@@ -399,7 +375,7 @@ private fun TaskRow(
         )
         IconGlyph(
             when (task.kind) {
-                "agent" -> ConversationIcons.branch
+                "agent", "worker" -> ConversationIcons.branch
                 "shell" -> KamprIcons.tool
                 else -> ConversationIcons.play
             },
@@ -519,13 +495,15 @@ fun SessionSheet(
     breakpoint: Breakpoint,
     onDismiss: () -> Unit,
     now: Double = wallClockMillis(),
+    focus: String? = null,
+    onOpenTask: (Task) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var confirmControl by remember { mutableStateOf<Control?>(null) }
     var confirmValue by remember { mutableStateOf<JsonElement?>(null) }
     var confirmAction by remember { mutableStateOf<Action?>(null) }
     val needle = query.trim().lowercase()
-    val controls = pane.controls.filter { needle.isEmpty() || it.label.lowercase().contains(needle) || it.id.lowercase().contains(needle) }
+    val controls = pane.controls.filter { needle.isEmpty() || it.label.lowercase().contains(needle) || it.id.lowercase().contains(needle) }.sortedByDescending { it.id == focus }
     val actions = pane.actions.filter { needle.isEmpty() || it.label.lowercase().contains(needle) || it.id.lowercase().contains(needle) }
     val facts = pane.session
     BottomSheet(breakpoint, onDismiss) {
@@ -566,7 +544,7 @@ fun SessionSheet(
                 onText = { query = it },
             )
             if (controls.isNotEmpty()) {
-                SheetSection("Controls")
+                LabelText("Controls", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
                 controls.forEach { control ->
                     ControlRow(
                         control,
@@ -594,7 +572,7 @@ fun SessionSheet(
                 }
             }
             if (actions.isNotEmpty()) {
-                SheetSection("Actions")
+                LabelText("Actions", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
                 actions.forEach { action ->
                     ActionRow(
                         action,
@@ -613,6 +591,11 @@ fun SessionSheet(
                         },
                     )
                 }
+            }
+            val finished = pane.tasks.filter { it.state == "ended" }
+            if (finished.isNotEmpty() && needle.isEmpty()) {
+                LabelText("Finished", Kampr.tokens.type.sectionLabel, Kampr.tokens.color.mute)
+                finished.forEach { TaskRow(it, finished, now, onOpenTask) }
             }
             pane.acted?.let { acted ->
                 KText(
@@ -659,16 +642,18 @@ private fun ControlRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                LabelText(control.label, tokens.type.metaSmall, tokens.color.mute)
-                KText(controlValueWord(control) ?: "—", tokens.type.meta, tokens.color.text, maxLines = 1)
+                KText(control.label, tokens.type.bodyStrong, tokens.color.text)
+                // A choice ticks its value in the list below, and a toggle says it on its button.
+                if (control.kind != "toggle" && !control.ticked) {
+                    KText(controlValueWord(control) ?: "—", tokens.type.caption, tokens.color.text, maxLines = 1)
+                }
             }
             when {
                 control.kind == "toggle" -> {
                     val v = control.value
                     val on = v is JsonPrimitive && v.booleanOrNull == true
-                    KText(
+                    WordButton(
                         if (on) "on" else "off",
-                        tokens.type.buttonSmall,
                         if (on) tokens.color.onAccent else tokens.color.dim,
                         Modifier
                             .background(if (on) tokens.color.accent else tokens.color.raise, shape)
@@ -687,9 +672,8 @@ private fun ControlRow(
                 control.choice -> Unit
 
                 else -> {
-                    KText(
+                    WordButton(
                         "Change",
-                        tokens.type.buttonSmall,
                         tokens.color.text,
                         Modifier
                             .background(tokens.color.raise, shape)
@@ -737,6 +721,8 @@ private fun valueElement(control: Control, text: String): JsonElement = if (cont
 // `kind` is an open string, so a control that lists options is a choice whatever word it came with.
 private val Control.choice: Boolean get() = kind == "choice" || (kind != "toggle" && options.isNotEmpty())
 
+private val Control.ticked: Boolean get() = choice && options.any { it.value == valueWord(value) }
+
 // The option's own name for a control's value: the source's value is a word for the machine
 // (`acceptEdits`), and the label beside it is the word for the reader.
 fun controlValueWord(control: Control): String? {
@@ -757,8 +743,7 @@ private fun ChoiceOptions(control: Control, onPick: (JsonElement) -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(if (current) tokens.color.accentSoft else tokens.color.surface2, shape)
-                    .edge(if (current) BorderSpec(1.5.dp, tokens.color.accent) else tokens.card, shape)
+                    .then(if (current) Modifier.background(tokens.color.accentSoft, shape).edge(BorderSpec(1.dp, tokens.color.accent), shape) else Modifier)
                     .touchable(LocalTouch.current)
                     .action(
                         "Set ${control.label} to ${option.label}",
@@ -771,7 +756,7 @@ private fun ChoiceOptions(control: Control, onPick: (JsonElement) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 KText(if (current) "✓" else "", tokens.type.buttonSmall, tokens.color.accent, Modifier.width(14.dp))
-                KText(option.label, if (current) tokens.type.buttonSmall else tokens.type.meta, tokens.color.text, Modifier.weight(1f))
+                KText(option.label, if (current) tokens.type.buttonSmall else tokens.type.caption, tokens.color.text, Modifier.weight(1f))
                 option.detail?.let {
                     KText(it, tokens.type.micro, tokens.color.dim, maxLines = 2)
                 }
@@ -834,14 +819,13 @@ private fun ActionRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                LabelText(action.label, tokens.type.metaSmall, tokens.color.mute)
+                KText(action.label, tokens.type.bodyStrong, tokens.color.text)
                 action.detail?.let {
                     KText(it, tokens.type.micro, tokens.color.dim, maxLines = 2)
                 }
             }
-            KText(
+            WordButton(
                 if (action.args.isEmpty()) "Run" else "…",
-                tokens.type.buttonSmall,
                 tokens.color.onAccent,
                 Modifier
                     .background(tokens.color.accent, shape)
@@ -896,9 +880,8 @@ private fun ArgField(spec: ArgSpec, text: String, onChange: (String) -> Unit) {
             LabelText(spec.label, tokens.type.metaSmall, tokens.color.mute, Modifier.width(90.dp))
             spec.options.forEach { option ->
                 val picked = text == option
-                KText(
+                WordButton(
                     option,
-                    tokens.type.buttonSmall,
                     if (picked) tokens.color.onAccent else tokens.color.text,
                     Modifier
                         .background(if (picked) tokens.color.accent else tokens.color.raise, shape)
@@ -956,54 +939,4 @@ fun SuggestStrip(
             }
         }
     }
-}
-
-// The composer's row for a running turn: stop it. Send-now lives beside the box itself, where
-// the line it sends is, and the stop is the nudge that needs no words. Each is drawn only where
-// the source declared the word it sends — a source that cannot be interrupted has no stop to
-// offer, and a row with nothing on it takes no room.
-@Composable
-fun ConvoSendBar(
-    pane: PaneState,
-    io: PaneIo,
-    modifier: Modifier = Modifier,
-) {
-    if (pane.runState != "running") return
-    val abilities = pane.abilities
-    if (!abilities.canInterrupt) return
-    val tokens = Kampr.tokens
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(tokens.color.bar)
-            .edgeBottom()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        LabelText("turn running", tokens.type.metaSmall, tokens.color.working, Modifier.weight(1f))
-        SendBarButton("Stop", { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }, tokens.color.raise, tokens.color.text, "Stop the running turn", tokens)
-    }
-}
-
-@Composable
-private fun SendBarButton(
-    label: String,
-    onClick: () -> Unit,
-    bg: Color,
-    fg: Color,
-    say: String,
-    tokens: KamprTokens,
-) {
-    val shape = RoundedCornerShape(tokens.radii.pill)
-    KText(
-        label,
-        tokens.type.buttonSmall,
-        fg,
-        Modifier
-            .background(bg, shape)
-            .touchable(LocalTouch.current)
-            .action(say, onClick, shape)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-    )
 }

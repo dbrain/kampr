@@ -4,7 +4,7 @@ use serde_json::json;
 use super::{Convo, Reading, Transcript, decode};
 
 /// Never a handle a node hands out, so no `convo.sub` page is ever filed under it.
-const CONTEXT: &str = "pending.context";
+pub(super) const CONTEXT: &str = "pending.context";
 
 impl Convo {
     /// The pending question's whole context, read where the transcript is drawn and left with esc
@@ -46,6 +46,7 @@ fn reading(pending: &Pending) -> Option<Reading> {
     Some(Reading {
         id: CONTEXT.to_string(),
         head,
+        landed: true,
         held: Transcript {
             turns: decode(&[turn]),
             scroll: usize::MAX,

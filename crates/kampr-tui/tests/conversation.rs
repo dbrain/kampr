@@ -33,6 +33,8 @@ mod declared;
 mod headless;
 #[path = "conversation/programs.rs"]
 mod programs;
+#[path = "conversation/workers.rs"]
+mod workers;
 
 const BEAT: Duration = Duration::from_secs(2);
 /// Long enough for a frame the client wrote to reach the scripted node over a loopback socket,

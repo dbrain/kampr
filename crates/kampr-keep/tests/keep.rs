@@ -214,17 +214,19 @@ fn state_reads_the_childs_proc_files_as_its_ancestor() {
     assert!(
         until(SOON, || {
             got = kampr_keep::state(&live.session).ok();
-            got.as_ref()
-                .and_then(|s| s.procs.first())
-                .and_then(|p| p.syscall.as_deref())
-                .is_some_and(|s| s.split(' ').nth(1) == Some("0x0"))
+            // A shell that has not yet become `cat` makes the same call.
+            got.as_ref().and_then(|s| s.procs.first()).is_some_and(|p| {
+                p.stat.as_deref().is_some_and(|s| s.contains("(cat)"))
+                    && p.syscall
+                        .as_deref()
+                        .is_some_and(|s| s.split(' ').nth(1) == Some("0x0"))
+            })
         }),
         "{got:?}"
     );
     let got = got.expect("state");
     let me = &got.procs[0];
     assert_eq!(me.pid, child);
-    assert!(me.stat.as_deref().is_some_and(|s| s.contains("(cat)")));
     assert_eq!(me.fd0, got.tty);
     assert!(got.tty.as_deref().is_some_and(|t| t.starts_with("/dev/pts/")));
 }

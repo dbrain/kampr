@@ -5,6 +5,7 @@
 //! state and input on one side, paint on the other.
 
 use super::{App, Screen, View};
+use crate::convo::box_of;
 use crate::keymap::Mode;
 use crate::render::fit::{self, Pan, Placement};
 use crate::render::grid::{self, Grid, Highlight};
@@ -473,11 +474,14 @@ impl App {
             // The box is the bottom of the surface and the transcript gets what is left. It is
             // always drawn, empty or not: a conversation with no visible way to answer it is the
             // whole of what was wrong with this view.
-            let wanted = self.composer.height(pane, surface.width, role.writes());
+            let worker = self.worker(pane);
+            let typing = box_of(pane, worker.as_ref().map(|w| w.id.as_str()));
+            let wanted = self
+                .composer
+                .height(&typing, surface.width, role.writes(), worker.as_ref());
             let rows = wanted.min(surface.height.saturating_sub(1));
-            let declared = self
-                .declared
-                .lines(pane, self.composer.text(pane), surface.width, &t);
+            let draft = worker.is_none().then(|| self.composer.text(pane));
+            let declared = self.declared.lines(pane, draft, surface.width, &t);
             let told = (declared.len() as u16).min(surface.height.saturating_sub(rows + 1));
             let above = Rect {
                 height: surface.height - rows - told,
@@ -499,8 +503,14 @@ impl App {
             let marks = self
                 .convo
                 .render(frame.buffer_mut(), above, pane, &t, &mut self.images, role);
-            self.composer
-                .render(frame.buffer_mut(), box_at, pane, &t, role.writes());
+            self.composer.render(
+                frame.buffer_mut(),
+                box_at,
+                &typing,
+                &t,
+                role.writes(),
+                worker.as_ref(),
+            );
             if let Some(pending) = self.convo.pending(pane) {
                 layout.chips.push(Chips {
                     pane: pane.to_string(),

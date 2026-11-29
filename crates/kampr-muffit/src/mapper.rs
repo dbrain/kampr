@@ -1,6 +1,7 @@
 use crate::wire::{ContentBlock, DiffHunk, Liveness, Subagent, ToolCallStatus, TranscriptEntry};
 use kampr_journal::{Block, CodeRole, Role, ToolState, Turn};
 use std::collections::HashMap;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const SUMMARY_CHARS: usize = 120;
 const DELEGATE: &str = "delegate";
@@ -240,7 +241,7 @@ impl TurnBuilder {
 /// One `WireTranscriptEntry` is one turn, `m<seq>`; a `tool` entry folds into the turns whose calls
 /// it answers, and `system` entries are not the conversation (docs/18).
 pub fn turns<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>, workers: &Workers) -> Vec<Turn> {
-    let mut built: Vec<(u64, Role, TurnBuilder)> = Vec::new();
+    let mut built: Vec<(&TranscriptEntry, Role, TurnBuilder)> = Vec::new();
     let mut owner: HashMap<String, usize> = HashMap::new();
     for entry in entries {
         let role = match entry.role.as_str() {
@@ -267,19 +268,26 @@ pub fn turns<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>, workers
             }
         }
         if let (Some(role), Some(own)) = (role, own) {
-            built.push((entry.seq, role, own));
+            built.push((entry, role, own));
         }
     }
     built
         .into_iter()
-        .filter_map(|(seq, role, builder)| {
+        .filter_map(|(entry, role, builder)| {
             let blocks = builder.blocks(workers, true);
             (!blocks.is_empty()).then(|| Turn {
                 blocks,
-                ..Turn::new(turn_id(seq), role, None)
+                ..Turn::new(turn_id(entry.seq), role, entry.time_unix_ms.and_then(stamp))
             })
         })
         .collect()
+}
+
+fn stamp(unix_ms: u64) -> Option<String> {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(unix_ms) * 1_000_000)
+        .ok()?
+        .format(&Rfc3339)
+        .ok()
 }
 
 fn arg_title(args: &str) -> Option<String> {

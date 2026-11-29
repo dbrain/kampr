@@ -1,8 +1,14 @@
 package dev.kampr.conversation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,10 +17,12 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
+import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
-import dev.kampr.shared.ui.LabelText
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.touchable
+import dev.kampr.shared.util.elapsedSpan
+import dev.kampr.shared.util.parseIsoMillis
 
 // What a reply says about itself in one line: how much of it there is, and — put away — the first
 // thing it said. "Steps" rather than "turns", because a turn is the transcript's word for a record
@@ -44,42 +52,59 @@ fun ReplyHead(
     onToggle: () -> Unit,
     edge: BlockEdge,
     modifier: Modifier = Modifier,
+    working: Boolean = false,
 ) {
     val tokens = Kampr.tokens
     val skin = speakerSkin(Speaker.Agent, agent)
     val stamp = replySpan(reply.at, reply.until, now)
     val held = replyLabel(agent, stamp, reply, collapsed)
     val last = lastMessage(reply)
+    val spent = if (working) null else workedFor(reply)
+    val headline = when {
+        working -> "Working"
+        spent != null -> "Worked for $spent"
+        reply.tools > 0 -> replyTally(reply)
+        else -> skin.label
+    }
     BlockFrame(skin, edge, modifier) {
         DisableSelection {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .touchable(LANDSCAPE_TOUCH)
-                        .action(
-                            if (collapsed) "Show the reply of $held" else "Put away the reply of $held",
-                            onToggle,
-                            selected = !collapsed,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LabelText(skin.label, tokens.type.metaSmall, skin.rail)
-                    if (stamp != null) KText(stamp, tokens.type.micro, tokens.color.mute)
-                    if (collapsed) {
-                        KText(replyGist(reply), tokens.type.meta, tokens.color.dim, Modifier.weight(1f))
-                    } else {
-                        KText(replyTally(reply), tokens.type.meta, tokens.color.mute, Modifier.weight(1f))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .touchable(LANDSCAPE_TOUCH)
+                            .action(
+                                if (collapsed) "Show the reply of $held" else "Put away the reply of $held",
+                                onToggle,
+                                selected = !collapsed,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        KText(headline, tokens.type.caption, tokens.color.dim)
+                        IconGlyph(
+                            if (collapsed) KamprIcons.chevronRight else ConversationIcons.chevronDown,
+                            11.dp,
+                            tokens.color.mute,
+                        )
+                        Box(Modifier.weight(1f))
+                        if (stamp != null) KText(stamp, tokens.type.micro, tokens.color.mute)
                     }
-                    IconGlyph(
-                        if (collapsed) ConversationIcons.chevronDown else ConversationIcons.chevronUp,
-                        12.dp,
-                        tokens.color.mute,
-                    )
+                    if (last.isNotEmpty()) CopyGlyph(last, "last message of the reply of $held", Modifier.offset(x = 12.dp))
                 }
-                if (last.isNotEmpty()) CopyGlyph(last, "last message of the reply of $held")
+                Box(Modifier.padding(bottom = 4.dp).fillMaxWidth().height(1.dp).background(tokens.color.line))
+                if (collapsed) {
+                    KText(replyGist(reply), tokens.type.caption, tokens.color.dim, Modifier.padding(top = 8.dp), maxLines = 1)
+                }
             }
         }
     }
+}
+
+// From the first record to the last, where the harness dates them: muffit does not.
+fun workedFor(reply: Reply): String? {
+    val from = parseIsoMillis(reply.at) ?: return null
+    val to = parseIsoMillis(reply.until) ?: return null
+    return if (to - from < 1000) null else elapsedSpan(to - from)
 }

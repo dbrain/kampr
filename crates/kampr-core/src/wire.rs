@@ -1062,6 +1062,17 @@ pub enum ServerMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// What became of a `convo.say`, named by the id the client gave it: handed to the worker, or
+    /// refused and why.
+    #[serde(rename = "convo.said")]
+    ConvoSaid {
+        pane: String,
+        sub: String,
+        id: String,
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     #[serde(rename = "error")]
     Error {
         code: ErrorCode,
@@ -1276,6 +1287,15 @@ pub enum ClientMsg {
         id: String,
         #[serde(default)]
         before: Option<String>,
+    },
+    /// A message to a conversation this pane launched, where the source declares `workers`. `id`
+    /// is the client's own, and `convo.said` answers to it.
+    #[serde(rename = "convo.say")]
+    ConvoSay {
+        pane: String,
+        sub: String,
+        text: String,
+        id: String,
     },
     /// Search this pane's **whole transcript**, not the turns a client happens to hold.
     ///

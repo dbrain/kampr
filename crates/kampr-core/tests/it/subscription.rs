@@ -644,8 +644,16 @@ async fn a_harness_that_exits_stops_being_the_panes_harness_without_asking_herdr
     };
     assert_eq!(process.pid, child.id());
 
+    let counts = || (fake.count("session.snapshot"), fake.count("pane.process_info"));
+    // The herd is read again as the subscription opens, and that read is not the one under test.
+    let mut asked = counts();
+    let mut quiet = 0;
+    while quiet < 30 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        quiet = if counts() == asked { quiet + 1 } else { 0 };
+        asked = counts();
+    }
     let mut topology = provider.topology();
-    let asked = (fake.count("session.snapshot"), fake.count("pane.process_info"));
     child.kill().expect("kill the harness");
     child.wait().expect("reap the harness");
     reaped(process.pid).await;
@@ -660,7 +668,7 @@ async fn a_harness_that_exits_stops_being_the_panes_harness_without_asking_herdr
         .expect("the harness exiting was not published at once, so nothing rebuilds the herd")
         .expect("the provider went away");
     assert_eq!(
-        (fake.count("session.snapshot"), fake.count("pane.process_info")),
+        counts(),
         asked,
         "herdr was asked whether the process died; procfs already knew"
     );

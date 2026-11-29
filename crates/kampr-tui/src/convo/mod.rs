@@ -13,12 +13,14 @@ mod search;
 mod sheet;
 mod stamps;
 mod strip;
+mod worker;
 
-pub use composer::{Answering, Composer, Typed};
+pub use composer::{Answering, Composer, Typed, box_of};
 pub use declared::{Declared, Held, task_name, trouble_text};
 pub use form::Form;
 pub use search::{Search, Took as Searched};
 pub use sheet::{Do as SheetDo, Kind as SheetKind, Sheet, Took as SheetTook};
+pub use worker::{Lost, Worker};
 
 use crate::image::{Attachment, Images};
 use crate::theme::Theme;
@@ -499,6 +501,7 @@ pub enum More {
 struct Reading {
     id: String,
     head: String,
+    landed: bool,
     held: Transcript,
 }
 
@@ -509,6 +512,7 @@ pub struct Convo {
     /// Panes whose hooks offer was put off with *Not now*, which is this client's alone and lasts
     /// until the conversation is opened again.
     later: HashSet<String>,
+    said: worker::Said,
 }
 
 impl std::fmt::Debug for Reading {
@@ -614,12 +618,14 @@ impl Convo {
                 held.merge(decode(&page.turns));
                 held.cursor = page.cursor.clone();
                 held.more = page.more;
+                self.follow_said(event);
             }
             Event::ConvoTurn { pane, turns, sub } => {
                 let Some(held) = self.receiving(pane, sub.as_deref()) else {
                     return;
                 };
                 held.revise(decode(turns));
+                self.follow_said(event);
             }
             Event::ConvoComposer { pane, text, clear } => {
                 let held = self.panes.entry(pane.clone()).or_default();
@@ -780,9 +786,11 @@ impl Convo {
             Reading {
                 id: launch.id.clone(),
                 head: launch.head.clone(),
+                landed: false,
                 held: Transcript::default(),
             },
         );
+        self.settle_said(pane);
     }
 
     /// Back to the pane's own conversation, and whether there was one to come back from.
@@ -971,8 +979,8 @@ impl Convo {
         let offer = self.hook_offer(pane, role);
         let held = self.panes.entry(pane.to_string()).or_default();
         // **The strips stay the pane's** while a launched conversation is being read. The
-        // question is the pane's to answer and the reply box types into the pane, so a subagent's
-        // transcript borrows the screen and nothing else.
+        // question is the pane's to answer, so a subagent's transcript borrows the screen and, where
+        // its source declares `workers`, the reply box.
         let mut lines = Vec::new();
         if !held.running.is_empty() {
             lines.push(outstanding(&held.running, theme));

@@ -67,7 +67,17 @@ async fn acknowledged(Path(id): Path<String>) -> Response {
     Json(json!({ "id": id })).into_response()
 }
 
-async fn input(Path(id): Path<String>, Json(_): Json<InputRequest>) -> Response {
+async fn input(State(fake): State<Fake>, Path(id): Path<String>, Json(_): Json<InputRequest>) -> Response {
+    let inner = fake.inner.lock().unwrap();
+    if id.contains(".s") && inner.version < 312 {
+        return refused(StatusCode::NOT_FOUND, format!("unknown session: {id}"));
+    }
+    if inner.deaf.contains(&id) {
+        return refused(
+            StatusCode::CONFLICT,
+            format!("worker {id} can't take a message: it has finished (completed)"),
+        );
+    }
     Json(json!({ "id": id })).into_response()
 }
 

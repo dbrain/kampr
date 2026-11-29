@@ -13,6 +13,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -95,11 +96,11 @@ private fun asked(convo: ServerMsg.Convo?): PaneState {
 
 @OptIn(ExperimentalTestApi::class)
 class PendingOverlayTest {
-    // The card floats over the top of the scroll region, so whatever the transcript had drawn
+    // The card floats over the foot of the scroll region, so whatever the transcript had drawn
     // there was behind it — visible in `conversation-portrait.png` as a line of prose sliced
-    // through by the card's top border. Both fixtures, because they are two different ways for
-    // the transcript to reach that band: a short one sits at the top of its own scroll range, and
-    // a long one is parked on its end and had been scrolling *through* the band all along.
+    // through by the card's border. Both fixtures, because they are two different ways for
+    // the transcript to reach that band: a short one that fills its box, and a long one that had
+    // been scrolling *through* the band all along.
     @Test
     fun anOpenQuestionHasNoTranscriptUnderIt() {
         for ((name, convo) in listOf("a transcript that fits" to SHORT, "a transcript that scrolls" to null)) {
@@ -126,6 +127,27 @@ class PendingOverlayTest {
                 )
             }
         }
+    }
+
+    // Beside the reply box, where a thumb is, with nothing of the conversation between the two.
+    @Test
+    fun theQuestionStandsOnTheReplyBox() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(
+                LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone),
+                LocalPaneIo provides RecordingIo,
+            ) {
+                Box(Modifier.size(PORTRAIT.first, PORTRAIT.second)) {
+                    ConversationView(asked(SHORT), demoInfo(), Modifier.fillMaxSize())
+                }
+            }
+        }
+        waitForIdle()
+        val card = onNodeWithContentDescription(ASKING, substring = true).getUnclippedBoundsInRoot()
+        val box = onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val words = onNodeWithText("Seventy-four columns", substring = true).getUnclippedBoundsInRoot()
+        assertTrue(words.bottom <= card.top, "the transcript ends at ${words.bottom}, under a card at ${card.top}")
+        assertTrue(box.top - card.bottom in 0.dp..40.dp, "the card ends at ${card.bottom} and the reply box starts at ${box.top}")
     }
 
     // The report: the card is drawn, its chips are drawn, and pressing one sends nothing. The
@@ -247,7 +269,7 @@ class PendingOverlayTest {
         )
     }
 
-    // The band the card is given comes out of the top of the list, and a lazy list anchors on its
+    // The band the card is given comes out of the foot of the list, and a lazy list anchors on its
     // first visible item — so a question arriving on a reader who is standing on the end of the
     // transcript pushes that end down by the whole height of the card and leaves it there.
     @Test

@@ -9,6 +9,7 @@ pub const SHELL_TASKS: u32 = 306;
 pub const VERBS: u32 = 307;
 pub const CATALOG: u32 = 308;
 pub const BILLING: u32 = 309;
+pub const WORKER_INPUT: u32 = 312;
 
 /// What a pane can draw for a daemon that greeted with `version`: nothing it cannot serve, so a
 /// 3.3 daemon is exactly the pane it always was.
@@ -49,6 +50,9 @@ pub fn abilities(version: u32) -> Abilities {
     if at >= BILLING {
         a.facts.extend([Fact::Billing, Fact::Limits]);
     }
+    if at >= WORKER_INPUT {
+        a.input.insert(InputAbility::Workers);
+    }
     a
 }
 
@@ -59,7 +63,7 @@ mod tests {
     #[test]
     fn each_minor_adds_only_what_it_serves() {
         type Has = Box<dyn Fn(&Abilities) -> bool>;
-        let cases: [(u32, Has); 6] = [
+        let cases: [(u32, Has); 7] = [
             (QUESTION, Box::new(|a| a.asks.contains(&AskAbility::Question))),
             (SUB_LIVE, Box::new(|a| a.streams.contains(&Stream::SubLive))),
             (SHELL_TASKS, Box::new(|a| a.steer.contains(&Steer::StopTask))),
@@ -71,6 +75,10 @@ mod tests {
             (
                 BILLING,
                 Box::new(|a| a.facts.contains(&Fact::Billing) && a.facts.contains(&Fact::Limits)),
+            ),
+            (
+                WORKER_INPUT,
+                Box::new(|a| a.input.contains(&InputAbility::Workers)),
             ),
         ];
         for (since, has) in cases {

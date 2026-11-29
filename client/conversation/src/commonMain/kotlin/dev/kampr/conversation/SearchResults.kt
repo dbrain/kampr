@@ -108,7 +108,7 @@ private fun ResultRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(if (standing) skin.ground else tokens.color.surface, shape)
+            .background(if (standing) tokens.color.accentSoft else tokens.color.surface, shape)
             .edge(tokens.card, shape)
             .touchable()
             .action("Go to ${skin.label}'s turn${stamp?.let { ", $it" } ?: ""}: ${hit.text}", onPick, shape)
@@ -120,7 +120,7 @@ private fun ResultRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            LabelText(skin.label, tokens.type.metaSmall, skin.rail)
+            LabelText(skin.label, tokens.type.metaSmall, skin.tone)
             KText(stamp.orEmpty(), tokens.type.meta, tokens.color.mute, Modifier.weight(1f))
             if (hit.hits > 1) KText("${hit.hits}×", tokens.type.meta, tokens.color.mute)
             depth?.let { KText(it, tokens.type.meta, tokens.color.mute) }

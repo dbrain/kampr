@@ -193,6 +193,8 @@ pub struct TranscriptEntry {
     pub role: String,
     #[serde(default)]
     pub blocks: Vec<ContentBlock>,
+    #[serde(default)]
+    pub time_unix_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

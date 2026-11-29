@@ -3,7 +3,8 @@ use crate::sessions::SessionNode;
 use crate::wire::Wire;
 use hooked::HookedLive;
 use kampr_core::PaneRegistry;
-use kampr_core::provider::AgentStatus;
+use kampr_core::provider::{AgentStatus, Input};
+use kampr_core::registry::{Source, Written};
 use kampr_core::wire::ServerMsg;
 use kampr_journal::{
     Change, Composed, ComposerFeed, ComposerReader, FacetFeed, Facets, Harness, Journal, JournalError,
@@ -29,6 +30,9 @@ const PAGE: usize = 40;
 /// Turns in a page of a launched conversation: larger than the pane's own, because a
 /// subagent's whole conversation is usually shorter than one exchange of its parent's.
 const SUB_PAGE: usize = 200;
+
+/// How soon after one stop another is taken for a new one.
+const STOP_AGAIN: Duration = Duration::from_secs(2);
 
 /// How often a followed transcript is re-read where no watch could be put on it, and how often the
 /// launched conversation a reader opens is looked for (the session sets it and says nothing).
@@ -426,7 +430,24 @@ fn terminal_abilities(agent: Option<&str>) -> kampr_core::conversation::Abilitie
         abilities.streams.insert(Stream::TaskOutput);
         abilities.streams.insert(Stream::SubLive);
     }
+    if stops_by_escape(agent) {
+        abilities.steer.insert(kampr_core::conversation::Steer::Interrupt);
+    }
     abilities
+}
+
+/// The harnesses one Escape stops a turn of, keeping whatever is half-typed in the box (#700, #701).
+fn stops_by_escape(agent: Option<&str>) -> bool {
+    matches!(agent, Some("claude" | "codex"))
+}
+
+fn run_state(status: AgentStatus) -> kampr_core::conversation::RunState {
+    use kampr_core::conversation::RunState;
+    match status {
+        AgentStatus::Working => RunState::Running,
+        AgentStatus::Blocked => RunState::Waiting,
+        _ => RunState::Idle,
+    }
 }
 
 /// One pane's transcript for one client: the initial page, then the tail.
@@ -518,14 +539,24 @@ pub async fn pump(
     let mut screen_seen: Option<&'static str> = None;
 
     let herd_pane = kampr_core::split_view(&global).0.to_string();
-    let agent = herd.borrow().pane(&herd_pane).and_then(|p| p.agent.clone());
+    let mut declared = herd.borrow().pane(&herd_pane).and_then(|p| p.agent.clone());
     if !emit(kampr_core::conversation::Update::Abilities(terminal_abilities(
-        agent.as_deref(),
+        declared.as_deref(),
     ))) {
         return;
     }
+    let mut state_out = None;
+    let mut stopped: Option<Instant> = None;
     loop {
         let now = pane_of(&herd, &herd_pane, &identity, &local);
+        if now.agent != declared && stops_by_escape(now.agent.as_deref()) {
+            declared = now.agent.clone();
+            if !emit(kampr_core::conversation::Update::Abilities(terminal_abilities(
+                declared.as_deref(),
+            ))) {
+                return;
+            }
+        }
         // A harness whose only handle on its session is the environment its tools carry (pi)
         // names it only while a tool is running; between tools the marker reads nothing, and
         // re-resolving by directory would latch onto whoever ran last in it. Keep the session the
@@ -546,6 +577,12 @@ pub async fn pump(
             now
         };
         let status = status_of(&herd, &herd_pane);
+        if stops_by_escape(now.agent.as_deref()) && state_out != Some(run_state(status)) {
+            state_out = Some(run_state(status));
+            if !emit(kampr_core::conversation::Update::State(run_state(status))) {
+                return;
+            }
+        }
         let working = status == AgentStatus::Working;
         // A pane waiting on the operator is not a pane that has stopped. Its screen may be the
         // only account of the message it is asking about: a harness that writes nothing down
@@ -1081,6 +1118,7 @@ pub async fn pump(
             },
             command = commands.recv() => {
                 match command {
+                    None => return,
                     Some(kampr_core::conversation::Command::Older { before }) => {
                         if let Some(page) = page_update(&journal, before.as_deref(), false) {
                             if !emit(page) {
@@ -1131,11 +1169,30 @@ pub async fn pump(
                             return;
                         }
                     }
+                    Some(kampr_core::conversation::Command::Steer(
+                        kampr_core::conversation::Steer::Interrupt,
+                        _,
+                    )) if stops_by_escape(now.agent.as_deref()) => {
+                        // At rest an Escape arms the rewind and the next one opens it (#700, #701),
+                        // and a status lags the stop it follows.
+                        if status_of(&herd, &herd_pane) == AgentStatus::Working
+                            && stopped.is_none_or(|at| at.elapsed() >= STOP_AGAIN)
+                        {
+                            stopped = Some(Instant::now());
+                            let escape = Input::Keys(vec!["Escape".into()]);
+                            if let Written::Done(Err(e)) = panes.send(&local, escape, Source::Terminal).await
+                                && !emit(kampr_core::conversation::Update::Failed(format!("{e:#}")))
+                            {
+                                return;
+                            }
+                        }
+                    }
                     Some(
                         kampr_core::conversation::Command::Steer(..)
                             | kampr_core::conversation::Command::Set { .. }
                             | kampr_core::conversation::Command::Act { .. }
                             | kampr_core::conversation::Command::Task { .. }
+                            | kampr_core::conversation::Command::Say { .. }
                             | kampr_core::conversation::Command::Suggest { .. },
                     )
                     if !emit(kampr_core::conversation::Update::Missing(

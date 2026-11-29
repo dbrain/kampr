@@ -330,7 +330,7 @@ class SendingTurnTest {
         runOnIdle { session.heard("start with the tests\n") }
         waitForIdle()
         assertEquals(0, count("sending…"))
-        assertEquals(1, count("you"))
+        assertEquals(1, count("start with the tests"))
 
         mainClock.advanceTimeBy(UNSEEN_AFTER_MS + 1_000)
         waitForIdle()
@@ -341,7 +341,6 @@ class SendingTurnTest {
         runOnIdle { session.recorded("start with the tests") }
         waitForIdle()
         assertEquals(1, count("start with the tests"), "the reply is drawn twice, or not at all")
-        assertEquals(1, count("you"))
     }
 
     @Test

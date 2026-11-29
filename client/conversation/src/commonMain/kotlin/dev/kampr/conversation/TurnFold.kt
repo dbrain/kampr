@@ -51,10 +51,7 @@ fun turnFolded(turn: Turn, expanded: List<String>): Boolean {
 // the one thing a fold must not do. What is left earns a chevron once it runs past a couple of
 // lines or holds more than one thing.
 //
-// A reply used to be excluded outright, on the grounds that it was short by construction and said
-// who wrote it by sitting in its own gutter on the right. Neither holds now that a turn is a
-// full-width card whoever wrote it, and a pasted stack trace is a reply — so the size test decides
-// for both speakers.
+// The size test decides for both speakers: a pasted stack trace is a reply.
 fun foldable(turn: Turn): Boolean {
     if (turn.id == LIVE_TURN_ID || isQueued(turn)) return false
     // A summary is drawn shut, so its chevron is the only way back to it whatever it is made of.
@@ -96,6 +93,7 @@ fun replySpan(from: String?, to: String?, nowMillis: Double): String? {
     }
 }
 
+private val EMPHASIS = Regex("(?<![\\w*])(\\*{1,3})(\\S(?:.*?\\S)?)\\1(?!\\w)")
 private val DECORATION = Regex("^(#{1,6}|>+|[-*+]|\\d+\\.)\\s+")
 
 // What a summary's header says of itself. Its own first line cannot: every compaction opens with
@@ -114,7 +112,7 @@ fun turnGist(turn: Turn): String = if (isSummary(turn)) {
         .map { it.trim() }
         .firstOrNull { it.isNotEmpty() }
         ?.replace(DECORATION, "")
-        ?.replace("**", "")
+        ?.replace(EMPHASIS, "$2")
         ?.replace("`", "")
         ?.trim()
         .orEmpty()
@@ -142,6 +140,8 @@ fun TurnHeader(
 ) {
     val tokens = Kampr.tokens
     val held = headerLabel(skin, stamp, gist, parts)
+    val said = skin.label != "you"
+    if (!said && stamp == null && onToggle == null) return
     DisableSelection {
         Row(
             modifier
@@ -162,7 +162,7 @@ fun TurnHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LabelText(skin.label, tokens.type.metaSmall, skin.rail)
+            if (said) LabelText(skin.label, tokens.type.metaSmall, skin.tone)
             if (stamp != null) KText(stamp, tokens.type.micro, tokens.color.mute)
             if (folded) {
                 KText(gist, tokens.type.meta, tokens.color.dim, Modifier.weight(1f))

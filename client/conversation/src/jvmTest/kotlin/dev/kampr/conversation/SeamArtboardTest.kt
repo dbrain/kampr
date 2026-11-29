@@ -53,7 +53,7 @@ class SeamArtboardTest {
         val (_, pane) = demoPane(
             page,
             """{"t":"convo.abilities","pane":"$PANE_ID","abilities":{
-               "input":["images","slash","mention","queue_next","send_now"],
+               "input":["images","slash","mention","queuenext","sendnow"],
                "steer":["interrupt","compact"],
                "asks":["permission","always","edit_input","question","plan"],
                "streams":["text","tool_args","thinking"],

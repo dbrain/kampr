@@ -40,6 +40,7 @@ struct Inner {
     children: Vec<String>,
     hung_up: bool,
     watchers_refused: bool,
+    deaf: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -133,6 +134,11 @@ impl Fake {
 
     pub fn seen(&self) -> Vec<Seen> {
         self.inner.lock().unwrap().seen.clone()
+    }
+
+    /// A worker that has finished takes no more messages.
+    pub fn finish_worker(&self, id: &str) {
+        self.inner.lock().unwrap().deaf.push(id.into());
     }
 
     pub fn posts(&self, path: &str) -> Vec<Value> {

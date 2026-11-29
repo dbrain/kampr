@@ -5,7 +5,7 @@ The terminal client (`crates/kampr-tui`) against everything the wire carries, ge
 (2026-11-27). "Web" is the Compose client; "TUI before" is this crate before this pass. Decoding is
 `kampr-client/src/convo.rs`; drawing is `kampr-tui/src/convo/declared.rs` (rows above the reply
 box), `convo/sheet.rs` (session and tasks sheets), `headless.rs`, `resume.rs`, `program.rs`.
-Tests: `kampr-tui/tests/conversation/{declared,headless,programs}.rs`, `tests/it/pointer.rs`.
+Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `tests/it/pointer.rs`.
 
 ## Server frames
 
@@ -31,6 +31,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs}.rs`, `tests/it
 | `convo.controls`, `convo.actions` | session sheet | no | session sheet, the `confirm` sentence first |
 | `convo.suggested` | chips | no | `tab` row for the current `/` or `@` word |
 | `convo.acted` | sheet line | no | sheet line and status note |
+| `convo.said` | ack a send to a worker | no | a refusal says why and puts the words back in that worker's box; a taken message waits as `queued` at the foot of the worker's transcript until a user turn there holds it |
 
 ## Client verbs
 
@@ -44,6 +45,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs}.rs`, `tests/it
 | `convo.steer` | interrupt only | no | `alt+k` interrupt; every other declared steer from the session sheet (`rename`, `aside` ask for words); `stoptask` from the tasks sheet |
 | `convo.set`, `convo.act` | yes | no | session sheet |
 | `convo.follow` | yes | no | tasks sheet |
+| `convo.say` | yes | no | the reply box while a launched conversation is open, under `workers`; see [workers](#talking-to-a-worker) |
 | `convo.suggest` | yes | no | as the box changes: `/` with `slash`, `@` with `mention` |
 
 ## Manage ops
@@ -73,13 +75,28 @@ left out). A hooked form has no `fields` and stays the terminal's (docs/12).
 | plan: approve, revise with words | yes | yes | none asked |
 | form with values | yes | at the terminal | none asked |
 
+## Talking to a worker
+
+Where `convo.abilities.input` declares `workers`, opening a launched conversation (`prefix shift+o`, or
+`enter` on it in the tasks sheet) makes the reply box that worker's: its name is the box's hint and
+stands before the draft. Each worker and the pane keep their own draft. While one is open nothing
+typed or pasted reaches the pane: the pending question's keys, `alt+n`, `alt+u`, `tab` and the terminal's
+keys are off, and a picture is refused. A question's chips can still be clicked, and the box is the
+pane's until that answer is sent. A worker the tasks list as ended, or do not list, has finished: the box
+says so, `enter` sends nothing and the words stay.
+
+A sent message is drawn as `queued` until a user turn recorded after it holds it, alone or with others.
+On a dropped socket the messages `convo.said` had accepted keep waiting, the rest go back to their box,
+and the same words go out again under the same id. A new socket asks for the open worker again.
+Without `workers` the box stays the pane's with a launched conversation open.
+
 ## Keys
 
 In a conversation view. Each is answered only where its gate holds; otherwise the key is the box's.
 
 | Key | Does | Gate |
 |---|---|---|
-| `enter` | send; queues behind a running turn | queues under `queuenext` |
+| `enter` | send; queues behind a running turn; to the worker on screen | queues under `queuenext`; the worker under `workers` |
 | `alt+n` | send now | a turn runs and `sendnow` |
 | `alt+u` | take back the newest unheard send | `unqueue` |
 | `alt+k` | stop the turn | a turn runs and `interrupt` |

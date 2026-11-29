@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,6 +19,7 @@ import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LabelText
+import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.edgeBottom
 import dev.kampr.shared.ui.touchable
@@ -82,8 +84,8 @@ fun PinnedBlockBar(
                     { CopyGlyph(text, "last message of the reply you are inside, $held") }
                 },
             ) {
-                LabelText(skin.label, tokens.type.metaSmall, skin.rail)
-                KText(replyGist(row.reply), tokens.type.meta, tokens.color.dim, Modifier.weight(1f))
+                LabelText(skin.label, tokens.type.metaSmall, skin.tone)
+                KText(replyGist(row.reply), tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
                 KText(replyTally(row.reply), tokens.type.micro, tokens.color.mute)
             }
         }
@@ -93,8 +95,8 @@ fun PinnedBlockBar(
             val gist = turnGist(row.turn)
             val held = headerLabel(skin, turnStamp(row.turn.at, now), gist, groupBlocks(row.turn.blocks).size)
             PinnedBar(modifier, onCollapse, "Put away the message you are inside, $held") {
-                LabelText(skin.label, tokens.type.metaSmall, skin.rail)
-                KText(gist, tokens.type.meta, tokens.color.dim, Modifier.weight(1f))
+                LabelText(skin.label, tokens.type.metaSmall, skin.tone)
+                KText(gist, tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
             }
         }
 
@@ -113,12 +115,14 @@ private fun PinnedBar(
     content: @Composable RowScope.() -> Unit,
 ) {
     val tokens = Kampr.tokens
+    val safe = LocalSafeArea.current
     DisableSelection {
         Row(
             modifier
                 .fillMaxWidth()
                 .background(tokens.color.bar)
-                .edgeBottom(),
+                .edgeBottom()
+                .absolutePadding(left = safe.left, right = safe.right),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(

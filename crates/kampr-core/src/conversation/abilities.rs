@@ -23,6 +23,7 @@ pub enum InputAbility {
     QueueNext,
     SendNow,
     Unqueue,
+    Workers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -87,4 +88,40 @@ pub enum Lifecycle {
     End,
     ToTerminal,
     FromTerminal,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The client reads these words off the wire, and a word it spells another way is a control it
+    /// never draws.
+    #[test]
+    fn the_client_spells_every_ability_it_reads_as_the_wire_does() {
+        let client = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../client/shared/src/commonMain/kotlin/dev/kampr/shared/wire/Protocol.kt"
+        ))
+        .expect("the client's wire");
+        let word = |ability: InputAbility| {
+            serde_json::to_value(ability)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        for ability in [
+            InputAbility::Images,
+            InputAbility::Files,
+            InputAbility::Slash,
+            InputAbility::Mention,
+            InputAbility::QueueNext,
+            InputAbility::SendNow,
+            InputAbility::Unqueue,
+            InputAbility::Workers,
+        ] {
+            let read = format!("\"{}\" in input", word(ability));
+            assert!(client.contains(&read), "{read} is nowhere in Protocol.kt");
+        }
+    }
 }

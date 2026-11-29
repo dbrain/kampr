@@ -13,11 +13,38 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use std::collections::HashMap;
 
+use super::Worker;
 use super::form::{Filled, Form};
 use crate::theme::Theme;
 
 /// Tall enough for a paragraph, short enough that the transcript above it is still a transcript.
 const MOST_ROWS: u16 = 6;
+
+const HEAD_COLUMNS: usize = 32;
+
+/// The drafts of a launched conversation's box, apart from its pane's: neither id holds a newline.
+pub fn box_of(pane: &str, worker: Option<&str>) -> String {
+    match worker {
+        Some(id) => format!("{pane}\n{id}"),
+        None => pane.to_string(),
+    }
+}
+
+fn lead(worker: &Worker) -> String {
+    let head = super::clip(&worker.head, HEAD_COLUMNS);
+    match worker.running {
+        true => format!(" {head} \u{203a} "),
+        false => format!(" {head} has finished \u{203a} "),
+    }
+}
+
+fn hint(worker: &Worker) -> String {
+    let head = super::clip(&worker.head, HEAD_COLUMNS);
+    match worker.running {
+        true => format!(" {head} · type a message for it · enter sends · esc back to the pane"),
+        false => format!(" {head} has finished and takes no messages · esc back to the pane"),
+    }
+}
 
 #[derive(Debug, Default, Clone)]
 struct Draft {
@@ -113,6 +140,11 @@ impl Composer {
         }
     }
 
+    pub fn insert(&mut self, pane: &str, text: &str) {
+        let draft = self.drafts.entry(pane.to_string()).or_default();
+        text.chars().for_each(|c| draft.insert(c));
+    }
+
     pub fn key(&mut self, pane: &str, key: KeyEvent) -> Typed {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -200,7 +232,7 @@ impl Composer {
     /// **None at all on a device that cannot write.** There is nothing to compose, and the row it
     /// would take is the one the chrome borrows to say `readonly` — two answers to the same
     /// question, one of them painted over the other.
-    pub fn height(&self, pane: &str, width: u16, writes: bool) -> u16 {
+    pub fn height(&self, pane: &str, width: u16, writes: bool, worker: Option<&Worker>) -> u16 {
         if !writes {
             return 0;
         }
@@ -209,14 +241,27 @@ impl Composer {
         if text.is_empty() {
             return 1;
         }
+        let lead = worker.map(|w| Span::raw(lead(w)).width()).unwrap_or_default();
         let rows: usize = text
             .split('\n')
-            .map(|line| line.chars().count().div_ceil(inner as usize).max(1))
+            .enumerate()
+            .map(|(at, line)| {
+                let lead = if at == 0 { lead } else { 0 };
+                (lead + line.chars().count()).div_ceil(inner as usize).max(1)
+            })
             .sum();
         (rows as u16).clamp(1, MOST_ROWS)
     }
 
-    pub fn render(&self, buf: &mut Buffer, area: Rect, pane: &str, theme: &Theme, writes: bool) {
+    pub fn render(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        pane: &str,
+        theme: &Theme,
+        writes: bool,
+        worker: Option<&Worker>,
+    ) {
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -226,6 +271,7 @@ impl Composer {
             (false, _) => return,
             (true, true) => {
                 let hint = match answering {
+                    None if let Some(worker) = worker => hint(worker),
                     Some(Answering { form: Some(form), .. }) => {
                         format!(" {} · enter takes it · esc cancels", form.hint())
                     }
@@ -245,7 +291,7 @@ impl Composer {
                             format!(" {} · esc cancels \u{203a} ", form.hint())
                         }
                         Some(a) => format!(" {} · esc cancels \u{203a} ", a.label),
-                        None => " \u{203a} ".to_string(),
+                        None => worker.map_or_else(|| " \u{203a} ".to_string(), lead),
                     },
                     Style::default()
                         .fg(theme.accent)

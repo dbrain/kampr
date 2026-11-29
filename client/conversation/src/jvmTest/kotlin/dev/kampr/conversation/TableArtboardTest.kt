@@ -77,16 +77,13 @@ class TableArtboardTest {
         assertTrue(reported > 0)
     }
 
-    // The same table handed more room than it needs. It stops at its own columns rather than
-    // taking whatever it is offered, and it is the same width again on a pane nearly twice as
-    // wide — which is the whole of what "fit the content" means here.
+    // "Text wraps while the table isn't edge to edge": a table with cells still wrapping has no
+    // business leaving room beside it.
     @Test
-    fun theSameTableStopsGrowingOnceThePaneHasRoomForIt() {
-        val page = (844 - 32) * 2
-        val at844 = renderTable(844.dp, "table-844.png")
-        val at1440 = renderTable(1440.dp, "table-1440.png")
-        assertTrue(at844 in 1..<page, "the table grew to fill a pane it did not need: $at844 of $page")
-        assertEquals(at844, at1440, "the table changed width with the pane it was drawn in")
+    fun theSameTableTakesTheRoomItsColumnsWrapFor() {
+        for (pane in listOf(844.dp, 1440.dp)) {
+            assertEquals((pane.value.toInt() - 32) * 2, renderTable(pane, "table-${pane.value.toInt()}.png"))
+        }
     }
 
     // The report: *"things like tables should fit the content in a reasonable way, the same way

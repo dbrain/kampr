@@ -55,6 +55,10 @@ impl Held {
         self.state.as_deref() == Some("running")
     }
 
+    pub fn works(&self, task: &str) -> bool {
+        self.tasks.iter().any(|t| t.id == task && t.running())
+    }
+
     pub fn can(&self, ability: InputAbility) -> bool {
         self.abilities.input(ability)
     }
@@ -186,7 +190,7 @@ impl Declared {
             ConvoUpdate::Suggested { kind, query, items } => {
                 held.suggested = Some(Suggested { kind, query, items })
             }
-            ConvoUpdate::Acted { .. } => {}
+            ConvoUpdate::Acted { .. } | ConvoUpdate::Said { .. } => {}
         }
     }
 
@@ -207,8 +211,9 @@ impl Declared {
     }
 
     /// The rows above the reply box, top to bottom: trouble, the turn being written, what is
-    /// running, the session's facts, and the suggestions for the word being typed.
-    pub fn lines(&self, pane: &str, draft: &str, width: u16, t: &Theme) -> Vec<Line<'static>> {
+    /// running, the session's facts, and the suggestions for the word being typed. No `draft` is a
+    /// box that is not the pane's, which the pane's own words and queue keys are no part of.
+    pub fn lines(&self, pane: &str, draft: Option<&str>, width: u16, t: &Theme) -> Vec<Line<'static>> {
         let Some(held) = self.panes.get(pane) else {
             return Vec::new();
         };
@@ -233,7 +238,7 @@ impl Declared {
             }
             lines.push(row(" ≡ ", &parts.join(" · "), t.dim, t, room));
         }
-        if let Some((kind, query)) = held.asking(draft)
+        if let Some((kind, query)) = draft.and_then(|draft| held.asking(draft))
             && let Some(s) = held
                 .suggested
                 .as_ref()
@@ -245,13 +250,13 @@ impl Declared {
         }
         if held.stops() {
             let mut keys = vec!["alt+k stop"];
-            if held.can(InputAbility::SendNow) {
+            if draft.is_some() && held.can(InputAbility::SendNow) {
                 keys.push("alt+n send now");
             }
-            if held.can(InputAbility::QueueNext) {
+            if draft.is_some() && held.can(InputAbility::QueueNext) {
                 keys.push("enter queues");
             }
-            if held.can(InputAbility::Unqueue) && !held.queued.is_empty() {
+            if draft.is_some() && held.can(InputAbility::Unqueue) && !held.queued.is_empty() {
                 keys.push("alt+u take back");
             }
             lines.push(row(" ▶ ", &keys.join(" · "), t.mute, t, room));

@@ -240,3 +240,18 @@ fn arguments_read_as_one_line() {
         assert_eq!(one_line(&args), want, "{args}");
     }
 }
+
+#[test]
+fn a_turn_is_dated_by_its_entry_and_an_undated_one_is_not() {
+    let dated = turns(
+        &entries(json!([
+            { "seq": 1, "role": "user", "time_unix_ms": 1_792_727_508_884_u64,
+              "blocks": [{ "type": "text", "text": "hi" }] },
+            { "seq": 2, "role": "assistant", "blocks": [{ "type": "text", "text": "Hi!" }] },
+            { "seq": 3, "role": "user", "time_unix_ms": u64::MAX, "blocks": [{ "type": "text", "text": "x" }] }
+        ])),
+        &Workers::default(),
+    );
+    let at: Vec<Option<&str>> = dated.iter().map(|t| t.at.as_deref()).collect();
+    assert_eq!(at, vec![Some("2026-10-23T03:51:48.884Z"), None, None]);
+}

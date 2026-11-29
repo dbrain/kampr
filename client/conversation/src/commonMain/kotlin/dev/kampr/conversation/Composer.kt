@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
@@ -20,8 +21,11 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,18 +49,15 @@ import dev.kampr.shared.model.PendingFile
 import dev.kampr.shared.model.keepTokensWhole
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.platform.acceptsPastedFiles
+import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Answering
 import dev.kampr.shared.ui.GlyphTarget
-import dev.kampr.shared.ui.Hint
-import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
+import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.TOUCH
-import dev.kampr.shared.ui.action
-import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edge
-import dev.kampr.shared.ui.edgeTop
 import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.readingOrder
 import kotlinx.coroutines.delay
@@ -76,6 +77,9 @@ private val FIELD_INSET_Y = 12.dp
 // How often a line the desk typed while the box's own keys were still coming back is looked at
 // again. See `ComposerMirror.QUIET`.
 private const val SETTLE_EVERY = 250L
+
+private const val STOP_AFTER_SEND = 1000L
+private val CARD_INSET = 12.dp
 
 // A plain multi-line text box on purpose: the native keyboard's own dictation button then works,
 // which no custom input surface can offer.
@@ -105,9 +109,13 @@ fun Composer(
     // now, steering the running turn, rather than waiting for it. The box clears itself, the
     // same way a send does, because the words have gone.
     onSendNow: ((String) -> Unit)? = null,
-    // The word the send button says. A turn running and a source that queues makes a send a
-    // queue, and a button that says "send" while it queues is the label lying about what it does.
-    sendLabel: String? = null,
+    // What a send does while a turn runs, which the button says: one that says "send" while it
+    // queues is the label lying about what it does.
+    midTurn: MidTurn? = null,
+    tools: ComposerTools? = null,
+    onTool: (String?) -> Unit = {},
+    onStop: (() -> Unit)? = null,
+    takesFiles: Boolean = true,
 ) {
     val tokens = Kampr.tokens
     // The last bar on the pane whenever the conversation is showing, and the pane is the one screen
@@ -208,9 +216,24 @@ fun Composer(
         (typed.isNotBlank() || files.any { it.state is PendingFile.State.Ready }) &&
         files.none { it.state == PendingFile.State.Sending }
     val hard = LocalHardKeyboard.current
+    // Stop takes the send's place the moment the box empties, so a second tap meant for the send
+    // would land on it.
+    var sends by remember { mutableIntStateOf(0) }
+    var settling by remember { mutableStateOf(false) }
+    LaunchedEffect(sends) {
+        if (sends > 0) {
+            delay(STOP_AFTER_SEND)
+            settling = false
+        }
+    }
+    fun settle() {
+        sends++
+        settling = true
+    }
 
     fun submit() {
         if (!ready) return
+        settle()
         onSend(typed.trimEnd())
         value.clearText()
         onDraft("")
@@ -218,6 +241,7 @@ fun Composer(
 
     fun submitNow() {
         if (!ready || onSendNow == null) return
+        settle()
         onSendNow(typed.trimEnd())
         value.clearText()
         onDraft("")
@@ -299,12 +323,46 @@ fun Composer(
     // On the whole column rather than on the field: a `contentReceiver` on a parent serves every
     // text field under it, and it is a drag-and-drop target in its own right, so a file dropped
     // anywhere on the reply bar lands the same way a pasted one does.
+    val handleRoom = (SELECTION_HANDLE - FIELD_INSET_Y).coerceAtLeast(14.dp)
+    // Short of height, the settings stand beside the box rather than under it.
+    val oneRow = LocalTouch.current < TOUCH
+    val lead: @Composable () -> Unit = {
+        if (onAttach != null && enabled) {
+            GlyphTarget(
+                KamprIcons.plus,
+                "Attach a file for ${agent ?: "the agent"}",
+                tokens.color.dim,
+                onAttach,
+                target = TOUCH,
+                glyph = 17.dp,
+            )
+        }
+    }
+    val empty = typed.isBlank() && files.isEmpty()
+    val trail: @Composable () -> Unit = {
+        val whom = agent ?: "the agent"
+        val sending = when (midTurn) {
+            MidTurn.Queued -> "Queue this reply to $whom"
+            MidTurn.Joined -> "Send this reply into the running turn of $whom"
+            null -> "Send this reply to $whom"
+        }
+        // The name stays what the control is; *why* it will not act is its state, which is the one
+        // thing a disabled button otherwise never says.
+        val why = if (enabled) answering.note else null
+        val stops = onStop != null && !(empty && settling)
+        if (onStop != null && stops) StopButton(onStop, loud = empty, enabled = answering.enabled, state = why)
+        if (onSendNow != null && !empty) SendNowButton({ submitNow() }, ready, why)
+        if (!empty || !stops) {
+            SendButton(sending, if (midTurn == MidTurn.Queued && !empty) "Queue" else null, { submit() }, ready, why)
+        }
+    }
+    // Typed while a turn runs, the toolbar is what the words can do and the model gives way to it.
+    val session = tools?.session?.takeIf { empty || onStop == null }
     Column(
         modifier
             .fillMaxWidth()
-            .background(tokens.color.bar)
-            .acceptsPastedFiles()
-            .edgeTop()
+            .background(tokens.color.bg)
+            .then(if (takesFiles) Modifier.acceptsPastedFiles() else Modifier)
             .readingOrder(1f),
     ) {
         // Beside the box only while the two say different things: a line the box is in step with
@@ -312,103 +370,90 @@ fun Composer(
         val apart = desk?.takeIf { it.text.isNotEmpty() && it.text != typed && mirror?.echoing(it, typed) != true }
         DeskStrip(apart, agent, enabled, { apart?.let(::takeOver) })
         FileChips(files, onOpenFile, onRemoveFile)
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .absolutePadding(
-                    left = (SELECTION_HANDLE - FIELD_INSET_X).coerceAtLeast(12.dp) + safe.left,
-                    top = 10.dp,
-                    right = 12.dp + safe.right,
-                    bottom = (SELECTION_HANDLE - FIELD_INSET_Y).coerceAtLeast(14.dp) + safe.bottom,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    left = CARD_INSET + safe.left,
+                    top = if (oneRow) 4.dp else 6.dp,
+                    right = CARD_INSET + safe.right,
+                    bottom = if (tools?.facts != null) 2.dp else (if (oneRow) handleRoom else 8.dp) + safe.bottom,
+                )
+                .background(tokens.color.surface, field)
+                .edge(tokens.card.takeIf { it.visible } ?: BorderSpec(1.dp, tokens.color.line), field),
         ) {
-            // An agent over ssh reads a local path perfectly well; it is the terminal's own
-            // image-paste protocol that dies. So this hands the bytes to the node, which writes them
-            // beside the pane, and the reply carries the path. Absent where there is no picker.
-            if (onAttach != null && enabled) {
-                GlyphTarget(
-                    ConversationIcons.attach,
-                    "Attach a file for ${agent ?: "the agent"}",
-                    tokens.color.dim,
-                    onAttach,
-                    target = TOUCH,
-                    glyph = 17.dp,
-                )
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .background(tokens.color.surface, field)
-                    .edge(tokens.card, field)
-                    .padding(horizontal = FIELD_INSET_X, vertical = FIELD_INSET_Y),
-            ) {
-                val idle = when {
-                    !enabled -> "read-only device"
-                    else -> answering.note ?: "Reply to ${agent ?: "the agent"}…"
+            Row(Modifier.fillMaxWidth().padding(if (oneRow) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (oneRow) {
+                    lead()
+                    tools?.permission?.let { PermissionChip(it, onTool, Modifier.widthIn(max = 160.dp)) }
                 }
-                if (typed.isEmpty()) {
-                    KText(
-                        idle,
-                        tokens.type.body,
-                        if (enabled && answering.note != null) tokens.color.blocked else tokens.color.mute,
-                    )
-                }
-                BasicTextField(
-                    state = value,
-                    enabled = enabled,
-                    inputTransformation = report,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 96.dp)
-                        .onPreviewKeyEvent { onReturn(it) || lineEditing(it) }
-                        .named(if (enabled) "Reply to ${agent ?: "the agent"}" else "Read-only device — replies are refused"),
-                    textStyle = tokens.type.body.copy(color = tokens.color.text),
-                    cursorBrush = SolidColor(tokens.color.accent),
-                )
-            }
-            val pillShape = RoundedCornerShape(tokens.radii.pill)
-            val sending = sendLabel ?: "Send this reply to ${agent ?: "the agent"}"
-            // Send-now stands beside the send only while it is on offer: a turn is running and the
-            // source said it can be steered. It is the urgent action, so it takes the accent and
-            // the send beside it becomes the queue.
-            if (onSendNow != null) {
                 Box(
                     Modifier
-                        .size(TOUCH)
-                        .background(if (ready) tokens.color.blocked else tokens.color.raise, pillShape)
-                        .action(
-                            "Send this reply now, steering the running turn",
-                            { submitNow() },
-                            pillShape,
-                            enabled = ready,
-                            state = if (enabled) answering.note else null,
+                        .weight(1f)
+                        .padding(
+                            start = FIELD_INSET_X,
+                            end = FIELD_INSET_X,
+                            top = if (oneRow) 4.dp else FIELD_INSET_Y,
+                            bottom = 4.dp,
                         ),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    IconGlyph(ConversationIcons.play, 16.dp, if (ready) tokens.color.onAccent else tokens.color.mute)
-                    Hint("Send now")
+                    val idle = when {
+                        !enabled -> "read-only device"
+                        else -> answering.note ?: "Reply to ${agent ?: "the agent"}…"
+                    }
+                    if (typed.isEmpty()) {
+                        KText(
+                            idle,
+                            tokens.type.body,
+                            if (enabled && answering.note != null) tokens.color.blocked else tokens.color.mute,
+                        )
+                    }
+                    BasicTextField(
+                        state = value,
+                        enabled = enabled,
+                        inputTransformation = report,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 96.dp)
+                            .onPreviewKeyEvent { onReturn(it) || lineEditing(it) }
+                            .named(if (enabled) "Reply to ${agent ?: "the agent"}" else "Read-only device — replies are refused"),
+                        textStyle = tokens.type.body.copy(color = tokens.color.text),
+                        cursorBrush = SolidColor(tokens.color.accent),
+                    )
+                }
+                if (oneRow) {
+                    session?.let { SessionChip(it, onTool, Modifier.widthIn(max = 160.dp)) }
+                    trail()
                 }
             }
-            Box(
-                Modifier
-                    .size(TOUCH)
-                    .background(if (ready) tokens.color.accent else tokens.color.raise, pillShape)
-                    .action(
-                        sending,
-                        { submit() },
-                        pillShape,
-                        enabled = ready,
-                        // The name stays what the control is; *why* it will not act is its state,
-                        // which is the one thing a disabled button otherwise never says.
-                        state = if (enabled) answering.note else null,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                IconGlyph(ConversationIcons.send, 18.dp, if (ready) tokens.color.onAccent else tokens.color.mute)
-                Hint(sending)
+            if (!oneRow) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    lead()
+                    Row(
+                        Modifier.weight(1f),
+                        horizontalArrangement = if (tools?.permission == null) Arrangement.End else Arrangement.SpaceBetween,
+                    ) {
+                        tools?.permission?.let { PermissionChip(it, onTool, Modifier.widthIn(max = 150.dp)) }
+                        session?.let { SessionChip(it, onTool, Modifier.weight(1f, fill = false)) }
+                    }
+                    trail()
+                }
             }
+        }
+        tools?.facts?.let {
+            KText(
+                it,
+                tokens.type.micro,
+                tokens.color.mute,
+                Modifier
+                    .fillMaxWidth()
+                    .absolutePadding(left = 28.dp + safe.left, top = 3.dp, right = 20.dp + safe.right, bottom = 6.dp + safe.bottom)
+                    .named(it),
+                maxLines = 1,
+            )
         }
     }
 }

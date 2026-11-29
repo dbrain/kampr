@@ -3,9 +3,9 @@
 
 use super::*;
 
-type Events = tokio::sync::broadcast::Receiver<Event>;
+pub(super) type Events = tokio::sync::broadcast::Receiver<Event>;
 
-async fn opened(conn: &mut Conn, events: &mut Events, client: &Arc<Client>) -> App {
+pub(super) async fn opened(conn: &mut Conn, events: &mut Events, client: &Arc<Client>) -> App {
     conn.greet(json!([entry(PANE, Some("claude"), "working", true)]));
     until(events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let app = showing_conversation(client);
@@ -15,7 +15,7 @@ async fn opened(conn: &mut Conn, events: &mut Events, client: &Arc<Client>) -> A
 
 /// Sends the frames and absorbs everything up to the `pong` sent after them, so the app has seen
 /// every one of them before the test looks.
-async fn told(conn: &Conn, app: &mut App, events: &mut Events, frames: Vec<Value>) {
+pub(super) async fn told(conn: &Conn, app: &mut App, events: &mut Events, frames: Vec<Value>) {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1000);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for frame in frames {
@@ -25,7 +25,7 @@ async fn told(conn: &Conn, app: &mut App, events: &mut Events, frames: Vec<Value
     pump(app, events, |e| matches!(e, Event::Pong { n: got } if *got == n)).await;
 }
 
-fn abilities(abilities: Value) -> Value {
+pub(super) fn abilities(abilities: Value) -> Value {
     json!({ "t": "convo.abilities", "pane": PANE, "abilities": abilities })
 }
 
@@ -33,21 +33,21 @@ fn state(state: &str) -> Value {
     json!({ "t": "convo.state", "pane": PANE, "state": state })
 }
 
-fn alt(app: &mut App, c: char) {
+pub(super) fn alt(app: &mut App, c: char) {
     app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT));
 }
 
-fn typed(app: &mut App, words: &str) {
+pub(super) fn typed(app: &mut App, words: &str) {
     words
         .chars()
         .for_each(|c| app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
 }
 
-fn hit(app: &mut App, code: KeyCode) {
+pub(super) fn hit(app: &mut App, code: KeyCode) {
     app.key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
-fn of<'a>(frames: &'a [Value], t: &str) -> Vec<&'a Value> {
+pub(super) fn of<'a>(frames: &'a [Value], t: &str) -> Vec<&'a Value> {
     frames.iter().filter(|f| f["t"] == json!(t)).collect()
 }
 

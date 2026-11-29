@@ -29,8 +29,27 @@ const NODE: &str = "01JNATIVENODE";
 const DEVICE: &str = "native";
 const SOON: Duration = Duration::from_secs(15);
 
+/// Its keepers are stopped before the directory that names them is removed.
+struct Home {
+    _keepers: kampr_testkit::Keepers,
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn of(dir: tempfile::TempDir) -> Self {
+        Self {
+            _keepers: kampr_testkit::Keepers::under(dir.path().join("native")),
+            dir,
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
 pub(crate) struct Harness {
-    home: Option<tempfile::TempDir>,
+    home: Option<Home>,
     pub(crate) node: Arc<Node>,
     origin: String,
     port: u16,
@@ -41,9 +60,6 @@ impl Drop for Harness {
     fn drop(&mut self) {
         self.node.shutdown();
         self.server.abort();
-        if let Some(home) = &self.home {
-            kampr_testkit::stop_keepers(&home.path().join("native"));
-        }
     }
 }
 
@@ -68,7 +84,7 @@ impl Harness {
             .await
             .expect("a port");
         let port = listener.local_addr().expect("an address").port();
-        Self::on(home, listener, port, tweak).await
+        Self::on(Home::of(home), listener, port, tweak).await
     }
 
     /// A new node on the same state and the same native root, with every keeper left running.
@@ -90,7 +106,7 @@ impl Harness {
     }
 
     async fn on(
-        home: tempfile::TempDir,
+        home: Home,
         listener: tokio::net::TcpListener,
         port: u16,
         tweak: impl FnOnce(&mut Config),

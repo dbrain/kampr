@@ -1652,6 +1652,19 @@ without `sub` is the pane's own and looks precisely as it always did.
 under the session tree of the transcript *this node* derived for *this pane*, which is a fact the
 request has no say in. Everything else is `not_found`, in the one wording every refusal here uses.
 
+### `convo.say`
+```jsonc
+client -> node  { "t": "convo.say", "pane": "01J/m:s1", "sub": "s1.s1", "text": "use tabs", "id": "<client id>" }
+node -> client  { "t": "convo.said", "pane": "01J/m:s1", "sub": "s1.s1", "id": "<client id>", "ok": false, "text": "… it has finished (completed)" }
+```
+
+A message to a conversation the pane's agent launched, offered where the source declares `workers`
+in `convo.abilities.input`: a muffit daemon of wire 3.12 and later. `convo.said` answers to the
+client's `id`: `ok` is that the worker has been handed it, and `text` is why it was not. What the
+worker read is a user turn of its own transcript, which may hold several messages that waited
+together. It is a write, so a read-only device is `not_writer`, and sending the same `id` again
+delivers nothing twice.
+
 ### `error`
 ```jsonc
 { "t": "error", "code": "not_writer", "message": "this device is read-only", "pane": null }
@@ -2324,7 +2337,7 @@ typed into it as a bracketed paste, which the TUI attaches as a picture.
   answer to muffit; it is never keystrokes. A prompt answered elsewhere clears.
   `answer.submit` is `bad_request`.
 - **`convo.sub`** takes a worker's session id (`<parent>.s<n>`), from the `sub` block of the
-  `delegate` call that started it.
+  `delegate` call that started it, and so does **`convo.say`**.
 - **`input`.** Text is held until `"\r"` and sent as one message. ctrl-c and a lone esc interrupt
   the turn; any other escape sequence is dropped. A picture `paste`d into the pane goes with the
   next message as an image rather than as its path.

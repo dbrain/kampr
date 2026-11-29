@@ -43,6 +43,16 @@ async fn a_worker_with_a_custom_role_is_a_task() {
 }
 
 #[tokio::test]
+async fn a_worker_whose_process_is_gone_has_ended_whatever_its_state_says() {
+    let (fake, _h, mut client, id) = watched().await;
+    let mut gone = worker("Scout the repo", json!("TaskChimp"));
+    gone["liveness"] = json!("Dead");
+    fake.status(Value::Null, json!([gone]));
+    let tasks = task_titled(&mut client, &id, "Scout the repo").await;
+    assert_eq!(tasks["tasks"][0]["state"], "ended", "{tasks}");
+}
+
+#[tokio::test]
 async fn a_status_the_node_cannot_read_is_warned_once_per_change() {
     let (warnings, _guard) = Warnings::capture();
     let (fake, _h, mut client, id) = watched().await;

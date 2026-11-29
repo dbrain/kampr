@@ -2,10 +2,16 @@ package dev.kampr.conversation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.PendingSend
+import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.Turn
@@ -31,7 +37,7 @@ fun sendingTurn(send: PendingSend): Turn = Turn(
 )
 
 // Drawn as the user turn it is standing in for, so the record that replaces it lands where it is.
-// The offer to try again is a box of its own under it, and only on a reply that needs one.
+// The offer to try again is a row of its own under it, and only on a reply that needs one.
 @Composable
 fun SendingCard(
     send: PendingSend,
@@ -43,26 +49,35 @@ fun SendingCard(
     onUnqueue: (() -> Unit)? = null,
 ) {
     val turn = sendingTurn(send)
-    if (onUnqueue != null) {
-        TurnView(turn, "", emptyList(), {}, attachments = attachments, now = now, agent = agent, edge = BlockEdge.Head)
-        BlockFrame(speakerSkin(speakerOf(turn), agent), BlockEdge.Foot) {
-            DisableSelection {
-                QuietAction("Remove", onUnqueue, label = "Take this queued message back")
-            }
-        }
-        return
+    val offers = when {
+        onUnqueue != null -> listOf(Triple("Remove", "Take this queued message back", onUnqueue))
+
+        send.state == PendingSend.State.Sending || send.state == PendingSend.State.Delivered -> emptyList()
+
+        else -> listOf(
+            Triple("Dismiss", "Dismiss this reply", onDismiss),
+            Triple("Resend", "Resend this reply", onResend),
+        )
     }
-    if (send.state == PendingSend.State.Sending || send.state == PendingSend.State.Delivered) {
-        TurnView(turn, "", emptyList(), {}, attachments = attachments, now = now, agent = agent)
-        return
-    }
-    TurnView(turn, "", emptyList(), {}, attachments = attachments, now = now, agent = agent, edge = BlockEdge.Head)
-    BlockFrame(speakerSkin(speakerOf(turn), agent), BlockEdge.Foot) {
-        DisableSelection {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietAction("Dismiss", onDismiss, label = "Dismiss this reply")
-                QuietAction("Resend", onResend, label = "Resend this reply")
-            }
+    TurnView(
+        turn,
+        "",
+        emptyList(),
+        {},
+        attachments = attachments,
+        now = now,
+        agent = agent,
+        edge = if (offers.isEmpty()) BlockEdge.Only else BlockEdge.Head,
+    )
+    if (offers.isEmpty()) return
+    DisableSelection {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = BLOCK_GAP),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            send.why?.let { KText(it, Kampr.tokens.type.caption, Kampr.tokens.color.dim, Modifier.weight(1f), maxLines = 3) }
+            for ((word, label, act) in offers) QuietAction(word, act, label = label)
         }
     }
 }

@@ -2,6 +2,7 @@
 //! end of both: one arm per [`Action`], plus the surfaces a key reaches before the pane does.
 
 use super::{Acked, App, Claim, Screen, View, navigable, open_url};
+use crate::convo::box_of;
 use crate::input::Outcome;
 use crate::keymap::{Action, Dir, Mode};
 use crate::manage::{MATCH_MIN_COLS, MATCH_MIN_ROWS, Progress};
@@ -188,9 +189,12 @@ impl App {
         if self.view(&pane) != View::Conversation {
             return false;
         }
+        let worker = self.worker(&pane);
         // **A prompt's keys are only the prompt's while the box is empty.** Once there is a draft,
-        // `1` is a character somebody is writing and not an answer to a question behind it.
-        if self.composer.idle(&pane)
+        // `1` is a character somebody is writing and not an answer to a question behind it. A box
+        // talking to a worker is never the question's: its first character may be the `1`.
+        if worker.is_none()
+            && self.composer.idle(&pane)
             && let crossterm::event::KeyCode::Char(c) = key.code
             && let Some(offered) = self.convo.answer(&pane, c)
         {
@@ -198,7 +202,8 @@ impl App {
             self.press(&pane, &offered, id);
             return true;
         }
-        if self.composer.idle(&pane)
+        if worker.is_none()
+            && self.composer.idle(&pane)
             && key.code == crossterm::event::KeyCode::Enter
             && key.modifiers.is_empty()
             && self.convo.pending(&pane).is_some_and(|p| p.multi)
@@ -260,6 +265,10 @@ impl App {
                 self.teardown();
                 return true;
             }
+        }
+        if let Some(worker) = worker {
+            self.worker_key(&pane, &worker, key);
+            return true;
         }
         match self.composer.key(&pane, key) {
             crate::convo::Typed::Ignored => false,
@@ -391,6 +400,11 @@ impl App {
             self.note("this device is read-only");
             return;
         }
+        if let Some(worker) = self.worker(&pane) {
+            let text = data.replace("\r\n", "\n").replace('\r', "\n");
+            self.composer.insert(&box_of(&pane, Some(&worker.id)), &text);
+            return;
+        }
         if !self.client.pasted(&pane, data, true) {
             self.note("not delivered — the socket is down");
         }
@@ -411,6 +425,9 @@ impl App {
             self.note("this device is read-only");
             return;
         }
+        if self.talking_past(&pane, "a picture") {
+            return;
+        }
         match self.client.paste(&pane, bytes, name) {
             true => self.note(format!("sent a picture · {} KB", bytes.len().div_ceil(1024))),
             false => self.note("not delivered — the socket is down"),
@@ -423,6 +440,9 @@ impl App {
             self.note("this device is read-only");
             return;
         }
+        if self.talking_past(&pane, "that key") {
+            return;
+        }
         if !self.client.typed(&pane, text) {
             self.note("not delivered — the socket is down");
         }
@@ -432,6 +452,9 @@ impl App {
         let Some(pane) = self.focus.clone() else { return };
         if !self.writes() {
             self.note("this device is read-only");
+            return;
+        }
+        if self.talking_past(&pane, "that key") {
             return;
         }
         let names: Vec<&str> = keys.iter().map(String::as_str).collect();

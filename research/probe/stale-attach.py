@@ -13,7 +13,6 @@ import importlib.util
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -57,13 +56,7 @@ def keeper(binary):
 
 def reboot():
     """What a boot does to the keepers: the processes and the tmpfs directory they lived in are gone."""
-    for pid in os.listdir("/proc"):
-        try:
-            cmd = open(f"/proc/{pid}/cmdline").read().split("\0")
-        except OSError:
-            continue
-        if pid.isdigit() and ROOT in cmd[-1:] + cmd[1:3]:
-            os.kill(int(pid), signal.SIGKILL)
+    nh.stop_keepers(ROOT)
     time.sleep(0.5)
     shutil.rmtree(ROOT)
     os.makedirs(ROOT, mode=0o700)
@@ -139,4 +132,5 @@ if __name__ == "__main__":
     try:
         replace(binary) if variant == "replace" else restore(binary, variant)
     finally:
+        nh.stop_keepers(ROOT)
         shutil.rmtree(nh.WORK, ignore_errors=True)

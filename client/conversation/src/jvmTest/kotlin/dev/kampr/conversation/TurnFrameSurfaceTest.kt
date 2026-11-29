@@ -62,15 +62,10 @@ private fun Transcript(store: KamprStore) {
 
 @OptIn(ExperimentalTestApi::class)
 class TurnFrameSurfaceTest {
-    // A reply used to hug its own text in a gutter on the right, which cost it 44 dp of a phone's
-    // width and read as a different kind of thing from the answer under it. What the reader gets
-    // instead is one box per block: the head of an answer and every step of it share a column and
-    // a ground, and what separates one block from the next is the gap between the boxes.
-    //
-    // Bounds and not pixels of paint, because the box is drawn a piece at a time and no one piece
-    // holds it — `ExchangeTest` is where the pieces are proved to agree on which box they are in.
+    // Who spoke is which side of the page it is on: a person's words are a bubble held off the left
+    // edge and ending where the agent's column ends, and the agent's are the column itself.
     @Test
-    fun anAskAndAWholeReplyEachGetOneColumnOfTheirOwn() = runComposeUiTest {
+    fun anAskIsABubbleOnTheRightAndAReplyIsTheColumn() = runComposeUiTest {
         setContent { Transcript(bothSpeakers()) }
         waitForIdle()
         val ask = onNodeWithText(ASKED, substring = true).fetchSemanticsNode().boundsInRoot
@@ -79,10 +74,10 @@ class TurnFrameSurfaceTest {
         val copy = onNodeWithContentDescription("Copy the last message of the reply of", substring = true)
             .fetchSemanticsNode().boundsInRoot
         val step = onNodeWithText(ANSWERED, substring = true).fetchSemanticsNode().boundsInRoot
-        assertEquals(ask.left, head.left, "an ask and a reply head start at different columns")
+        assertTrue(ask.left - head.left >= 40f, "an ask starts where a reply does: ${ask.left} and ${head.left}")
         assertEquals(head.left, step.left, "a step is indented out of the box its head draws")
-        assertEquals(head.right, copy.left, "a reply head leaves a gap before its copy control")
-        assertEquals(ask.right, copy.right, "an ask and a reply head end at different columns")
+        assertEquals(head.right + 12f, copy.left, "the copy glyph, rather than its target, does not end the column")
+        assertTrue(ask.right <= copy.right && copy.right - ask.right < 40f, "an ask ends at ${ask.right} and the column at ${copy.right}")
     }
 
     // The trap this walked into twice: `accent` and `working` are the *same colour* in Phosphor and
@@ -96,9 +91,10 @@ class TurnFrameSurfaceTest {
                 val you = speakerSkin(tokens, Speaker.You, "claude")
                 val agent = speakerSkin(tokens, Speaker.Agent, "claude")
                 val where = "${family.id.key} on $ground"
-                assertNotEquals(you.rail, agent.rail, "one rail colour for both speakers in $where")
+                assertNotEquals(you.tone, agent.tone, "one colour for both speakers in $where")
                 assertNotEquals(you.label, agent.label, "one label for both speakers in $where")
-                assertTrue(you.rail.alpha > 0f && agent.rail.alpha > 0f, "an invisible rail in $where")
+                assertTrue(you.bubble && !agent.bubble, "both speakers stand on the same side in $where")
+                assertTrue(you.tone.alpha > 0f && agent.tone.alpha > 0f, "an invisible label in $where")
             }
         }
     }

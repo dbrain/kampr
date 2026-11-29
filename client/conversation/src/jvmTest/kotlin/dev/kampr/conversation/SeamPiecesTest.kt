@@ -1,21 +1,31 @@
 package dev.kampr.conversation
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.LocalSafeArea
+import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.wire.Abilities
+import dev.kampr.shared.wire.Action
 import dev.kampr.shared.wire.Billing
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Control
@@ -27,6 +37,7 @@ import dev.kampr.shared.wire.LiveTurn
 import dev.kampr.shared.wire.Queued
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SessionFacts
+import dev.kampr.shared.wire.Task
 import dev.kampr.shared.wire.Trouble
 import dev.kampr.shared.wire.TroubleFix
 import dev.kampr.shared.wire.TroubleRetry
@@ -35,7 +46,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val CODEX = Abilities(input = listOf("queue_next", "send_now"), steer = listOf("interrupt"), asks = listOf("permission"), facts = listOf("limits"))
+private val CODEX = Abilities(input = listOf("queuenext", "sendnow"), steer = listOf("interrupt"), asks = listOf("permission"), facts = listOf("limits"))
+private val MUFFIT = Abilities(input = listOf("images", "slash", "unqueue"), steer = listOf("interrupt"), facts = listOf("billing", "context"))
 private val TERMINAL = Abilities(asks = listOf("permission"), facts = listOf("trouble"))
 
 private val FACTS = arrayOf<ServerMsg>(
@@ -54,8 +66,9 @@ class SeamPiecesTest {
     @Test
     fun theFactsLineSaysWhoPaysFirst() = runComposeUiTest {
         seamView(PORTRAIT, seamPane(*FACTS))
-        val line = texts().single { "claude-sonnet-4-5" in it }
+        val line = texts().single { "billed by Anthropic" in it }
         assertTrue(line.startsWith("billed by Anthropic"), line)
+        assertTrue("claude-sonnet-4-5" in texts(), texts().toString())
     }
 
     // hl-permission-phone.png: a headless agent's question said it was answered by keys into a
@@ -195,10 +208,67 @@ class SeamPiecesTest {
         assertTrue(said.none { PANE_ID in it }, said.toString())
     }
 
+    // An operator's screenshot of a muffit pane: the facts were drawn under the gesture handle, below
+    // a composer that had already paid for it, and Stop stood in a band of its own with its word at
+    // the top of the pill.
+    @Test
+    fun theComposersFooterIsTheLastThingClearOfTheSystemBars() = runComposeUiTest {
+        seamScreen(PORTRAIT) {
+            CompositionLocalProvider(LocalSafeArea provides SafeArea(top = 44.dp, bottom = 46.dp)) {
+                ConversationView(seamPane(ServerMsg.ConvoState(PANE_ID, "running"), *FACTS), demoInfo(status = "working", converses = true), Modifier.fillMaxSize())
+            }
+        }
+        val floor = onRoot().getUnclippedBoundsInRoot().bottom - 46.dp
+        val field = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
+        val stop = onNodeWithContentDescription("Stop the running turn").getUnclippedBoundsInRoot()
+        val facts = onNodeWithContentDescription("Max 5x", substring = true).getUnclippedBoundsInRoot()
+        assertTrue(facts.bottom <= floor, "the facts reach ${facts.bottom} and the bars start at $floor")
+        assertTrue(floor - facts.bottom < 12.dp, "${floor - facts.bottom} of dead ground under the facts")
+        assertTrue(field.bottom <= stop.top, "the box and its tools are not two rows")
+        assertTrue(stop.bottom <= facts.top && facts.top - stop.bottom < 12.dp, "the facts are not just under the card")
+        assertTrue(stop.height >= 44.dp, "${stop.height}")
+        assertEquals(0, onAllNodesWithText("turn running").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theFooterIsNotDrawnWithNothingInIt() = runComposeUiTest {
+        seamView(PORTRAIT, seamPane(abilities = TERMINAL))
+        assertEquals(0, onAllNodesWithContentDescription("Open the session details", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodesWithContentDescription("Stop the running turn").fetchSemanticsNodes().size)
+    }
+
+    // "0 running", with a chevron, over the last line of the transcript.
+    @Test
+    fun tasksThatHaveEndedLeaveNoBar() = runComposeUiTest {
+        seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS.map { it.copy(state = "ended") })))
+        assertTrue(texts().none { "running" in it }, texts().toString())
+        assertEquals(0, onAllNodesWithContentDescription("Show the tasks").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theTaskBarCountsAndListsOnlyWhatRuns() = runComposeUiTest {
+        seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS)))
+        assertTrue(texts().any { it == "3 running" }, texts().toString())
+        assertTrue(onNodeWithContentDescription("Show the tasks").getUnclippedBoundsInRoot().height <= 44.dp)
+        onNodeWithContentDescription("Show the tasks").performClick()
+        waitForIdle()
+        assertTrue(texts().none { "watch the release CI" in it }, texts().toString())
+    }
+
+    // muffit's tasks are "worker"s: one opened a sheet waiting for output no worker has.
+    @Test
+    fun aWorkerOpensItsConversation() = runComposeUiTest {
+        RecordingIo.sent.clear()
+        seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, listOf(Task("w1", "worker", title = "Scout the repo")))))
+        onNodeWithContentDescription("Open Scout the repo").performClick()
+        waitForIdle()
+        assertTrue(RecordingIo.sent.any { it is ClientMsg.ConvoSub && it.id == "w1" }, RecordingIo.sent.toString())
+    }
+
     // Attaching on a source that takes no files is a press that cannot work.
     @Test
     fun theAttachButtonIsOfferedOnlyWhereTheSourceTakesFiles() {
-        for ((abilities, offered) in listOf(SEAM_HEADLESS to true, CODEX to false, TERMINAL to true)) {
+        for ((abilities, offered) in listOf(SEAM_HEADLESS to true, MUFFIT to true, CODEX to false, TERMINAL to true)) {
             runComposeUiTest {
                 seamView(PORTRAIT, seamPane(abilities = abilities))
                 assertEquals(
@@ -208,6 +278,33 @@ class SeamPiecesTest {
                 )
             }
         }
+    }
+
+    // Each was a bare text stretched to a finger's height, so its word stood at the top of the pill.
+    @Test
+    fun aButtonsWordIsInTheMiddleOfIt() = runComposeUiTest {
+        val controls = listOf(
+            Control("plan", "Plan", "toggle", JsonPrimitive(true)),
+            Control("budget", "Budget", "number", JsonPrimitive(4)),
+        )
+        val actions = listOf(Action("compact", "Compact"))
+        val pane = seamPane(ServerMsg.ConvoControls(PANE_ID, controls), ServerMsg.ConvoActions(PANE_ID, actions))
+        seamScreen(PORTRAIT) { SessionSheet(pane, RecordingIo, Breakpoint.Portrait, onDismiss = {}, now = SEAM_NOW) }
+        for ((button, said) in listOf("Turn Plan off" to "on", "Change Budget" to "Change", "Run Compact" to "Run")) {
+            val box = onNodeWithContentDescription(button).getUnclippedBoundsInRoot()
+            val word = onNode(hasText(said) and hasAnyAncestor(hasContentDescription(button)), useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val off = (word.top + word.bottom) / 2 - (box.top + box.bottom) / 2
+            assertTrue(off > (-1.5).dp && off < 1.5.dp, "$said is $off from the middle of its button")
+        }
+    }
+
+    @Test
+    fun aTroublesFixIsInTheMiddleOfItsButton() = runComposeUiTest {
+        seamView(PORTRAIT, seamPane(ServerMsg.ConvoTrouble(PANE_ID, Trouble("auth", "Logged out", fix = TroubleFix.Login))))
+        val box = onNodeWithContentDescription("Open the terminal").getUnclippedBoundsInRoot()
+        val word = onNode(hasText("Open the terminal") and hasAnyAncestor(hasContentDescription("Open the terminal")), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val off = (word.top + word.bottom) / 2 - (box.top + box.bottom) / 2
+        assertTrue(off > (-1.5).dp && off < 1.5.dp, "$off")
     }
 
     // LANDSCAPE_TOUCH was used on a portrait phone: 36 dp where the rule says 44.

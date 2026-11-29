@@ -493,6 +493,7 @@ mod tests {
 
     async fn asked_of_native(script: &str) -> Option<String> {
         let root = tempfile::Builder::new().prefix("kp").tempdir_in("/tmp").unwrap();
+        let _keepers = kampr_testkit::Keepers::under(root.path());
         let mut config = Config::bootstrap("push");
         config.muffit.enabled = Some(false);
         config.docker.enabled = Some(false);
@@ -555,6 +556,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_workers_block_raises_one_push_whatever_its_records_do_after() {
         let root = tempfile::Builder::new().prefix("kp").tempdir_in("/tmp").unwrap();
+        let _keepers = kampr_testkit::Keepers::under(root.path().join("native"));
         let mut config = Config::bootstrap("push");
         config.muffit.enabled = Some(false);
         config.docker.enabled = Some(false);

@@ -20,7 +20,7 @@ pub mod resume;
 mod static_kampr;
 
 pub use keeper::{kampr, keeper, target_binary};
-pub use keepers::stop_keepers;
+pub use keepers::{Keepers, stop_keepers};
 pub use static_kampr::static_kampr;
 
 use std::path::{Path, PathBuf};

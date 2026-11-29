@@ -14,7 +14,7 @@ fn hostname() -> String {
     kampr_muffit::this_host().expect("a hostname")
 }
 
-fn tui(pid: u32) -> Value {
+pub(super) fn tui(pid: u32) -> Value {
     json!([{ "kind": "tui", "pid": pid, "host": hostname(), "observing": false }])
 }
 
@@ -27,9 +27,13 @@ impl Client {
     }
 
     /// A terminal standing in for the TUI: it records its pid, then everything typed into it.
-    async fn terminal(&mut self, dir: &Path) -> (String, u32) {
+    pub(super) async fn terminal(&mut self, dir: &Path) -> (String, u32) {
+        self.terminal_showing(dir, "").await
+    }
+
+    async fn terminal_showing(&mut self, dir: &Path, shown: &str) -> (String, u32) {
         let script = format!(
-            "echo $$ > {0}/pid; stty raw -echo; exec cat > {0}/typed",
+            "printf '{shown}'; echo $$ > {0}/pid; stty raw -echo; exec cat > {0}/typed",
             dir.display()
         );
         let ack = self
@@ -47,7 +51,7 @@ impl Client {
     }
 }
 
-fn typed(dir: &Path) -> String {
+pub(super) fn typed(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("typed")).unwrap_or_default()
 }
 
@@ -178,6 +182,77 @@ async fn a_tui_started_in_a_watched_terminal_brings_the_session_s_controls() {
             f["t"] == "convo.session" && f["pane"] == terminal && f["facts"]["model"] == "mock"
         })
         .await;
+}
+
+/// The daemon says what the session waits on, so a list in the turn's output above the TUI's input
+/// is never the ask: at the watch, when the question is raised mid-watch, or once it is answered.
+#[tokio::test]
+async fn a_numbered_list_on_the_tui_s_screen_is_never_the_session_s_ask() {
+    for watched_first in [true, false] {
+        let fake = Fake::start(vec![]).await;
+        fake.set_transcript("t1", vec![text(1, "user", "hello")]);
+        let h = Harness::start(&fake).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut client = h.client().await;
+        let (terminal, pid) = client
+            .terminal_showing(
+                dir.path(),
+                "Which of these is next?\\n1. Tidy the parser\\n2. Ship it\\n",
+            )
+            .await;
+        let mut row = session("t1", "running", Some("from the tui"));
+        row["clients"] = tui(pid);
+        fake.insert(row);
+        client.pane(&terminal, |p| p["agent"] == "muffit").await;
+        if watched_first {
+            client.watch(&terminal).await;
+            eventually("the node attaches", || (fake.attached() > 0).then_some(())).await;
+        }
+        let asked = json!({ "id": 1, "text": "Which approach?", "options": ["Refactor", "Patch"], "free_text": true });
+        fake.update("t1", |row| row["question"] = asked.clone());
+        client.pane(&terminal, |p| p["agent_status"] == "blocked").await;
+        if !watched_first {
+            client.watch(&terminal).await;
+            eventually("the node attaches", || (fake.attached() > 0).then_some(())).await;
+        }
+        fake.snapshot(json!({ "session_id": "t1", "state": "running", "subagents": [], "question": asked }));
+        client
+            .frame("muffit's question", |f| {
+                f["t"] == "pending" && f["pane"] == terminal && f["id"] == "q1"
+            })
+            .await;
+        let settle = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
+        while tokio::time::Instant::now() < settle {
+            client.pump(std::time::Duration::from_millis(50)).await;
+        }
+        let scraped: Vec<&Value> = client
+            .frames
+            .iter()
+            .filter(|f| f["t"] == "pending" && f["pane"] == terminal && f["source"] == "screen")
+            .collect();
+        assert!(scraped.is_empty(), "watched first {watched_first}: {scraped:?}");
+
+        client.frames.clear();
+        fake.snapshot(json!({ "session_id": "t1", "state": "running", "subagents": [] }));
+        client
+            .frame("the question answered", |f| {
+                f["t"] == "pending" && f["pane"] == terminal && f["question"].is_null()
+            })
+            .await;
+        // The session list hears later than the conversation, so the pane is still blocked here.
+        let settle = tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
+        while tokio::time::Instant::now() < settle {
+            client.pump(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(
+            !client
+                .frames
+                .iter()
+                .any(|f| f["t"] == "pending" && f["pane"] == terminal && !f["question"].is_null()),
+            "an answered ask came back: {:?}",
+            client.frames
+        );
+    }
 }
 
 /// The terminal goes back to being a terminal: what muffit was writing and offering goes with it,

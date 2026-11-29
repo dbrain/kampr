@@ -122,16 +122,7 @@ def booted(kampr, maker):
               {k: h.pane(p).get(k) for k in ("agent", "agent_status")})
     finally:
         h.stop()
-        for name in os.listdir(root) if os.path.isdir(root) else []:
-            try:
-                keeper = json.load(open(os.path.join(root, name, "keeper.json")))
-                for pid in (-keeper["child"], keeper["keeper"]):
-                    try:
-                        os.kill(pid, 9)
-                    except OSError:
-                        pass
-            except (OSError, ValueError):
-                pass
+        native_host.stop_keepers(root)
         mock.shutdown()
         shutil.rmtree(work, ignore_errors=True)
 

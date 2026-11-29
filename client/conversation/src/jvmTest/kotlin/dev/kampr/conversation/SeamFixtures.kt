@@ -13,7 +13,7 @@ import dev.kampr.shared.wire.Turn
 const val SEAM_NOW = 1795780800000.0
 
 val SEAM_HEADLESS = Abilities(
-    input = listOf("slash", "mention", "queue_next", "send_now", "unqueue", "files", "images"),
+    input = listOf("slash", "mention", "queuenext", "sendnow", "unqueue", "files", "images"),
     steer = listOf("interrupt"),
     asks = listOf("permission", "question", "plan"),
     streams = listOf("text", "task_output", "sub_live"),

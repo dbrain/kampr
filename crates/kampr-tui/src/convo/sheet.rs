@@ -251,7 +251,7 @@ impl Sheet {
             Row::Task(i) => {
                 let task = &held.tasks[i];
                 match task.kind.as_str() {
-                    "agent" => (
+                    "agent" | "worker" => (
                         Stage::List,
                         Took::Do(Do::Sub {
                             id: task.id.clone(),

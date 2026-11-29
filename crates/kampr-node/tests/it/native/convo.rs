@@ -14,7 +14,8 @@ const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 const LOOK_FLOOR: Duration = Duration::from_millis(2_100);
 
 /// A `claude` that writes a transcript under the project directory its working directory names,
-/// with or without the marker 2.1.239 publishes, and then sits at its box with the tty echoing.
+/// with or without the marker 2.1.239 publishes, and then sits at its box with the tty echoing, keeping
+/// the bytes it is typed in `keys`.
 fn claude_at_its_box(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("claude");
@@ -32,7 +33,7 @@ if [ "$marker" = yes ]; then
 fi
 stty -icanon
 printf '\342\235\257\302\240'
-while :; do sleep 1; done
+while :; do dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' >> keys; done
 "#;
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -103,6 +104,20 @@ impl Claude {
             .open(self.project.join(format!("{session}.jsonl")))
             .unwrap();
         file.write_all(line.as_bytes()).unwrap();
+    }
+
+    fn keys(&self) -> String {
+        std::fs::read_to_string(self.h.work().join("keys")).unwrap_or_default()
+    }
+
+    /// The status Claude's own marker names.
+    fn says(&self, status: &str) {
+        let dir = self.h.home.as_ref().unwrap().path().join(".claude/sessions");
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let mut marker: Value = serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+            marker["status"] = json!(status);
+            std::fs::write(entry.path(), marker.to_string()).unwrap();
+        }
     }
 
     /// How long until a conversation message carrying `text` reached the client.
@@ -253,8 +268,8 @@ async fn a_box_watched_again_is_still_published_as_it_is_typed() {
 
 /// **A terminal pane's conversation declares what it can do structurally**, and nothing it can
 /// only do by a key the operator types at the terminal: the abilities frame is present and
-/// carries the asks and streams the hooks and the transcript provide, with the key-driven
-/// steering and input left undeclared so the pane draws no control for them.
+/// carries the asks and streams the hooks and the transcript provide, with the rest of the
+/// key-driven steering and the input left undeclared so the pane draws no control for them.
 #[tokio::test]
 async fn a_terminal_pane_declares_its_structural_abilities() {
     let mut c = Claude::start(true).await;
@@ -291,10 +306,113 @@ async fn a_terminal_pane_declares_its_structural_abilities() {
     );
     assert_eq!(words("streams"), vec!["text", "taskoutput", "sublive"]);
     assert_eq!(words("facts"), vec!["trouble"]);
-    assert!(words("steer").is_empty(), "steering is by key");
+    assert_eq!(
+        words("steer"),
+        vec!["interrupt"],
+        "the one key a press stands for (#700)"
+    );
     assert!(words("input").is_empty(), "input beyond text is by key");
     assert!(
         words("lifecycle").is_empty(),
         "a terminal pane's conversation ends with its harness"
+    );
+}
+
+/// **A stop is one Escape, and only into a turn that is running.** At rest the same key arms the
+/// rewind, and a second one opens it (#700), so a press that comes late or twice types nothing.
+#[tokio::test]
+async fn a_stop_is_one_escape_into_a_running_turn_and_nothing_at_rest() {
+    let mut c = Claude::start(true).await;
+    let pane = c.pane.clone();
+    let state = |c: &mut Client, want: &str| {
+        let at = c
+            .others
+            .iter()
+            .position(|v| v["t"] == "convo.state" && v["pane"] == pane && v["state"] == want)?;
+        Some(c.others.remove(at))
+    };
+    let stop = json!({ "t": "convo.steer", "pane": pane, "steer": "interrupt" });
+    c.client.until("at rest", |c| state(c, "idle")).await;
+    c.client.send(stop.clone()).await;
+    c.settle(Duration::from_millis(400)).await;
+    assert_eq!(c.keys(), "", "a stop at rest was typed");
+
+    c.says("busy");
+    c.client.until("a running turn", |c| state(c, "running")).await;
+    c.client.send(stop.clone()).await;
+    c.client.send(stop.clone()).await;
+    let deadline = Instant::now() + SOON;
+    while c.keys().is_empty() {
+        assert!(Instant::now() < deadline, "the stop never reached the pane");
+        c.settle(Duration::from_millis(50)).await;
+    }
+    c.settle(Duration::from_millis(400)).await;
+    assert_eq!(c.keys(), "1b", "one press, one Escape");
+
+    c.says("waiting");
+    c.client.until("a question", |c| state(c, "waiting")).await;
+    c.client.send(stop).await;
+    c.settle(Duration::from_millis(400)).await;
+    assert_eq!(c.keys(), "1b", "a stop answered a dialog");
+    c.says("idle");
+    c.client.until("at rest again", |c| state(c, "idle")).await;
+}
+
+fn thread_cpu() -> Duration {
+    let mut at = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    assert_eq!(
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut at) },
+        0
+    );
+    Duration::new(at.tv_sec as u64, at.tv_nsec as u32)
+}
+
+/// **A pane watched again without an unwatch, as a hub's resync does, leaves one pump behind it.**
+/// The first watch's pump was orphaned with its command channel closed, which it took for a wake:
+/// it ran as fast as it could, reading every process under the pane each time round, for as long
+/// as the socket lived.
+#[tokio::test]
+async fn a_pane_watched_again_stops_the_pump_of_the_watch_before() {
+    let mut c = Claude::start(true).await;
+    let pane = c.pane.clone();
+    for _ in 0..3 {
+        c.client
+            .send(json!({ "t": "watch", "pane": pane, "conversation": true }))
+            .await;
+        c.quiet().await;
+    }
+    c.settle(Duration::from_secs(1)).await;
+    let before = thread_cpu();
+    c.settle(Duration::from_secs(2)).await;
+    let spent = thread_cpu() - before;
+    assert!(
+        spent < Duration::from_millis(800),
+        "{spent:?} of CPU in two idle seconds"
+    );
+}
+
+/// **A pane watched again for its terminal alone stops being sent its conversation.**
+#[tokio::test]
+async fn a_pane_watched_again_without_its_conversation_is_sent_no_more_of_it() {
+    let mut c = Claude::start(true).await;
+    let pane = c.pane.clone();
+    c.client
+        .send(json!({ "t": "watch", "pane": pane, "conversation": false }))
+        .await;
+    c.settle(Duration::from_millis(500)).await;
+    let line = c.record(FIRST, &format!("{FIRST}-after"), "AFTER THE CONVERSATION", 0);
+    c.append(FIRST, &line);
+    c.settle(Duration::from_secs(1)).await;
+    let sent = c
+        .client
+        .others
+        .iter()
+        .any(|v| v.to_string().contains("AFTER THE CONVERSATION"));
+    assert!(
+        !sent,
+        "the conversation went on after the watch that asked for it"
     );
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,7 @@ import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.Surface
@@ -120,8 +122,9 @@ private const val PAGE_WITHIN_MS = 6_000L
 private const val OVERLAY_SHARE = 0.65f
 private const val TASKS_SHARE = 0.4f
 
-// A folded task bar is its one row plus the panel's own margins and padding.
-private val FOLDED_BAR_PADDING = 30.dp
+// A folded bar is its one row plus the panel's own margins, and the strip's padding.
+private val FOLDED_BAR_PADDING = 12.dp
+private val FOLDED_STRIP_PADDING = 30.dp
 
 @Composable
 fun ConversationView(
@@ -165,7 +168,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // The queue goes on the very end, after the turn in flight: the harness takes none of it until
     // that turn is done, so drawn above it the queue read as already answered.
     val turns = remember(pane.revision) {
-        pane.turns.filter { it.isVisible() } + listOfNotNull(liveTurnOf(pane.live)) + queuedTurns(pane.facets)
+        withLiveEdge(pane.turns.filter { it.isVisible() }, pane.live) + queuedTurns(pane.facets)
     }
     var query by remember { mutableStateOf("") }
     DisposableEffect(search) {
@@ -278,6 +281,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // and a task's live output. Both are the source's descriptions, so both are offered only
     // where the source has given something to show.
     var sessionOpen by remember(pane.id) { mutableStateOf(false) }
+    var sessionFocus by remember(pane.id) { mutableStateOf<String?>(null) }
     var taskSheet by remember(pane.id) { mutableStateOf<Task?>(null) }
     // The breakpoint a sheet is drawn at: the sheet sizes itself by it, and the pane is the one
     // screen that is not given one, so it measures its own box.
@@ -293,9 +297,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
 
     // A source that can take a message back is told the message whole, under an id it can be named
     // by, and whether it waits behind the turn in flight; it has no keys to type.
-    fun tell(text: String, id: String): Boolean {
+    val queuing = "next".takeIf { pane.runState == "running" && pane.abilities.canQueue }
+    fun tell(text: String, id: String, queue: String? = queuing): Boolean {
         val before = pane.undelivered
-        val queue = "next".takeIf { pane.runState == "running" && pane.abilities.canQueue }
         io.send(ClientMsg.InputText(pane.id, text, id = id, queue = queue))
         return pane.undelivered == before
     }
@@ -303,9 +307,11 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // while neither restarts the window nor loses it.
     for (send in sending) {
         key(send.id) {
-            LaunchedEffect(send.state, send.at) {
+            // One waiting behind a turn is the source's to keep: it is heard when the turn is done.
+            val waits = pane.abilities.canUnqueue && pane.runState == "running"
+            LaunchedEffect(send.state, send.at, waits) {
                 when (send.state) {
-                    PendingSend.State.Sending -> {
+                    PendingSend.State.Sending -> if (!waits) {
                         delay((send.at + UNSEEN_AFTER_MS - clock()).toLong().coerceAtLeast(0))
                         pane.sends.unseen(send.id)
                     }
@@ -332,6 +338,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
             }
         }
     }
+    // A stack, not a flag: `depth` says a launched conversation can launch one of its own, so
+    // going in twice and coming back once has to mean something. Dropped with the pane.
+    val opened = remember(pane.id) { mutableStateListOf<Block.Sub>() }
     // The attach button's path, reached by the gesture a desk actually uses. A clipboard with no
     // file on it never gets here, so pasting words into the reply box is untouched.
     // A digit answers a dialog (#413, #421, #487), so a question standing on the pane is a box
@@ -340,7 +349,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         answering(LocalConnectionStatus.current, pane.undelivered).enabled &&
         pane.pending?.question == null
     val typing by rememberUpdatedState(mirroring)
-    PastedFiles(!io.readOnly) { picked -> attach(pane, io, picked, typing) }
+    // A worker's box takes no files, and one pasted into it is not the pane's own.
+    PastedFiles(!io.readOnly) { picked -> if (opened.isEmpty()) attach(pane, io, picked, typing) }
     val held = LocalHeldBytes.current
     val openPlace = LocalOpenPlace.current
 
@@ -459,7 +469,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // anything: the node writing — a turn appended, a live answer revised, a page of older turns
     // prepended — and the list's own box changing height. The second is the one every earlier fix
     // missed. It is the *list's* box and not the pane's, because the question card below takes a
-    // band off the top of the list and off nothing else. `PaneScreenMobile` lays the transcript
+    // band off the foot of the list and off nothing else. `PaneScreenMobile` lays the transcript
     // out under a *guessed* chrome height and replaces the guess with the header's own the moment
     // `onGloballyPositioned` reports it, which is after the transcript's first layout; the
     // keyboard then takes the bottom of the window over a quarter of a second. A lazy list
@@ -482,11 +492,11 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         }
     }
 
-    // The question card floats over the top of the transcript rather than standing in the column
+    // The question card floats over the foot of the transcript rather than standing in the column
     // with it, because the column is where the reply box is measured and a rotated phone with the
     // keys up has no room to spend on a card there (commit cca3022, ComposerInsetTest). An
     // overlay that takes nothing back occludes instead: the transcript scrolled under it and the
-    // card sliced through whatever line was behind its top edge. So the transcript is handed that
+    // card sliced through whatever line was behind its edge. So the transcript is handed that
     // much of its own box, which both reserves the band and clips it — measured, never named,
     // because the card wraps onto a different number of rows for every question it carries.
     val question = if (io.readOnly) null else pane.pending?.takeIf { it.question != null }
@@ -507,11 +517,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // anything is never measured again, so a strip that has gone reports the size it had when it
     // was there for ever.
     var footPx by remember { mutableStateOf(0) }
-    val foot = if (pane.facets.running.isEmpty() && pane.tasks.isEmpty()) 0 else footPx
+    val footed = pane.facets.running.isNotEmpty() || runningTasks(pane).isNotEmpty()
+    val foot = (if (footed) footPx else 0) + (if (question == null) 0 else strip)
     val density = LocalDensity.current
-    // A stack, not a flag: `depth` says a launched conversation can launch one of its own, so
-    // going in twice and coming back once has to mean something. Dropped with the pane.
-    val opened = remember(pane.id) { mutableStateListOf<Block.Sub>() }
     // Owed rather than sent while the pane is unconfirmed: the node refuses a sub until its pump
     // has confirmed the transcript the sub is contained in, and a refused ask sets up no follow.
     var owed by remember(pane.id) { mutableStateOf(false) }
@@ -522,6 +530,12 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         opened.add(sub)
         if (pane.convoConfirmed) io.send(ClientMsg.ConvoSub(pane.id, sub.id)) else owed = true
     }
+    // The task's kind is "agent", which is what every one of these is: the sub's `kind` is the agent
+    // type, and the task does not know it.
+    val openTask: (Task) -> Unit = { task ->
+        if (task.kind == "agent" || task.kind == "worker") openSub(Block.Sub(id = task.id, title = taskLabel(task))) else taskSheet = task
+    }
+    val sides = LocalSafeArea.current
     // **And again when the socket comes back**, because the follow is per-socket: the node holds
     // it on the pane handle the watch built and a reconnect builds a new one empty. Nothing else
     // re-announced it — a sub is asked for when the reader opens it and never again, and the cached
@@ -547,7 +561,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                 opened.lastOrNull()?.let { sub ->
                     SubConversationView(
                         sub = sub,
-                        state = pane.subOrNull(sub.id),
+                        pane = pane,
                         agent = info?.agent,
                         now = now,
                         onBack = { opened.removeAt(opened.lastIndex) },
@@ -629,8 +643,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             // question outranks the panel: it takes the budget less a folded bar, the panel
                             // folds when a question arrives, and opened again it has what the card leaves.
                             val overlay = maxHeight * OVERLAY_SHARE
-                            val bar = LocalTouch.current + FOLDED_BAR_PADDING
-                            val footed = pane.tasks.isNotEmpty() || pane.facets.running.isNotEmpty()
+                            val bar = LocalTouch.current + if (runningTasks(pane).isEmpty()) FOLDED_STRIP_PADDING else FOLDED_BAR_PADDING
                             val questionMax = overlay - if (footed) bar else 0.dp
                             val tasksMax = if (question == null) {
                                 maxHeight * TASKS_SHARE
@@ -654,13 +667,12 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(
-                                        top = if (question == null) 0.dp else with(density) { strip.toDp() },
                                         bottom = with(density) { foot.toDp() },
                                     )
                                     .onSizeChanged { viewport = it.height },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
+                                    start = 16.dp + sides.left,
+                                    end = 16.dp + sides.right,
                                     top = 12.dp,
                                     bottom = 16.dp,
                                 ),
@@ -695,7 +707,10 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                         info?.agent,
                                         now,
                                         attachments,
-                                        onResend = { pane.sends.resent(send.id, pane.turns, pane.facets.queued, say(send.text), clock()) },
+                                        onResend = {
+                                            val left = if (pane.abilities.canUnqueue) tell(send.text, send.id) else say(send.text)
+                                            pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
+                                        },
                                         onDismiss = { pane.sends.dismiss(send.id) },
                                         // Only while the source has not taken it: once heard it is
                                         // the turn's, and the words go back to the box to be edited.
@@ -734,9 +749,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             }
                             // The header of whatever the reader is standing in the middle of, pinned where
                             // that turn's own header used to be, so putting a long message away never means
-                            // scrolling back up to find the chevron that does it. It sits under the question
-                            // card for the same reason the list is inset by it: the card is the one thing on
-                            // this screen that outranks the transcript.
+                            // scrolling back up to find the chevron that does it.
                             pinned?.let { at ->
                                 PinnedBlockBar(
                                     at,
@@ -748,32 +761,13 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                             scope.launch { listState.scrollToItem(at.index + leading) }
                                         }
                                     },
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(top = if (question == null) 0.dp else with(density) { strip.toDp() }),
-                                )
-                            }
-                            question?.let {
-                                PendingStrip(
-                                    it,
-                                    answering = answering(LocalConnectionStatus.current, pane.undelivered),
-                                    onAnswer = { key ->
-                                        val reply = permissionReply(key).takeIf { _ -> it.kind == null || it.kind == "permission" }
-                                        io.send(ClientMsg.Answer(pane.id, key, it.id, reply = reply))
-                                    },
-                                    onSubmit = { io.send(ClientMsg.AnswerSubmit(pane.id, it.id)) },
-                                    byKeys = info.paints,
-                                    onWords = { key, words -> io.send(ClientMsg.Answer(pane.id, key, it.id, words)) },
-                                    onForm = { values -> io.send(ClientMsg.Answer(pane.id, "1", it.id, reply = Reply.Form(values))) },
-                                    agent = info?.agent,
-                                    maxHeight = questionMax,
-                                    modifier = Modifier.onSizeChanged { size -> strip = size.height },
+                                    modifier = Modifier.align(Alignment.TopStart),
                                 )
                             }
                             // Pinned at the foot rather than in the turn that launched it: what is running
                             // now is a fact about now, and the card in the transcript is only findable by
-                            // scrolling back to the moment of the launch. Under the question, which is the
-                            // one thing on this screen that outranks everything.
+                            // scrolling back to the moment of the launch. The question stands
+                            // under it, beside the reply box, where a thumb is.
                             //
                             // Measured, and the list handed that much of its own box, for the reason the
                             // question card above is: an overlay that takes nothing back does not sit
@@ -785,32 +779,43 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             // place: the same read, with rows that open the thing they name — a
                             // subagent's conversation or a shell's output. A source that sends neither
                             // gets neither, and the strip stands alone.
-                            if (pane.tasks.isNotEmpty()) {
-                                ActivityBar(
-                                    pane,
-                                    onOpenTask = { task ->
-                                        when (task.kind) {
-                                            // The task's kind is "agent", which is what every one of these is: the
-                                            // sub's `kind` is the agent type, and the task does not know it.
-                                            "agent" -> openSub(Block.Sub(id = task.id, title = taskLabel(task)))
-
-                                            else -> taskSheet = task
-                                        }
-                                    },
-                                    Modifier.align(Alignment.BottomStart).onSizeChanged { size -> footPx = size.height },
-                                    open = TASKS_OPEN in expanded,
-                                    onFold = { toggle(TASKS_OPEN) },
-                                    now = paneClock.now,
-                                    maxHeight = tasksMax,
-                                )
-                            } else {
-                                RunningStrip(
-                                    pane.facets.running,
-                                    Modifier.align(Alignment.BottomStart).onSizeChanged { size -> footPx = size.height },
-                                    open = RUNNING_OPEN in expanded,
-                                    onFold = { toggle(RUNNING_OPEN) },
-                                    clock = clock,
-                                )
+                            Column(Modifier.align(Alignment.BottomStart)) {
+                                if (runningTasks(pane).isNotEmpty()) {
+                                    ActivityBar(
+                                        pane,
+                                        onOpenTask = openTask,
+                                        Modifier.onSizeChanged { size -> footPx = size.height }.absolutePadding(left = sides.left, right = sides.right),
+                                        open = TASKS_OPEN in expanded,
+                                        onFold = { toggle(TASKS_OPEN) },
+                                        now = paneClock.now,
+                                        maxHeight = tasksMax,
+                                    )
+                                } else {
+                                    RunningStrip(
+                                        pane.facets.running,
+                                        Modifier.onSizeChanged { size -> footPx = size.height }.absolutePadding(left = sides.left, right = sides.right),
+                                        open = RUNNING_OPEN in expanded,
+                                        onFold = { toggle(RUNNING_OPEN) },
+                                        clock = clock,
+                                    )
+                                }
+                                question?.let {
+                                    PendingStrip(
+                                        it,
+                                        answering = answering(LocalConnectionStatus.current, pane.undelivered),
+                                        onAnswer = { key ->
+                                            val reply = permissionReply(key).takeIf { _ -> it.kind == null || it.kind == "permission" }
+                                            io.send(ClientMsg.Answer(pane.id, key, it.id, reply = reply))
+                                        },
+                                        onSubmit = { io.send(ClientMsg.AnswerSubmit(pane.id, it.id)) },
+                                        byKeys = info.paints,
+                                        onWords = { key, words -> io.send(ClientMsg.Answer(pane.id, key, it.id, words)) },
+                                        onForm = { values -> io.send(ClientMsg.Answer(pane.id, "1", it.id, reply = Reply.Form(values))) },
+                                        agent = info?.agent,
+                                        maxHeight = questionMax,
+                                        modifier = Modifier.onSizeChanged { size -> strip = size.height }.absolutePadding(left = sides.left, right = sides.right),
+                                    )
+                                }
                             }
                             if (!following && rows.isNotEmpty()) {
                                 ToEnd(
@@ -829,10 +834,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     val suggestions = pane.suggested
                         .takeIf { token != null && pane.suggestedKind == token.first && pane.suggestedQuery == token.second }
                         .orEmpty()
+                    val composerTools = toolsOf(pane, paneClock.now)
+                    val stoppable = canStop(pane) && !io.readOnly
                     Column(Modifier.fillMaxWidth()) {
-                        // The running turn's own row: stop it. The send-now stands beside the box, where
-                        // the line it sends is.
-                        ConvoSendBar(pane, io)
                         SuggestStrip(
                             suggestions,
                             onPick = { s ->
@@ -861,16 +865,17 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             },
                             // While a turn runs, a send on a source that queues is a queue, and the
                             // button says so; a source that can be steered gets the send-now beside it.
-                            sendLabel = if (pane.runState == "running" && pane.abilities.canQueue) {
-                                "Queue this reply to ${info?.agent ?: "the agent"}"
-                            } else {
-                                null
+                            midTurn = when {
+                                pane.runState != "running" -> null
+                                pane.abilities.canQueue -> MidTurn.Queued
+                                pane.abilities.canUnqueue -> MidTurn.Joined
+                                else -> null
                             },
                             onSendNow = if (pane.runState == "running" && pane.abilities.canSendNow && !io.readOnly) {
                                 { text ->
                                     val said = pane.files.take(text)
-                                    pane.sends.sent(said, pane.turns, pane.facets.queued, true, clock())
-                                    io.send(ClientMsg.ConvoSteer(pane.id, "interrupt", said))
+                                    val id = newSendId()
+                                    pane.sends.sent(said, pane.turns, pane.facets.queued, tell(said, id, "now"), clock(), id)
                                 }
                             } else {
                                 null
@@ -903,10 +908,13 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             // ordinary `input`, which is the path a device that may not type is already
                             // refused on.
                             onTakeOver = { line -> line.clear?.let { io.send(ClientMsg.InputText(pane.id, it)) } },
+                            tools = composerTools,
+                            onTool = { control ->
+                                sessionFocus = control
+                                sessionOpen = true
+                            },
+                            onStop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }.takeIf { stoppable },
                         )
-                        // The facts under the composer: the header details in one line, and no room at
-                        // all where the source declares no drawn fact.
-                        FactsLine(pane, paneClock.now, onOpen = { sessionOpen = true })
                     }
                 })
 
@@ -914,7 +922,10 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                 // what the source gave: a sheet with nothing to say is not offered, for the reason the
                 // pieces above are not drawn.
                 if (sessionOpen) {
-                    SessionSheet(pane, io, breakpoint, onDismiss = { sessionOpen = false }, now = paneClock.now)
+                    SessionSheet(pane, io, breakpoint, onDismiss = { sessionOpen = false }, now = paneClock.now, focus = sessionFocus, onOpenTask = {
+                        sessionOpen = false
+                        openTask(it)
+                    })
                 }
                 taskSheet?.let { task ->
                     TaskOutputSheet(pane, task, io, breakpoint, onDismiss = { taskSheet = null }, now = paneClock.now)

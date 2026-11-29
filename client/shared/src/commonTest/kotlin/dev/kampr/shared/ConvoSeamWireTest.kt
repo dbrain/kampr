@@ -106,7 +106,7 @@ class ConvoSeamWireTest {
     fun abilitiesAreTheWholeOfWhatThePaneMayDraw() {
         val msg = Wire.decode(
             """{"t":"convo.abilities","pane":"p","abilities":{
-               "input":["images","slash","queue_next","send_now"],
+               "input":["images","slash","queuenext","sendnow"],
                "steer":["interrupt","compact"],
                "asks":["permission","always","question"],
                "streams":["text","tool_args"],
@@ -114,7 +114,7 @@ class ConvoSeamWireTest {
                "lifecycle":[]}}""",
         ) as ServerMsg.ConvoAbilities
         assertEquals("p", msg.pane)
-        assertEquals(listOf("images", "slash", "queue_next", "send_now"), msg.abilities.input)
+        assertEquals(listOf("images", "slash", "queuenext", "sendnow"), msg.abilities.input)
         assertEquals(listOf("interrupt", "compact"), msg.abilities.steer)
         assertEquals(3, msg.abilities.asks.size)
         assertEquals(2, msg.abilities.streams.size)

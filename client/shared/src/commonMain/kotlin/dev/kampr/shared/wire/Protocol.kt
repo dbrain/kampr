@@ -527,7 +527,7 @@ data class SessionInfo(
 // client draws only what the source declared — a piece with nothing to show takes no room.
 //
 // `BTreeSet` on the Rust side, so the order is the sorted one; the lists here are read as sets
-// in practice (`"queue_next" in abilities.input`) and are never indexed by position.
+// in practice (`"queuenext" in abilities.input`) and are never indexed by position.
 @Serializable
 data class Abilities(
     val input: List<String> = emptyList(),
@@ -538,16 +538,18 @@ data class Abilities(
     val lifecycle: List<String> = emptyList(),
 )
 
-val Abilities.canQueue: Boolean get() = "queue_next" in input
-val Abilities.canSendNow: Boolean get() = "send_now" in input
+val Abilities.canQueue: Boolean get() = "queuenext" in input
+val Abilities.canSendNow: Boolean get() = "sendnow" in input
 val Abilities.canSlash: Boolean get() = "slash" in input
 val Abilities.canMention: Boolean get() = "mention" in input
 val Abilities.canInterrupt: Boolean get() = "interrupt" in steer
 val Abilities.canUnqueue: Boolean get() = "unqueue" in input
+val Abilities.canMessageWorkers: Boolean get() = "workers" in input
 
 // A source that declares no input of its own is one whose terminal takes the typing, and a file
-// goes there as its path; one that declares input takes a file only where it says `files`.
-val Abilities.canAttach: Boolean get() = input.isEmpty() || "files" in input
+// goes there as its path; one that declares input takes a file only where it says `files` or
+// `images`.
+val Abilities.canAttach: Boolean get() = input.isEmpty() || "files" in input || "images" in input
 
 object AbilityWords {
     // The facts a pane's header details can draw from. A source that declares none of these has
@@ -897,6 +899,8 @@ sealed interface ServerMsg {
     // The harness took this prompt (Claude's `UserPromptSubmit`, #631), seconds before its record.
     data class ConvoHeard(val pane: String, val text: String) : ServerMsg
 
+    data class ConvoSaid(val pane: String, val sub: String, val id: String, val ok: Boolean, val text: String? = null) : ServerMsg
+
     // docs/12 W11. `state` is an open string: a value this client does not know is offered nothing.
     data class ClaudeHooks(
         val pane: String,
@@ -1106,6 +1110,8 @@ sealed interface ClientMsg {
     // back: it is minted by the node that served the turn and proved against that pane's own
     // session tree, so a client that built one would be asking for a file it cannot name.
     data class ConvoSub(val pane: String, val id: String, val before: String? = null) : ClientMsg
+
+    data class ConvoSay(val pane: String, val sub: String, val text: String, val id: String) : ClientMsg
 
     // Steer the running turn, with the words to steer it by. The words are the seam's
     // `Command::Steer` second arm, and a steer with none is the plain nudge.

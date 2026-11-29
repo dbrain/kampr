@@ -120,6 +120,7 @@ class OutboxTest {
         for ((wire, msg) in listOf(
             "answer.submit" to ClientMsg.AnswerSubmit(PANE),
             "paste" to ClientMsg.Paste(PANE, "aGk="),
+            "convo.say" to ClientMsg.ConvoSay(PANE, "s1.s1", "use tabs", "m1"),
         )) {
             val node = StubNode()
             node.start()

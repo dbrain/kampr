@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static MINTED: AtomicU64 = AtomicU64::new(0);
 
-fn mint() -> String {
+pub(super) fn mint() -> String {
     let n = MINTED.fetch_add(1, Ordering::Relaxed);
     format!("tui-{}-{n}", super::unix_now())
 }
@@ -35,6 +35,14 @@ impl App {
             }
             self.note(said);
         }
+        if let Event::ConvoUpdate {
+            pane,
+            update: ConvoUpdate::Said { sub, id, ok, text },
+        } = event
+        {
+            let why = text.as_deref().unwrap_or("refused");
+            self.said(pane, sub, id, (!ok).then_some(why));
+        }
     }
 
     /// The keys the declared vocabulary answers in a conversation view, each only where the source
@@ -42,6 +50,7 @@ impl App {
     pub(super) fn declared_key(&mut self, pane: &str, key: KeyEvent) -> bool {
         let held = self.held(pane);
         let writes = self.writes();
+        let own = self.worker(pane).is_none();
         if key.modifiers == KeyModifiers::ALT
             && let KeyCode::Char(c) = key.code
         {
@@ -51,7 +60,7 @@ impl App {
                     self.note("stop sent");
                     return true;
                 }
-                'n' if writes && held.running() && held.can(InputAbility::SendNow) => {
+                'n' if own && writes && held.running() && held.can(InputAbility::SendNow) => {
                     let text = self.composer.text(pane).trim().to_string();
                     if !text.is_empty() {
                         self.composer.replace(pane, "");
@@ -59,7 +68,7 @@ impl App {
                     }
                     return true;
                 }
-                'u' if writes && held.can(InputAbility::Unqueue) => {
+                'u' if own && writes && held.can(InputAbility::Unqueue) => {
                     match self.declared.take_back(pane) {
                         Some((id, text)) => {
                             self.client.unqueue(pane, &id);
@@ -80,7 +89,8 @@ impl App {
                 _ => {}
             }
         }
-        if key.code == KeyCode::Tab
+        if own
+            && key.code == KeyCode::Tab
             && key.modifiers.is_empty()
             && let Some(done) = held.complete(self.composer.text(pane))
         {

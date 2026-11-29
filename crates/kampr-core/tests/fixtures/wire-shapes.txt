@@ -30,6 +30,12 @@ client convo.load .before: string
 client convo.load .pane: string
 client convo.load .t: string
 client convo.load : object
+client convo.say .id: string
+client convo.say .pane: string
+client convo.say .sub: string
+client convo.say .t: string
+client convo.say .text: string
+client convo.say : object
 client convo.set .control: string
 client convo.set .pane: string
 client convo.set .t: string
@@ -291,6 +297,13 @@ server convo.live .live: object
 server convo.live .pane: string
 server convo.live .t: string
 server convo.live : object
+server convo.said .id: string
+server convo.said .ok: bool
+server convo.said .pane: string
+server convo.said .sub: string
+server convo.said .t: string
+server convo.said .text: string
+server convo.said : object
 server convo.session .facts.account: string
 server convo.session .facts.billing.key: string
 server convo.session .facts.billing.provider: string

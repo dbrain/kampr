@@ -154,6 +154,14 @@ object Wire {
                 text = obj.str("text") ?: return null,
             )
 
+            "convo.said" -> ServerMsg.ConvoSaid(
+                pane = obj.str("pane") ?: return null,
+                sub = obj.str("sub") ?: return null,
+                id = obj.str("id") ?: return null,
+                ok = obj.bool("ok") ?: return null,
+                text = obj.str("text"),
+            )
+
             "claude.hooks" -> ServerMsg.ClaudeHooks(
                 pane = obj.str("pane") ?: return null,
                 state = obj.str("state") ?: return null,
@@ -385,6 +393,14 @@ object Wire {
             put("pane", msg.pane)
             put("id", msg.id)
             msg.before?.let { put("before", it) }
+        }
+
+        is ClientMsg.ConvoSay -> buildJsonObject {
+            put("t", "convo.say")
+            put("pane", msg.pane)
+            put("sub", msg.sub)
+            put("text", msg.text)
+            put("id", msg.id)
         }
 
         is ClientMsg.ConvoSteer -> buildJsonObject {

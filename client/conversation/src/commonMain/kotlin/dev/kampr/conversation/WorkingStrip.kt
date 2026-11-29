@@ -1,12 +1,15 @@
 package dev.kampr.conversation
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,9 +18,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.LIVE_TURN_ID
 import dev.kampr.shared.net.wallClockMillis
+import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.announce
@@ -72,16 +80,25 @@ fun WorkingStrip(reply: Reply?, modifier: Modifier = Modifier, clock: () -> Doub
     }
     val verb = workingVerb(reply)
     val since = workingSince(reply, now)
-    val said = if (since == null) "$verb…" else "$verb… ($since)"
+    val shown = verb.replaceFirstChar { it.uppercase() }
+    val said = if (since == null) "$shown…" else "$shown… $since"
     Row(
-        modifier.fillMaxWidth().announce(if (since == null) "$verb" else "$verb, $since so far"),
+        modifier.fillMaxWidth().announce(verb),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(
-            Modifier.size(width = 7.dp, height = 13.dp)
-                .background(tokens.color.working, RoundedCornerShape(tokens.radii.sm)),
-        )
-        KText(said, tokens.type.meta, tokens.color.working)
+        SpinnerRing(tokens.color.working)
+        KText(said, tokens.type.caption, tokens.color.dim)
+    }
+}
+
+@Composable
+private fun SpinnerRing(color: Color) {
+    val still = LocalReduceMotion.current
+    val turn = if (still) null else rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)))
+    Canvas(Modifier.size(13.dp).graphicsLayer { rotationZ = turn?.value ?: 0f }) {
+        val stroke = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(color.copy(alpha = 0.25f), 0f, 360f, false, style = stroke)
+        drawArc(color, -90f, 100f, false, style = stroke)
     }
 }

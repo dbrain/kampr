@@ -1,0 +1,137 @@
+package dev.kampr.conversation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.KamprStore
+import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.theme.LocalTokens
+import dev.kampr.shared.theme.SoftTheme
+import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.LANDSCAPE_TOUCH
+import dev.kampr.shared.wire.Control
+import dev.kampr.shared.wire.ControlOption
+import dev.kampr.shared.wire.ServerMsg
+import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val STOP = "Stop the running turn"
+private const val SEND = "Send this reply"
+
+private val MODE = Control(
+    "mode",
+    "Mode",
+    "choice",
+    JsonPrimitive("bypassPermissions"),
+    listOf(ControlOption("default", "Default"), ControlOption("bypassPermissions", "Full access")),
+)
+private val MODEL = Control("model", "Model", "choice", JsonPrimitive("opus"), listOf(ControlOption("opus", "Opus 5.5")))
+
+@OptIn(ExperimentalTestApi::class)
+class ComposerToolsTest {
+    private fun pane(vararg controls: Control): PaneState {
+        val store = KamprStore()
+        store.accept(ServerMsg.ConvoControls(PANE_ID, controls.toList()))
+        return store.pane(PANE_ID)
+    }
+
+    @Composable
+    private fun Box(onStop: (() -> Unit)?, onTool: (String?) -> Unit = {}, tools: ComposerTools? = null, short: Boolean = false, sent: (String) -> Unit = {}) {
+        CompositionLocalProvider(
+            LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone),
+            LocalTouch provides if (short) LANDSCAPE_TOUCH else LocalTouch.current,
+        ) {
+            Composer(agent = "claude", enabled = true, onSend = sent, tools = tools, onTool = onTool, onStop = onStop)
+        }
+    }
+
+    @Test
+    fun theChipsSayWhatTheSettingsAreAndOneThatActsUnaskedIsLoud() {
+        val tools = assertNotNull(toolsOf(pane(MODE, MODEL), 0.0))
+        assertEquals("Full access", tools.permission?.says)
+        assertEquals(true, tools.permission?.loose)
+        assertEquals("Opus 5.5", tools.session?.says)
+        val asking = toolsOf(pane(MODE.copy(value = JsonPrimitive("default"))), 0.0)
+        assertFalse(assertNotNull(asking?.permission).loose)
+        assertNull(toolsOf(pane(), 0.0))
+    }
+
+    @Test
+    fun aChipOpensTheSettingItNames() = runComposeUiTest {
+        val opened = mutableListOf<String?>()
+        setContent { Box(null, opened::add, toolsOf(pane(MODE, MODEL), 0.0)) }
+        onNodeWithContentDescription("Mode, Full access", substring = true).performClick()
+        onNodeWithContentDescription("Open the session details", substring = true).performClick()
+        assertEquals(listOf<String?>("mode", "model"), opened)
+    }
+
+    @Test
+    fun theSendEndsAtTheCardsRightEdgeWhateverStandsBesideIt() {
+        for (controls in listOf(emptyList(), listOf(MODE), listOf(MODEL), listOf(MODE, MODEL))) {
+            runComposeUiTest {
+                setContent { Box(null, tools = toolsOf(pane(*controls.toTypedArray()), 0.0)) }
+                val send = onNodeWithContentDescription(SEND, substring = true).getUnclippedBoundsInRoot()
+                val screen = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
+                assertTrue(send.right >= screen.right - 2.dp, "${controls.map { it.id }}: ${send.right} of ${screen.right}")
+            }
+        }
+    }
+
+    @Test
+    fun stopStandsInTheSendsPlaceWhileTheBoxIsEmptyAndBesideItOtherwise() = runComposeUiTest {
+        setContent { Box({}) }
+        onNodeWithContentDescription(STOP).assertExists()
+        onNodeWithContentDescription(SEND, substring = true).assertDoesNotExist()
+        onNode(hasSetTextAction()).performTextInput("and the tests")
+        onNodeWithContentDescription(STOP).assertExists()
+        onNodeWithContentDescription(SEND, substring = true).assertExists()
+    }
+
+    // The send empties the box, and the stop is drawn where the send was.
+    @Test
+    fun aSecondTapOnTheSendDoesNotStopTheTurn() = runComposeUiTest {
+        var stops = 0
+        val sent = mutableListOf<String>()
+        mainClock.autoAdvance = false
+        setContent { Box({ stops++ }, sent = { sent += it }) }
+        mainClock.advanceTimeByFrame()
+        onNode(hasSetTextAction()).performTextInput("go")
+        mainClock.advanceTimeBy(100)
+        onNodeWithContentDescription(SEND, substring = true).performClick()
+        mainClock.advanceTimeBy(100)
+        assertEquals(listOf("go"), sent)
+        assertEquals(0, onAllNodesWithContentDescription(STOP).fetchSemanticsNodes().size)
+        mainClock.advanceTimeBy(700)
+        onNode(hasSetTextAction()).performTextInput("again")
+        mainClock.advanceTimeBy(100)
+        onNodeWithContentDescription(SEND, substring = true).performClick()
+        mainClock.advanceTimeBy(500)
+        assertEquals(0, onAllNodesWithContentDescription(STOP).fetchSemanticsNodes().size, "the guard ran out on the first send's clock")
+        mainClock.advanceTimeBy(1_500)
+        onNodeWithContentDescription(STOP).performClick()
+        mainClock.advanceTimeBy(100)
+        onNodeWithContentDescription(STOP).performClick()
+        assertEquals(1, stops)
+    }
+
+    @Test
+    fun aShortWindowKeepsTheBoxAndItsToolsOnOneRow() = runComposeUiTest {
+        setContent { Box({}, tools = toolsOf(pane(MODE, MODEL), 0.0), short = true) }
+        val field = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
+        val stop = onNodeWithContentDescription(STOP).getUnclippedBoundsInRoot()
+        assertTrue(stop.top < field.bottom && field.top < stop.bottom, "${field.top}..${field.bottom} and ${stop.top}..${stop.bottom}")
+    }
+}

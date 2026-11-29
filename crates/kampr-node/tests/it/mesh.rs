@@ -1639,6 +1639,7 @@ async fn every_conversation_frame_of_a_relayed_pane_reaches_the_client() {
         "convo.context",
         "convo.suggested",
         "convo.acted",
+        "convo.said",
         "convo.of_a_newer_build",
     ];
     for tag in frames {
@@ -1680,6 +1681,27 @@ async fn a_read_only_device_steers_no_relayed_conversation() {
     }
     let asked = peer.next_within(Duration::from_millis(500)).await;
     assert!(asked.is_none(), "the peer was asked {asked:?}");
+
+    hub.stop();
+}
+
+/// A message to a worker of a relayed pane reaches the pane's own node whole, under the id the
+/// client knows it by.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_worker_is_relayed_to_the_panes_own_node() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JWORK", "agentic").await;
+    let pane = "01JWORK/w1:p1";
+    peer.advertise(&[("01JWORK", "agentic")], &[pane]).await;
+    mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+
+    let mut client = hub.connect().await;
+    until(&mut client, "hello", 10).await;
+    let say = json!({ "t": "convo.say", "pane": pane, "sub": "s1.s1", "text": "use tabs", "id": "w1" });
+    send(&mut client, say.clone()).await;
+    assert_eq!(peer.next_but_ping().await, say);
 
     hub.stop();
 }
@@ -2869,20 +2891,12 @@ struct RelayedRing {
     marked: bool,
 }
 
-struct Keepers(PathBuf);
-
-impl Drop for Keepers {
-    fn drop(&mut self) {
-        kampr_testkit::stop_keepers(&self.0);
-    }
-}
-
 /// A hub with no herdr and a peer with no herdr but a native root, joined and serving.
 struct NativeMesh {
     hub: Running,
     peer: Running,
     peer_node_id: String,
-    _keepers: Keepers,
+    _keepers: kampr_testkit::Keepers,
     _homes: (Home, Home, tempfile::TempDir),
 }
 
@@ -2894,7 +2908,7 @@ impl NativeMesh {
             .prefix("kmn")
             .tempdir_in("/tmp")
             .expect("a native root");
-        let keepers = Keepers(root.path().to_path_buf());
+        let keepers = kampr_testkit::Keepers::under(root.path());
         let hub = Running::hub(&hub_home, "front").await;
         let now = kampr_auth::now();
         let code = hub

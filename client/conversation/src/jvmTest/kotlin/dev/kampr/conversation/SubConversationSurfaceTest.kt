@@ -9,10 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
@@ -181,7 +185,8 @@ class SubConversationSurfaceTest {
     fun aTurnThatLaunchedAnAgentOffersToOpenItByKindAndTitle() = runComposeUiTest {
         val (_, pane) = pane(LAUNCHING)
         setContent { Screen(pane) }
-        onNodeWithText("Explore — Map the manage op end-to-end path").assertExists()
+        onNodeWithText("Explore").assertExists()
+        onNodeWithText("Map the manage op end-to-end path").assertExists()
         onNodeWithContentDescription(CARD).assertExists()
     }
 
@@ -247,4 +252,49 @@ class SubConversationSurfaceTest {
         waitForIdle()
         onNodeWithText("map the manage op path").assertExists()
     }
+
+    @Test
+    fun aLongWorkerOpensOnItsEndAndFollowsIt() = runComposeUiTest {
+        val (store, pane) = pane(LAUNCHING, longLaunch(40))
+        setContent { Screen(pane) }
+        waitForIdle()
+        onNodeWithContentDescription(CARD).performClick()
+        waitForIdle()
+        onNodeWithText("step 40 of the worker").assertIsDisplayed()
+        store.accept(requireNotNull(Wire.decode(longLaunch(44))))
+        waitForIdle()
+        onNodeWithText("step 44 of the worker").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWorkerOpenedAgainIsWhereTheReaderLeftIt() = runComposeUiTest {
+        val (store, pane) = pane(LAUNCHING, longLaunch(40))
+        setContent { Screen(pane) }
+        waitForIdle()
+        onNodeWithContentDescription(CARD).performClick()
+        waitForIdle()
+        onAllNodes(hasScrollAction())[0].performTouchInput {
+            swipeDown()
+            swipeDown()
+        }
+        waitForIdle()
+        fun read() = (1..40).filter { onAllNodesWithText("step $it of the worker").fetchSemanticsNodes().isNotEmpty() }
+        val left = read()
+        assertTrue(40 !in left, "the swipe moved nothing: $left")
+        onNodeWithContentDescription(BACK).performClick()
+        waitForIdle()
+        store.accept(requireNotNull(Wire.decode(longLaunch(44))))
+        onNodeWithContentDescription(CARD).performClick()
+        waitForIdle()
+        assertEquals(left, read())
+        onNodeWithContentDescription("Go to the end of the transcript").performClick()
+        waitForIdle()
+        onNodeWithText("step 44 of the worker").assertIsDisplayed()
+    }
 }
+
+private fun longLaunch(steps: Int): String = (1..steps).joinToString(
+    ",",
+    """{"t":"convo","pane":"01JNODE.../w3:p2","sub":"aGFuZGxl","fresh":true,"more":false,"turns":[""",
+    "]}",
+) { """{"id":"w$it","role":"${if (it == 1) "user" else "assistant"}","blocks":[{"b":"md","text":"step $it of the worker"}]}""" }

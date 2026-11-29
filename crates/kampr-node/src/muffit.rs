@@ -85,30 +85,37 @@ pub async fn input(
     local: &str,
     input: Input,
     typist: Option<String>,
+    id: Option<String>,
     conversations: &Conversations,
     wire: &Arc<Wire>,
     state_dir: &Path,
 ) {
     use kampr_core::conversation::composer::Step;
-    let line = lines.entry((pane.to_string(), typist)).or_default();
-    let steps = match input {
-        Input::Bytes(bytes) => line.feed(&String::from_utf8_lossy(&bytes)),
-        Input::Paste(text) => line.feed(&kampr_core::paste::bracketed(&text)),
-        Input::Keys(keys) => line.keys(&keys),
+    let message = id.as_ref().and_then(|_| crate::session::whole(&input));
+    let steps = match (message, input) {
+        (Some(text), _) => vec![Step::Submit(text)],
+        (None, input) => {
+            let line = lines.entry((pane.to_string(), typist)).or_default();
+            match input {
+                Input::Bytes(bytes) => line.feed(&String::from_utf8_lossy(&bytes)),
+                Input::Paste(text) => line.feed(&kampr_core::paste::bracketed(&text)),
+                Input::Keys(keys) => line.keys(&keys),
+            }
+        }
     };
     let session = kampr_muffit::session_of(local).unwrap_or_default();
     for step in steps {
         let sent = match step {
             Step::Interrupt => provider.client().interrupt(session).await,
             Step::Submit(text) => {
-                let msg_id = ulid::Ulid::generate().to_string();
+                let msg_id = id.clone().unwrap_or_else(|| ulid::Ulid::generate().to_string());
                 let (text, images) = crate::paste::lift_images(state_dir, &text);
                 match conversations
                     .send(
                         pane,
                         Command::Input {
                             text: text.clone(),
-                            msg_id,
+                            msg_id: msg_id.clone(),
                             images: images
                                 .iter()
                                 .map(|image| Image {
@@ -123,7 +130,12 @@ pub async fn input(
                     .await
                 {
                     Ok(()) => Ok(()),
-                    Err(_) => provider.client().input(session, &text, &images, None).await,
+                    Err(_) => {
+                        provider
+                            .client()
+                            .input(session, &text, &images, id.as_deref())
+                            .await
+                    }
                 }
             }
         };

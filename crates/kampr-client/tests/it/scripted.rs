@@ -6,7 +6,7 @@
 //! real node for the handshake and the greeting; this drives the rules.
 
 use futures_util::{SinkExt, StreamExt};
-use kampr_client::{Client, Event, Policy, Role, Session, Via};
+use kampr_client::{Client, ConvoUpdate, Event, Policy, Role, Session, Via};
 use kampr_core::Backoff;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -669,6 +669,41 @@ async fn a_hooked_question_its_acknowledgement_and_the_hooks_offer_arrive_as_eve
         conn.recv().await,
         json!({ "t": "answer", "pane": pane, "key": "3", "id": "q7", "text": "split the module first" })
     );
+}
+
+#[tokio::test]
+async fn a_message_to_a_worker_is_one_frame_and_its_answer_is_named_by_the_id() {
+    let mut fake = Fake::start().await;
+    let client = fake.client();
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([node("01JNODE", "scripted")]), json!([]));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let pane = "01JNODE/m:s1";
+
+    assert!(client.convo_say(pane, "s1.s1", "use tabs", "c7"));
+    assert_eq!(
+        conn.recv().await,
+        json!({ "t": "convo.say", "pane": pane, "sub": "s1.s1", "text": "use tabs", "id": "c7" })
+    );
+    for (ok, text) in [(true, None), (false, Some("it has finished (completed)"))] {
+        conn.send(
+            json!({ "t": "convo.said", "pane": pane, "sub": "s1.s1", "id": "c7",
+            "ok": ok, "text": text }),
+        );
+        let said = until(&mut events, |e| match e {
+            Event::ConvoUpdate { pane, update } => Some((pane, update)),
+            _ => None,
+        })
+        .await;
+        let want = ConvoUpdate::Said {
+            sub: "s1.s1".into(),
+            id: "c7".into(),
+            ok,
+            text: text.map(str::to_string),
+        };
+        assert_eq!(said, (pane.to_string(), want));
+    }
 }
 
 /// A node that turns every token away at the handshake, as one does for a revoked or expired

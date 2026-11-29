@@ -261,6 +261,19 @@ def alive(pid):
         return False
 
 
+def stop_keepers(root):
+    for name in os.listdir(root) if os.path.isdir(root) else []:
+        try:
+            keeper = json.load(open(os.path.join(root, name, "keeper.json")))
+        except (OSError, ValueError):
+            continue
+        for pid in (-keeper["child"], keeper["keeper"]):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
 def kill(h, how):
     if how == "stop":
         h("server.stop")

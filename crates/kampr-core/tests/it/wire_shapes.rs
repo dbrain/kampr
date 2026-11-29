@@ -577,6 +577,13 @@ fn server() -> Vec<ServerMsg> {
             ok: true,
             text: Some("t".into()),
         },
+        ServerMsg::ConvoSaid {
+            pane: pane(),
+            sub: "s".into(),
+            id: "i".into(),
+            ok: false,
+            text: Some("t".into()),
+        },
         ServerMsg::Error {
             code: ErrorCode::BadRequest,
             message: "m".into(),
@@ -651,6 +658,12 @@ fn client() -> Vec<ClientMsg> {
             pane: pane(),
             id: "s".into(),
             before: Some("t".into()),
+        },
+        ClientMsg::ConvoSay {
+            pane: pane(),
+            sub: "s".into(),
+            text: "t".into(),
+            id: "i".into(),
         },
         ClientMsg::ConvoFind {
             pane: pane(),

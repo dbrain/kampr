@@ -90,6 +90,13 @@ pub enum Command {
         id: String,
         before: Option<String>,
     },
+    /// A message to a conversation this one launched.
+    Say {
+        sub: String,
+        text: String,
+        msg_id: String,
+        images: Vec<Image>,
+    },
     Task {
         id: String,
         from: u64,
