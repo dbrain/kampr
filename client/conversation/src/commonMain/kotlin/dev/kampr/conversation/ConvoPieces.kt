@@ -98,10 +98,6 @@ fun compactTokens(n: Long): String = when {
     else -> n.toString()
 }
 
-// A total of 0 is a source that knows the size used and not the window's (muffit before its
-// context strategy has a budget): it says the one number rather than "/0".
-fun contextWord(context: ContextUse): String = "context ${compactTokens(context.used)}" + if (context.total > 0) "/${compactTokens(context.total)}" else ""
-
 // The word a control's value is drawn as: a primitive is its content, and a structure the source
 // sent is said in its own JSON rather than guessed at.
 fun valueWord(value: JsonElement?): String? = when (value) {
@@ -230,176 +226,11 @@ private fun FixButton(label: String, onFix: () -> Unit, tokens: KamprTokens) {
     )
 }
 
-// The model on a line of its own, because a local one's name is a line long.
-data class FooterFacts(val model: String?, val rest: String?)
-
-fun factsOf(pane: PaneState, now: Double): FooterFacts? {
-    if (pane.abilities.facts.none { it in AbilityWords.FACTS_DRAWN }) return null
-    val rest = buildList {
-        pane.context?.let { add(contextWord(it)) }
-        pane.limits?.takeIf { pane.session?.billing?.rateLimited != true }?.let { limitsWord(it, now) }?.let { add(it) }
-    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-    val model = pane.session?.model
-    return if (model == null && rest == null) null else FooterFacts(model, rest)
-}
+fun drawsFacts(pane: PaneState): Boolean = pane.abilities.facts.any { it in AbilityWords.FACTS_DRAWN }
 
 fun canStop(pane: PaneState): Boolean = pane.runState == "running" && pane.abilities.canInterrupt
 
-const val TASKS_OPEN = "tasks:open"
-
 fun runningTasks(pane: PaneState): List<Task> = pane.tasks.filter { it.state != "ended" }
-
-// What a task's row says out loud: the name, the kind, and how long it has been running.
-fun taskSpoken(task: Task, nowMillis: Double): String {
-    val since = parseIsoMillis(task.since)?.let { elapsedSpan(nowMillis - it) }
-    val state = if (task.state == "ended") ", ended" else ""
-    return listOfNotNull(taskLabel(task), task.kind.takeIf { it.isNotEmpty() }, since?.let { "running $it" })
-        .joinToString(", ") + state
-}
-
-// The task panel: the running-strip's shape, with rows that open something. An agent's row opens
-// the conversation it is running; a shell's row opens its output. A task with a parent is the
-// subagent's own shell and sits under it, indented, for the reason a launch sits under the turn
-// that started it.
-@Composable
-fun ActivityBar(
-    pane: PaneState,
-    onOpenTask: (Task) -> Unit,
-    modifier: Modifier = Modifier,
-    open: Boolean = false,
-    onFold: () -> Unit = {},
-    now: Double = wallClockMillis(),
-    maxHeight: Dp = Dp.Unspecified,
-) {
-    val tasks = runningTasks(pane)
-    if (tasks.isEmpty()) return
-    val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
-    val foldable = tasks.size > 1
-    val shown = if (foldable && !open) emptyList() else tasks
-    // Folded, the bar names the newest thing running: a count alone says something is happening
-    // and not what.
-    val newest = tasks.maxByOrNull { parseIsoMillis(it.since) ?: 0.0 }
-    DisableSelection {
-        Column(
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .heightIn(max = maxHeight)
-                .background(tokens.color.raise, shape)
-                .edge(tokens.card, shape)
-                .announce(
-                    if (shown.isEmpty()) {
-                        "${tasks.size} running, folded: ${tasks.joinToString { taskSpoken(it, now) }}"
-                    } else {
-                        tasks.joinToString("; ") { taskSpoken(it, now) }
-                    },
-                )
-                .padding(horizontal = 12.dp),
-        ) {
-            // One task names itself on its own row, so there is no count to say and nothing to fold.
-            if (foldable) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .touchable(LocalTouch.current)
-                        .action(if (open) "Hide the tasks" else "Show the tasks", onFold, selected = open),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Mark(tokens.color.working, MarkShape.Circle, 7.dp)
-                    LabelText("${tasks.size} running", tokens.type.metaSmall, tokens.color.text)
-                    if (shown.isEmpty() && newest != null) {
-                        KText("· ${taskLabel(newest)}", tokens.type.meta, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
-                    } else {
-                        Box(Modifier.weight(1f))
-                    }
-                    IconGlyph(
-                        if (open) ConversationIcons.chevronUp else ConversationIcons.chevronDown,
-                        12.dp,
-                        tokens.color.mute,
-                    )
-                }
-            }
-            // The rows scroll inside the panel rather than growing it: the panel stands over the
-            // transcript, and a long list of tasks would cover the conversation it belongs to.
-            if (shown.isNotEmpty()) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                ) {
-                    shown.forEach { task ->
-                        TaskRow(task, tasks, now, onOpenTask)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskRow(
-    task: Task,
-    all: List<Task>,
-    now: Double,
-    onOpen: (Task) -> Unit,
-) {
-    val tokens = Kampr.tokens
-    val ended = task.state == "ended"
-    val hasShell = all.any { it.parent == task.id }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (task.parent == null) {
-                    Modifier
-                } else {
-                    Modifier.padding(start = 20.dp)
-                },
-            )
-            .touchable(LocalTouch.current)
-            .action(
-                "Open ${taskLabel(task)}",
-                { onOpen(task) },
-                state = if (ended) "ended" else "running",
-            )
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Mark(
-            if (ended) tokens.color.mute else tokens.color.working,
-            if (ended) MarkShape.Square else MarkShape.Circle,
-            7.dp,
-        )
-        IconGlyph(
-            when (task.kind) {
-                "agent", "worker" -> ConversationIcons.branch
-                "shell" -> KamprIcons.tool
-                else -> ConversationIcons.play
-            },
-            12.dp,
-            tokens.color.dim,
-        )
-        KText(
-            buildList {
-                add(taskLabel(task))
-                if (task.backgrounded) add("backgrounded")
-                if (hasShell) add("has a shell")
-            }.joinToString(" · "),
-            tokens.type.meta,
-            tokens.color.text,
-            Modifier.weight(1f),
-            maxLines = 1,
-        )
-        if (!ended) {
-            parseIsoMillis(task.since)?.let {
-                elapsedSpan(now - it)?.let { span ->
-                    KText(span, tokens.type.micro, tokens.color.working)
-                }
-            }
-        }
-    }
-}
 
 // What the task sheet says under its name: what kind of task, and whether it is still going.
 fun taskState(task: Task, ended: Boolean, nowMillis: Double): String {

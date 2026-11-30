@@ -3,6 +3,7 @@ package dev.kampr.conversation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -20,6 +21,7 @@ import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.wire.Control
 import dev.kampr.shared.wire.ControlOption
 import dev.kampr.shared.wire.ServerMsg
+import dev.kampr.shared.wire.Wire
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,29 +62,66 @@ class ComposerToolsTest {
 
     @Test
     fun theChipsSayWhatTheSettingsAreAndOneThatActsUnaskedIsLoud() {
-        val tools = assertNotNull(toolsOf(pane(MODE, MODEL), 0.0))
+        val tools = assertNotNull(toolsOf(pane(MODE, MODEL)))
         assertEquals("Full access", tools.permission?.says)
         assertEquals(true, tools.permission?.loose)
         assertEquals("Opus 5.5", tools.session?.says)
-        val asking = toolsOf(pane(MODE.copy(value = JsonPrimitive("default"))), 0.0)
+        val asking = toolsOf(pane(MODE.copy(value = JsonPrimitive("default"))))
         assertFalse(assertNotNull(asking?.permission).loose)
-        assertNull(toolsOf(pane(), 0.0))
+        assertNull(toolsOf(pane()))
     }
 
     @Test
     fun aChipOpensTheSettingItNames() = runComposeUiTest {
         val opened = mutableListOf<String?>()
-        setContent { Box(null, opened::add, toolsOf(pane(MODE, MODEL), 0.0)) }
+        setContent { Box(null, opened::add, toolsOf(pane(MODE, MODEL))) }
         onNodeWithContentDescription("Mode, Full access", substring = true).performClick()
         onNodeWithContentDescription("Open the session details", substring = true).performClick()
         assertEquals(listOf<String?>("mode", "model"), opened)
+    }
+
+    // A terminal's Claude has one control, its mode, and no setting to move the model by: a second
+    // chip opening the mode's own sheet is a door to the same room.
+    @Test
+    fun aModelOnlyTheTranscriptNamesIsSaidAndOpensNothing() = runComposeUiTest {
+        val store = KamprStore()
+        store.accept(ServerMsg.ConvoControls(PANE_ID, listOf(MODE)))
+        store.accept(Wire.decode("""{"t":"convo.facets","pane":"$PANE_ID","facets":{"model":"Opus 5.5"}}""")!!)
+        val tools = assertNotNull(toolsOf(store.pane(PANE_ID)))
+        setContent { Box(null, tools = tools) }
+        onNodeWithContentDescription("Model, Opus 5.5").assertExists().assertHasNoClickAction()
+        assertEquals(0, onAllNodesWithContentDescription("Open the session details", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun noModelAndNothingButTheModeBehindItIsNoChip() {
+        val tasks = ServerMsg.ConvoTasks(PANE_ID, listOf(SEAM_TASKS.last()))
+        for (frames in listOf(emptyList(), listOf(tasks))) {
+            val store = KamprStore()
+            store.accept(ServerMsg.ConvoControls(PANE_ID, listOf(MODE)))
+            frames.forEach { store.accept(it) }
+            assertNull(assertNotNull(toolsOf(store.pane(PANE_ID))).session)
+        }
+        val alone = KamprStore().also { it.accept(tasks) }
+        assertEquals("Session", toolsOf(alone.pane(PANE_ID))?.session?.says, "with no mode chip it is the one way in")
+    }
+
+    @Test
+    fun theSettingOutranksTheTranscriptAndCommandsStayReachable() {
+        val store = KamprStore()
+        store.accept(ServerMsg.ConvoControls(PANE_ID, listOf(MODE, MODEL)))
+        store.accept(Wire.decode("""{"t":"convo.facets","pane":"$PANE_ID","facets":{"model":"claude-sonnet-5-5"}}""")!!)
+        assertEquals("Opus 5.5", toolsOf(store.pane(PANE_ID))?.session?.says)
+        store.accept(ServerMsg.ConvoControls(PANE_ID, listOf(MODE, MODEL.copy(id = "effort", label = "Effort"))))
+        val chip = assertNotNull(toolsOf(store.pane(PANE_ID))?.session)
+        assertEquals("claude-sonnet-5-5" to true, chip.says to chip.opens)
     }
 
     @Test
     fun theSendEndsAtTheCardsRightEdgeWhateverStandsBesideIt() {
         for (controls in listOf(emptyList(), listOf(MODE), listOf(MODEL), listOf(MODE, MODEL))) {
             runComposeUiTest {
-                setContent { Box(null, tools = toolsOf(pane(*controls.toTypedArray()), 0.0)) }
+                setContent { Box(null, tools = toolsOf(pane(*controls.toTypedArray()))) }
                 val send = onNodeWithContentDescription(SEND, substring = true).getUnclippedBoundsInRoot()
                 val screen = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
                 assertTrue(send.right >= screen.right - 2.dp, "${controls.map { it.id }}: ${send.right} of ${screen.right}")
@@ -129,7 +168,7 @@ class ComposerToolsTest {
 
     @Test
     fun aShortWindowKeepsTheBoxAndItsToolsOnOneRow() = runComposeUiTest {
-        setContent { Box({}, tools = toolsOf(pane(MODE, MODEL), 0.0), short = true) }
+        setContent { Box({}, tools = toolsOf(pane(MODE, MODEL)), short = true) }
         val field = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
         val stop = onNodeWithContentDescription(STOP).getUnclippedBoundsInRoot()
         assertTrue(stop.top < field.bottom && field.top < stop.bottom, "${field.top}..${field.bottom} and ${stop.top}..${stop.bottom}")

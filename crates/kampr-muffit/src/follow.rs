@@ -1499,6 +1499,7 @@ pub fn facets(title: Option<&str>, subagents: &[crate::wire::Subagent]) -> Facet
                 name: None,
                 title: s.title.clone(),
                 since: None,
+                task: None,
             })
             .collect(),
         ..Facets::default()

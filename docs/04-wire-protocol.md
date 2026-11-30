@@ -1456,6 +1456,7 @@ node -> client  { "t": "convo.facets", "pane": "01J/w1:p1", "facets": {
   "timings": [ { "turn": "<turn id>", "duration_ms": 315990, "messages": 144 } ],
   "queued":  [ { "text": "and copy the config across", "at": "2026-08-28T02:10:59.658Z" } ],
   "mode":    { "mode": "normal", "permission": "bypassPermissions" },
+  "model":   "Opus 5.5",
   "compactions": [ { "trigger": "manual", "pre_tokens": 756165, "post_tokens": 18709 } ],
   "running": [ { "call": "toolu_01XX", "kind": "shell", "name": "Bash",
                  "title": "the workspace build", "since": "2026-09-01T23:46:16.370Z" } ]
@@ -1475,9 +1476,12 @@ tick per pane.
 **Every field is optional and the whole object may be `{}`.** Kampr serves three harnesses and the
 wire is additive for ever, so nothing here is named after the record one harness happens to write:
 a facet is filled only where a harness has been *measured* to carry an equivalent, and a harness
-with nothing to say says nothing. Today Claude fills all six and Codex and agy fill none — their
+with nothing to say says nothing. Today Claude fills all seven and Codex and agy fill none — their
 nearest candidates were looked at and rejected as unmeasured rather than guessed at. A client draws
 nothing for what it does not get.
+
+`model` is the model the session is on, in the name Claude gives it where it wrote one and as its id
+otherwise (#716). It is absent until the first prompt, which is when Claude writes it down.
 
 `title.source` is `manual` or `generated`, and it is the whole point of carrying the source at all:
 a name a person typed outranks one a harness made up, however good. `timings[].turn` is a turn id
@@ -1490,6 +1494,8 @@ running an hour ago makes an idle session look busy. `since` is an **instant, no
 client draws a stopwatch off it without the node sending a frame per second; `kind` is an open
 string for the reason `mode` is — `agent` and `shell` are what Claude Code launches, and a client
 renders the word it is given rather than matching an enum it would have to be reinstalled to extend.
+`task` is the id the harness answered the launch with, where it has: the id `convo.tasks` names the same
+thing by, and for a Claude agent one `convo.sub` opens.
 `call` is the launching tool call's own id, which is what the harness's completion notification
 names, and is stable for the life of the launch.
 

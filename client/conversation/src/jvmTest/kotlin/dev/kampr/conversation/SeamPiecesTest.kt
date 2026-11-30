@@ -297,7 +297,7 @@ class SeamPiecesTest {
     @Test
     fun aSubagentOpenedFromItsTaskIsTitledByTheTaskAlone() = runComposeUiTest {
         seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS)))
-        onNodeWithContentDescription("Show the tasks").performClick()
+        onNodeWithContentDescription("Show the activity").performClick()
         waitForIdle()
         onNodeWithContentDescription("Open Explore — Map the manage op end-to-end path").performClick()
         waitForIdle()
@@ -326,7 +326,7 @@ class SeamPiecesTest {
     // a composer that had already paid for it, and Stop stood in a band of its own with its word at
     // the top of the pill.
     @Test
-    fun theComposersFooterIsTheLastThingClearOfTheSystemBars() = runComposeUiTest {
+    fun theReplyCardIsTheLastThingClearOfTheSystemBarsAndTheFactsAreInIt() = runComposeUiTest {
         seamScreen(PORTRAIT) {
             CompositionLocalProvider(LocalSafeArea provides SafeArea(top = 44.dp, bottom = 46.dp)) {
                 ConversationView(seamPane(ServerMsg.ConvoState(PANE_ID, "running"), *FACTS), demoInfo(status = "working", converses = true), Modifier.fillMaxSize())
@@ -335,11 +335,10 @@ class SeamPiecesTest {
         val floor = onRoot().getUnclippedBoundsInRoot().bottom - 46.dp
         val field = onNodeWithContentDescription("Reply to", substring = true).getUnclippedBoundsInRoot()
         val stop = onNodeWithContentDescription("Stop the running turn").getUnclippedBoundsInRoot()
-        val facts = onNodeWithContentDescription("Max 5x", substring = true).getUnclippedBoundsInRoot()
-        assertTrue(facts.bottom <= floor, "the facts reach ${facts.bottom} and the bars start at $floor")
-        assertTrue(floor - facts.bottom < 12.dp, "${floor - facts.bottom} of dead ground under the facts")
+        val facts = onNodeWithText("Max 5x", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(stop.bottom <= floor && floor - stop.bottom < 16.dp, "the tools end at ${stop.bottom} and the bars start at $floor")
         assertTrue(field.bottom <= stop.top, "the box and its tools are not two rows")
-        assertTrue(stop.bottom <= facts.top && facts.top - stop.bottom < 12.dp, "the facts are not just under the card")
+        assertTrue(facts.bottom <= field.top && field.top - facts.bottom < 32.dp, "the facts end at ${facts.bottom}, not just over the box at ${field.top}")
         assertTrue(stop.height >= 44.dp, "${stop.height}")
         assertEquals(0, onAllNodesWithText("turn running").fetchSemanticsNodes().size)
     }
@@ -356,17 +355,18 @@ class SeamPiecesTest {
     fun tasksThatHaveEndedLeaveNoBar() = runComposeUiTest {
         seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS.map { it.copy(state = "ended") })))
         assertTrue(texts().none { "running" in it }, texts().toString())
-        assertEquals(0, onAllNodesWithContentDescription("Show the tasks").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodesWithContentDescription("Show the activity").fetchSemanticsNodes().size)
     }
 
     @Test
     fun theTaskBarCountsAndListsOnlyWhatRuns() = runComposeUiTest {
         seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS)))
         assertTrue(texts().any { it == "3 running" }, texts().toString())
-        assertTrue(onNodeWithContentDescription("Show the tasks").getUnclippedBoundsInRoot().height <= 44.dp)
-        onNodeWithContentDescription("Show the tasks").performClick()
+        assertTrue(onNodeWithContentDescription("Show the activity").getUnclippedBoundsInRoot().height <= 44.dp)
+        onNodeWithContentDescription("Show the activity").performClick()
         waitForIdle()
-        assertTrue(texts().none { "watch the release CI" in it }, texts().toString())
+        val said = texts()
+        assertTrue(said.indexOf("Finished") in 1..<said.indexOfFirst { "watch the release CI" in it }, said.toString())
     }
 
     // muffit's tasks are "worker"s: one opened a sheet waiting for output no worker has.
@@ -374,6 +374,8 @@ class SeamPiecesTest {
     fun aWorkerOpensItsConversation() = runComposeUiTest {
         RecordingIo.sent.clear()
         seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, listOf(Task("w1", "worker", title = "Scout the repo")))))
+        onNodeWithContentDescription("Show the activity").performClick()
+        waitForIdle()
         onNodeWithContentDescription("Open Scout the repo").performClick()
         waitForIdle()
         assertTrue(RecordingIo.sent.any { it is ClientMsg.ConvoSub && it.id == "w1" }, RecordingIo.sent.toString())
@@ -426,7 +428,7 @@ class SeamPiecesTest {
         for ((size, least) in listOf(PORTRAIT to 44.dp, LANDSCAPE to 36.dp)) {
             runComposeUiTest {
                 seamView(size, seamPane(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS)))
-                val fold = onNodeWithContentDescription("Show the tasks").getUnclippedBoundsInRoot()
+                val fold = onNodeWithContentDescription("Show the activity").getUnclippedBoundsInRoot()
                 assertTrue(fold.height >= least, "$size: ${fold.height}")
                 if (least == 36.dp) assertTrue(fold.height < 44.dp, "landscape keeps its room: ${fold.height}")
             }

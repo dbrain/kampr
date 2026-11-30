@@ -86,6 +86,11 @@ pub trait JournalAdapter: Send + Sync {
         Ok(self.open_path(self.root().contain(&sub.path)?))
     }
 
+    /// The handle for a conversation `transcript` launched, from the id the harness itself calls it by.
+    fn launched_as(&self, _transcript: &Path, _id: &str) -> Option<SubRef> {
+        None
+    }
+
     /// The newest transcript that declares `cwd` as its working directory, out of those still
     /// being written after `since`.
     ///
@@ -343,7 +348,13 @@ impl Registry {
     /// inside the session tree of the transcript this pane is on — a path the node derived itself
     /// and the request had no say in.
     pub fn open_sub(&self, id: &str, transcript: &Path) -> Result<Box<dyn Journal>, JournalError> {
-        let handle = SubRef::decode(id)?;
+        // A task is named by the id the harness's hooks give it, which is no handle of ours.
+        let handle = SubRef::decode(id).or_else(|refused| {
+            self.adapters
+                .values()
+                .find_map(|adapter| adapter.launched_as(transcript, id))
+                .ok_or(refused)
+        })?;
         let adapter = self
             .adapters
             .get(&handle.agent)

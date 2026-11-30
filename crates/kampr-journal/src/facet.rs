@@ -24,6 +24,9 @@ pub struct Facets {
     pub queued: Vec<Queued>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
+    /// The model the session is on, as the harness names it to a person where it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub compactions: Vec<Compaction>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -59,6 +62,9 @@ pub struct Running {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+    /// The id the harness answered the launch with: what its hooks and completions name it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

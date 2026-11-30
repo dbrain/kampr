@@ -120,6 +120,7 @@ fun Composer(
     // Asked by an up arrow in an empty box; false where nothing sent can be had back.
     onTakeBack: () -> Boolean = { false },
     takesFiles: Boolean = true,
+    activity: @Composable () -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     // The last bar on the pane whenever the conversation is showing, and the pane is the one screen
@@ -362,7 +363,7 @@ fun Composer(
         // thing a disabled button otherwise never says.
         val why = if (enabled) answering.note else null
         val stops = onStop != null && !(empty && settling)
-        if (onStop != null && stops) StopButton(onStop, loud = empty, enabled = answering.enabled, state = why)
+        if (onStop != null && stops) StopButton(onStop, enabled = answering.enabled, state = why)
         if (onSendNow != null && !empty) SendNowButton({ submitNow() }, ready, why)
         if (!empty || !stops) {
             SendButton(sending, if (midTurn == MidTurn.Queued && !empty) "Queue" else null, { submit() }, ready, why)
@@ -389,11 +390,12 @@ fun Composer(
                     left = CARD_INSET + safe.left,
                     top = if (oneRow) 4.dp else 6.dp,
                     right = CARD_INSET + safe.right,
-                    bottom = if (tools?.facts != null) 2.dp else (if (oneRow) handleRoom else 8.dp) + safe.bottom,
+                    bottom = (if (oneRow) handleRoom else 8.dp) + safe.bottom,
                 )
                 .background(tokens.color.surface, field)
                 .edge(tokens.card.takeIf { it.visible } ?: BorderSpec(1.dp, tokens.color.line), field),
         ) {
+            activity()
             Row(Modifier.fillMaxWidth().padding(if (oneRow) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (oneRow) {
                     lead()
@@ -456,18 +458,6 @@ fun Composer(
                     trail()
                 }
             }
-        }
-        tools?.facts?.let {
-            KText(
-                it,
-                tokens.type.micro,
-                tokens.color.mute,
-                Modifier
-                    .fillMaxWidth()
-                    .absolutePadding(left = 28.dp + safe.left, top = 3.dp, right = 20.dp + safe.right, bottom = 6.dp + safe.bottom)
-                    .named(it),
-                maxLines = 1,
-            )
         }
     }
 }

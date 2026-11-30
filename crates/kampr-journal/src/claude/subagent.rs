@@ -138,7 +138,12 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-/// An `agentId` comes out of a transcript and is pasted into a filename, so it may only be one
+/// The transcript of the agent a hook calls `id`.
+pub fn named(parent: &Path, id: &str) -> Option<PathBuf> {
+    Some(transcript(parent, &filename(id)?))
+}
+
+/// An `agentId` comes out of a transcript or off the network and is pasted into a filename, so it may only be one
 /// path-safe segment.
 fn filename(id: &str) -> Option<String> {
     let ok = !id.is_empty()

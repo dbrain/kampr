@@ -267,8 +267,9 @@ fn facets() -> Facets {
         "timings": [{ "turn": "t", "duration_ms": 1, "messages": 1 }],
         "queued": [{ "text": "q", "at": "2026-01-01T00:00:00Z" }],
         "mode": { "mode": "plan", "permission": "default" },
+        "model": "Opus 5.5",
         "compactions": [{ "at": "a", "trigger": "auto", "pre_tokens": 1, "post_tokens": 1, "dropped_tokens": 1 }],
-        "running": [{ "call": "c", "kind": "k", "name": "n", "title": "t", "since": "s" }],
+        "running": [{ "call": "c", "kind": "k", "name": "n", "title": "t", "since": "s", "task": "a" }],
         "status": "working"
     }))
     .expect("facets")

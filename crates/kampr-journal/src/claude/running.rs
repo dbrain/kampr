@@ -101,6 +101,9 @@ impl Watch {
                     match acknowledgement(result) {
                         true => {
                             if let Some(task) = handed_out(result) {
+                                if let Some(open) = self.open.get_mut(call) {
+                                    open.task = Some(task.clone());
+                                }
                                 self.tasks.insert(task, call.to_string());
                             }
                         }
@@ -139,6 +142,7 @@ impl Watch {
             name: block.get("name").and_then(Value::as_str).map(str::to_string),
             title,
             since: at.map(str::to_string),
+            task: None,
         };
         if self.open.insert(call.to_string(), entry).is_none() {
             self.order.push(call.to_string());
@@ -253,6 +257,27 @@ mod tests {
 
     /// And a task id nobody launched settles nothing — the map is what was handed out at launch,
     /// not a wildcard.
+    #[test]
+    fn a_launch_carries_the_id_it_was_answered_with() {
+        let mut watch = Watch::default();
+        watch.record(
+            Some(&call(
+                "toolu_1",
+                "Agent",
+                json!({ "subagent_type": "Explore", "description": "d" }),
+            )),
+            None,
+            None,
+        );
+        assert_eq!(watch.running(Started::Unknown)[0].task, None);
+        watch.record(
+            Some(&result("toolu_1")),
+            Some(&json!({ "status": "async_launched", "agentId": "a1" })),
+            None,
+        );
+        assert_eq!(watch.running(Started::Unknown)[0].task.as_deref(), Some("a1"));
+    }
+
     #[test]
     fn a_completion_for_a_task_this_session_never_launched_ends_nothing() {
         let mut watch = Watch::default();

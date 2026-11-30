@@ -237,6 +237,7 @@ server convo.facets .facets.compactions[]: object
 server convo.facets .facets.mode.mode: string
 server convo.facets .facets.mode.permission: string
 server convo.facets .facets.mode: object
+server convo.facets .facets.model: string
 server convo.facets .facets.queued: array
 server convo.facets .facets.queued[].at: string
 server convo.facets .facets.queued[].text: string
@@ -246,6 +247,7 @@ server convo.facets .facets.running[].call: string
 server convo.facets .facets.running[].kind: string
 server convo.facets .facets.running[].name: string
 server convo.facets .facets.running[].since: string
+server convo.facets .facets.running[].task: string
 server convo.facets .facets.running[].title: string
 server convo.facets .facets.running[]: object
 server convo.facets .facets.status: string

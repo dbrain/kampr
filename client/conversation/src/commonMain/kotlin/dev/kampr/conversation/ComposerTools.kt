@@ -28,13 +28,14 @@ import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.action
+import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.touchable
 import dev.kampr.shared.util.usageAlert
 import kotlinx.coroutines.delay
 
 // A setting on the composer itself: what it is set to, and the control the sheet opens on.
 @Immutable
-data class ComposerChip(val control: String?, val says: String, val label: String, val loose: Boolean = false)
+data class ComposerChip(val control: String?, val says: String, val label: String, val loose: Boolean = false, val opens: Boolean = true)
 
 @Immutable
 data class UsageAlert(val says: String, val limited: Boolean)
@@ -43,7 +44,6 @@ data class UsageAlert(val says: String, val limited: Boolean)
 data class ComposerTools(
     val permission: ComposerChip?,
     val session: ComposerChip?,
-    val facts: String?,
     val usage: UsageAlert? = null,
 )
 
@@ -54,24 +54,24 @@ private val LOOSE = setOf("bypasspermissions", "acceptedits", "dontask", "auto",
 
 private fun loose(value: String): Boolean = value.lowercase().filter { it.isLetter() } in LOOSE
 
-fun toolsOf(pane: PaneState, now: Double): ComposerTools? {
+fun toolsOf(pane: PaneState): ComposerTools? {
     val permission = PERMISSION_CONTROLS
         .firstNotNullOfOrNull { id -> pane.controls.firstOrNull { it.id == id && controlValueWord(it) != null } }
         ?.let {
             val says = controlValueWord(it).orEmpty()
             ComposerChip(it.id, says, it.label, loose(valueWord(it.value).orEmpty()))
         }
-    val facts = factsOf(pane, now)
+    val facts = pane.session.takeIf { drawsFacts(pane) }
     val model = pane.controls.firstOrNull { it.id == "model" }
-    val named = facts?.model ?: model?.let(::controlValueWord)
-    val session = if (named == null && facts == null && pane.controls.isEmpty() && pane.actions.isEmpty() && pane.tasks.isEmpty()) {
-        null
-    } else {
-        ComposerChip(model?.id, named ?: "Session", "Model")
-    }
+    val named = facts?.model ?: model?.let(::controlValueWord) ?: pane.facets.model
+    // The permission chip opens the same sheet, so this one opens it only for what it alone leads to.
+    val opens = pane.actions.isNotEmpty() ||
+        pane.controls.any { it.id != permission?.control } ||
+        (permission == null && (facts != null || (drawsFacts(pane) && pane.limits != null) || pane.tasks.isNotEmpty()))
+    val session = if (named != null || opens) ComposerChip(model?.id, named ?: "Session", "Model", opens = opens) else null
     val billing = pane.session?.billing
     val usage = usageAlert(billing)?.let { UsageAlert(it, billing?.rateLimited == true) }
-    return if (permission == null && session == null && facts == null && usage == null) null else ComposerTools(permission, session, facts?.rest, usage)
+    return if (permission == null && session == null && usage == null) null else ComposerTools(permission, session, usage)
 }
 
 @Composable
@@ -96,14 +96,21 @@ fun SessionChip(chip: ComposerChip, onOpen: (String?) -> Unit, modifier: Modifie
     val tokens = Kampr.tokens
     Row(
         modifier
-            .touchable(LocalTouch.current)
-            .action(if (chip.says == "Session") "Open the session details" else "${chip.says}. Open the session details", { onOpen(chip.control) })
+            .then(
+                if (chip.opens) {
+                    Modifier
+                        .touchable(LocalTouch.current)
+                        .action(if (chip.says == "Session") "Open the session details" else "${chip.says}. Open the session details", { onOpen(chip.control) })
+                } else {
+                    Modifier.named("${chip.label}, ${chip.says}")
+                },
+            )
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
     ) {
         KText(chip.says, tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f, fill = false), maxLines = 1)
-        IconGlyph(ConversationIcons.chevronDown, 10.dp, tokens.color.mute)
+        if (chip.opens) IconGlyph(ConversationIcons.chevronDown, 10.dp, tokens.color.mute)
     }
 }
 
@@ -157,9 +164,8 @@ fun SendNowButton(onPress: () -> Unit, enabled: Boolean, state: String?) {
     }
 }
 
-// Loud only while it stands in the send's place: beside a send it is the lesser of the two.
 @Composable
-fun StopButton(onStop: () -> Unit, loud: Boolean, enabled: Boolean, state: String?) {
+fun StopButton(onStop: () -> Unit, enabled: Boolean, state: String?) {
     val tokens = Kampr.tokens
     var pressed by remember { mutableStateOf(false) }
     LaunchedEffect(pressed) {
@@ -175,18 +181,14 @@ fun StopButton(onStop: () -> Unit, loud: Boolean, enabled: Boolean, state: Strin
             pressed = true
             onStop()
         },
-        if (loud && live) tokens.color.text else tokens.color.raise,
+        tokens.color.raise,
         "Stop",
         live,
         if (pressed) "stopping" else state,
     ) {
         Box(
             Modifier.size(11.dp).background(
-                when {
-                    !live -> tokens.color.mute
-                    loud -> tokens.color.bg
-                    else -> tokens.color.text
-                },
+                if (live) tokens.color.text else tokens.color.mute,
                 RoundedCornerShape(tokens.radii.sm / 3),
             ),
         )

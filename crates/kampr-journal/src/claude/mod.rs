@@ -182,6 +182,11 @@ impl JournalAdapter for ClaudeAdapter {
         Box::new(ClaudeParser::default())
     }
 
+    fn launched_as(&self, transcript: &Path, id: &str) -> Option<SubRef> {
+        let found = subagent::named(transcript, id)?;
+        Some(SubRef::new(AGENT, &self.root, &found))
+    }
+
     /// A launched conversation read as its own, which is the one place a sidechain record is this
     /// transcript's own words rather than somebody else's. `filed` is kept so an agent that
     /// launched its own is still reachable one level further down.

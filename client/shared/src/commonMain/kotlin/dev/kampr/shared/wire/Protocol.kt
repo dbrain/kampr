@@ -477,6 +477,7 @@ data class Facets(
     // The run state the pane's screen shows, for the harnesses whose screen is the only state
     // signal they have. Absent for every other harness, whose status the node gets from the herd.
     val status: String? = null,
+    val model: String? = null,
 )
 
 // A piece of work the harness launched and has not been told is over: a subagent, or a command it
@@ -498,6 +499,7 @@ data class Running(
     val name: String? = null,
     val title: String? = null,
     val since: String? = null,
+    val task: String? = null,
 )
 
 // A prompt the operator has sent that the harness has not started on yet, and the enqueue stamp

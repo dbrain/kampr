@@ -96,7 +96,7 @@ class PendingBudgetTest {
     fun aQuestionFoldsTheTasksAndTheTwoLeaveTheTranscriptRoom() = runComposeUiTest {
         val store = seamStore(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS))
         seamView(LANDSCAPE, store.pane(PANE_ID))
-        onNodeWithContentDescription("Show the tasks").performClick()
+        onNodeWithContentDescription("Show the activity").performClick()
         waitForIdle()
         assertEquals(1, onAllNodesWithContentDescription("Open npm run dev", substring = true).fetchSemanticsNodes().size)
         store.accept(INDENT_ASK)
@@ -113,7 +113,7 @@ class PendingBudgetTest {
     @Test
     fun anOpenTaskPanelScrollsInsideItsShareOfThePane() = runComposeUiTest {
         seamView(PORTRAIT, seamPane(ServerMsg.ConvoTasks(PANE_ID, TWELVE_TASKS), turns = 20))
-        onNodeWithContentDescription("Show the tasks").performClick()
+        onNodeWithContentDescription("Show the activity").performClick()
         waitForIdle()
         val panel = onAllNodesWithContentDescription("make target-1, shell", substring = true).fetchSemanticsNodes().maxBy { it.boundsInRoot.height }.boundsInRoot
         assertTrue(panel.height <= onRoot().shown().height * 0.41f, "the panel is ${panel.height} of ${onRoot().shown().height}")

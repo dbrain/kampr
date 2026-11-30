@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.PaneState
@@ -23,15 +24,17 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.wire.Abilities
 import dev.kampr.shared.wire.Block
+import dev.kampr.shared.wire.ContextUse
 import dev.kampr.shared.wire.Facets
 import dev.kampr.shared.wire.Running
 import dev.kampr.shared.wire.ServerMsg
+import dev.kampr.shared.wire.Task
 import dev.kampr.shared.wire.Turn
 import dev.kampr.shared.wire.Wire
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -87,50 +90,18 @@ private fun ComposeUiTest.screen(pane: PaneState) {
     waitForIdle()
 }
 
-private const val OPEN = "Show what is running"
-
-private const val SHUT = "Hide what is running"
+private const val OPEN = "Show the activity"
+private const val SHUT = "Hide the activity"
+private val FULL = ServerMsg.ConvoContext(PANE_ID, ContextUse(105_000, 125_000))
+private val DRAWN = ServerMsg.ConvoAbilities(PANE_ID, Abilities(facts = listOf("context")))
 
 // The operator, on 0.1.49: *"i was expecting some representation in a static location ... because
 // sometimes claude leaves shells open forever and 'working' can mean nothing but 'a shell was left
 // running'"*.
 @OptIn(ExperimentalTestApi::class)
-class RunningStripTest {
-    private fun ComposeUiTest.spoken(): String = onNodeWithContentDescription("still running", substring = true)
+class ActivityLineTest {
+    private fun ComposeUiTest.spoken(): String = onNodeWithContentDescription(" running", substring = true)
         .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].first()
-
-    @Test
-    fun whatIsStillRunningIsNamedWithAStopwatchRatherThanAnAge() {
-        assertEquals(
-            "2m 11s",
-            runningSince(Running(call = "t1", kind = "shell", since = LAUNCHED), NOW),
-            "an age would say 2m and then not move for the next forty-nine seconds",
-        )
-        assertEquals(
-            "shell · the workspace build",
-            runningLabel(Running(call = "t1", kind = "shell", name = "Bash", title = "the workspace build")),
-        )
-        assertEquals(
-            "agent",
-            runningLabel(Running(call = "t2", kind = "agent", name = "Agent")),
-            "a launch the harness gave no description keeps its kind rather than inventing one",
-        )
-    }
-
-    // `kind` is an open string on the wire on purpose. A word this release has never heard of is
-    // the harness's own, and printing it is the only honest thing to do with it.
-    @Test
-    fun aKindThisReleaseHasNeverHeardOfIsPrintedRatherThanDefaulted() {
-        assertEquals(
-            "sandbox · pack the image",
-            runningLabel(Running(call = "t3", kind = "sandbox", title = "pack the image")),
-        )
-        assertEquals(
-            "Bash · a task",
-            runningLabel(Running(call = "t4", kind = "", name = "Bash", title = "a task")),
-        )
-        assertNull(runningSince(Running(call = "t5", kind = "shell", since = null), NOW))
-    }
 
     // Opened, every launch is named with a stopwatch of its own — which is what the operator
     // opens it for, and what the count alone cannot say.
@@ -139,9 +110,9 @@ class RunningStripTest {
         screen(running(*TWO))
         onNodeWithContentDescription(OPEN).performClick()
         waitForIdle()
-        val label = spoken()
-        assertTrue(label.contains("agent · close the width gaps, 2m 11s"), label)
-        assertTrue(label.contains("shell · the workspace build, 2m 11s"), label)
+        onNodeWithText("close the width gaps", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("the workspace build", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(2, onAllNodesWithText("2m 11s", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     // Two launches is two rows over the transcript and eight is a wall of them, so the strip opens
@@ -152,21 +123,21 @@ class RunningStripTest {
         screen(running(*TWO))
         RecordingIo.sent.clear()
         assertTrue(
-            onAllNodesWithText("the workspace build", substring = true, useUnmergedTree = true)
+            onAllNodesWithText("close the width gaps", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().isEmpty(),
             "the strip drew every row before anybody asked it to",
         )
-        onNodeWithText("2 still running", ignoreCase = true, useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("2 running", ignoreCase = true, useUnmergedTree = true).assertIsDisplayed()
 
         onNodeWithContentDescription(OPEN).performClick()
         waitForIdle()
-        onNodeWithText("shell · the workspace build", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("2 still running", ignoreCase = true, useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("the workspace build", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("2 running", ignoreCase = true, useUnmergedTree = true).assertIsDisplayed()
 
         onNodeWithContentDescription(SHUT).performClick()
         waitForIdle()
         assertTrue(
-            onAllNodesWithText("the workspace build", substring = true, useUnmergedTree = true)
+            onAllNodesWithText("close the width gaps", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().isEmpty(),
             "the rows stayed up after the strip was folded again",
         )
@@ -180,24 +151,106 @@ class RunningStripTest {
     fun aFoldedStripStillNamesWhatIsRunning() = runComposeUiTest {
         screen(running(*TWO))
         val label = spoken()
-        assertTrue(label.startsWith("2 still running, folded: "), label)
-        assertTrue(label.contains("agent · close the width gaps"), label)
-        assertTrue(label.contains("shell · the workspace build"), label)
+        assertTrue(label.startsWith("2 running, folded: "), label)
+        assertTrue(label.contains("close the width gaps, agent"), label)
+        assertTrue(label.contains("the workspace build, shell"), label)
     }
 
-    // One launch has nothing to fold: the row names it and carries its stopwatch, which is more
-    // than the count says, so it is on the screen without anybody pressing anything and there is
-    // no chevron offering to hide it.
     @Test
-    fun aSingleLaunchIsDrawnInFullWithNothingToPress() = runComposeUiTest {
+    fun aSingleLaunchNamesItselfAndItsStopwatchUnopened() = runComposeUiTest {
         screen(running(Running("t2", "shell", "Bash", "the workspace build", LAUNCHED)))
-        onNodeWithText("shell · the workspace build", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("· the workspace build", useUnmergedTree = true).assertIsDisplayed()
         onNodeWithText("2m 11s", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(
-            0,
-            onAllNodesWithContentDescription("what is running", substring = true).fetchSemanticsNodes().size,
-            "a chevron offered to hide the only thing the strip was there to say",
+    }
+
+    // `kind` is an open string: a word this release has never heard of is the harness's own.
+    @Test
+    fun aKindThisReleaseHasNeverHeardOfIsPrinted() = runComposeUiTest {
+        screen(running(Running("t3", "sandbox", title = "pack the image")))
+        onNodeWithContentDescription(OPEN).performClick()
+        waitForIdle()
+        onNodeWithText("sandbox · pack the image", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    // The two are unrelated facts: apart on the line, and under headings of their own when opened.
+    @Test
+    fun theContextStandsApartFromWhatIsRunning() = runComposeUiTest {
+        val (store, pane) = paneWithStore(*TWO)
+        store.accept(DRAWN)
+        store.accept(FULL)
+        screen(pane)
+        val count = onNodeWithText("2 running", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val context = onNodeWithText("84%", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(count.right < PORTRAIT.first / 2 && context.left > PORTRAIT.first / 2, "${count.right} and ${context.left}")
+        onNodeWithContentDescription(OPEN).performClick()
+        waitForIdle()
+        for (heading in listOf("2 running", "Context")) {
+            assertTrue(onAllNodesWithText(heading, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(), heading)
+        }
+        onNodeWithText("105k of 125k tokens · 84%", useUnmergedTree = true).assertExists()
+    }
+
+    // On a phone the ring stands for the word, which a screen reader is still told.
+    @Test
+    fun thePhoneSaysTheContextAsARingAndAWideWindowInWords() {
+        for ((size, words) in listOf(PORTRAIT to 0, LANDSCAPE to 1)) {
+            runComposeUiTest {
+                val (store, pane) = paneWithStore(*TWO)
+                store.accept(DRAWN)
+                store.accept(FULL)
+                seamView(size, pane)
+                assertEquals(words, onAllNodesWithText("Context", useUnmergedTree = true).fetchSemanticsNodes().size, "$size")
+                onNodeWithText("84%", useUnmergedTree = true).assertIsDisplayed()
+                assertTrue(onAllNodesWithContentDescription("Context, 105k of 125k tokens", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun withNothingRunningTheContextIsTheWholeOfTheLine() = runComposeUiTest {
+        val (store, pane) = paneWithStore()
+        store.accept(DRAWN)
+        store.accept(FULL)
+        screen(pane)
+        onNodeWithText("84%", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(onAllNodesWithText("running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    // Open in a phone with its keys up, the line would be the reply box's room.
+    @Test
+    fun aPaneTooShortForTheLineKeepsTheReplyBox() = runComposeUiTest {
+        seamView(LANDSCAPE.first to 180.dp, running(*TWO))
+        assertEquals(0, onAllNodesWithContentDescription(OPEN).fetchSemanticsNodes().size)
+        onNodeWithContentDescription("Reply to", substring = true).assertIsDisplayed()
+    }
+
+    // A terminal's Claude says it twice, in its hooks and in its transcript, and only its hooks say
+    // when a shell's output can be followed.
+    @Test
+    fun aLaunchBothSourcesNameIsListedOnceAndOpensWhereThereIsSomethingToOpen() {
+        val store = KamprStore()
+        store.accept(
+            ServerMsg.ConvoFacets(
+                PANE_ID,
+                Facets(
+                    running = listOf(
+                        Running("c1", "agent", "Agent", "Map the manage op", LAUNCHED, task = "a1"),
+                        Running("c2", "agent", "Agent", "Read the relay", LAUNCHED, task = "a2"),
+                        Running("c3", "shell", "Bash", "npm run dev", LAUNCHED, task = "b1"),
+                        Running("c4", "agent", "Agent", "not answered yet", LAUNCHED),
+                        Running("c5", "agent", "Agent", "already over", LAUNCHED, task = "a3"),
+                    ),
+                ),
+            ),
         )
+        store.accept(ServerMsg.ConvoTasks(PANE_ID, listOf(Task("a1", "agent", title = "Explore"), Task("a3", "agent", state = "ended"))))
+        assertEquals(
+            listOf(Triple("a1", "Explore — Map the manage op", true), Triple("a2", "Read the relay", true), Triple("b1", "npm run dev", false)),
+            launchesOf(store.pane(PANE_ID)).map { Triple(it.task.id, taskLabel(it.task), it.opens) },
+        )
+        val alone = KamprStore()
+        alone.accept(ServerMsg.ConvoFacets(PANE_ID, Facets(running = listOf(Running("c4", "agent", "Agent", "not answered yet")))))
+        assertEquals(listOf("c4" to false), launchesOf(alone.pane(PANE_ID)).map { it.task.id to it.opens })
     }
 
     // Reported from a wasm desktop: *"it covers the bottom of the conversation text"*. The strip is
@@ -210,7 +263,7 @@ class RunningStripTest {
             onAllNodesWithText(LAST_LINE, substring = true).fetchSemanticsNodes().isNotEmpty(),
             "the transcript never reached its own end, so nothing here proves anything",
         )
-        val strip = onNodeWithContentDescription("still running", substring = true).getUnclippedBoundsInRoot()
+        val strip = onNodeWithContentDescription(" running", substring = true).getUnclippedBoundsInRoot()
         val end = onNodeWithText(LAST_LINE, substring = true).getUnclippedBoundsInRoot()
         assertTrue(
             end.bottom <= strip.top,
@@ -220,7 +273,7 @@ class RunningStripTest {
         // And opening it, which is the reader growing the thing that stands on the transcript.
         onNodeWithContentDescription(OPEN).performClick()
         waitForIdle()
-        val open = onNodeWithContentDescription("still running", substring = true).getUnclippedBoundsInRoot()
+        val open = onNodeWithContentDescription(" running", substring = true).getUnclippedBoundsInRoot()
         val stillThere = onNodeWithText(LAST_LINE, substring = true).getUnclippedBoundsInRoot()
         assertTrue(
             stillThere.bottom <= open.top,
@@ -236,37 +289,19 @@ class RunningStripTest {
     fun theBandGoesBackToTheTranscriptWhenTheLastLaunchFinishes() = runComposeUiTest {
         val (store, pane) = paneWithStore(*TWO, tall = true)
         screen(pane)
-        val strip = onNodeWithContentDescription("still running", substring = true).getUnclippedBoundsInRoot()
+        val strip = onNodeWithContentDescription(" running", substring = true).getUnclippedBoundsInRoot()
         val before = onNodeWithText(LAST_LINE, substring = true).getUnclippedBoundsInRoot()
 
         store.accept(ServerMsg.ConvoFacets(PANE_ID, Facets()))
         waitForIdle()
         assertEquals(
             0,
-            onAllNodesWithContentDescription("still running", substring = true).fetchSemanticsNodes().size,
+            onAllNodesWithContentDescription(" running", substring = true).fetchSemanticsNodes().size,
         )
         val after = onNodeWithText(LAST_LINE, substring = true).getUnclippedBoundsInRoot()
         assertTrue(
             after.bottom - before.bottom >= strip.height,
             "the strip left ${after.bottom - before.bottom} of its ${strip.height} behind it",
-        )
-    }
-
-    // An hour-old launch is the one somebody is watching hardest, and it was the one thing on the
-    // screen that stood still: "1h 5m" moves once a minute, which reads as a stopped clock.
-    @Test
-    fun aLaunchOlderThanAnHourStillMovesEverySecond() {
-        val run = Running(call = "t1", kind = "shell", since = LAUNCHED)
-        assertEquals("1h 02m 11s", runningSince(run, NOW + 3_600_000))
-        assertNotEquals(
-            runningSince(run, NOW + 3_600_000),
-            runningSince(run, NOW + 3_601_000),
-            "a second passed on an hour-old launch and the row said the same thing",
-        )
-        assertEquals(
-            runningSince(run, NOW + 3_600_000)?.length,
-            runningSince(run, NOW + 3_660_000)?.length,
-            "the row changes width as it ticks, so the layout dances",
         )
     }
 
@@ -277,7 +312,7 @@ class RunningStripTest {
         screen(running())
         assertEquals(
             0,
-            onAllNodesWithContentDescription("still running", substring = true).fetchSemanticsNodes().size,
+            onAllNodesWithContentDescription(" running", substring = true).fetchSemanticsNodes().size,
         )
     }
 

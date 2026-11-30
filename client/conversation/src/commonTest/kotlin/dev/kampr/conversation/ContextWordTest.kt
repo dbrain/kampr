@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 class ContextWordTest {
     @Test
     fun aKnownWindowIsSaidAndAnUnknownOneIsLeftOut() {
-        assertEquals("context 1k/200k", contextWord(ContextUse(used = 1200, total = 200_000)))
-        assertEquals("context 1k", contextWord(ContextUse(used = 1200, total = 0)))
+        assertEquals("1k of 200k tokens", contextWord(ContextUse(used = 1200, total = 200_000)))
+        assertEquals("1k tokens", contextWord(ContextUse(used = 1200, total = 0)))
     }
 }

@@ -202,6 +202,58 @@ fn the_mode_a_session_is_in_is_the_last_one_it_recorded() {
     );
 }
 
+fn identity(id: &str, name: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "type": "attachment",
+        "attachment": { "type": "model", "identity": { "modelId": id, "marketingName": name } }
+    })
+}
+
+fn answered(model: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "assistant", "uuid": model, "message": { "model": model, "content": [] }
+    })
+}
+
+/// #716. The records are folded whole and one at a time, as an opening and a follow read them.
+#[test]
+fn the_model_a_session_is_on_is_the_last_one_it_recorded() {
+    let opus = || identity("claude-opus-5-5", Some("Opus 5.5"));
+    let fable = || identity("claude-fable-5-2", None);
+    for (at, (records, want)) in [
+        (vec![prompt("hello")], None),
+        (vec![opus()], Some("Opus 5.5")),
+        (vec![opus(), answered("claude-opus-5-5")], Some("Opus 5.5")),
+        (
+            vec![fable(), answered("claude-fable-5-2")],
+            Some("claude-fable-5-2"),
+        ),
+        (vec![answered("claude-opus-4-8")], Some("claude-opus-4-8")),
+        (
+            vec![opus(), answered("claude-opus-5-5"), answered("claude-sonnet-5-5")],
+            Some("claude-sonnet-5-5"),
+        ),
+        (vec![opus(), answered("<synthetic>")], Some("Opus 5.5")),
+        (vec![answered("<synthetic>")], None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let scratch = scratch_claude(&format!("model-{at}"), &records);
+        let whole = claude().facets(&scratch.transcript, None);
+        assert_eq!(whole.model.as_deref(), want, "{records:?}");
+
+        let growing = scratch_claude(&format!("model-growing-{at}"), &records[..1]);
+        let mut feed = feed(&growing);
+        feed.moved(&growing.transcript, None);
+        for record in &records[1..] {
+            append(&growing.transcript, &lines(std::slice::from_ref(record)));
+            feed.moved(&growing.transcript, None);
+        }
+        assert_eq!(feed.last().model.as_deref(), want, "followed: {records:?}");
+    }
+}
+
 #[test]
 fn a_compaction_says_what_it_dropped_and_where_it_fell() {
     let facets = facets_of(FACETS_TITLED, None);

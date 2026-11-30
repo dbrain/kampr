@@ -117,15 +117,16 @@ private const val ASK_AFTER_MS = 260L
 private const val MOST_PAGES_TO_REACH = 26
 private const val PAGE_WITHIN_MS = 6_000L
 
-// Of the transcript's box: what the question card and the task panel may cover between them, and
-// what the panel alone may, with and without a question beside it. The rest is the conversation's.
 private const val UNANSWERED_AFTER_MS = 8_000L
-private const val OVERLAY_SHARE = 0.65f
-private const val TASKS_SHARE = 0.4f
 
-// A folded bar is its one row plus the panel's own margins, and the strip's padding.
-private val FOLDED_BAR_PADDING = 12.dp
-private val FOLDED_STRIP_PADDING = 30.dp
+// Of the transcript's box, what the question card may cover.
+private const val OVERLAY_SHARE = 0.65f
+
+// Of the pane, what the open activity may take.
+private const val ACTIVITY_SHARE = 0.4f
+private const val ACTIVITY_SHARE_ASKED = 0.25f
+private val ACTIVITY_FROM = 240.dp
+private val CONTEXT_WORDED_FROM = 600.dp
 
 @Composable
 fun ConversationView(
@@ -525,8 +526,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     val question = if (io.readOnly) null else pane.pending?.takeIf { it.question != null }
     LaunchedEffect(question?.id, question?.question) {
         if (question != null) {
-            expanded.remove(TASKS_OPEN)
-            expanded.remove(RUNNING_OPEN)
+            expanded.remove(ACTIVITY_OPEN)
         }
     }
     // Keyed on the rows, and it has to be: a `remember` that outlives them closes over the list it
@@ -535,13 +535,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // three harness tests that handed the view a finished transcript all said it worked.
     val pinned by remember(shown, leading) { derivedStateOf { pinnedBlock(listState, shown, leading) } }
     var strip by remember { mutableStateOf(0) }
-    // The band under the transcript belongs to a strip that is standing there, and read through
-    // the list rather than off the last measurement: a composable that returns before it draws
-    // anything is never measured again, so a strip that has gone reports the size it had when it
-    // was there for ever.
-    var footPx by remember { mutableStateOf(0) }
-    val footed = pane.facets.running.isNotEmpty() || runningTasks(pane).isNotEmpty()
-    val foot = (if (footed) footPx else 0) + (if (question == null) 0 else strip)
+    val foot = if (question == null) 0 else strip
     val density = LocalDensity.current
     // Owed rather than sent while the pane is unconfirmed: the node refuses a sub until its pump
     // has confirmed the transcript the sub is contained in, and a refused ask sets up no follow.
@@ -580,6 +574,11 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     CompositionLocalProvider(LocalOpenSub provides openSub) {
         BoxWithConstraints(modifier) {
             SideEffect { breakpoint = breakpointOf(maxWidth, maxHeight) }
+            // The reply box keeps its room over the line above it: a rotated phone with its keys up has
+            // none to spare. Beside a question the line has less, so its answers stay on the screen.
+            val tall = maxHeight >= ACTIVITY_FROM
+            val wide = maxWidth >= CONTEXT_WORDED_FROM
+            val activityMax = maxHeight * if (question == null) ACTIVITY_SHARE else ACTIVITY_SHARE_ASKED
             CompositionLocalProvider(LocalTouch provides touchTarget(breakpointOf(maxWidth, maxHeight))) {
                 opened.lastOrNull()?.let { sub ->
                     SubConversationView(
@@ -661,18 +660,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     }
                     SelectionContainer(Modifier.fillMaxSize()) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
-                            // The question card and the task panel stand over the transcript, and they
-                            // share one budget so the conversation they are about always keeps room. The
-                            // question outranks the panel: it takes the budget less a folded bar, the panel
-                            // folds when a question arrives, and opened again it has what the card leaves.
-                            val overlay = maxHeight * OVERLAY_SHARE
-                            val bar = LocalTouch.current + if (runningTasks(pane).isEmpty()) FOLDED_STRIP_PADDING else FOLDED_BAR_PADDING
-                            val questionMax = overlay - if (footed) bar else 0.dp
-                            val tasksMax = if (question == null) {
-                                maxHeight * TASKS_SHARE
-                            } else {
-                                (overlay - with(density) { strip.toDp() }).coerceAtLeast(bar + LocalTouch.current)
-                            }
+                            val questionMax = maxHeight * OVERLAY_SHARE
                             if (turns.isEmpty() && sending.isEmpty() && plan == null) {
                                 KText(
                                     if (info?.hasConversation == false) {
@@ -786,41 +774,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                     modifier = Modifier.align(Alignment.TopStart),
                                 )
                             }
-                            // Pinned at the foot rather than in the turn that launched it: what is running
-                            // now is a fact about now, and the card in the transcript is only findable by
-                            // scrolling back to the moment of the launch. The question stands
-                            // under it, beside the reply box, where a thumb is.
-                            //
-                            // Measured, and the list handed that much of its own box, for the reason the
-                            // question card above is: an overlay that takes nothing back does not sit
-                            // above the transcript, it sits *on* it — the last turn was under the strip
-                            // for as long as anything was running. The list's 16 dp of foot survives it
-                            // and becomes the gap between the two.
-                            //
-                            // Where the source names its tasks by id, the task panel takes the strip's
-                            // place: the same read, with rows that open the thing they name — a
-                            // subagent's conversation or a shell's output. A source that sends neither
-                            // gets neither, and the strip stands alone.
+                            // Measured, and the list handed that much of its own box: an overlay that takes
+                            // nothing back sits on the transcript rather than above it.
                             Column(Modifier.align(Alignment.BottomStart)) {
-                                if (runningTasks(pane).isNotEmpty()) {
-                                    ActivityBar(
-                                        pane,
-                                        onOpenTask = openTask,
-                                        Modifier.onSizeChanged { size -> footPx = size.height }.absolutePadding(left = sides.left, right = sides.right),
-                                        open = TASKS_OPEN in expanded,
-                                        onFold = { toggle(TASKS_OPEN) },
-                                        now = paneClock.now,
-                                        maxHeight = tasksMax,
-                                    )
-                                } else {
-                                    RunningStrip(
-                                        pane.facets.running,
-                                        Modifier.onSizeChanged { size -> footPx = size.height }.absolutePadding(left = sides.left, right = sides.right),
-                                        open = RUNNING_OPEN in expanded,
-                                        onFold = { toggle(RUNNING_OPEN) },
-                                        clock = clock,
-                                    )
-                                }
                                 question?.let {
                                     PendingStrip(
                                         it,
@@ -856,7 +812,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     val suggestions = pane.suggested
                         .takeIf { token != null && pane.suggestedKind == token.first && pane.suggestedQuery == token.second }
                         .orEmpty()
-                    val composerTools = toolsOf(pane, paneClock.now)
+                    val composerTools = toolsOf(pane)
                     val stoppable = canStop(pane) && !io.readOnly
                     Column(Modifier.fillMaxWidth()) {
                         SuggestStrip(
@@ -939,6 +895,19 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             },
                             onUsage = { usageOpen = true },
                             onStop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }.takeIf { stoppable },
+                            activity = {
+                                if (tall) {
+                                    ActivityLine(
+                                        pane,
+                                        openTask,
+                                        open = ACTIVITY_OPEN in expanded,
+                                        onFold = { toggle(ACTIVITY_OPEN) },
+                                        now = paneClock.now,
+                                        maxHeight = activityMax,
+                                        worded = wide,
+                                    )
+                                }
+                            },
                             onTakeBack = { takeBack(pane, io, info?.agent, mirroring, clock()) },
                         )
                     }

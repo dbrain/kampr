@@ -601,3 +601,24 @@ fn concurrent_launches_get_their_own_cards_and_not_each_others() {
         );
     }
 }
+
+/// A hook names a subagent by its bare `agent_id`, and that is the id its task reaches a client under.
+#[test]
+fn an_agent_is_opened_by_the_id_its_hooks_give_it_and_only_within_its_own_session() {
+    let found = std::fs::read_dir(transcript().with_extension("").join("subagents"))
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .find_map(|n| Some(n.strip_prefix("agent-")?.strip_suffix(".jsonl")?.to_string()))
+        .expect("a launched transcript");
+    let mut journal = registry()
+        .open_sub(&found, &transcript())
+        .expect("the launched conversation");
+    assert!(!drain(journal.as_mut()).is_empty());
+    assert!(
+        registry().open_sub(&found, &claude_transcript()).is_err(),
+        "another session's"
+    );
+    for id in ["../agent-x", "nobody", "", "a/b"] {
+        assert!(registry().open_sub(id, &transcript()).is_err(), "{id:?}");
+    }
+}

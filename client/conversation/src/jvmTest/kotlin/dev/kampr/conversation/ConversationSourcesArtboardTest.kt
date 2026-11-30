@@ -392,6 +392,11 @@ class ConversationSourcesArtboardTest {
                 store.accept(ServerMsg.ConvoContext(PANE_ID, ContextUse(12_400, 32_000)))
                 store.accept(ServerMsg.ConvoState(PANE_ID, "running"))
                 store.accept(ServerMsg.ConvoTasks(PANE_ID, running))
+                shoot("muffit-working-open-$name", frame, act = {
+                    onAllNodesWithContentDescription("Show the activity").fetchSemanticsNodes().first().config[SemanticsActions.OnClick].action?.invoke()
+                }) {
+                    ConversationView(store.pane(PANE_ID), demoInfo(agent = "muffit", status = "working", converses = true), Modifier.fillMaxSize())
+                }
                 shoot("muffit-working-$name", frame) {
                     ConversationView(store.pane(PANE_ID), demoInfo(agent = "muffit", status = "working", converses = true), Modifier.fillMaxSize())
                 }

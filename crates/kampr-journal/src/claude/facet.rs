@@ -13,6 +13,7 @@ use crate::sub;
 
 /// A title a person typed, filed beside the session's own directory rather than in the transcript.
 const MANUAL: &str = "custom-title.json";
+const SYNTHETIC: &str = "<synthetic>";
 
 /// Every record kind below is measured, with counts, in probe #312. Nothing here is inferred from
 /// a name.
@@ -29,6 +30,7 @@ pub struct Fold {
     titles: Titles,
     queue: Vec<Queued>,
     mode: Mode,
+    model: Option<Model>,
     watch: Watch,
     said: Option<SystemTime>,
 }
@@ -41,6 +43,7 @@ impl FacetFold for Fold {
             queued: self.queue.clone(),
             running: self.watch.running(marker.map_or(Started::Unknown, |m| m.started)),
             mode: (self.mode != Mode::default()).then(|| self.mode.clone()),
+            model: self.model.as_ref().map(Model::says),
             ..self.accumulated.clone()
         }
     }
@@ -102,6 +105,7 @@ impl Fold {
             }
             "assistant" => {
                 self.spoke(record.timestamp.as_deref());
+                self.answered(record.message.as_ref());
                 self.watch.record(
                     record.message.as_ref(),
                     record.tool_use_result.as_ref(),
@@ -111,6 +115,9 @@ impl Fold {
             "permission-mode" => {
                 self.mode.permission = record.permission_mode.or(self.mode.permission.take())
             }
+            "attachment" => {
+                self.model = record.attachment.and_then(|a| a.identity).or(self.model.take());
+            }
             "mode" => self.mode.mode = record.mode.or(self.mode.mode.take()),
             "system" => match record.subtype.as_deref() {
                 Some("turn_duration") => self.accumulated.timings.extend(timing(&record)),
@@ -118,6 +125,20 @@ impl Fold {
                 _ => {}
             },
             _ => {}
+        }
+    }
+
+    /// A model that answers without having introduced itself is one an older Claude, or a switch it
+    /// made for itself, left unnamed (#716). `<synthetic>` is the harness speaking.
+    fn answered(&mut self, message: Option<&Value>) {
+        let Some(id) = message.and_then(|m| m.get("model")).and_then(Value::as_str) else {
+            return;
+        };
+        if id != SYNTHETIC && self.model.as_ref().is_none_or(|m| m.id != id) {
+            self.model = Some(Model {
+                id: id.to_string(),
+                name: None,
+            });
         }
     }
 
@@ -249,6 +270,27 @@ struct FacetRecord {
     #[serde(rename = "permissionMode")]
     permission_mode: Option<String>,
     mode: Option<String>,
+    attachment: Option<Attachment>,
+}
+
+/// Only `type: "model"` carries an identity (#716).
+#[derive(Debug, Deserialize)]
+struct Attachment {
+    identity: Option<Model>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Model {
+    #[serde(rename = "modelId")]
+    id: String,
+    #[serde(rename = "marketingName")]
+    name: Option<String>,
+}
+
+impl Model {
+    fn says(&self) -> String {
+        self.name.as_ref().unwrap_or(&self.id).clone()
+    }
 }
 
 #[derive(Debug, Deserialize)]

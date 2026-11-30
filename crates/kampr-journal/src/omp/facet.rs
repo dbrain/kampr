@@ -236,6 +236,7 @@ impl Watch {
                     .or_else(|| spawn.name.clone())
                     .map(|t| one_line(&t)),
                 since: at.clone(),
+                task: None,
             };
             if self.open.insert(call.clone(), entry).is_none() {
                 self.order.push(call.clone());
