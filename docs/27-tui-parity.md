@@ -64,7 +64,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 `pending.kind` says what answering means (`permission`, `question`, `plan`, `form`) and a form
 carries `fields`. A key press is the node's to read against the ask it holds: a headless Claude
 pane takes it as `Command::Press` (a question's key chooses or ticks, its last option takes words,
-a plan's `3` revises with the words) and `answer.submit` as `Command::Submit`; a hooked Claude
+a plan's last option revises with the words) and `answer.submit` as `Command::Submit`; a hooked Claude
 and muffit read keys the same way. Only a form needs a `reply`: its `1` is sent with
 `reply.form.values`. The TUI fills the fields in the box, one per Enter, typed as each field says
 (`integer`, `number`, `boolean` as y/n, a `choices` field one of them; an empty optional field is

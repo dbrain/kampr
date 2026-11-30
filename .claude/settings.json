@@ -24,8 +24,18 @@
     ],
     "deny": [
       "Read(./target/**)",
-      "Read(./client/build/**)",
-      "Read(./client/*/build/**)",
+      "Read(./client/build/wasm/**)",
+      "Read(./client/build/js/**)",
+      "Read(./client/*/build/classes/**)",
+      "Read(./client/*/build/compileSync/**)",
+      "Read(./client/*/build/dist/**)",
+      "Read(./client/*/build/generated/**)",
+      "Read(./client/*/build/intermediates/**)",
+      "Read(./client/*/build/kotlin/**)",
+      "Read(./client/*/build/kotlin-webpack/**)",
+      "Read(./client/*/build/libs/**)",
+      "Read(./client/*/build/outputs/**)",
+      "Read(./client/*/build/tmp/**)",
       "Read(./client/kotlin-js-store/**)"
     ]
   },

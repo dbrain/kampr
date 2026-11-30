@@ -3,6 +3,7 @@ package dev.kampr.shared
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.PendingSend
 import dev.kampr.shared.wire.Block
+import dev.kampr.shared.wire.Queued
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Turn
 import dev.kampr.shared.wire.Wire
@@ -53,6 +54,23 @@ class PendingSendsTest {
             assertEquals("", pane.draft, "$state put words nobody asked for in the box")
             pane.sends.dismiss("m1")
             pane.sends.dismiss("m2")
+        }
+    }
+
+    // A prompt recalled from a queue is never recorded, so sending the same words again is owed its own.
+    @Test
+    fun aRecalledQueueIsOwedNoRecords() {
+        for (recalled in listOf(true, false)) {
+            send("again", "m1")
+            pane.sends.heard(pane.turns, listOf(Queued("again")))
+            assertEquals(emptyList(), states, "the queue has it")
+            if (recalled) pane.sends.recalled()
+            pane.sends.heard(pane.turns, emptyList())
+            send("again", "m2")
+            records("t-$recalled", "again")
+            assertEquals(if (recalled) emptyList() else listOf("m2" to PendingSend.State.Sending), states, "$recalled")
+            pane.sends.dismiss("m2")
+            pane.sends.recalled()
         }
     }
 

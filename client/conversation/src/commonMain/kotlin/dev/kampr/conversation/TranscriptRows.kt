@@ -21,6 +21,7 @@ fun TranscriptRowView(
     now: Double,
     agent: String?,
     clock: () -> Double = ::wallClockMillis,
+    onRecall: (() -> Unit)? = null,
 ) {
     val row = rows[at]
     val edge = blockEdge(rows.getOrNull(at - 1)?.block, row.block, rows.getOrNull(at + 1)?.block)
@@ -34,6 +35,9 @@ fun TranscriptRowView(
             now = now,
             agent = agent,
             edge = edge,
+            offers = onRecall?.takeIf { isQueued(row.turn) }?.let { recall ->
+                { HeadGlyph(ConversationIcons.close, "Take the queued messages back", recall) }
+            },
         )
 
         is TranscriptRow.Head -> ReplyHead(

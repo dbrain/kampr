@@ -398,7 +398,7 @@ size picks the default in the Compose clients and nowhere else
 to the agent's PTY — it worked, and there was no box, no echo and no send affordance to say so,
 which is what made *"there's no clear way on how to enter a message"* the right complaint about a
 surface that was in fact typing every character into the agent as it arrived. `Composer.kt` is the
-contract: enter sends, alt+enter writes a second line, and a reply goes as the text and then `\r` as
+contract: enter sends, alt+enter writes a second line (the terminal is asked for whole keys, #711), and a reply goes as the text and then `\r` as
 **two** messages so a harness that debounces sees the words settle before the newline. A prompt's
 offered keys are the prompt's only while the box is **empty** — once there is a draft, `1` is a
 character somebody is writing, not an answer to a question behind it.

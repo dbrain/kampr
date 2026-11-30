@@ -9,6 +9,7 @@ const SESSION: &str = "abababab-abab-4bab-8bab-abababababab";
 /// A `claude` that publishes its marker and transcript, and runs `kampr hook` for every event
 /// the test drops into its box — so each event reaches the node from a process inside the pane,
 /// which is what the node routes by. `status` rewrites its marker; `paint` prints to its screen;
+/// `run` is run in its place on the terminal;
 /// `exit` ends it; the `--settings` it was started with, wherever in its argv, is left in
 /// `settings` before `up` is. A held hook ignores the hangup a closed pane sends its process group, so what
 /// lets it go is the node.
@@ -45,6 +46,7 @@ while :; do
   done
   if [ -e "$box/exit" ]; then rm -f "$box/exit"; exit 0; fi
   if [ -e "$box/status" ]; then mv "$box/status" "$box/status.taken"; mark "$(cat "$box/status.taken")"; fi
+  if [ -e "$box/run" ]; then mv "$box/run" "$box/run.taken"; sh "$box/run.taken"; fi
   for paint in "$box"/*.paint; do
     [ -e "$paint" ] || continue
     cat "$paint"; rm -f "$paint"
@@ -211,6 +213,14 @@ impl Hooked {
         self.client
             .send(json!({ "t": "answer", "pane": self.pane, "key": key }))
             .await;
+    }
+
+    async fn answer_to(&mut self, card: &Value, key: &str, text: Option<&str>) {
+        let mut answer = json!({ "t": "answer", "pane": self.pane, "key": key, "id": card["id"] });
+        if let Some(text) = text {
+            answer["text"] = json!(text);
+        }
+        self.client.send(answer).await;
     }
 
     async fn answer_with(&mut self, key: &str, text: &str) {
@@ -621,6 +631,77 @@ async fn a_hooked_pane_blocked_with_no_hook_coming_is_read_off_the_screen_after_
     );
 }
 
+/// An entry in the settings and one given on the command line are two hooks for one event where
+/// their commands differ, and Claude runs both with the same words (#713).
+#[tokio::test]
+async fn an_event_two_hook_entries_carry_is_heard_once() {
+    let mut c = Hooked::start().await;
+    c.watch(true).await;
+    for (index, delta) in ["Once.", "Twice.", "Twice."].iter().enumerate() {
+        let event = json!({
+            "hook_event_name": "MessageDisplay", "turn_id": "t1", "message_id": "m1", "index": index,
+            "final": index == 2, "delta": delta,
+        });
+        for name in [c.fire(event.clone()), c.fire(event)] {
+            assert_eq!(c.ran(&name).await.out, "");
+        }
+    }
+    let pane = c.pane.clone();
+    let live = c
+        .client
+        .until("the live turn", |c| {
+            c.others
+                .iter()
+                .find(|v| {
+                    v["t"] == "convo.turn"
+                        && v["pane"] == pane
+                        && v["turns"][0]["id"] == "live"
+                        && v["turns"].to_string().contains("Twice.")
+                })
+                .cloned()
+        })
+        .await;
+    c.settle(Duration::from_millis(300)).await;
+    let last = c
+        .client
+        .others
+        .iter()
+        .rfind(|v| v["t"] == "convo.turn" && v["turns"][0]["id"] == "live")
+        .cloned()
+        .unwrap_or(live);
+    assert_eq!(
+        last["turns"][0]["blocks"][0]["text"], "Once.\n\nTwice.\n\nTwice.",
+        "{last}"
+    );
+
+    for allowed in [true, false] {
+        let asked = [c.fire(bash_request(None)), c.fire(bash_request(None))];
+        let card = c.question().await;
+        assert!(card["id"].is_string(), "{card}");
+        let codes = asked.clone().map(|name| c.inbox.join(format!("{name}.code")));
+        c.client
+            .until("the other entry let go", |_| {
+                codes.iter().any(|code| code.exists()).then_some(())
+            })
+            .await;
+        c.answer_to(&card, if allowed { "1" } else { "3" }, None).await;
+        c.cleared().await;
+        let mut said = Vec::new();
+        for name in &asked {
+            said.push(c.ran(name).await.out);
+        }
+        assert_eq!(said.iter().filter(|s| s.is_empty()).count(), 1, "{said:?}");
+        c.settle(Duration::from_millis(400)).await;
+        assert!(
+            !c.client
+                .others
+                .iter()
+                .any(|v| v["t"] == "pending" && !v["question"].is_null()),
+            "asked twice"
+        );
+    }
+}
+
 #[tokio::test]
 async fn message_display_is_the_live_turn_until_the_transcript_has_it() {
     let mut c = Hooked::start().await;
@@ -794,21 +875,9 @@ async fn kampr_hook_with_no_node_behind_its_socket_exits_zero_saying_nothing() {
     }
 }
 
-// The command the node writes, named by the environment it reads from rather than by a path, so
-// two nodes sharing one ~/.claude write the same bytes and stop reporting each other stale.
-fn command(_home: &Path) -> String {
-    kampr_node::hooks::command()
-}
-
-fn exec_form(home: &Path) -> String {
-    let exe = kampr_keep::own_exe().unwrap().display().to_string();
-    let sock = socket(home).display().to_string();
-    format!("[ -x '{exe}' ] && exec '{exe}' hook --socket '{sock}'; exit 0")
-}
-
-fn installed(home: &Path) -> Value {
+fn installed() -> Value {
     let run = |timeout: Option<u64>| {
-        let mut hook = json!({ "type": "command", "command": command(home) });
+        let mut hook = json!({ "type": "command", "command": kampr_node::hooks::command() });
         if let Some(timeout) = timeout {
             hook["timeout"] = json!(timeout);
         }
@@ -890,11 +959,9 @@ async fn installing_for_the_user_writes_the_hooks_keeps_the_operators_keys_and_c
 
     c.watch(true).await;
     let before = c.hooks_frame().await;
-    // The project's entry is a Kampr one in an older form, so it reads as current: the update is
-    // offered as an install for the user's scope, not as "out of date".
     assert_eq!(
         before,
-        json!({ "t": "claude.hooks", "pane": c.pane, "state": "current", "scope": "project", "ask": true, "project": c.cwd }),
+        json!({ "t": "claude.hooks", "pane": c.pane, "state": "stale", "scope": "project", "ask": true, "project": c.cwd }),
     );
 
     let ack = c
@@ -910,7 +977,7 @@ async fn installing_for_the_user_writes_the_hooks_keeps_the_operators_keys_and_c
     let written: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(written["zeta"], json!(1));
     assert_eq!(written["alpha"], json!([3, 1.5]));
-    let mut want = installed(&home);
+    let mut want = installed();
     want["Stop"] = json!([
         { "hooks": [ { "type": "command", "command": "say done" } ] },
         want["Stop"][0].clone(),
@@ -931,24 +998,123 @@ async fn installing_for_the_user_writes_the_hooks_keeps_the_operators_keys_and_c
     );
 }
 
-// A ~/.claude shared between nodes — an adopted container bind-mounts the host's, same uid and
-// $HOME — and each node used to write its own binary and socket in and call the other's entry
-// out of date, so the file flipped between them. A Kampr entry in any node's form is current.
+// An adopted container bind-mounts the host's ~/.claude, so an entry naming the host's paths is dead
+// in it. It is offered the update, and what it writes is what the host would write (#630), so the
+// file never flips between them.
 #[tokio::test]
-async fn a_sibling_nodes_kampr_entry_in_a_shared_home_is_current_not_stale() {
-    let mut c = Hooked::start().await;
-    let home = c.home();
-    let user = home.join(".claude/settings.json");
-    let sibling = json!({ "hooks": { "Stop": [ { "hooks": [ { "type": "command",
-        "command": "[ -x '/other/kampr' ] && '/other/kampr' hook --socket '/other/hooks.sock' 2>/dev/null; exit 0" } ] } ] } });
-    std::fs::write(&user, sibling.to_string()).unwrap();
-    c.watch(true).await;
-    let frame = c.hooks_frame().await;
-    assert_eq!(
-        (frame["state"].as_str(), frame["scope"].as_str()),
-        (Some("current"), Some("user")),
-        "the sibling's entry must read as current, so the file stops flipping: {frame}"
+async fn an_entry_only_one_node_can_run_is_offered_the_update_and_every_node_writes_the_same_one() {
+    for old in [
+        "[ -x '/other/kampr' ] && '/other/kampr' hook --socket '/other/hooks.sock' 2>/dev/null; exit 0",
+        "[ -x '/other/kampr' ] && exec '/other/kampr' hook --socket '/other/hooks.sock'; exit 0",
+        r#"[ -n "${KAMPR_BIN:-}" ] && [ -x "${KAMPR_BIN}" ] && [ -n "${KAMPR_HOOK_SOCKET:-}" ] && "${KAMPR_BIN}" hook --socket "${KAMPR_HOOK_SOCKET}" 2>/dev/null; exit 0"#,
+    ] {
+        let mut c = Hooked::start().await;
+        let home = c.home();
+        let user = home.join(".claude/settings.json");
+        let sibling =
+            json!({ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": old } ] } ] } });
+        std::fs::write(&user, sibling.to_string()).unwrap();
+        c.watch(true).await;
+        let frame = c.hooks_frame().await;
+        assert_eq!(
+            (frame["state"].as_str(), frame["scope"].as_str()),
+            (Some("stale"), Some("user")),
+            "{old}: {frame}"
+        );
+        let ack = c
+            .manage(json!({ "op": "claude.hooks.install", "at": c.pane, "mode": "user" }))
+            .await;
+        assert_eq!(ack["ok"], json!(true), "{ack}");
+        assert_eq!(c.hooks_frame().await["state"], "current", "{old}");
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&user).unwrap()).unwrap();
+        assert_eq!(written, json!({ "hooks": installed() }), "{old}");
+    }
+}
+
+/// The installed command under a shell, with the kampr it finds leaving what it was called with.
+#[test]
+fn the_installed_command_finds_the_panes_own_node_and_otherwise_the_machines() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let kampr = |at: &str| {
+        let path = dir.path().join(at);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "#!/bin/sh\necho \"$0 $*\"; exit 2\n").unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    };
+    let (own, found, home) = (
+        kampr("own/kampr"),
+        kampr("path/kampr"),
+        kampr("home/.local/bin/kampr"),
     );
+    let at = |sub: &str| dir.path().join(sub).display().to_string();
+    let usual = "/usr/bin:/bin".to_string();
+    let found_path = format!("{}:{usual}", at("path"));
+    for (env, want) in [
+        (
+            vec![
+                ("KAMPR_BIN", own.clone()),
+                ("KAMPR_HOOK_SOCKET", "/s".into()),
+                ("PATH", found_path.clone()),
+            ],
+            format!("{own} hook --socket /s\n"),
+        ),
+        (
+            vec![("PATH", found_path), ("HOME", at("home"))],
+            format!("{found} hook --socket default\n"),
+        ),
+        (
+            vec![("PATH", usual.clone()), ("HOME", at("home"))],
+            format!("{home} hook --socket default\n"),
+        ),
+        (
+            vec![("PATH", usual.clone()), ("HOME", at("nobody"))],
+            String::new(),
+        ),
+        (vec![("PATH", usual), ("KAMPR_BIN", at("gone"))], String::new()),
+    ] {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &kampr_node::hooks::command()])
+            .env_clear()
+            .envs(env)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_hook_with_no_socket_of_its_own_reaches_the_machines_own_node() {
+    use std::io::{Read, Write};
+    let run = tempfile::tempdir().unwrap();
+    let private = run.path().join("kampr");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::set_permissions(&private, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let node = std::os::unix::net::UnixListener::bind(private.join(kampr_node::hooks::SOCKET)).unwrap();
+    let mut child = std::process::Command::new(kampr_testkit::kampr())
+        .args(["hook", "--socket", "default"])
+        .env("XDG_RUNTIME_DIR", run.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"an event").unwrap();
+    let heard = tokio::task::spawn_blocking(move || {
+        let (mut socket, _) = node.accept().unwrap();
+        let mut heard = String::new();
+        socket.read_to_string(&mut heard).unwrap();
+        socket.write_all(b"decided").unwrap();
+        heard
+    });
+    assert_eq!(
+        tokio::time::timeout(SOON, heard).await.unwrap().unwrap(),
+        "an event"
+    );
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "decided");
 }
 
 #[tokio::test]
@@ -956,7 +1122,7 @@ async fn installing_for_the_project_writes_the_local_file_and_takes_the_users_en
     let mut c = Hooked::start().await;
     let home = c.home();
     let user = home.join(".claude/settings.json");
-    std::fs::write(&user, json!({ "hooks": installed(&home) }).to_string()).unwrap();
+    std::fs::write(&user, json!({ "hooks": installed() }).to_string()).unwrap();
     c.watch(true).await;
     let before = c.hooks_frame().await;
     assert_eq!(
@@ -977,7 +1143,7 @@ async fn installing_for_the_project_writes_the_local_file_and_takes_the_users_en
         &std::fs::read_to_string(Path::new(&c.cwd).join(".claude/settings.local.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(project, json!({ "hooks": installed(&home) }));
+    assert_eq!(project, json!({ "hooks": installed() }));
     let user: Value = serde_json::from_str(&std::fs::read_to_string(&user).unwrap()).unwrap();
     assert_eq!(user, json!({}));
 }
@@ -1278,35 +1444,6 @@ async fn a_request_is_let_go_when_its_pane_goes_away() {
 }
 
 #[tokio::test]
-async fn an_install_of_the_old_exec_form_reads_current_and_installing_rewrites_it() {
-    let mut c = Hooked::start().await;
-    let home = c.home();
-    let mut old = installed(&home);
-    for groups in old.as_object_mut().unwrap().values_mut() {
-        for group in groups.as_array_mut().unwrap() {
-            group["hooks"][0]["command"] = json!(exec_form(&home));
-        }
-    }
-    let user = home.join(".claude/settings.json");
-    std::fs::write(&user, json!({ "hooks": old }).to_string()).unwrap();
-    c.watch(true).await;
-    let before = c.hooks_frame().await;
-    // An older form of the Kampr entry is still a Kampr entry, so it is current: nothing is
-    // offered as out of date, but an install still rewrites it to the current form.
-    assert_eq!(
-        (before["state"].as_str(), before["scope"].as_str()),
-        (Some("current"), Some("user"))
-    );
-    let ack = c
-        .manage(json!({ "op": "claude.hooks.install", "at": c.pane, "mode": "user" }))
-        .await;
-    assert_eq!(ack["ok"], json!(true), "{ack}");
-    assert_eq!(c.hooks_frame().await["state"], "current");
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&user).unwrap()).unwrap();
-    assert_eq!(written, json!({ "hooks": installed(&home) }));
-}
-
-#[tokio::test]
 async fn a_settings_file_that_is_a_link_stays_a_link() {
     let mut c = Hooked::start().await;
     let home = c.home();
@@ -1327,7 +1464,7 @@ async fn a_settings_file_that_is_a_link_stays_a_link() {
         "the link was replaced"
     );
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&real).unwrap()).unwrap();
-    assert_eq!(written, json!({ "model": "opus", "hooks": installed(&home) }));
+    assert_eq!(written, json!({ "model": "opus", "hooks": installed() }));
 }
 
 fn plan_request(plan: &str) -> Value {
@@ -1355,20 +1492,21 @@ async fn a_plan_is_approved_with_its_own_input_and_a_mode_or_sent_back_with_word
         decided(json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": set_mode(mode) }))
     };
     let cases = [
-        ("1", None, approved("acceptEdits")),
-        ("2", None, approved("default")),
+        ("1", None, approved("auto")),
+        ("2", None, approved("acceptEdits")),
+        ("3", None, approved("default")),
         (
-            "3",
+            "4",
             Some("say goodbye instead"),
             decided(json!({ "behavior": "deny", "message": "say goodbye instead" })),
         ),
         (
-            "3",
+            "4",
             Some("  "),
             decided(json!({ "behavior": "deny", "message": "Declined from Kampr" })),
         ),
         (
-            "3",
+            "4",
             None,
             decided(json!({ "behavior": "deny", "message": "Declined from Kampr" })),
         ),
@@ -1395,9 +1533,10 @@ async fn a_plan_is_approved_with_its_own_input_and_a_mode_or_sent_back_with_word
         assert_eq!(
             options,
             [
-                ("1", "Yes, auto-accept edits", false),
-                ("2", "Yes, manually approve edits", false),
-                ("3", "No, tell Claude what to change", true),
+                ("1", "Yes, and use auto mode", false),
+                ("2", "Yes, auto-accept edits", false),
+                ("3", "Yes, manually approve edits", false),
+                ("4", "No, tell Claude what to change", true),
             ],
             "{card}"
         );
@@ -1419,6 +1558,87 @@ async fn a_plan_is_approved_with_its_own_input_and_a_mode_or_sent_back_with_word
         reply(&c.ran(&name).await)["hookSpecificOutput"]["decision"]["behavior"],
         "allow"
     );
+}
+
+/// Which modes a plan can be approved into is the session's, and only its own dialog says (#708).
+#[tokio::test]
+async fn a_hooked_plan_offers_what_claudes_own_dialog_offers() {
+    for (first, mode) in [
+        ("Yes, and BYPASS PERMISSIONS", "bypassPermissions"),
+        ("Yes, and use auto mode", "auto"),
+        ("Yes, auto-accept edits", "acceptEdits"),
+    ] {
+        let mut c = Hooked::start().await;
+        c.watch(false).await;
+        let drawn = include_str!("../../fixtures/dialogs/claude-plan.txt");
+        assert!(drawn.contains("Yes, and use auto mode"));
+        c.paint(&format!(
+            "\x1b[2J\x1b[H{}",
+            drawn
+                .trim_end()
+                .replace("Yes, and use auto mode", first)
+                .replace('\n', "\r\n")
+        ));
+        let pane = c.pane.clone();
+        c.client.shows(&pane, "to edit in").await;
+        let request = plan_request("# Plan");
+        let name = c.fire(request.clone());
+        let card = c.question().await;
+        assert_eq!(card["source"], "hook", "{card}");
+        let labels: Vec<&str> = card["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                first,
+                "Yes, manually approve edits",
+                "No, tell Claude what to change"
+            ],
+            "{card}"
+        );
+        c.answer("1").await;
+        assert_eq!(
+            reply(&c.ran(&name).await),
+            decided(
+                json!({ "behavior": "allow", "updatedInput": request["tool_input"],
+                "updatedPermissions": set_mode(mode) })
+            )
+        );
+    }
+}
+
+/// Ctrl+g edits the file at the desk while the dialog stands, no second request says so, and what is
+/// approved is the file (#707): the card has to be the file too.
+#[tokio::test]
+async fn a_standing_plan_edited_at_the_desk_is_the_plan_on_the_card() {
+    let mut c = Hooked::start().await;
+    c.watch(false).await;
+    let file = c.home().join("plan.md");
+    std::fs::write(&file, "# Plan\n").unwrap();
+    let mut request = plan_request("# Plan");
+    request["tool_input"]["planFilePath"] = json!(file.display().to_string());
+    let name = c.fire(request);
+    let first = c.question().await;
+    assert_eq!(first["context"], "# Plan", "{first}");
+    std::fs::write(&file, "").unwrap();
+    let long = format!("# Plan\n{}", "x".repeat(30_000));
+    std::fs::write(&file, &long).unwrap();
+    let second = c.question().await;
+    assert_eq!(second["id"], first["id"]);
+    let shown = second["context"].as_str().unwrap();
+    assert!(shown.starts_with("# Plan\nxxx"), "{}", &shown[..40]);
+    assert!(
+        shown.ends_with("\n\n*The plan goes on for 10007 more characters.*"),
+        "{}",
+        &shown[shown.len() - 80..]
+    );
+    c.answer("1").await;
+    c.ran(&name).await;
+    c.cleared().await;
 }
 
 /// The harness's own "Type something" (#639): a last option per question, answered with words.
@@ -1641,7 +1861,7 @@ async fn an_elicitation_is_never_held_and_is_shown_as_answered_at_the_terminal()
 async fn an_install_from_before_elicitation_reads_current() {
     let mut c = Hooked::start().await;
     let home = c.home();
-    let mut old = installed(&home);
+    let mut old = installed();
     let hooks = old.as_object_mut().unwrap();
     hooks.remove("Elicitation");
     hooks.remove("ElicitationResult");
@@ -1723,7 +1943,7 @@ async fn settings_in(c: &mut Hooked, inbox: &Path) -> Option<Value> {
 async fn a_claude_the_node_starts_carries_the_hooks_and_is_not_offered_the_install() {
     let mut c = Hooked::launched().await;
     let home = c.home();
-    let want = json!({ "hooks": installed(&home) });
+    let want = json!({ "hooks": installed() });
     let work = c.h.work().display().to_string();
     let bin = home.join("bin").join("claude");
 
@@ -1923,6 +2143,263 @@ async fn a_dialog_the_node_answered_is_not_read_off_the_screen_while_it_is_still
             read.is_empty(),
             "an answered dialog came back off the screen: {read:?}"
         );
+    }
+}
+
+/// The plan dialog on a pane whose Claude has no hooks, drawn by a program that reads keys as
+/// Claude does.
+async fn plan_on_screen(c: &mut Hooked, plan: Option<&str>) -> PathBuf {
+    let plans = c.home().join(".claude/plans");
+    std::fs::create_dir_all(&plans).unwrap();
+    if let Some(plan) = plan {
+        std::fs::write(plans.join("p.md"), plan).unwrap();
+    }
+    let log = c.inbox.join("answered");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/plan-dialog.py");
+    c.drop_in(
+        "run",
+        &format!(
+            "exec python3 '{script}' '{}' '~/.claude/plans/p.md'",
+            log.display()
+        ),
+    );
+    let pane = c.pane.clone();
+    c.client.shows(&pane, "Would you like to proceed").await;
+    log
+}
+
+async fn answered_with(c: &mut Hooked, log: &Path) -> String {
+    let log = log.to_path_buf();
+    c.client
+        .until("the dialog answered", |_| {
+            std::fs::read_to_string(&log).ok().filter(|t| !t.is_empty())
+        })
+        .await
+}
+
+/// A Claude with no hooks says it has a plan and draws it on a terminal nobody may be looking at,
+/// so the card carries the plan itself, and each of its answers is the one Claude takes.
+#[tokio::test]
+async fn a_plan_read_off_the_screen_carries_the_plan_and_takes_its_answers() {
+    for (file, context, key, words, want) in [
+        (
+            Some("# From the file"),
+            "# From the file",
+            "2",
+            None,
+            "approved:2",
+        ),
+        (
+            None,
+            "```\n Drawn plan\n```",
+            "3",
+            Some("1 more step,\nplease"),
+            "rejected:1 more step, please",
+        ),
+        (
+            Some("# From the file"),
+            "# From the file",
+            "4",
+            Some("and say goodbye"),
+            "approved with:and say goodbye",
+        ),
+    ] {
+        let mut c = Hooked::start().await;
+        c.watch(false).await;
+        let pane = c.pane.clone();
+        c.status("waiting");
+        c.client.pane(&pane, |p| p["agent_status"] == "blocked").await;
+        let log = plan_on_screen(&mut c, file).await;
+        let card = c.question().await;
+        assert_eq!(
+            (
+                card["source"].as_str(),
+                card["kind"].as_str(),
+                card["header"].as_str()
+            ),
+            (Some("screen"), Some("plan"), Some("Plan")),
+            "{card}"
+        );
+        assert_eq!(card["context"], context, "{card}");
+        assert_eq!(card["options"][2]["text"], json!(true), "{card}");
+        match words {
+            Some(words) => {
+                c.answer_with("2", "words on an answer that takes none").await;
+                c.refused("takes no words").await;
+                c.answer_to(&card, key, Some(words)).await;
+            }
+            None => c.answer_to(&card, key, None).await,
+        }
+        assert_eq!(answered_with(&mut c, &log).await, want);
+    }
+}
+
+/// A press names the plan it was for: one that has been rewritten since is asked again instead.
+#[tokio::test]
+async fn a_press_for_a_plan_rewritten_since_answers_nothing() {
+    let mut c = Hooked::start().await;
+    c.watch(false).await;
+    let pane = c.pane.clone();
+    c.status("waiting");
+    c.client.pane(&pane, |p| p["agent_status"] == "blocked").await;
+    let log = plan_on_screen(&mut c, Some("# First")).await;
+    let first = c.question().await;
+    std::fs::write(c.home().join(".claude/plans/p.md"), "# Second").unwrap();
+    for words in [None, Some("and say goodbye")] {
+        c.answer_to(&first, if words.is_some() { "3" } else { "1" }, words)
+            .await;
+        c.refused("no longer on the screen").await;
+    }
+    let second = c.question().await;
+    assert_eq!(second["context"], "# Second", "{second}");
+    c.settle(Duration::from_millis(500)).await;
+    assert!(!log.exists(), "a press for another plan answered this one");
+    c.answer_to(&second, "2", None).await;
+    assert_eq!(answered_with(&mut c, &log).await, "approved:2");
+}
+
+const CYCLE: [&str; 4] = [
+    "⏵⏵ auto mode on",
+    "⏸ manual mode on",
+    "⏵⏵ accept edits on",
+    "⏸ plan mode on",
+];
+
+const PLANNING: [&str; 4] = [
+    "⏸ plan mode on",
+    "⏵⏵ auto mode on",
+    "⏸ manual mode on",
+    "⏵⏵ accept edits on",
+];
+
+/// A Claude at its box, whose mode shift+tab moves.
+async fn at_its_box(status: &str) -> (Hooked, PathBuf) {
+    let mut c = Hooked::start().await;
+    c.watch(true).await;
+    c.status(status);
+    let log = draw_its_box(&mut c, &CYCLE).await;
+    (c, log)
+}
+
+async fn draw_its_box(c: &mut Hooked, cycle: &[&str]) -> PathBuf {
+    let pane = c.pane.clone();
+    let log = c.inbox.join("pressed");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mode-cycle.py");
+    let modes: Vec<String> = cycle.iter().map(|m| format!("'{m}'")).collect();
+    c.drop_in(
+        "run",
+        &format!("exec python3 '{script}' '{}' {}", log.display(), modes.join(" ")),
+    );
+    c.client.shows(&pane, "shift+tab to cycle").await;
+    log
+}
+
+async fn mode_shown(c: &mut Hooked, want: &str) -> Value {
+    let pane = c.pane.clone();
+    c.client
+        .until(&format!("the mode {want}"), |c| {
+            let at = c.others.iter().position(|v| {
+                v["t"] == "convo.controls" && v["pane"] == pane && v["controls"][0]["value"] == want
+            })?;
+            Some(c.others.remove(at))
+        })
+        .await
+}
+
+async fn set_control(c: &mut Hooked, value: &str) {
+    c.client
+        .send(json!({ "t": "convo.set", "pane": c.pane, "control": "mode", "value": value }))
+        .await;
+}
+
+async fn unmoved(c: &mut Hooked, words: &str) {
+    let refused = c.client.reply("error").await;
+    assert!(
+        refused["message"].as_str().is_some_and(|m| m.contains(words)),
+        "{refused}"
+    );
+}
+
+/// The mode is the footer's to say, and it is moved as the desk moves it: one press, read back, until
+/// it is the one asked for (#710).
+#[tokio::test]
+async fn a_terminal_claudes_mode_is_read_off_its_footer_and_moved_by_its_own_key() {
+    let (mut c, log) = at_its_box("idle").await;
+    let shown = mode_shown(&mut c, "auto").await;
+    let options: Vec<&str> = shown["controls"][0]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(options, ["default", "acceptEdits", "plan", "auto"], "{shown}");
+    set_control(&mut c, "plan").await;
+    mode_shown(&mut c, "plan").await;
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "'\\x1b[Z'\n".repeat(3),
+        "one press a step"
+    );
+    set_control(&mut c, "bypassPermissions").await;
+    unmoved(&mut c, "does not offer Bypass permissions").await;
+    set_control(&mut c, "made-up").await;
+    unmoved(&mut c, "not one of Claude's permission modes").await;
+    c.settle(Duration::from_millis(400)).await;
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().lines().count(),
+        7,
+        "once round and back where it was"
+    );
+}
+
+/// What a running turn may be moved through is nothing looser than where it starts or ends.
+#[tokio::test]
+async fn a_running_turns_mode_is_moved_where_nothing_looser_is_on_the_way() {
+    let (mut c, log) = at_its_box("busy").await;
+    let pane = c.pane.clone();
+    c.client.pane(&pane, |p| p["agent_status"] == "working").await;
+    mode_shown(&mut c, "auto").await;
+    set_control(&mut c, "plan").await;
+    mode_shown(&mut c, "plan").await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "'\\x1b[Z'\n".repeat(3));
+    set_control(&mut c, "default").await;
+    unmoved(&mut c, "passes through Auto").await;
+    c.settle(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
+}
+
+/// The hook has a dialog before the screen does, and shift+tab answers one.
+#[tokio::test]
+async fn a_mode_key_is_not_pressed_into_a_hooks_question() {
+    let mut c = Hooked::start().await;
+    c.watch(true).await;
+    c.status("busy");
+    c.fire(bash_request(None));
+    c.question().await;
+    let log = draw_its_box(&mut c, &CYCLE).await;
+    set_control(&mut c, "plan").await;
+    unmoved(&mut c, "answer what Claude is asking first").await;
+    c.settle(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+}
+
+/// A turn running acts in every mode passed through, and a dialog takes the key for its own.
+#[tokio::test]
+async fn a_mode_is_not_moved_under_a_running_turn_or_a_question() {
+    for (status, words, herd) in [
+        ("busy", "passes through Auto", "working"),
+        ("waiting", "answer what Claude is asking first", "blocked"),
+    ] {
+        let mut c = Hooked::start().await;
+        c.watch(true).await;
+        c.status(status);
+        let log = draw_its_box(&mut c, &PLANNING).await;
+        let pane = c.pane.clone();
+        c.client.pane(&pane, |p| p["agent_status"] == herd).await;
+        set_control(&mut c, "acceptEdits").await;
+        unmoved(&mut c, words).await;
+        c.settle(Duration::from_millis(300)).await;
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "", "{status}");
     }
 }
 

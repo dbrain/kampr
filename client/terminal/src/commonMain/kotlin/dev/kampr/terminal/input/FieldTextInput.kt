@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import dev.kampr.shared.ui.LateAlt
 import dev.kampr.terminal.PaneSession
 import kotlinx.coroutines.flow.drop
 
@@ -90,6 +91,7 @@ fun FieldTextInput(
     val keyboard = LocalSoftwareKeyboardController.current
     val state = rememberTextFieldState(PAD, TextRange(PAD_LENGTH))
     val diff = remember(sink) { DiffToPane(sink) }
+    val lateAlt = remember { LateAlt() }
 
     // Only when there is a line to let go of. Re-seeding the field is the one write here the IME
     // did not ask for, it costs a `restartInput`, and a restarted Gboard drops to its letters page
@@ -122,10 +124,11 @@ fun FieldTextInput(
         modifier = modifier
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
+                val alt = lateAlt.meant(event)
                 if (!enabled) {
                     false
                 } else {
-                    when (handleKeyEvent(event, sink, onChord)) {
+                    when (handleKeyEvent(event, alt, sink, onChord)) {
                         null -> false
 
                         Echo.Erase -> {
@@ -210,10 +213,11 @@ private enum class Echo { Erase, Drop, Kept }
 // Characters are deliberately left on the hardware modifiers alone: `InputSink.type` owns the IME's
 // character path and decorates them there, and reading the latch in both places would spend it on a
 // keystroke that has not been sent yet.
-private fun handleKeyEvent(event: KeyEvent, sink: InputSink, onChord: (PaneChord) -> Unit): Echo? {
+private fun handleKeyEvent(event: KeyEvent, altMeant: Boolean, sink: InputSink, onChord: (PaneChord) -> Unit): Echo? {
     if (event.type != KeyEventType.KeyDown) return null
     val ctrl = event.isCtrlPressed || sink.latches.ctrl.active()
-    val alt = event.isAltPressed || sink.latches.alt.active()
+    val returned = event.key == Key.Enter || event.key == Key.NumPadEnter
+    val alt = event.isAltPressed || (returned && altMeant) || sink.latches.alt.active()
     val shift = event.isShiftPressed || sink.latches.shift.active()
     // Read off the hardware modifiers alone, and asked before anything else can turn the key into
     // a byte: a latch armed on the key row is the operator spelling out a control code with one

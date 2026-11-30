@@ -5,6 +5,7 @@ mod tool;
 use crate::pending::Pending;
 use kampr_core::wire::{PendingKind, PendingOption};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 const NO_WORDS: &str = "this answer takes no words";
 
@@ -68,6 +69,31 @@ impl Card {
         }
     }
 
+    pub fn plans(&self) -> bool {
+        matches!(self.kind, Kind::Plan(_))
+    }
+
+    pub fn plan_file(&self) -> Option<PathBuf> {
+        match &self.kind {
+            Kind::Plan(plan) => plan.file(),
+            _ => None,
+        }
+    }
+
+    /// A plan's answers are what Claude's dialog offers this session, which the request does not say.
+    pub fn offers(&mut self, answers: Vec<kampr_claude::plan::Answer>) {
+        if let Kind::Plan(plan) = &mut self.kind {
+            plan.offers(answers);
+        }
+    }
+
+    pub fn redrawn(&mut self, plan: String) -> bool {
+        match &mut self.kind {
+            Kind::Plan(card) => card.redrawn(plan),
+            _ => false,
+        }
+    }
+
     pub fn view(&self) -> Pending {
         let mut view = match &self.kind {
             Kind::Tool(tool) => tool.view(),
@@ -122,6 +148,7 @@ fn card(
         multi: false,
         cursor: None,
         context,
+        file: None,
         id: None,
         kind: None,
     }
@@ -151,6 +178,20 @@ fn worded(key: &str, label: &str) -> PendingOption {
 
 fn not_an_answer(key: &str) -> String {
     format!("{key} is not one of this question's answers")
+}
+
+const PLAN_CHARS: usize = 20_000;
+
+/// A plan as a card carries it, saying so where it does not carry all of it.
+pub fn plan_text(text: &str) -> String {
+    let left = text.chars().count().saturating_sub(PLAN_CHARS);
+    match left {
+        0 => text.to_string(),
+        _ => format!(
+            "{}\n\n*The plan goes on for {left} more characters.*",
+            capped(text, PLAN_CHARS)
+        ),
+    }
 }
 
 fn capped(text: &str, most: usize) -> String {

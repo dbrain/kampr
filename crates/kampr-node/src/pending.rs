@@ -1,11 +1,14 @@
 use kampr_core::prompt::{is_chrome, marked_option as marked, numbered_option as numbered, unbox};
-use kampr_core::wire::PendingOption;
+use kampr_core::wire::{PendingOption, PendingSource, ServerMsg};
 use kampr_herdr::Herdr;
 use kampr_native::NativeProvider;
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Eq)]
+pub mod plan;
+
+#[derive(Debug, Clone, Default, Eq)]
 pub struct Pending {
     pub question: String,
     pub options: Vec<PendingOption>,
@@ -21,6 +24,8 @@ pub struct Pending {
     /// last frame said.
     pub cursor: Option<usize>,
     pub context: Option<String>,
+    /// The file a plan is in, as the dialog names it. Never sent.
+    pub file: Option<String>,
     pub id: Option<String>,
     pub kind: Option<kampr_core::wire::PendingKind>,
 }
@@ -49,8 +54,12 @@ impl PartialEq for Pending {
 /// on the wire says so. Codex does publish an unmatched call while it waits (probe #43), but the
 /// wire shape is identical either way, so the screen path is the one implementation.
 pub async fn read(screen: &Screen, pane_id: &str, agent: Option<&str>) -> Option<Pending> {
-    let text = match screen {
-        Screen::Herdr(herdr) => {
+    screen.detect(agent, &visible(screen, pane_id).await?)
+}
+
+async fn visible(screen: &Screen, pane_id: &str) -> Option<String> {
+    match &screen.drawn {
+        Drawn::Herdr(herdr) => {
             let reply: Value = herdr
                 .call(
                     "pane.read",
@@ -60,30 +69,62 @@ pub async fn read(screen: &Screen, pane_id: &str, agent: Option<&str>) -> Option
                 )
                 .await
                 .ok()?;
-            reply["read"]["text"].as_str()?.to_string()
+            reply["read"]["text"].as_str().map(str::to_string)
         }
-        Screen::Native(native) => native.visible(pane_id)?,
-    };
-    detect_for(agent, &text)
+        Drawn::Native(native) => native.visible(pane_id),
+    }
+}
+
+/// A pane's visible screen, and the home the files its dialogs name are under.
+#[derive(Clone)]
+pub struct Screen {
+    pub drawn: Drawn,
+    pub home: PathBuf,
 }
 
 /// Where a pane's visible screen is read from: a native session is never herdr's to read.
 #[derive(Clone)]
-pub enum Screen {
+pub enum Drawn {
     Herdr(Herdr),
     Native(Arc<NativeProvider>),
 }
 
 impl Screen {
     pub fn of(session: &crate::sessions::SessionNode, local: &str) -> Self {
-        match session
+        let native = session
             .native
             .clone()
-            .filter(|_| local.starts_with(kampr_native::PREFIX))
-        {
-            Some(native) => Self::Native(native),
-            None => Self::Herdr(session.herdr.clone()),
+            .filter(|_| local.starts_with(kampr_native::PREFIX));
+        Self {
+            drawn: match native {
+                Some(native) => Drawn::Native(native),
+                None => Drawn::Herdr(session.herdr.clone()),
+            },
+            home: session.home.clone(),
         }
+    }
+
+    pub fn detect(&self, agent: Option<&str>, text: &str) -> Option<Pending> {
+        detect_for(agent, text).map(|found| plan::filled(found, &self.home))
+    }
+}
+
+pub fn frame(pane: &str, asked: Option<Pending>, source: PendingSource) -> ServerMsg {
+    let (asked, question) = match asked {
+        Some(asked) => (asked.clone(), Some(asked.question)),
+        None => (Pending::default(), None),
+    };
+    ServerMsg::Pending {
+        pane: pane.to_string(),
+        question,
+        header: asked.header,
+        multi: asked.multi,
+        context: asked.context,
+        id: asked.id,
+        kind: asked.kind,
+        fields: Vec::new(),
+        options: asked.options,
+        source,
     }
 }
 
@@ -102,9 +143,9 @@ pub fn detect_for(agent: Option<&str>, screen: &str) -> Option<Pending> {
     match agent {
         Some(kampr_journal::omp::AGENT) => detect_marked(screen),
         Some("claude") if kampr_journal::claude::box_drawn(screen) => None,
-        Some("claude") => {
-            detect(screen).or_else(|| confirming(screen).then(|| detect_marked(screen)).flatten())
-        }
+        Some("claude") => detect(screen)
+            .map(|found| plan::named(found, screen))
+            .or_else(|| confirming(screen).then(|| detect_marked(screen)).flatten()),
         _ => detect(screen),
     }
 }
@@ -227,6 +268,7 @@ pub fn detect_marked(screen: &str) -> Option<Pending> {
         options,
         cursor,
         context: None,
+        file: None,
         id: None,
         kind: None,
     })
@@ -323,6 +365,7 @@ pub fn detect(screen: &str) -> Option<Pending> {
                 options,
                 cursor: None,
                 context: None,
+                file: None,
                 id: None,
                 kind: None,
             });

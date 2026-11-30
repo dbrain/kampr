@@ -43,6 +43,9 @@ pub struct Attachment {
 #[serde(rename_all = "lowercase")]
 pub enum CodeRole {
     Output,
+    /// The plan an agent presented for approval, in markdown, under the card of the call that
+    /// presented it.
+    Plan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

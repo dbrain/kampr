@@ -10,7 +10,13 @@ use super::state::State;
 
 /// The permission modes the mode control lists. Bypass is its own control, because it is the one
 /// change of mode that needs a sentence before it.
-const MODES: [&str; 4] = ["default", "acceptEdits", "plan", "dontAsk"];
+const MODES: [(&str, &str); 5] = [
+    ("default", "Manual"),
+    ("acceptEdits", "Accept edits"),
+    ("plan", "Plan"),
+    ("auto", "Auto"),
+    ("dontAsk", "Don't ask"),
+];
 pub(super) const BYPASS: &str = "bypassPermissions";
 
 #[derive(Debug, Clone, Default)]
@@ -69,7 +75,7 @@ impl Catalog {
 }
 
 pub(super) fn is_mode(value: &str) -> bool {
-    MODES.contains(&value)
+    MODES.iter().any(|(mode, _)| *mode == value)
 }
 
 pub(super) fn abilities() -> Abilities {
@@ -144,7 +150,10 @@ pub(super) fn controls(st: &State) -> Vec<Control> {
             label: "Permission mode".into(),
             kind: ControlKind::Choice,
             value: st.mode.clone().map(Value::String),
-            options: MODES.iter().map(|m| option(m, m, None)).collect(),
+            options: MODES
+                .iter()
+                .map(|(mode, label)| option(mode, label, None))
+                .collect(),
             group: Some("session".into()),
             confirm: None,
         },

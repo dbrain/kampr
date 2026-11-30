@@ -84,7 +84,7 @@ private val HEAD_GLYPH_HEIGHT = 20.dp
 
 // Pressed over more than it is drawn in: a head as tall as a touch target is a bubble mostly head.
 @Composable
-private fun HeadGlyph(icon: Icon, label: String, onClick: () -> Unit) {
+internal fun HeadGlyph(icon: Icon, label: String, onClick: () -> Unit) {
     Box(Modifier.size(HEAD_GLYPH_WIDTH, HEAD_GLYPH_HEIGHT), contentAlignment = Alignment.Center) {
         GlyphTarget(icon, label, Kampr.tokens.color.dim, onClick, Modifier.requiredSize(LANDSCAPE_TOUCH), target = LANDSCAPE_TOUCH, glyph = 11.dp)
     }

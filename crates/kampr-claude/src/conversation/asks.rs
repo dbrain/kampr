@@ -19,7 +19,7 @@ pub(super) enum Standing {
         ticked: Vec<Vec<bool>>,
     },
     /// `ExitPlanMode`: the plan is in `input.plan` (#674).
-    Plan(ControlRequest),
+    Plan(ControlRequest, Vec<plan::Answer>),
     /// An MCP server's form (#684).
     Form(ControlRequest),
     /// Guard 6 and guard 10 under `overage = "ask"`.
@@ -99,7 +99,7 @@ impl Standing {
                     ticked,
                 })
             }
-            ("can_use_tool", Some("ExitPlanMode")) => Some(Self::Plan(request)),
+            ("can_use_tool", Some("ExitPlanMode")) => Some(Self::Plan(request, plan::answers(false))),
             ("can_use_tool", _) => Some(Self::Tool(request)),
             ("elicitation", _) => Some(Self::Form(request)),
             _ => None,
@@ -114,7 +114,7 @@ impl Standing {
                 r.tool_name().unwrap_or("a tool")
             )),
             Self::Question { .. } => Some("the question it is asking".into()),
-            Self::Plan(_) => Some("the plan waiting for approval".into()),
+            Self::Plan(..) => Some("the plan waiting for approval".into()),
             Self::Form(_) => Some("the form waiting to be filled".into()),
             Self::Overage => None,
         }
@@ -122,7 +122,7 @@ impl Standing {
 
     pub fn owns_request(&self, id: &str) -> bool {
         match self {
-            Self::Tool(r) | Self::Plan(r) | Self::Form(r) => r.request_id == id,
+            Self::Tool(r) | Self::Plan(r, _) | Self::Form(r) => r.request_id == id,
             Self::Question { request, .. } => request.request_id == id,
             Self::Overage => false,
         }
@@ -196,7 +196,7 @@ impl Standing {
                     }
                 })
                 .collect(),
-            Self::Plan(r) => vec![Ask {
+            Self::Plan(r, answers) => vec![Ask {
                 id: Some(r.request_id.clone()),
                 kind: AskAbility::Plan,
                 by: by(r),
@@ -204,11 +204,11 @@ impl Standing {
                 question: "approve this plan?".into(),
                 multi: false,
                 context: r.input().get("plan").and_then(Value::as_str).map(str::to_string),
-                options: plan::ANSWERS
+                options: answers
                     .iter()
-                    .map(|(key, label, mode)| AskOption {
-                        text: mode.is_none(),
-                        ..option(key.to_string(), label.to_string(), None)
+                    .map(|answer| AskOption {
+                        text: answer.mode.is_none(),
+                        ..option(answer.key.clone(), answer.label.clone(), None)
                     })
                     .collect(),
                 fields: Vec::new(),
@@ -267,16 +267,18 @@ impl Standing {
                 remember: true,
             }),
             (Self::Overage | Self::Tool(_) | Self::Form(_), "3") => unworded(Reply::Deny { message: None }),
-            (Self::Plan(_), key) if plan::mode(key).is_some() => unworded(Reply::Plan {
-                approve: true,
-                mode: plan::mode(key).map(str::to_string),
-                feedback: None,
-            }),
-            (Self::Plan(_), "3") => Ok(Some(Reply::Plan {
-                approve: false,
-                mode: None,
-                feedback: words.map(str::to_string),
-            })),
+            (Self::Plan(_, answers), key) => match plan::named(answers, key).ok_or_else(not_one)?.mode {
+                Some(mode) => unworded(Reply::Plan {
+                    approve: true,
+                    mode: Some(mode.to_string()),
+                    feedback: None,
+                }),
+                None => Ok(Some(Reply::Plan {
+                    approve: false,
+                    mode: None,
+                    feedback: words.map(str::to_string),
+                })),
+            },
             (Self::Form(r), "1") => match fields_of(&r.request).iter().any(|f| f.required) {
                 true => Err("this form is answered with its fields filled".into()),
                 false => unworded(Reply::Form { values: json!({}) }),
@@ -397,7 +399,10 @@ impl Machine {
     pub(super) fn control_request(&mut self, request: ControlRequest) {
         let id = request.request_id.clone();
         match Standing::of(request) {
-            Some(standing) => {
+            Some(mut standing) => {
+                if let Standing::Plan(_, answers) = &mut standing {
+                    *answers = plan::answers(self.st.unplanned.as_deref() == Some(super::controls::BYPASS));
+                }
                 self.st.standing.push(standing);
                 self.say_asks();
             }
@@ -493,22 +498,22 @@ impl Machine {
             (Standing::Tool(r), Reply::Deny { message }) => {
                 request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Denied from Kampr"))
             }
-            (Standing::Tool(r) | Standing::Plan(r), Reply::Dismiss) => {
+            (Standing::Tool(r) | Standing::Plan(r, _), Reply::Dismiss) => {
                 request::permission_deny(&r.request_id, "Dismissed from Kampr")
             }
             (
-                Standing::Plan(r),
+                Standing::Plan(r, _),
                 Reply::Plan {
                     approve: true, mode, ..
                 },
             ) => request::permission_allow(&r.request_id, r.input(), mode_change(mode)),
-            (Standing::Plan(r), Reply::Allow { .. }) => {
+            (Standing::Plan(r, _), Reply::Allow { .. }) => {
                 request::permission_allow(&r.request_id, r.input(), Vec::new())
             }
-            (Standing::Plan(r), Reply::Plan { feedback, .. }) => {
+            (Standing::Plan(r, _), Reply::Plan { feedback, .. }) => {
                 request::permission_deny(&r.request_id, feedback.as_deref().unwrap_or("Revise the plan"))
             }
-            (Standing::Plan(r), Reply::Deny { message }) => {
+            (Standing::Plan(r, _), Reply::Deny { message }) => {
                 request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Revise the plan"))
             }
             (Standing::Form(r), Reply::Form { values }) => {

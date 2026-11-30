@@ -1,10 +1,10 @@
-use super::{NO_WORDS, Pressed, capped, card, decision, not_an_answer, option, worded};
+use super::{NO_WORDS, Pressed, capped, card, decision, not_an_answer, option, plan_text, worded};
 use crate::pending::Pending;
-use kampr_claude::plan::{self, ANSWERS};
+use kampr_claude::plan;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 const CONTEXT_CHARS: usize = 2000;
-const PLAN_CHARS: usize = 20_000;
 const DECLINED: &str = "Declined from Kampr";
 
 #[derive(Debug)]
@@ -66,28 +66,51 @@ impl Tool {
 #[derive(Debug)]
 pub struct Plan {
     input: Value,
+    plan: Option<String>,
+    answers: Vec<plan::Answer>,
 }
 
 impl Plan {
     pub fn of(input: &Value) -> Self {
-        Self { input: input.clone() }
+        Self {
+            input: input.clone(),
+            plan: input["plan"].as_str().map(str::to_string),
+            answers: plan::answers(false),
+        }
+    }
+
+    pub fn offers(&mut self, answers: Vec<plan::Answer>) {
+        self.answers = answers;
+    }
+
+    pub fn file(&self) -> Option<PathBuf> {
+        self.input["planFilePath"].as_str().map(PathBuf::from)
+    }
+
+    /// The plan its file now holds, where that is not the one shown.
+    pub fn redrawn(&mut self, plan: String) -> bool {
+        let moved = self.plan.as_deref().map(str::trim) != Some(plan.trim());
+        if moved {
+            self.plan = Some(plan);
+        }
+        moved
     }
 
     pub fn view(&self) -> Pending {
         card(
             "Approve Claude's plan?".into(),
             Some("Plan".into()),
-            ANSWERS
+            self.answers
                 .iter()
-                .map(|(key, label, mode)| match mode {
-                    Some(_) => option(key, label, None, false),
-                    None => worded(key, label),
+                .map(|answer| match answer.mode {
+                    Some(_) => option(&answer.key, &answer.label, None, false),
+                    None => worded(&answer.key, &answer.label),
                 })
                 .collect(),
-            self.input["plan"]
-                .as_str()
+            self.plan
+                .as_deref()
                 .filter(|p| !p.trim().is_empty())
-                .map(|p| capped(p, PLAN_CHARS)),
+                .map(plan_text),
         )
     }
 
@@ -101,11 +124,11 @@ impl Plan {
                 "updatedPermissions": [ { "type": "setMode", "mode": mode, "destination": "session" } ],
             })
         };
-        let decided = match (plan::mode(key), key, text) {
-            (Some(mode), _, None) => approved(mode),
-            (Some(_), _, Some(_)) => return Err(NO_WORDS.into()),
-            (None, "3", said) => json!({ "behavior": "deny", "message": said.unwrap_or(DECLINED) }),
-            _ => return Err(not_an_answer(key)),
+        let answer = plan::named(&self.answers, key).ok_or_else(|| not_an_answer(key))?;
+        let decided = match (answer.mode, text) {
+            (Some(mode), None) => approved(mode),
+            (Some(_), Some(_)) => return Err(NO_WORDS.into()),
+            (None, said) => json!({ "behavior": "deny", "message": said.unwrap_or(DECLINED) }),
         };
         Ok(Pressed::Decided(decision(decided)))
     }

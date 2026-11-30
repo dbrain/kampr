@@ -79,14 +79,13 @@ private val TWELVE_TASKS = (1..12).map { Task("x$it", "shell", call = "make targ
 @OptIn(ExperimentalTestApi::class)
 class PendingBudgetTest {
     // tc-plan-land.png: the plan grew the card past the window and its answers were drawn below
-    // it, out of reach. The answers are measured before the plan, and the plan says it goes on.
+    // it, out of reach. The plan is the transcript's, and the card is its answers alone.
     @Test
     fun aLongPlanOnARotatedPhoneKeepsItsAnswersOnScreen() = runComposeUiTest {
         seamView(LANDSCAPE, seamPane(PLAN_ASK))
         val root = onRoot().shown()
         val first = onNodeWithContentDescription("Answer 1, Yes, and auto-accept edits").shown()
         assertTrue(first.height >= 36f * density.density && first.bottom <= root.bottom, "the first answer is cut or off screen: $first in $root")
-        onNodeWithText("more below ↓").fetchSemanticsNode()
         val card = onNodeWithContentDescription("The agent is asking:", substring = true).shown()
         assertTrue(card.height <= root.height * 0.66f, "the card took ${card.height} of ${root.height}")
     }
@@ -151,10 +150,18 @@ class PendingBudgetTest {
         assertEquals(1, onAllNodesWithText("Replicas · optional").fetchSemanticsNodes().size, "the label went with the first key")
     }
 
-    // A plan short enough to show whole says nothing about more.
+    // A command longer than its box says it goes on, and one that fits says nothing.
     @Test
-    fun aPlanThatFitsHasNoMoreCue() = runComposeUiTest {
-        seamView(PORTRAIT, seamPane(PLAN_ASK.copy(context = "- one step")))
-        assertEquals(0, onAllNodesWithText("more below ↓").fetchSemanticsNodes().size)
+    fun aCommandLongerThanItsBoxSaysThereIsMore() {
+        for ((lines, cues) in listOf(60 to 1, 1 to 0)) {
+            runComposeUiTest {
+                val command = (1..lines).joinToString("\n") { "cargo test --package crate-$it" }
+                seamView(PORTRAIT, seamPane(PLAN_ASK.copy(kind = "permission", header = null, context = command)))
+                assertEquals(cues, onAllNodesWithText("more below ↓").fetchSemanticsNodes().size, "$lines lines")
+                val root = onRoot().shown()
+                val last = onNodeWithContentDescription("Answer 3, No, keep planning").shown()
+                assertTrue(last.bottom <= root.bottom && last.height > 1f, "the refusal is at $last in $root")
+            }
+        }
     }
 }

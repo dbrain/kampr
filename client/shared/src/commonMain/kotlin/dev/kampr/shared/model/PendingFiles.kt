@@ -35,11 +35,11 @@ class PendingFile(
 // A change to the reply box that comes from outside it, applied by the composer the next time it
 // is composed.
 sealed interface BoxEdit {
-    val label: String
+    data class Insert(val label: String) : BoxEdit
 
-    data class Insert(override val label: String) : BoxEdit
+    data class Remove(val label: String) : BoxEdit
 
-    data class Remove(override val label: String) : BoxEdit
+    data class Whole(val text: String) : BoxEdit
 }
 
 // Files the conversation's composer holds for its next reply. On the pane rather than in the

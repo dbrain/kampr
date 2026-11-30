@@ -425,12 +425,12 @@ async fn question_for(
     if let Some(found) = pending::read(&screen, &local, agent).await {
         return Some(found.question);
     }
-    match screen {
-        pending::Screen::Native(native) => native
+    match screen.drawn {
+        pending::Drawn::Native(native) => native
             .program(&local)
             .filter(|p| p.state == kampr_core::program::ProgramState::Blocked)
             .and_then(|p| p.message),
-        pending::Screen::Herdr(_) => None,
+        pending::Drawn::Herdr(_) => None,
     }
 }
 

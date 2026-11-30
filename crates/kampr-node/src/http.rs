@@ -928,13 +928,12 @@ async fn warm(
         )
         .await
     {
-        body["pending"] = json!({
-            "t": "pending",
-            "pane": pane,
-            "question": found.question,
-            "options": found.options,
-            "source": "screen",
-        });
+        body["pending"] = serde_json::to_value(crate::pending::frame(
+            pane,
+            Some(found),
+            kampr_core::wire::PendingSource::Screen,
+        ))
+        .unwrap_or_default();
     }
     // `no-store` from the node; the service worker keeps its own copy deliberately and knows how
     // stale it is. A shared cache between the phone and the node must not.

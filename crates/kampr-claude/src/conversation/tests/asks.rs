@@ -194,13 +194,14 @@ fn a_plan_is_approved_with_its_input_and_a_mode_or_sent_back_with_feedback() {
     assert_eq!(body(&rig)["message"], "say goodbye");
 }
 
-// The hooked plan card's three answers, and the mode each leaves plan mode for (#635).
+// The hooked plan card's answers, and the mode each leaves plan mode for (#635).
 #[test]
 fn a_plan_offers_the_hooked_cards_answers_and_each_press_sets_its_mode() {
     let cases = [
-        ("1", None, Some("acceptEdits")),
-        ("2", None, Some("default")),
-        ("3", Some("tighten step two"), None),
+        ("1", None, Some("auto")),
+        ("2", None, Some("acceptEdits")),
+        ("3", None, Some("default")),
+        ("4", Some("tighten step two"), None),
     ];
     for (key, words, mode) in cases {
         let mut rig = Rig::allowed(Opts::default());
@@ -214,9 +215,10 @@ fn a_plan_offers_the_hooked_cards_answers_and_each_press_sets_its_mode() {
         assert_eq!(
             offered,
             [
-                ("1", "Yes, auto-accept edits", false),
-                ("2", "Yes, manually approve edits", false),
-                ("3", "No, tell Claude what to change", true),
+                ("1", "Yes, and use auto mode", false),
+                ("2", "Yes, auto-accept edits", false),
+                ("3", "Yes, manually approve edits", false),
+                ("4", "No, tell Claude what to change", true),
             ]
         );
         rig.command(Command::Press {
@@ -236,6 +238,30 @@ fn a_plan_offers_the_hooked_cards_answers_and_each_press_sets_its_mode() {
             None => assert_eq!(body(&rig)["message"], "tighten step two"),
         }
     }
+}
+
+// Leaving plan mode for bypass is offered to a session that was there before it planned (#708).
+#[test]
+fn a_session_that_bypassed_before_it_planned_is_offered_to_again() {
+    let mut rig = Rig::allowed(Opts::default());
+    for mode in ["bypassPermissions", "plan"] {
+        rig.line(&format!(
+            r#"{{"type":"system","subtype":"status","status":null,"permissionMode":"{mode}"}}"#
+        ));
+    }
+    rig.line(&can_use_plan("p1"));
+    let options = rig.last_asks()[0].options.clone();
+    assert_eq!(options[0].label, "Yes, and bypass permissions");
+    assert_eq!(options.len(), 5);
+    rig.command(Command::Press {
+        ask: "p1".into(),
+        key: "1".into(),
+        text: None,
+    });
+    assert_eq!(
+        body(&rig)["updatedPermissions"],
+        json!([{"type":"setMode","mode":"bypassPermissions","destination":"session"}])
+    );
 }
 
 // #684: `{action, content}`, and a content only on accept.

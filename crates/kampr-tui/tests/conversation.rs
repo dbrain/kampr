@@ -391,6 +391,29 @@ fn a_result_the_node_cut_says_how_much_of_it_is_on_screen() {
     assert!(screen.contains("showing the first 3 of 400 lines"), "{screen}");
 }
 
+/// A plan is what the agent said, so it is read as prose and its card says how it was answered.
+#[test]
+fn a_presented_plan_is_prose_under_a_card_that_says_how_it_was_answered() {
+    for (state, says) in [
+        ("running", "Plan · running"),
+        ("done", "Plan · approved"),
+        ("error", "Plan · changes asked for"),
+    ] {
+        let mut convo = one_turn(json!([
+            { "b": "tool", "name": "ExitPlanMode", "state": state },
+            { "b": "code", "lang": "markdown", "text": "# Split it\n\n1. Move the **router**", "role": "plan" },
+        ]));
+        let screen = screen(&mut convo, 60, 24);
+        assert!(screen.contains(says), "{state}:\n{screen}");
+        assert!(
+            screen.contains("Split it") && !screen.contains("# Split"),
+            "{state}:\n{screen}"
+        );
+        assert!(screen.contains("Move the router"), "{state}:\n{screen}");
+        assert!(!screen.contains("markdown"), "{state}: drawn as code:\n{screen}");
+    }
+}
+
 /// Additive, both ways. A block with no `role` is the shape every installed node still sends, and
 /// a `role` this build has never heard of is one a later node may send — neither may cost the
 /// reader the block.

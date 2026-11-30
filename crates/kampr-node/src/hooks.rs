@@ -9,12 +9,15 @@ use crate::config::Config;
 use crate::herd::HerdModel;
 use crate::pending::Pending;
 use crate::sessions::Sessions;
+pub use card::plan_text;
 use card::{Card, Pressed};
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::{HooksScope, HooksState, PendingSource, ServerMsg};
 use route::{Proc, Routed};
 use serde_json::{Value, json};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,6 +48,7 @@ struct State {
     asks: HashMap<String, VecDeque<Ask>>,
     live: HashMap<String, Live>,
     decided: HashMap<String, String>,
+    recent: VecDeque<(std::time::Instant, u64)>,
     facts: HashMap<String, Facts>,
     next: u64,
 }
@@ -91,6 +95,15 @@ pub struct Bg {
 }
 
 const GONE: &str = "that question has already been answered";
+
+/// Two hook entries for one event reach the node milliseconds apart (#713).
+const TWICE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The socket of the machine's own node, the one with the default state directory.
+pub const SOCKET: &str = "hooks.sock";
+
+const PLAN_DRAWN: std::time::Duration = std::time::Duration::from_secs(1);
+const PLAN_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Ask {
     id: u64,
@@ -350,6 +363,53 @@ impl Hooks {
         (id, answered)
     }
 
+    /// What Claude's own dialog offers for a plan, read off it as it is drawn: which modes there are
+    /// depends on how the session was started and on the account, and no hook is told (#708).
+    async fn plan_answers(&self, pane: &str) -> Option<Vec<kampr_claude::plan::Answer>> {
+        let session = self.sessions.route(pane)?;
+        let local = session.local_pane(pane)?;
+        let screen = crate::pending::Screen::of(&session, &local);
+        let deadline = tokio::time::Instant::now() + PLAN_DRAWN;
+        while tokio::time::Instant::now() < deadline {
+            if let Some(found) = crate::pending::read(&screen, &local, Some("claude")).await
+                && found.kind == Some(kampr_core::wire::PendingKind::Plan)
+            {
+                let labels = found.options.iter().map(|o| o.label.as_str());
+                return Some(kampr_claude::plan::offered(labels));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        None
+    }
+
+    /// Ctrl+g edits the standing plan's file at the desk, no second request says so, and what is
+    /// approved is the file (#707). Never returns.
+    async fn follow_plan(&self, pane: &str, id: u64, file: Option<PathBuf>) {
+        let Some(file) = file else {
+            return std::future::pending().await;
+        };
+        loop {
+            tokio::time::sleep(PLAN_LOOK).await;
+            let Ok(plan) = tokio::fs::read_to_string(&file).await else {
+                continue;
+            };
+            if plan.trim().is_empty() {
+                continue;
+            }
+            let moved = {
+                let mut state = self.state.lock().unwrap();
+                state
+                    .asks
+                    .get_mut(pane)
+                    .and_then(|queue| queue.iter_mut().find(|ask| ask.id == id))
+                    .is_some_and(|ask| ask.card.redrawn(plan))
+            };
+            if moved {
+                self.bump();
+            }
+        }
+    }
+
     fn release(&self, pane: &str, which: impl Fn(&Ask) -> bool) {
         let mut state = self.state.lock().unwrap();
         let Some(queue) = state.asks.get_mut(pane) else {
@@ -515,12 +575,26 @@ impl Hooks {
         let Some(pane) = self.clone().route(session.as_deref(), pid).await else {
             return;
         };
+        let Some(said) = self.first_to_say(&pane, &event) else {
+            return;
+        };
         match event["hook_event_name"].as_str().unwrap_or_default() {
             "PermissionRequest" => {
-                let Some(card) = Card::of(&event) else { return };
+                let Some(mut card) = Card::of(&event) else { return };
+                if card.plans()
+                    && !card.subagent()
+                    && let Some(answers) = self.plan_answers(&pane).await
+                {
+                    card.offers(answers);
+                }
+                let file = card.plan_file();
                 let (id, answered) = self.ask(&pane, &event, card);
-                listen::hold(stream, answered).await;
+                tokio::select! {
+                    () = listen::hold(stream, answered) => {}
+                    () = self.follow_plan(&pane, id, file) => {}
+                }
                 self.release(&pane, |ask| ask.id == id);
+                self.state.lock().unwrap().recent.retain(|(_, s)| *s != said);
             }
             // Claude draws no form until this hook returns (#637), so it is answered with nothing
             // at once and the form is the desk's (#638).
@@ -572,6 +646,21 @@ impl Hooks {
         }
     }
 
+    /// An entry in the settings and one on the command line both carry an event where their commands
+    /// differ, word for word, and one that answers nothing leaves the other's answer to stand (#713).
+    fn first_to_say(&self, pane: &str, event: &Value) -> Option<u64> {
+        let mut hasher = DefaultHasher::new();
+        (pane, event.to_string()).hash(&mut hasher);
+        let said = hasher.finish();
+        let mut state = self.state.lock().unwrap();
+        state.recent.retain(|(at, _)| at.elapsed() < TWICE);
+        if state.recent.iter().any(|(_, s)| *s == said) {
+            return None;
+        }
+        state.recent.push_back((std::time::Instant::now(), said));
+        Some(said)
+    }
+
     async fn route(self: Arc<Self>, session: Option<&str>, pid: Option<u32>) -> Option<String> {
         let pid = pid?;
         let herd = self.herd.borrow().clone();
@@ -619,18 +708,7 @@ impl Hooks {
 }
 
 pub fn pending(pane: &str, asked: Option<Pending>) -> ServerMsg {
-    ServerMsg::Pending {
-        pane: pane.to_string(),
-        question: asked.as_ref().map(|a| a.question.clone()),
-        header: asked.as_ref().and_then(|a| a.header.clone()),
-        multi: asked.as_ref().is_some_and(|a| a.multi),
-        context: asked.as_ref().and_then(|a| a.context.clone()),
-        id: asked.as_ref().and_then(|a| a.id.clone()),
-        kind: asked.as_ref().and_then(|a| a.kind),
-        fields: Vec::new(),
-        options: asked.map(|a| a.options).unwrap_or_default(),
-        source: PendingSource::Hook,
-    }
+    crate::pending::frame(pane, asked, PendingSource::Hook)
 }
 
 // Every node a test suite starts is a node of this uid, and one of them must never take the
@@ -652,7 +730,7 @@ pub fn socket(config: &Config, state_dir: &Path) -> PathBuf {
 
 fn socket_name(state_dir: &Path) -> String {
     if state_dir == kampr_core::local_node::default_state_dir() {
-        return "hooks.sock".into();
+        return SOCKET.into();
     }
     let hash = state_dir
         .as_os_str()

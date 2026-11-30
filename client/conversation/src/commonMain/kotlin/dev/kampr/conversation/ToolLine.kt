@@ -27,6 +27,8 @@ enum class ToolKind(val verb: String?, val icon: Icon) {
     Shell("Ran", KamprIcons.shell),
     Search("Searched", KamprIcons.search),
     Web("Looked up", KamprIcons.globe),
+    EnterPlan("Started planning", ConversationIcons.plan),
+    PresentPlan("Presented a plan", ConversationIcons.plan),
     Other(null, KamprIcons.tool),
 }
 
@@ -37,6 +39,8 @@ fun toolKind(name: String): ToolKind = when (name.lowercase().replace("_", "").r
     "bash", "shell", "exec", "execcommand", "runcommand", "terminal" -> ToolKind.Shell
     "grep", "glob", "search", "ls", "listdir", "find" -> ToolKind.Search
     "webfetch", "websearch", "fetch" -> ToolKind.Web
+    "enterplanmode" -> ToolKind.EnterPlan
+    "exitplanmode" -> ToolKind.PresentPlan
     else -> ToolKind.Other
 }
 

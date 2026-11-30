@@ -36,9 +36,16 @@ fn every_mode_the_client_turned_on_is_turned_off_when_it_goes_away() {
     {
         let mut restore = Restore::to(Box::new(tap.clone()));
         restore.arm_paste();
+        restore.arm_keys();
         restore.arm_mouse();
+        assert!(
+            tap.seen().ends_with("\u{1b}[>5u"),
+            "the keys are asked for: {:?}",
+            tap.seen()
+        );
     }
     let out = tap.seen();
+    assert!(out.ends_with("\u{1b}[<1u"), "the keys are given back: {out:?}");
     assert!(out.contains("\u{1b}[?2004l"), "bracketed paste is off: {out:?}");
     assert!(out.contains("\u{1b}[?1006l"), "sgr mouse is off: {out:?}");
     assert!(out.contains("\u{1b}[?1003l"), "any-motion is off (#300): {out:?}");
@@ -54,6 +61,10 @@ fn a_mode_that_was_never_turned_on_is_not_turned_off() {
     }
     let out = tap.seen();
     assert!(out.contains("\u{1b}[?2004l"));
+    assert!(
+        !out.contains("\u{1b}[<"),
+        "nor taken out of keys it never gave: {out:?}"
+    );
     assert!(
         !out.contains("\u{1b}[?1000l"),
         "a terminal that was never put in mouse mode is not taken out of one: {out:?}"

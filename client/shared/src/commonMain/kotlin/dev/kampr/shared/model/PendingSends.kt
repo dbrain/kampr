@@ -126,6 +126,9 @@ class PendingSends {
         sends.removeAll { it.id == id }
     }
 
+    // The harness gave its whole queue back, so no record is owed for anything that was in it.
+    fun recalled() = owed.clear()
+
     fun heard(turns: List<Turn>, queued: List<Queued>) {
         if (sends.isEmpty() && owed.isEmpty()) {
             spent.clear()

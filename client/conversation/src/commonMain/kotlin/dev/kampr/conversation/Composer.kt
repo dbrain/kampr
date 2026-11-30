@@ -55,6 +55,7 @@ import dev.kampr.shared.ui.Answering
 import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
+import dev.kampr.shared.ui.LateAlt
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.edge
@@ -116,6 +117,8 @@ fun Composer(
     onTool: (String?) -> Unit = {},
     onUsage: () -> Unit = {},
     onStop: (() -> Unit)? = null,
+    // Asked by an up arrow in an empty box; false where nothing sent can be had back.
+    onTakeBack: () -> Boolean = { false },
     takesFiles: Boolean = true,
 ) {
     val tokens = Kampr.tokens
@@ -217,6 +220,7 @@ fun Composer(
         (typed.isNotBlank() || files.any { it.state is PendingFile.State.Ready }) &&
         files.none { it.state == PendingFile.State.Sending }
     val hard = LocalHardKeyboard.current
+    val lateAlt = remember { LateAlt() }
     // Stop takes the send's place the moment the box empties, so a second tap meant for the send
     // would land on it.
     var sends by remember { mutableIntStateOf(0) }
@@ -275,11 +279,12 @@ fun Composer(
     // to break without it — a key this function has taken over is simply not one to hand back half
     // of, and which half of a return a text field acts on is a platform's business, not this one's.
     fun onReturn(event: KeyEvent): Boolean {
+        val alt = lateAlt.meant(event)
         if (!hard) return false
         if (event.key != Key.Enter && event.key != Key.NumPadEnter) return false
         if (event.isCtrlPressed || event.isMetaPressed) return false
         if (event.type == KeyEventType.KeyDown) {
-            if (event.isShiftPressed || event.isAltPressed) newline() else submit()
+            if (event.isShiftPressed || alt) newline() else submit()
         }
         return true
     }
@@ -304,6 +309,12 @@ fun Composer(
             edited(before, value.text.toString())
         }
         return true
+    }
+
+    fun onUp(event: KeyEvent): Boolean {
+        if (event.key != Key.DirectionUp || event.type != KeyEventType.KeyDown || value.text.isNotEmpty()) return false
+        if (event.isCtrlPressed || event.isMetaPressed || event.isShiftPressed || event.isAltPressed) return false
+        return enabled && onTakeBack()
     }
 
     // **The takeover is a press and nothing else.** Switching to this view, opening the pane or
@@ -416,7 +427,7 @@ fun Composer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 96.dp)
-                            .onPreviewKeyEvent { onReturn(it) || lineEditing(it) }
+                            .onPreviewKeyEvent { onReturn(it) || onUp(it) || lineEditing(it) }
                             .named(if (enabled) "Reply to ${agent ?: "the agent"}" else "Read-only device — replies are refused"),
                         textStyle = tokens.type.body.copy(color = tokens.color.text),
                         cursorBrush = SolidColor(tokens.color.accent),
@@ -479,6 +490,11 @@ private fun TextFieldBuffer.applyBoxEdit(edit: BoxEdit) {
             if (at < 0) return
             val end = at + edit.label.length
             replace(at, if (end < length && text[end] == ' ') end + 1 else end, "")
+        }
+
+        is BoxEdit.Whole -> {
+            replace(0, length, edit.text)
+            placeCursorBeforeCharAt(length)
         }
     }
 }

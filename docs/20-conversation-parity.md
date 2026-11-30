@@ -101,7 +101,7 @@ checked in this repository, not a full audit.
 | Answer a question, with free text | `updatedInput.answers` (#645) | The same through the hook (#624, #634) | Built (W11) |
 | Approve or revise a plan | Not probed headless | Hook, `allow` with `updatedInput` (#635 onward) | Built (W11) |
 | Interrupt a turn | `interrupt` (#646) | Esc | Keystroke |
-| Change permission mode | `set_permission_mode` (#646) | shift+tab | Keystroke |
+| Change permission mode | `set_permission_mode` (#646) | shift+tab, read back off the footer (#710) | Built: the `mode` control; mid-turn only through nothing looser than its ends (#714) |
 | Background a running command | `background_tasks` (#648) | ctrl+b | Keystroke |
 | Stop a background task | `stop_task` in the SDK's types, not probed | Not probed | |
 | Run a slash command | `initialize` lists 68 with descriptions (#646); sending one not probed | Typed | Typed |

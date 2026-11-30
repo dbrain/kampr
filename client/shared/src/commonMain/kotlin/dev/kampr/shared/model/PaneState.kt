@@ -340,6 +340,8 @@ class PaneState(val id: String, val styles: StyleTable) {
     // exists to answer.
     var draft by mutableStateOf("")
 
+    var recalledAt = 0.0
+
     // Where the reply box's caret is in the draft, which is where a picture goes.
     var draftCaret = 0
 
@@ -714,8 +716,16 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     // Words taken back go in front of whatever has been typed since, never over it.
     internal fun inputStands(msg: ServerMsg.ConvoInput) {
-        val words = sends.stands(msg.id, msg.state, msg.text) ?: return
-        draft = if (draft.isBlank()) words else "$words\n\n$draft"
+        sends.stands(msg.id, msg.state, msg.text)?.let(::putBack)
+    }
+
+    fun putBack(words: String) = write(if (draft.isBlank()) words else "$words\n\n$draft")
+
+    // The box holds its own text once it is composed, so a draft written from outside it has to be
+    // handed to it as well.
+    fun write(text: String) {
+        draft = text
+        files.edits += BoxEdit.Whole(text)
     }
 
     fun markStale() {

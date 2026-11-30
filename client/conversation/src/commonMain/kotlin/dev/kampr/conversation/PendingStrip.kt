@@ -128,9 +128,9 @@ fun PendingStrip(
         },
         context = {
             // A form's fields described one per line are what the form itself draws, so the
-            // description goes once the form is open.
-            val described = if (filling && pending.context == null) null else pending.described
-            described?.let { PendingContext(pending, it) }
+            // description goes once the form is open. A plan is read in the transcript above.
+            val described = if (isPlan(pending) || (filling && pending.context == null)) null else pending.described
+            described?.let { PendingContext(it) }
         },
         answers = {
             if (pending.terminalOnly) {
@@ -270,11 +270,11 @@ fun PendingStrip(
 // order: the question, then the foot (a multiple-answer question's Send lives there), then the
 // answers, and the context last — it scrolls in its own box, keeps at least a sliver, and is the
 // part a reader can scroll to. Placed in reading order. A plain column measured them top-down,
-// so on a rotated phone a long plan took the whole card and its answers were cut off below it.
+// so on a rotated phone a long command took the whole card and its answers were cut off below it.
 //
 // A card wider than a phone has width to spare and not height, so there the context and the
 // answers stand side by side, each with the whole body's height: stacked, the answers took the
-// body and a plan on a rotated phone or a desk was two lines tall.
+// body and a command on a rotated phone or a desk was two lines tall.
 @Composable
 private fun CardStack(
     modifier: Modifier,
@@ -358,7 +358,7 @@ private fun spoken(pending: ServerMsg.Pending): String {
         val ticked = if (pending.multi && option.chosen) ", ticked" else ""
         listOfNotNull("${option.key} ${option.label}", option.detail).joinToString(". ") + ticked
     }
-    val about = pending.context?.let { "About: $it. " }.orEmpty()
+    val about = pending.context?.takeIf { !isPlan(pending) }?.let { "About: $it. " }.orEmpty()
     if (pending.terminalOnly) return "${title}The agent is asking: ${pending.question}. ${about}Answer this at the terminal."
     return "${title}The agent is asking: ${pending.question}$kind. $about" +
         "${pending.options.size} answers: $options"

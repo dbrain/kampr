@@ -177,6 +177,34 @@ fn the_keys_herdrs_grammar_rejects_are_escape_sequences() {
     }
 }
 
+/// With the kitty keyboard pushed a chord arrives as the key and its modifiers rather than as the
+/// byte a legacy terminal folded it into (#711), so each has to be folded here for the pane.
+#[test]
+fn a_chord_reported_whole_reaches_the_pane_as_the_byte_it_was() {
+    use KeyModifiers as M;
+    let cases = [
+        (KeyCode::Enter, M::ALT, "\u{1b}\r"),
+        (KeyCode::Enter, M::ALT | M::SHIFT, "\u{1b}\r"),
+        (KeyCode::Enter, M::ALT | M::CONTROL, "\u{1b}\r"),
+        (KeyCode::Char('/'), M::CONTROL, "\u{1f}"),
+        (KeyCode::Char('7'), M::CONTROL, "\u{1f}"),
+        (KeyCode::Char('4'), M::CONTROL, "\u{1c}"),
+        (KeyCode::Char('5'), M::CONTROL, "\u{1d}"),
+        (KeyCode::Char('6'), M::CONTROL, "\u{1e}"),
+        (KeyCode::Char('C'), M::CONTROL, "\u{3}"),
+        (KeyCode::Char('m'), M::CONTROL, "\r"),
+        (KeyCode::Char('A'), M::ALT, "\u{1b}A"),
+        (KeyCode::BackTab, M::SHIFT, "\u{1b}[Z"),
+    ];
+    for (code, modifiers, want) in cases {
+        assert_eq!(
+            Router::default().key(KeyEvent::new(code, modifiers)),
+            Outcome::ToPane(want.into()),
+            "{modifiers:?} {code:?}"
+        );
+    }
+}
+
 #[test]
 fn a_shift_enter_is_a_named_key_and_not_a_byte() {
     // A legacy terminal sends the same byte for the two, so the pane cannot tell them apart:

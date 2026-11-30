@@ -68,7 +68,7 @@ impl Machine {
             .filter(|_| body.get("fast_mode_disabled_reason").is_none())
             .map(|state| state == "on");
         if let Some(mode) = body.get("current_permission_mode").and_then(Value::as_str) {
-            self.st.mode = Some(mode.to_string());
+            self.st.moved_to(mode);
         }
         let verdict = account_allowed(self.settings.policy, &account);
         self.st.account = Some(account);
@@ -114,7 +114,11 @@ impl Machine {
         }
         match control {
             "model" => self.st.model = value.as_str().map(str::to_string),
-            "mode" | "bypass" => self.st.mode = value.as_str().map(str::to_string),
+            "mode" | "bypass" => {
+                if let Some(mode) = value.as_str() {
+                    self.st.moved_to(mode);
+                }
+            }
             "fast" => self.st.fast = value.as_bool(),
             _ => {}
         }

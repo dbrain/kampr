@@ -47,9 +47,10 @@ impl Files {
             Some((scope, entries(&doc)))
         })
         .collect();
-        // A Kampr entry in any node's form is current: comparing the exact command is what made
-        // two nodes sharing one settings.json report each other out of date.
         match found.iter().find(|(_, e)| !e.is_empty()) {
+            Some((scope, e)) if e.iter().any(|(_, _, command, _)| outdated(command)) => {
+                (HooksState::Stale, Some(*scope))
+            }
             Some((scope, _)) => (HooksState::Current, Some(*scope)),
             None => (HooksState::Absent, None),
         }
@@ -121,17 +122,15 @@ pub fn settings(command: &str) -> String {
     serde_json::to_string(&doc).unwrap_or_default()
 }
 
-// The command every install writes, named by the environment the node puts in a pane it launches
-// rather than by a path, so a ~/.claude shared between nodes holds one command for all of them and
-// stops reading each other out of date. A shell runs it, and a Claude with no hook environment —
-// one not launched by a node — must say nothing on the operator's screen (#630). Not `exec`: an
-// older kampr that has no `hook` exits 2, which Claude reads as a decision, and only a shell still
-// standing can turn that into `exit 0`.
+// The command every install writes, the same bytes whichever node writes it, so a ~/.claude shared
+// between nodes is never rewritten by one under another. The node names itself in the panes it
+// launches; a Claude anywhere else finds the machine's own node, and one with none must say
+// nothing on the operator's screen (#630). Not `exec`: an older kampr that has no `hook` exits 2,
+// which Claude reads as a decision, and only a shell still standing can turn that into `exit 0`.
 pub fn command() -> String {
     concat!(
-        r#"[ -n "${KAMPR_BIN:-}" ] && [ -x "${KAMPR_BIN}" ] && "#,
-        r#"[ -n "${KAMPR_HOOK_SOCKET:-}" ] && "#,
-        r#""${KAMPR_BIN}" hook --socket "${KAMPR_HOOK_SOCKET}" 2>/dev/null; exit 0"#,
+        r#"k="${KAMPR_BIN:-$(command -v kampr || echo "$HOME/.local/bin/kampr")}"; "#,
+        r#"[ -x "$k" ] && "$k" hook --socket "${KAMPR_HOOK_SOCKET:-default}" 2>/dev/null; exit 0"#,
     )
     .to_string()
 }
@@ -140,12 +139,17 @@ pub(super) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-// A Kampr hook entry, in any node's form: the current one names the hook by the environment it
-// reads, an older one names it by a path. Every form runs `kampr hook --socket`, and nothing else
-// on the settings file does — so that is what marks an entry as ours, and any of them reads as
-// current rather than out of date.
+// A Kampr hook entry, in any form: every one of them runs `kampr hook --socket`, and nothing else on
+// the settings file does.
 fn ours(command: &str) -> bool {
     command.contains(" hook --socket ")
+}
+
+// An entry naming one node by its paths is dead wherever those paths are not, and one that finds its
+// node only by the environment is dead in every pane a node did not launch. Told by what it lacks
+// rather than by comparing it, or two versions sharing one file would each call the other's old.
+fn outdated(command: &str) -> bool {
+    !command.contains("${KAMPR_BIN:-$(")
 }
 
 struct Mine {

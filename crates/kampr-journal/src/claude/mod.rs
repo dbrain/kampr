@@ -1,4 +1,5 @@
 mod facet;
+mod plan;
 mod record;
 mod running;
 mod subagent;
@@ -21,7 +22,7 @@ use crate::error::JournalError;
 use crate::facet::{FacetFold, Facets};
 use crate::live::{Layout, LiveBlock, ScreenReader};
 use crate::marker::SessionMarker;
-use crate::model::{Attachment, Block, Role, ToolState, TroubleNews, Turn, TurnKind};
+use crate::model::{Attachment, Block, CodeRole, Role, ToolState, TroubleNews, Turn, TurnKind};
 use crate::output;
 use crate::process::{PaneProcess, Started};
 use crate::root::TranscriptRoot;
@@ -274,6 +275,7 @@ pub struct ClaudeParser {
     trouble: Vec<TroubleNews>,
     /// A trouble has gone out and nothing since has said the turn is past it.
     trouble_open: bool,
+    planning: plan::Planning,
     /// The transcript two processes wrote is a tree, and a reader must not draw two of its lines
     /// at once (#655). `leaf` is the newest record of the line being drawn; `known` names the
     /// line every record read belongs to; `branches` holds the lines out of the drawing, each
@@ -333,6 +335,9 @@ impl ClaudeParser {
         // An absorbed prompt is a turn the operator took, filed under a record kind of its own
         // because the harness had already started answering when it arrived (#462).
         let absorbed = record.kind == "attachment";
+        if let Some(file) = record.attachment.as_ref().and_then(|a| a.plan_file.as_deref()) {
+            self.planning.kept_in(file);
+        }
         let role = match record.kind.as_str() {
             "assistant" => Role::Assistant,
             "user" | "attachment" => Role::User,
@@ -521,6 +526,12 @@ impl ClaudeParser {
                         depth: found.depth,
                     });
                 }
+                self.planning.called(&id, &name, &input);
+                if name == plan::PRESENT
+                    && let Some(text) = self.planning.presented(&input)
+                {
+                    turn.blocks.push(presented(text));
+                }
                 if let Some(command) = input.get("command").and_then(Value::as_str) {
                     turn.blocks.push(Block::Code {
                         lang: Some("bash".into()),
@@ -585,6 +596,13 @@ impl ClaudeParser {
             return;
         };
         let patch = tool_use_result.and_then(unified_patch);
+        let approved = match is_error {
+            false => self.planning.approved(tool_use_result),
+            true => {
+                self.planning.failed(tool_use_id);
+                None
+            }
+        };
         let launched = (!self.minted.contains(tool_use_id))
             .then(|| tool_use_result.and_then(|result| self.launched(result)))
             .flatten();
@@ -592,7 +610,8 @@ impl ClaudeParser {
             let Some(turn) = self.store.revise(&target) else {
                 return;
             };
-            let mut carry = false;
+            let mut said = None;
+            let mut planned = None;
             if let Some(Block::Tool {
                 state,
                 lines,
@@ -606,7 +625,13 @@ impl ClaudeParser {
                     ToolState::Done
                 };
                 *lines = count_lines(text);
-                carry = lines.is_some() && (is_error || RESULT_IS_THE_POINT.contains(&name.as_str()));
+                if name == plan::PRESENT {
+                    *lines = None;
+                    said = is_error.then(|| plan::feedback(text)).flatten();
+                    planned = approved;
+                } else if lines.is_some() && (is_error || RESULT_IS_THE_POINT.contains(&name.as_str())) {
+                    said = Some(clip(text));
+                }
                 if let Some(label) = launched.as_ref().and_then(|(_, found)| found.label()) {
                     *summary = Some(label);
                 }
@@ -628,7 +653,11 @@ impl ClaudeParser {
                     att: Some(att),
                 });
             }
-            carry.then(|| output::place(turn, at, clip(text))).flatten()
+            match (planned, said) {
+                (Some(plan), _) => output::put(turn, at, presented(plan)),
+                (None, Some(said)) => output::place(turn, at, said),
+                (None, None) => None,
+            }
         };
         // A card records where it sits, and one parallel call's result landing before another's
         // would leave the second pointing at the block that was pushed in front of it.
@@ -639,6 +668,14 @@ impl ClaudeParser {
                 }
             }
         }
+    }
+}
+
+fn presented(text: String) -> Block {
+    Block::Code {
+        lang: Some("markdown".into()),
+        text,
+        role: Some(CodeRole::Plan),
     }
 }
 

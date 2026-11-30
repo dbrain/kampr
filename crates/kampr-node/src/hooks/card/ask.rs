@@ -68,6 +68,7 @@ impl Ask {
             cursor: None,
             kind: None,
             context: None,
+            file: None,
             id: None,
         }
     }

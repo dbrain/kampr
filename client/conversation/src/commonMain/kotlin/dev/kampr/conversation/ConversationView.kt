@@ -498,9 +498,20 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // layout, and a wait that outlives the composition is resumed with nowhere to go — which in
     // this suite surfaces as an uncaught exception charged to whichever test runs next.
     var viewport by remember { mutableStateOf(0) }
-    LaunchedEffect(turns, viewport, trailing, sending.size, hooksOffer != null) {
-        if (following && (rows.isNotEmpty() || sending.isNotEmpty())) {
+    // A plan is read from its top, where following the end would open a long one on its last line.
+    // Aimed there again as the card under it measures itself, until the reader scrolls: from then on
+    // their place in it is theirs. `requestScrollToItem` is not a scroll in progress.
+    val plan = remember(pane.pending, turns) { standingPlan(pane.pending, turns) }
+    var planTouched by remember(pane.id, plan) { mutableStateOf(false) }
+    LaunchedEffect(listState, plan) {
+        snapshotFlow { listState.isScrollInProgress }.collect { if (it) planTouched = true }
+    }
+    LaunchedEffect(turns, viewport, trailing, sending.size, hooksOffer != null, plan) {
+        if (!following || (rows.isEmpty() && sending.isEmpty() && plan == null)) return@LaunchedEffect
+        if (plan == null) {
             listState.requestScrollToItem(rows.lastIndex + leading + trailing + sending.size, END_OF_THE_ITEM)
+        } else if (!planTouched) {
+            listState.requestScrollToItem(rows.size + leading + trailing)
         }
     }
 
@@ -662,7 +673,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             } else {
                                 (overlay - with(density) { strip.toDp() }).coerceAtLeast(bar + LocalTouch.current)
                             }
-                            if (turns.isEmpty() && sending.isEmpty()) {
+                            if (turns.isEmpty() && sending.isEmpty() && plan == null) {
                                 KText(
                                     if (info?.hasConversation == false) {
                                         "no messages yet \u2014 send one to get started"
@@ -711,7 +722,13 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                     TranscriptRowView(
                                         shown, at, stamps.getOrNull(at), query, expanded, toggle,
                                         attachments = attachments, now = now, agent = info?.agent, clock = clock,
+                                        onRecall = { recall(pane, io, clock()) }.takeIf { recallable(pane, info?.agent, mirroring) },
                                     )
+                                }
+                                plan?.let { standing ->
+                                    item(key = "standing-plan") {
+                                        PlanCard(standing, PlanStanding.Waiting, open = true, onToggle = null, query = query, Modifier.padding(bottom = 8.dp))
+                                    }
                                 }
                                 items(sending, key = { "sending:${it.id}" }) { send ->
                                     SendingCard(
@@ -727,16 +744,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                         // The words go back to the box to be edited when the source
                                         // says it has let them go (`convo.input`), and not before: they
                                         // would be in the box and read as well.
-                                        onUnqueue = if (pane.abilities.canUnqueue && !io.readOnly && pane.runState == "running" &&
-                                            (send.state == PendingSend.State.Sending || send.state == PendingSend.State.Queued)
-                                        ) {
-                                            {
-                                                io.send(ClientMsg.InputUnqueue(pane.id, send.id))
-                                                pane.sends.withdrawing(send.id)
-                                            }
-                                        } else {
-                                            null
-                                        },
+                                        onUnqueue = { withdraw(pane, io, send) }.takeIf { withdrawable(pane, io, send) },
                                     )
                                 }
                                 catchingUp?.let { said ->
@@ -833,7 +841,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             }
                             if (!following && rows.isNotEmpty()) {
                                 ToEnd(
-                                    { scope.launch { listState.scrollToItem(rows.lastIndex + leading, END_OF_THE_ITEM) } },
+                                    { scope.launch { listState.scrollToItem(rows.lastIndex + leading + (if (plan == null) 0 else 1 + trailing), END_OF_THE_ITEM) } },
                                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = with(density) { foot.toDp() } + 12.dp),
                                 )
                             }
@@ -856,12 +864,14 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             onPick = { s ->
                                 val (kind, _) = token ?: return@SuggestStrip
                                 val label = if (kind == "commands") s.label.removePrefix("/") else s.id
-                                pane.draft = if (kind == "commands") {
-                                    "/$label "
-                                } else {
-                                    val at = pane.draft.lastIndexOf('@')
-                                    pane.draft.substring(0, at + 1) + label
-                                }
+                                pane.write(
+                                    if (kind == "commands") {
+                                        "/$label "
+                                    } else {
+                                        val at = pane.draft.lastIndexOf('@')
+                                        pane.draft.substring(0, at + 1) + label
+                                    },
+                                )
                             },
                         )
                         Composer(
@@ -929,6 +939,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             },
                             onUsage = { usageOpen = true },
                             onStop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }.takeIf { stoppable },
+                            onTakeBack = { takeBack(pane, io, info?.agent, mirroring, clock()) },
                         )
                     }
                 })

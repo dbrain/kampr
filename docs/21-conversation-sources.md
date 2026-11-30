@@ -404,6 +404,9 @@ paths in `session.rs`.
   `convo.state`, `convo.trouble`, `convo.session`, `convo.controls`, `convo.actions`,
   `convo.limits`, `convo.context`, `convo.suggested`, `convo.acted`. Client to node: `convo.steer`,
   `convo.set`, `convo.act`, `convo.follow`, `convo.suggest`, and `answer` widened to `Reply`.
+  A terminal's Claude lists one control, `mode`: read off the footer, moved by shift+tab a step at a
+  time with the footer read between (#710), refused while a question stands, and while a turn runs
+  wherever a mode on the way is looser than both its ends (#714).
 - Client: a controls sheet drawn from `Control`s; an actions palette from `Action`s, which is also
   `/` completion in the composer; a task panel that opens from a `RunningStrip` row onto a live
   subagent conversation or a live shell output; a trouble banner with its fix; billing and limits

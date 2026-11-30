@@ -61,6 +61,8 @@ pub(super) struct State {
     pub in_flight: Option<String>,
     pub initialize_sent: bool,
     pub mode: Option<String>,
+    /// The mode it was in when it last was not planning.
+    pub unplanned: Option<String>,
     pub model: Option<String>,
     pub fast: Option<bool>,
     pub session_id: String,
@@ -74,6 +76,13 @@ pub(super) struct State {
 }
 
 impl State {
+    pub fn moved_to(&mut self, mode: &str) {
+        if mode != "plan" {
+            self.unplanned = Some(mode.to_string());
+        }
+        self.mode = Some(mode.to_string());
+    }
+
     pub fn new(session_id: String) -> Self {
         Self {
             preflight: Preflight::Pending,
@@ -94,6 +103,7 @@ impl State {
             in_flight: None,
             initialize_sent: false,
             mode: None,
+            unplanned: None,
             model: None,
             fast: None,
             session_id,

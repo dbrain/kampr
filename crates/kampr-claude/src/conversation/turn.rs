@@ -20,8 +20,8 @@ impl Machine {
         if init.model.is_some() {
             self.st.model.clone_from(&init.model);
         }
-        if init.permission_mode.is_some() {
-            self.st.mode.clone_from(&init.permission_mode);
+        if let Some(mode) = &init.permission_mode {
+            self.st.moved_to(mode);
         }
         self.st.init = Some(init);
         self.publish_controls();
@@ -31,7 +31,7 @@ impl Machine {
     pub(super) fn status(&mut self, status: wire::Status) {
         let mode_only = status.permission_mode_only();
         if let Some(mode) = status.permission_mode {
-            self.st.mode = Some(mode);
+            self.st.moved_to(&mode);
             self.publish_controls();
             self.publish_session();
         }

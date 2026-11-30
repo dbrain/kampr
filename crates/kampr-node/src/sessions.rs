@@ -55,6 +55,7 @@ pub struct SessionNode {
     /// Beside `docker`: the containers this node runs a child node in.
     pub adopted: Option<Arc<crate::adopt::Ledger>>,
     pub registry: Arc<PaneRegistry>,
+    pub home: PathBuf,
 }
 
 #[derive(Clone)]
@@ -143,6 +144,7 @@ impl SessionNode {
             muffit,
             claude,
             machine_muffit,
+            home: config.journal_home(),
             docker,
             adopted,
             registry,

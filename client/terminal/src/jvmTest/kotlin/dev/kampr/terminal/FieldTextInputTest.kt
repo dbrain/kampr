@@ -310,6 +310,22 @@ class FieldTextInputTest {
         assertFalse(latches.alt.active(), "and it is spent on that keystroke, not left standing")
     }
 
+    @Test
+    fun an_alt_let_go_just_before_the_enter_still_rides_it_and_rides_no_other_key() = runComposeUiTest {
+        val io = field(guard = ::guarded)
+        for ((key, sent) in listOf(Key.Enter to Esc.ESCAPE + Esc.ENTER, Key.Enter to Esc.ENTER, Key.Tab to Esc.TAB)) {
+            onNodeWithTag(TAG).performKeyInput {
+                if (sent != Esc.ENTER) {
+                    keyDown(Key.AltLeft)
+                    keyUp(Key.AltLeft)
+                }
+                pressKey(key)
+            }
+            waitForIdle()
+            assertEquals(sent, io.sent.last(), "$key")
+        }
+    }
+
     // The same chord off a hardware keyboard, through the sink shape a real pane has. `ESC` and
     // `CR` are one keystroke only while they arrive in one `read`, and the guard used to cut every
     // payload carrying a submit in two whether it kept anything back or not — so the pane got an

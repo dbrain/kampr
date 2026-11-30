@@ -8,17 +8,10 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 
-// Readline's line editing, in the one box on this screen that is a neighbour of a terminal. The
-// operator asked for it in the words they use at a shell — "on bash i can ctrl+A ctrl+E ctrl+U" —
-// and the reply box is where a prompt for the agent in that same pane gets written, so the hands
-// arrive already holding those keys.
-//
-// **ctrl+A is line start here and not select-all**, which is what the platform mapping gives it
-// everywhere else in Compose. That is the trade the ask makes and it is worth naming: a box beside
-// a terminal is a line being edited, the whole of it is four sentences at most, and a drag or a
-// triple-click still selects it. ctrl+C, ctrl+V, ctrl+X, ctrl+Z and ctrl+Y are left exactly where
-// the platform put them.
-enum class LineKey { Start, End, KillToStart, KillToEnd, KillWord }
+// Readline's line editing, for the keys a text field has no use of its own for: the reply box is a
+// neighbour of a terminal, and the hands arrive already holding them. A key the platform's own
+// mapping takes is the platform's, ctrl+A's select-all among them.
+enum class LineKey { End, KillToStart, KillToEnd, KillWord }
 
 // The modifiers are read strictly: a chord carrying alt or meta is somebody else's, and shift with
 // one of these is not a readline key at all — ctrl+shift+Z is the platform's redo and taking it
@@ -28,7 +21,6 @@ fun lineKeyFor(event: KeyEvent): LineKey? {
     if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
     if (event.isShiftPressed) return if (event.key == Key.K) LineKey.KillToEnd else null
     return when (event.key) {
-        Key.A -> LineKey.Start
         Key.E -> LineKey.End
         Key.U -> LineKey.KillToStart
         Key.W -> LineKey.KillWord
@@ -45,15 +37,13 @@ data class LineEdit(val from: Int, val to: Int)
 // motion leaves from the end of it that it is travelling away from. Nothing here reads a soft
 // keyboard's composing region, because nothing that draws one sends these chords.
 fun lineEdit(key: LineKey, text: CharSequence, min: Int, max: Int): LineEdit = when (key) {
-    LineKey.Start -> lineStart(text, min).let { LineEdit(it, it) }
     LineKey.End -> lineEnd(text, max).let { LineEdit(it, it) }
     LineKey.KillToStart -> LineEdit(lineStart(text, min), max)
     LineKey.KillToEnd -> LineEdit(min, lineEnd(text, max))
     LineKey.KillWord -> LineEdit(wordStart(text, min), max)
 }
 
-// The line, not the box: shift and return writes a second one here, so a reply is often several
-// and a ctrl+A that went to the top of all of them would be an editor's Home, not a shell's.
+// The line, not the box: shift and return writes a second one here, so a reply is often several.
 private fun lineStart(text: CharSequence, at: Int): Int {
     var i = at.coerceIn(0, text.length)
     while (i > 0 && text[i - 1] != '\n') i--

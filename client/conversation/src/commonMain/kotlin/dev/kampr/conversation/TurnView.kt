@@ -46,6 +46,10 @@ sealed interface Piece {
         val sub: Block.Sub? = null,
         val output: Block.Code? = null,
     ) : Piece
+
+    // A plan presented for approval, with what was sent back where it was not approved.
+    data class Plan(val tool: Block.Tool, val text: String, val said: String? = null) : Piece
+
     data class Attach(val att: Attachment) : Piece
 
     // A picture the operator handed over, shown where they named it. The node writes the bytes on
@@ -75,8 +79,6 @@ sealed interface Piece {
 // lines, so a body shorter than the count is one that was cut and the card says so. Most cards
 // carry none: the node writes one for `Bash`, `Glob` and `Grep`, and for any tool that failed.
 const val TOOL_OUTPUT = "output"
-
-private fun isToolOutput(block: Block.Code): Boolean = block.role == TOOL_OUTPUT
 
 // How many pictures one paragraph may put on the screen without being asked for. Each is an
 // authorised fetch and, decoded, several megabytes of pixels — [AttachmentStore] holds four across
@@ -150,20 +152,28 @@ fun groupBlocks(blocks: List<Block>, pictures: Boolean = false): List<Piece> {
                 val detail = mutableListOf<Block>()
                 var launched: Block.Sub? = null
                 var result: Block.Code? = null
+                var plan: String? = null
                 index++
                 // The launch rides between the card and its output, so both are collected here:
                 // what an agent was told to do and what it wrote back are one thing to a reader,
                 // and collapsing the call has to take them together.
                 while (index < blocks.size) {
                     when (val next = blocks[index]) {
-                        is Block.Code -> if (isToolOutput(next)) result = result ?: next else detail += next
+                        is Block.Code -> when (next.role) {
+                            TOOL_OUTPUT -> result = result ?: next
+                            PLAN_ROLE -> plan = next.text
+                            else -> detail += next
+                        }
+
                         is Block.Diff -> detail += next
+
                         is Block.Sub -> launched = launched ?: next
+
                         else -> break
                     }
                     index++
                 }
-                out += Piece.Call(block, detail, launched, result)
+                out += plan?.let { Piece.Plan(block, it, result?.text) } ?: Piece.Call(block, detail, launched, result)
             }
 
             is Block.Md -> {
@@ -313,6 +323,7 @@ private val Piece.row: Boolean get() = this is Piece.Call && sub == null
 private fun Piece.mentioned(): List<String> = when (this) {
     is Piece.Prose -> mentionedDirs(text)
     is Piece.Fence -> mentionedDirs(text)
+    is Piece.Plan -> mentionedDirs(text)
     else -> emptyList()
 }
 
@@ -350,6 +361,20 @@ private fun PieceView(
         is Piece.Patch -> DiffCard(piece.path, piece.text, query, attachments = attachments)
 
         is Piece.Launch -> SubCard(piece.sub)
+
+        is Piece.Plan -> {
+            val key = "$turnId#$index"
+            val standing = planStanding(piece.tool)
+            PlanCard(
+                piece.text,
+                standing,
+                open = planOpen(standing, key in expanded) || (query.length >= 2 && piece.text.contains(query, ignoreCase = true)),
+                onToggle = { onToggle(key) },
+                query = query,
+                said = piece.said,
+                near = near,
+            )
+        }
 
         is Piece.Call -> {
             val key = "$turnId#$index"

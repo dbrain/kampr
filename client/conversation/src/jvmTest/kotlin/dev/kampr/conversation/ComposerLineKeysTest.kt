@@ -60,9 +60,8 @@ private class Case(
 )
 
 private val CASES = listOf(
-    Case("ctrl+A", "one two", { ctrl(Key.A) }, then = "|", expect = "|one two"),
     Case("ctrl+E", "one two", {
-        ctrl(Key.A)
+        left(3)
         ctrl(Key.E)
     }, then = "|", expect = "one two|"),
     Case("ctrl+U on the whole line", "one two", { ctrl(Key.U) }, expect = ""),
@@ -85,8 +84,7 @@ private val CASES = listOf(
     }, expect = ""),
 )
 
-// The operator's ask, in their words: "on bash i can ctrl+A ctrl+E ctrl+U etc. to move to
-// start/end of line — could we support that on the conversation text entry".
+// Asked for as bash's keys, then ctrl+A asked back (2026-11-30): a box is select-all's everywhere else.
 @OptIn(ExperimentalTestApi::class)
 class ComposerLineKeysTest {
     @Test
@@ -105,7 +103,7 @@ class ComposerLineKeysTest {
     }
 
     @Test
-    fun ctrlAOnASecondLineStopsAtThatLinesStart() = runComposeUiTest {
+    fun ctrlASelectsTheWholeReplyAsItDoesInAnyOtherBox() = runComposeUiTest {
         composer()
         onNodeWithContentDescription(REPLY).performTextInput("first")
         onNodeWithContentDescription(REPLY).performKeyInput {
@@ -114,7 +112,7 @@ class ComposerLineKeysTest {
         onNodeWithContentDescription(REPLY).performTextInput("second")
         onNodeWithContentDescription(REPLY).performKeyInput { ctrl(Key.A) }
         onNodeWithContentDescription(REPLY).performTextInput("|")
-        assertEquals("first\n|second", editable(), "ctrl+A left the line it was editing")
+        assertEquals("|", editable(), "ctrl+A left some of the reply unselected")
     }
 
     // The whole reason the other three edits in `Composer` report by hand: an input transformation
@@ -130,8 +128,8 @@ class ComposerLineKeysTest {
     }
 
     // Undo is the platform's own — ctrl+Z, ctrl+Y and ctrl+shift+Z are in Compose's common key
-    // mapping — and this is here to say so out loud: the readline keys above take ctrl+A out of
-    // that mapping, and nothing else may follow it out.
+    // mapping — and this is here to say so out loud: none of the readline keys above may take
+    // one out of that mapping.
     @Test
     fun undoAndRedoAreStillTheKeyboardsOwn() = runComposeUiTest {
         composer()

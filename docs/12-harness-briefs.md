@@ -764,6 +764,8 @@ announces (trust, rewind, shell mode).
 | The command is run by a shell; `[ -x <bin> ] && exec <bin> …; exit 0` is silent when the binary is gone | [#630](./03-probe-log.md) | An uninstalled Kampr never puts a hook error on the operator's screen |
 | `UserPromptSubmit` carries the exact text at submit | [#631](./03-probe-log.md) | A sent message is acknowledged by the harness, not inferred |
 | Plan approval is a `PermissionRequest` for `ExitPlanMode`; a bare `allow` is ignored, `allow` with the request's own input approves, `setMode` picks the mode left for, `deny`'s message is what the plan is revised from | [#635](./03-probe-log.md) | A plan card of its own; the old tool card's Yes did nothing |
+| A plan written and presented in one message is missing from the transcript's own call, or one revision old there | [#704](./03-probe-log.md) | The transcript's plan is read from the write and the result |
+| With no hooks the plan dialog names its file, and its words need three separate writes | [#705](./03-probe-log.md), [#706](./03-probe-log.md) | A screen-read plan carries the plan and can be sent back |
 | A subagent's request carries `agent_type` and draws no dialog on the main screen | [#636](./03-probe-log.md) | The card says whose it is, and the pane's status does not release it |
 | An MCP elicitation fires `Elicitation`, and Claude draws no form until that hook returns | [#637](./03-probe-log.md) | Kampr must never hold it |
 | `{}` from that hook draws the form at once; the desk's answer and Esc fire `ElicitationResult` | [#638](./03-probe-log.md) | Shown as answer-at-the-terminal, cleared by its result |
@@ -792,23 +794,30 @@ that, the node logs that it cannot serve hooks and starts anyway.
 
 ### What the installed hooks are
 
-One command for every event, the node's own executable and socket baked in:
+One command for every event, the same bytes whichever node writes it:
 
 ```
-[ -x '<exe>' ] && '<exe>' hook --socket '<socket>' 2>/dev/null; exit 0
+k="${KAMPR_BIN:-$(command -v kampr || echo "$HOME/.local/bin/kampr")}"; [ -x "$k" ] && "$k" hook --socket "${KAMPR_HOOK_SOCKET:-default}" 2>/dev/null; exit 0
 ```
+
+A `~/.claude` is shared — an adopted container bind-mounts its host's — so a command naming one
+node's executable and socket is silently dead under every other, and no card, no live turn and no
+whole plan says why. A Kampr session carries its own node in `KAMPR_BIN` and `KAMPR_HOOK_SOCKET`;
+anywhere else (a herdr pane, a terminal of the operator's) the machine's own node is found, at
+`default`: `hooks.sock` in this user's runtime directory. A node with its own `hooks.socket` or
+state directory is reached only from the panes it launches.
 
 Not `exec`: with it the trailing `exit 0` never runs, and a binary that does not know `hook` — a
 rollback to an older release — exits 2, which Claude reads as *block* (a prompt erased, a request
-denied). Kampr's earlier `exec` form is recognised as Kampr's and reported stale.
+denied). Kampr's earlier forms are recognised as Kampr's and reported stale.
 
 Events: `PermissionRequest` (timeout 3600 s), `PostToolUse`, `PostToolUseFailure`,
 `PermissionDenied` (matcher `*`), `UserPromptSubmit`, `MessageDisplay`, `Elicitation`,
-`ElicitationResult` (timeout 5 s), `Stop`, `StopFailure`, `SessionEnd` (timeout 10 s). Adding the
-two elicitation events made every earlier install read **stale**, so it is offered the Update. An entry is Kampr's when its command runs a `kampr`
-executable with `hook --socket`. Installed hooks are **current** when a file holds exactly that set
-with exactly that command, **stale** when it holds Kampr entries that differ (a moved binary, a
-release that changed the set), **absent** otherwise.
+`ElicitationResult` (timeout 5 s), `Stop`, `StopFailure`, `SessionEnd` (timeout 10 s). An entry is Kampr's
+when its command runs `hook --socket`. Installed hooks are **stale** when a file holds a Kampr entry
+that finds its node by a path or by the environment alone, **current** when it holds any other,
+**absent** otherwise. It is told by what the entry lacks and not by comparing it, so two versions
+sharing a file do not each call the other's out of date.
 
 - **user**: `~/.claude/settings.json` (the journals home), every Claude this user runs.
 - **project**: `<project>/.claude/settings.local.json`, where the project is the Claude session's
@@ -839,11 +848,14 @@ A `PermissionRequest` makes a hook-owned question on the pane, `source: "hook"`:
   which are the answer on a single-answer question and follow the ticked labels on a multi one
   (#639, #634). That press without words is refused ("that answer needs words").
 - **A plan** (`ExitPlanMode`): `header` "Plan", `question` "Approve Claude's plan?", `context` the
-  plan (capped at 20 000 characters, not 2000: it is the thing being read). `1` "Yes, auto-accept
-  edits" and `2` "Yes, manually approve edits" reply `allow` with `updatedInput` the request's own
-  `tool_input` and `updatedPermissions` a session `setMode` to `acceptEdits` or `default`; `3` "No,
-  tell Claude what to change" (`text: true`) replies `deny` with the operator's words, or "Declined
-  from Kampr" with none. The tool card this replaces answered a bare `allow`, which Claude ignores:
+  plan (capped at 20 000 characters, not 2000: it is the thing being read). Each approval
+  replies `allow` with `updatedInput` the request's own `tool_input` and `updatedPermissions` a
+  session `setMode`; the last, "No, tell Claude what to change" (`text: true`), replies `deny` with
+  the operator's words, or "Declined from Kampr" with none. Which modes there are is the session's and
+  no hook is told, so they are read off Claude's own dialog as it is drawn, for up to a second
+  (#708); where none is drawn — a subagent's — auto, accepting edits and approving by hand are
+  offered. While it stands the plan is read again from `planFilePath` every second, since ctrl+g
+  edits it at the desk with no second request (#707). The tool card this replaces answered a bare `allow`, which Claude ignores:
   the card went and the dialog stayed (#635).
 - **A subagent's request** has `agent_type`, and its `header` says so: `Bash · general-purpose
   subagent`. It queues behind the main agent's like any other, but it is drawn nowhere on the main

@@ -61,6 +61,7 @@ pub async fn run(resolved: Resolved) -> anyhow::Result<()> {
 /// operator who runs kampr inside something else keeps that thing's modes.
 pub struct Restore {
     paste: bool,
+    keys: bool,
     mouse: bool,
     /// Where the reset goes. Stdout in the binary; a test hands it a buffer, because the whole
     /// claim here is about what `Drop` does and a test that called `emit` itself would pass with
@@ -82,6 +83,7 @@ impl Restore {
     pub fn to(out: Box<dyn std::io::Write + Send>) -> Self {
         Self {
             paste: false,
+            keys: false,
             mouse: false,
             out,
         }
@@ -89,6 +91,16 @@ impl Restore {
 
     pub fn arm_paste(&mut self) {
         self.paste = true;
+    }
+
+    /// Asks for each key whole (kitty's disambiguate and alternate keys; the rest ignore it).
+    ///
+    /// Without it alt+enter is an escape and a return that are a chord only while they arrive in one
+    /// read, and ghostty's enter with any other modifier is a `CSI 27;n;13~` crossterm drops (#711).
+    pub fn arm_keys(&mut self) {
+        let _ = self.out.write_all(b"\x1b[>5u");
+        let _ = self.out.flush();
+        self.keys = true;
     }
 
     pub fn arm_mouse(&mut self) {
@@ -108,6 +120,10 @@ impl Restore {
         if self.paste {
             let _ = self.out.write_all(b"\x1b[?2004l");
             self.paste = false;
+        }
+        if self.keys {
+            let _ = self.out.write_all(b"\x1b[<1u");
+            self.keys = false;
         }
         let _ = self.out.flush();
     }
@@ -130,6 +146,7 @@ fn arm_hook() {
         std::panic::set_hook(Box::new(move |info| {
             drop(Restore {
                 paste: true,
+                keys: true,
                 mouse: true,
                 out: Box::new(std::io::stdout()),
             });
@@ -149,6 +166,7 @@ pub async fn run_with(resolved: Resolved, options: Options) -> anyhow::Result<()
     // same tty would race it for the answer, and the cell size is an answer both the fit ladder
     // and the image renderer wanted (#291, #299).
     let mut tty = Tty::probe();
+    restore.arm_keys();
     let config_dir = resolved.config_dir.clone();
     let mut route = resolved
         .local

@@ -1685,6 +1685,51 @@ async fn a_read_only_device_steers_no_relayed_conversation() {
     hub.stop();
 }
 
+/// The reported pane: a container's, under a Mac that is the hub's peer. Its plan reaches the client
+/// whole, and the answer reaches its node with the words, the id and the key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_of_a_container_under_a_peer_is_drawn_and_answered_through_the_hub() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JPLAN", "mac").await;
+    let pane = "01JBOX/w1:p1";
+    peer.advertise(&[("01JPLAN", "mac"), ("01JBOX", "sandbox")], &[pane])
+        .await;
+    mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+
+    let mut client = hub.connect().await;
+    until(&mut client, "hello", 10).await;
+    watch_relayed(&mut client, &mut peer, pane).await;
+    let plan = json!({
+        "t": "pending", "pane": pane, "question": "Claude has written up a plan", "header": "Plan",
+        "multi": false, "context": format!("# Plan\n\n{}", "a step\n".repeat(2000)),
+        "id": "screen-plan-1", "kind": "plan", "source": "screen",
+        "options": [
+            { "key": "1", "label": "Yes, and BYPASS PERMISSIONS" },
+            { "key": "3", "label": "Tell Claude what to change", "text": true },
+        ],
+    });
+    peer.say(plan.clone()).await;
+    let drawn = until(&mut client, "pending", 10).await;
+    for field in ["question", "context", "id", "kind", "source", "options", "header"] {
+        assert_eq!(drawn[field], plan[field], "{field}");
+    }
+
+    for sent in [
+        json!({ "t": "answer", "pane": pane, "key": "3", "id": "screen-plan-1", "text": "use tabs" }),
+        json!({ "t": "convo.set", "pane": pane, "control": "mode", "value": "plan" }),
+    ] {
+        send(&mut client, sent.clone()).await;
+        let asked = peer.next_but_ping().await;
+        for (field, want) in sent.as_object().unwrap() {
+            assert_eq!(&asked[field], want, "{asked}");
+        }
+    }
+
+    hub.stop();
+}
+
 /// A message to a worker of a relayed pane reaches the pane's own node whole, under the id the
 /// client knows it by.
 #[tokio::test(flavor = "multi_thread")]

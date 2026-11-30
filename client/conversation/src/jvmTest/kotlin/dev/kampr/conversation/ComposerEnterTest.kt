@@ -75,6 +75,25 @@ class ComposerEnterTest {
         }
     }
 
+    // The report of 2026-11-30: over a keyboard shared between two machines, alt+enter sent the
+    // message. The alt was let go of before the return went down.
+    @Test
+    fun anAltLetGoJustBeforeTheReturnStillWritesTheSecondLine() = runComposeUiTest {
+        val sent = mutableListOf<String>()
+        compose(keyboard = true, sent = sent)
+        onNodeWithContentDescription(REPLY).performTextInput("first")
+        onNodeWithContentDescription(REPLY).performKeyInput {
+            keyDown(Key.AltLeft)
+            keyUp(Key.AltLeft)
+            pressKey(Key.Enter)
+        }
+        onNodeWithContentDescription(REPLY).performTextInput("second")
+        assertEquals(emptyList(), sent)
+        assertEquals("first\nsecond", editable())
+        onNodeWithContentDescription(REPLY).performKeyInput { pressKey(Key.Enter) }
+        assertEquals(listOf("first\nsecond"), sent, "the next return did not send")
+    }
+
     // A phone's return key is its only newline. Taking it would mean a reply of one line for ever,
     // which is a worse trade than a send button that is already on the screen beside the box.
     @Test

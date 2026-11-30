@@ -51,6 +51,16 @@ private fun altKey(key: String) {
     )
 }
 
+private fun bareKey(type: String, key: String) {
+    js(
+        """
+        (function () {
+            globalThis.__kamprInput.el.dispatchEvent(new KeyboardEvent(type, { key: key, bubbles: true, cancelable: true }));
+        })()
+        """,
+    )
+}
+
 private fun shiftKey(key: String) {
     js(
         """
@@ -446,6 +456,49 @@ class BrowserInputTest {
                 delivered,
                 "alt+enter left the browser as something other than one Escape-Return keystroke",
             )
+        } finally {
+            deliverInputTo(null)
+            focusInput(false)
+        }
+    }
+
+    // The report of 2026-11-30: over a keyboard shared between two machines, alt+enter in a Claude
+    // prompt box sent the message. The alt was let go of before the return went down.
+    @Test
+    fun anAltLetGoJustBeforeTheReturnStillRidesIt() = runTest {
+        installInput()
+        focusInput(true)
+        drainInput()
+        val delivered = mutableListOf<String>()
+        deliverInputTo { delivered += it }
+        try {
+            val cases = listOf<Triple<String, String, suspend () -> Unit>>(
+                Triple("let go just before", "\u001b\r") {
+                    bareKey("keydown", "Alt")
+                    bareKey("keyup", "Alt")
+                },
+                Triple("the return after that one", "\r") {},
+                Triple("held, and not said to be", "\u001b\r") { bareKey("keydown", "AltGraph") },
+                Triple("let go a while before", "\r") {
+                    bareKey("keydown", "Alt")
+                    bareKey("keyup", "Alt")
+                    withContext(Dispatchers.Default) { delay(400) }
+                },
+                Triple("typed under", "\r") {
+                    bareKey("keydown", "Alt")
+                    bareKey("keydown", "q")
+                    bareKey("keyup", "Alt")
+                },
+            )
+            for ((what, sent, before) in cases) {
+                before()
+                delivered.clear()
+                bareKey("keydown", "Enter")
+                assertEquals(listOf(sent), delivered, what)
+                bareKey("keyup", "AltGraph")
+                if (sent != "\r") continue
+                withContext(Dispatchers.Default) { delay(300) }
+            }
         } finally {
             deliverInputTo(null)
             focusInput(false)

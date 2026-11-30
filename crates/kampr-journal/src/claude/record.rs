@@ -64,6 +64,8 @@ pub struct Attached {
     pub kind: String,
     pub prompt: Option<Content>,
     pub origin: Option<PromptOrigin>,
+    #[serde(rename = "planFilePath")]
+    pub plan_file: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

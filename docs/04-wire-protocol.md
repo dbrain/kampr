@@ -1114,13 +1114,20 @@ reads `"lines": 48` over a one-line command, because 48 is what the command prod
 until the result lands, and absent when the result was empty — a call that produced nothing claims
 nothing rather than claiming zero.
 
-A `code` block carries an optional **`role`**, whose one value is `output`: this block is the
-call's own result rather than its input. It rides in the tool's own run of blocks, after the input
+A `code` block carries an optional **`role`**. `output` is the call's own result rather than its
+input. It rides in the tool's own run of blocks, after the input
 and the `sub` and `diff` blocks, and before the next `tool` block — a card owns the blocks between
 it and the card after it, which is what keeps one call's answer from being drawn under another's
 when a harness writes two calls in one record. `role` is **absent on every other `code` block**,
 so a client that has never heard of the field renders a result exactly as it renders a fenced
 block today, which is strictly more than the nothing it renders now.
+
+The other value is **`plan`**: the plan an `ExitPlanMode` call presented, in markdown (`lang`
+`"markdown"`), right under its card. The card's `state` is how it was answered — `running` not yet,
+`done` approved, `error` sent back — and an `output` block after it is what the operator said with
+it, without the harness's own words. It is the plan as it was presented, not as the call recorded it:
+Claude's own record is empty or one revision old when the plan was written in the same message
+([#704](./03-probe-log.md)).
 
 **`lines` is what says the block was cut.** A result has no bound of its own — probe #247 measured
 a single 2.22 MB record — and the socket a page rides on is the one carrying terminal frames, so a
@@ -1289,10 +1296,18 @@ is still blocked, the screen is read again.
 Three more shapes come from hooks:
 
 - **A plan** (`ExitPlanMode`): `header` "Plan", `question` "Approve Claude's plan?", `context` the
-  plan itself (cut at 20 000 characters rather than 2000, since the plan is what is being read).
-  Options `1` "Yes, auto-accept edits", `2` "Yes, manually approve edits", `3` "No, tell Claude
-  what to change" with `text: true`; the words are what Claude revises the plan from, and `3`
-  without any declines it plainly ([#635](./03-probe-log.md)).
+  plan itself (cut at 20 000 characters rather than 2000, since the plan is what is being read, and saying so
+  where it is cut; sent again when it is edited at the desk).
+  Its options are what Claude's own dialog offers that session ([#708](./03-probe-log.md)) and last
+  "No, tell Claude what to change" with `text: true`; the words are what Claude revises the plan
+  from, and a press of it without any declines it plainly ([#635](./03-probe-log.md)). A Claude with no hooks asks on its
+  screen, and that frame is `source: "screen"` with the same `kind` and `header`, Claude's own
+  question and answers, the last of them `text: true`. Its `context` is the plan file the dialog
+  names, or, where that is not this machine's to read, a fenced copy of what the screen shows
+  ([#705](./03-probe-log.md)). Its words are typed into the dialog a step at a time, each taken once
+  the screen shows the last ([#706](./03-probe-log.md)). Its `id` is the plan's own: an `answer`
+  naming another is refused, so a late press cannot approve the plan Claude wrote since. A last
+  option, where the dialog has it, approves with words ([#709](./03-probe-log.md)).
 - **A subagent's request**: `header` gains `· <agent type> subagent` (`Bash · general-purpose
   subagent`). Claude draws no dialog for it on the main screen ([#636](./03-probe-log.md)), so it is
   not let go when the pane stops being `blocked`.
@@ -1506,9 +1521,8 @@ node -> client  { "t": "claude.hooks", "pane": "01J/w1:p1", "state": "absent",  
 ```
 
 Sent with a Claude pane's conversation when it opens and again after either op below. **current**
-is a settings file holding exactly the hooks this node would install, with this node's executable
-and socket; **stale** is Kampr entries that differ (a moved binary, a release that changed the
-set); **absent** is neither. A client offers to install on a pane that is not current while `ask`
+is a settings file holding Kampr's hooks; **stale** is one holding an entry from before they found
+their own node, which is dead in a container sharing the file; **absent** is neither. A client offers to install on a pane that is not current while `ask`
 holds. A Claude this node started itself — herdr's `agent.start` or a Kampr session running
 `claude` — is handed the same hooks in `--settings`, so where no file holds them it is reported
 **current** with no `scope`, and is not offered the install.

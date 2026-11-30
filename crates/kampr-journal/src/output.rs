@@ -12,29 +12,32 @@ fn group_end(blocks: &[Block], at: usize) -> usize {
         .map_or(blocks.len(), |(n, _)| n)
 }
 
-/// The result block for the card at `at`, revised where one is already there and inserted where it
-/// is not. `Some(n)` is the index a block was inserted at, and nothing when the existing block was
-/// rewritten — a result delivered twice must revise, never append, or the tool renders twice.
 pub fn place(turn: &mut Turn, at: usize, text: String) -> Option<usize> {
-    let end = group_end(&turn.blocks, at);
-    for block in &mut turn.blocks[at + 1..end] {
-        if let Block::Code {
-            role: Some(CodeRole::Output),
-            text: carried,
-            ..
-        } = block
-        {
-            *carried = text;
-            return None;
-        }
-    }
-    turn.blocks.insert(
-        end,
+    put(
+        turn,
+        at,
         Block::Code {
             lang: None,
             text,
             role: Some(CodeRole::Output),
         },
-    );
+    )
+}
+
+/// A block of the card at `at`, revised where one of its role is already there and inserted where
+/// it is not. `Some(n)` is the index a block was inserted at, and nothing when the existing block
+/// was rewritten — a result delivered twice must revise, never append, or the tool renders twice.
+pub fn put(turn: &mut Turn, at: usize, block: Block) -> Option<usize> {
+    let of = |block: &Block| match block {
+        Block::Code { role, .. } => *role,
+        _ => None,
+    };
+    let end = group_end(&turn.blocks, at);
+    let role = of(&block);
+    if let Some(held) = turn.blocks[at + 1..end].iter_mut().find(|held| of(held) == role) {
+        *held = block;
+        return None;
+    }
+    turn.blocks.insert(end, block);
     Some(end)
 }

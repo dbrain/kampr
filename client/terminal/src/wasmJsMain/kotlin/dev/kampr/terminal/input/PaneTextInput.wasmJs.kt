@@ -54,6 +54,12 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
             var composed = '';
             var handled = false;
 
+            // `LateAlt`, for the keys the browser gives this handler rather than Compose.
+            var altDown = -1, altUp = -1;
+            function lateAlt(at) {
+                return (altDown >= 0 && at - altDown <= 1000) || (altUp >= 0 && at - altUp <= 250);
+            }
+
             function push(text) { if (text) state.queue.push(text); }
 
             function listen(type, handler) {
@@ -141,9 +147,27 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 return sequence;
             }
 
+            listen('keyup', function (e) {
+                if (e.key !== 'Alt' && e.key !== 'AltGraph') return;
+                altUp = altDown < 0 ? -1 : e.timeStamp;
+                altDown = -1;
+            });
+
             listen('keydown', function (e) {
+                if (e.key === 'Alt' || e.key === 'AltGraph') {
+                    altDown = e.timeStamp;
+                    altUp = -1;
+                    return;
+                }
                 if (e.isComposing || e.keyCode === 229) return;
                 var sequence = named[e.key];
+                var alt = e.altKey;
+                if (e.key === 'Enter') {
+                    alt = alt || lateAlt(e.timeStamp);
+                    altUp = -1;
+                } else if (e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Meta') {
+                    altDown = altUp = -1;
+                }
                 if (sequence) {
                     if (sequence === '\t' && e.shiftKey) sequence = '\u001b[Z';
                     else if (sequence === '\r' && e.shiftKey) {
@@ -156,7 +180,7 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                         return;
                     }
                     else if (sequence.length > 1) sequence = modified(sequence, e);
-                    else if (e.altKey) sequence = '\u001b' + sequence;
+                    else if (alt) sequence = '\u001b' + sequence;
                     push(sequence);
                     e.preventDefault();
                     return;

@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>alt+enter</title>
+<p>Click the box and press alt+enter about twenty times, as you normally do. Copy what appears below it.</p>
+<textarea id="box" rows="3" cols="60" autofocus></textarea>
+<pre id="log"></pre>
+<script>
+let last = 0;
+for (const type of ["keydown", "keyup"]) {
+  document.getElementById("box").addEventListener(type, (e) => {
+    const held = ["altKey", "shiftKey", "ctrlKey", "metaKey"].filter((m) => e[m]).join("+") || "-";
+    const line = `${(e.timeStamp - last).toFixed(1).padStart(8)} ms  ${type.padEnd(7)} ${e.key.padEnd(10)} ${e.code.padEnd(12)} ${held}${e.getModifierState("AltGraph") ? " AltGraph" : ""}${e.isComposing ? " composing" : ""}`;
+    last = e.timeStamp;
+    document.getElementById("log").append(line + "\n");
+    if (e.key === "Enter") e.preventDefault();
+  });
+}
+</script>

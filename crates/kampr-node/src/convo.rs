@@ -1,3 +1,4 @@
+use crate::claude_mode;
 use crate::herd::HerdModel;
 use crate::sessions::SessionNode;
 use crate::wire::Wire;
@@ -436,6 +437,22 @@ fn terminal_abilities(agent: Option<&str>) -> kampr_core::conversation::Abilitie
     abilities
 }
 
+/// The harnesses whose permission mode is on the screen and moved by its own key.
+fn moves_by_mode(agent: Option<&str>) -> bool {
+    agent == Some("claude")
+}
+
+/// Whether the pane's Claude was started able to bypass permissions, which puts it in its cycle.
+fn bypasses(now: &Handle) -> bool {
+    let Some(process) = now.identity.harness.process() else {
+        return false;
+    };
+    kampr_proc::Table::argv(&kampr_proc::here(), process.pid).is_some_and(|args| {
+        args.iter()
+            .any(|a| a.ends_with("dangerously-skip-permissions") || a == claude_mode::BYPASS)
+    })
+}
+
 /// The harnesses one Escape stops a turn of, keeping whatever is half-typed in the box (#700, #701).
 fn stops_by_escape(agent: Option<&str>) -> bool {
     matches!(agent, Some("claude" | "codex"))
@@ -547,6 +564,7 @@ pub async fn pump(
     }
     let mut state_out = None;
     let mut stopped: Option<Instant> = None;
+    let mut mode_out: Option<&'static str> = None;
     loop {
         let now = pane_of(&herd, &herd_pane, &identity, &local);
         if now.agent != declared && stops_by_escape(now.agent.as_deref()) {
@@ -580,6 +598,12 @@ pub async fn pump(
         if stops_by_escape(now.agent.as_deref()) && state_out != Some(run_state(status)) {
             state_out = Some(run_state(status));
             if !emit(kampr_core::conversation::Update::State(run_state(status))) {
+                return;
+            }
+        }
+        if mode_out.is_some() && !moves_by_mode(now.agent.as_deref()) {
+            mode_out = None;
+            if !emit(kampr_core::conversation::Update::Controls(Vec::new())) {
                 return;
             }
         }
@@ -950,6 +974,18 @@ pub async fn pump(
                 desk_read.owe_after(DESK_POLL);
             } else {
                 desk_read.ran();
+                if let Some(now_on) = panes
+                    .screen(&local)
+                    .filter(|_| moves_by_mode(now.agent.as_deref()) && !dialog)
+                    .and_then(|screen| claude_mode::shown(&screen.rows))
+                    && mode_out != Some(now_on)
+                {
+                    mode_out = Some(now_on);
+                    let control = claude_mode::control(now_on, bypasses(&now));
+                    if !emit(kampr_core::conversation::Update::Controls(vec![control])) {
+                        return;
+                    }
+                }
                 let line = desk_line(&panes, &local, composer, now.agent.as_deref(), dialog);
                 // A box is published as gone only after `GONE_AFTER` readings without it, because
                 // Claude's caret leaves the box for the frame it repaints in (#552). Those readings
@@ -1186,6 +1222,24 @@ pub async fn pump(
                                 return;
                             }
                         }
+                    }
+                    Some(kampr_core::conversation::Command::Set { control, value })
+                        if control == claude_mode::CONTROL && moves_by_mode(now.agent.as_deref()) =>
+                    {
+                        let standing = || match status_of(&herd, &herd_pane) {
+                            AgentStatus::Blocked => claude_mode::Standing::Asking,
+                            _ if hooks.question(&herd_pane).is_some() => claude_mode::Standing::Asking,
+                            AgentStatus::Working => claude_mode::Standing::Working,
+                            _ => claude_mode::Standing::Rest,
+                        };
+                        let wanted = value.as_str().unwrap_or_default();
+                        if let Err(why) =
+                            claude_mode::set(&panes, &local, wanted, bypasses(&now), standing).await
+                            && !emit(kampr_core::conversation::Update::Failed(why))
+                        {
+                            return;
+                        }
+                        desk_read.owe();
                     }
                     Some(
                         kampr_core::conversation::Command::Steer(..)

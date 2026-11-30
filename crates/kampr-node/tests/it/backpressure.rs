@@ -94,7 +94,10 @@ fn spawn_pump(
     let handle = tokio::spawn(pump_pane(PaneStreamCtx {
         registry,
         // Nothing in this test reaches herdr; a socket that does not exist proves it.
-        screen: kampr_node::pending::Screen::Herdr(kampr_herdr::Herdr::new("/nonexistent/kampr-test.sock")),
+        screen: kampr_node::pending::Screen {
+            drawn: kampr_node::pending::Drawn::Herdr(kampr_herdr::Herdr::new("/nonexistent/kampr-test.sock")),
+            home: Default::default(),
+        },
         herd: herd_rx,
         wire,
         global: "01J/w1:p1".into(),

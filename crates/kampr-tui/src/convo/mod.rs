@@ -51,6 +51,12 @@ const COMPACT: &str = "compact";
 /// The one `code.role` the wire carries: the block is the call's result rather than its input.
 const OUTPUT: &str = "output";
 
+/// And the other: the plan the call presented, which is prose to be read rather than code.
+const PLAN: &str = "plan";
+
+/// The call Claude presents one with.
+const PRESENTS: &str = "ExitPlanMode";
+
 /// Kampr's own `kind`, and the one that never rides the wire: the node sends the queue as
 /// `convo.facets` and this is what a folded prompt is called once it is a turn.
 const QUEUED: &str = "queued";
@@ -1374,6 +1380,7 @@ pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, o
                 }
             }
         }
+        Block::Code { text, role, .. } if role.as_deref() == Some(PLAN) => markdown(text, width, theme, out),
         Block::Code { lang, text, role } => {
             let result = role.as_deref() == Some(OUTPUT);
             let head = match (result, lang) {
@@ -1417,10 +1424,16 @@ pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, o
                 "error" => ("✗", theme.blocked),
                 _ => ("✓", theme.done),
             };
+            let (called, stands) = match (name.as_str(), state.as_str()) {
+                (PRESENTS, "done") => ("Plan", "approved"),
+                (PRESENTS, "error") => ("Plan", "changes asked for"),
+                (PRESENTS, state) => ("Plan", state),
+                (name, state) => (name, state),
+            };
             let mut spans = vec![
                 Span::styled(format!("  {mark} "), Style::default().fg(colour)),
                 Span::styled(
-                    name.clone(),
+                    called.to_string(),
                     Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
                 ),
             ];
@@ -1436,7 +1449,7 @@ pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, o
                     Style::default().fg(theme.mute),
                 ));
             }
-            spans.push(Span::styled(format!(" · {state}"), Style::default().fg(colour)));
+            spans.push(Span::styled(format!(" · {stands}"), Style::default().fg(colour)));
             out.push(Piece::Line(Line::from(spans)));
             // A picture a tool call named by path, for one whose record has been rewritten out
             // from under its id. **Only a device that may send input may ask for one**, so the

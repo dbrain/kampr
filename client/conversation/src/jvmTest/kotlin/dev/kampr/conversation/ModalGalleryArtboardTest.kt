@@ -91,6 +91,26 @@ private val PLAN = ServerMsg.Pending(
     ),
 )
 
+private fun presented(id: String, state: String, plan: String, said: String? = null) = Turn(
+    id,
+    "assistant",
+    null,
+    listOfNotNull(
+        Block.Tool("ExitPlanMode", null, null, state),
+        Block.Code("markdown", plan, PLAN_ROLE),
+        said?.let { Block.Code(null, it, TOOL_OUTPUT) },
+    ),
+)
+
+private val ANSWERED = ServerMsg.ConvoTurn(
+    PANE_ID,
+    listOf(
+        presented("p-1", "error", "## First draft", "Skip the migration and keep the socket private"),
+        presented("p-2", "done", requireNotNull(PLAN.context)),
+        Turn("h-3", "assistant", null, listOf(Block.Md("Starting with the socket."))),
+    ),
+)
+
 private val FORM = ServerMsg.Pending(
     pane = PANE_ID,
     id = "q5",
@@ -155,6 +175,7 @@ class ModalGalleryArtboardTest {
             "convo-question" to { storeWith(QUESTION) },
             "convo-question-multi" to { storeWith(MULTI) },
             "convo-plan" to { storeWith(PLAN) },
+            "convo-plan-answered" to { storeWith(ANSWERED) },
             "convo-terminal-only" to { storeWith(FORM) },
             "convo-screen-question" to { storeWith(SCREEN) },
             "convo-hooks-offer" to { storeWith(requireNotNull(Wire.decode(HOOKS))) },

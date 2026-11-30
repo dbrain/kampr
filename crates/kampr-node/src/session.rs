@@ -2325,7 +2325,9 @@ impl Session {
         };
         // A pane with an open conversation answers through it, not through hooks: the id the
         // conversation's pending frame carries would be read as a stale hook press.
+        let on_screen = id.filter(|id| pending::plan::names(id));
         if session.conversation(&local).is_none()
+            && on_screen.is_none()
             && let Some(answered) = self.node.hooks.answer(pane, key, id, text)
         {
             self.audit(
@@ -2367,9 +2369,18 @@ impl Session {
             crate::muffit::answer(&link, &self.conversations, &self.wire, pane, key, id, text, reply).await;
             return;
         }
-        if text.is_some_and(|t| !t.trim().is_empty()) {
-            self.wire
-                .error(ErrorCode::BadRequest, "this answer takes no words", Some(pane));
+        if let Some(id) = on_screen {
+            let agent = self.node.herd().pane(pane).and_then(|p| p.agent.clone());
+            let standing =
+                pending::read(&pending::Screen::of(&session, &local), &local, agent.as_deref()).await;
+            if standing.and_then(|p| p.id).as_deref() != Some(id) {
+                self.wire
+                    .error(ErrorCode::BadRequest, pending::plan::GONE, Some(pane));
+                return;
+            }
+        }
+        if let Some(words) = text.filter(|t| !t.trim().is_empty()) {
+            self.answer_in_words(session, local, pane, key, words).await;
             return;
         }
         if key.is_empty() || key.chars().count() > 2 {
@@ -2418,6 +2429,35 @@ impl Session {
                 return;
             }
         }
+    }
+
+    /// Off the socket's own task: each step waits for the screen to show the one before it.
+    async fn answer_in_words(
+        &self,
+        session: Arc<crate::sessions::SessionNode>,
+        local: String,
+        pane: &str,
+        key: &str,
+        words: &str,
+    ) {
+        let agent = self.node.herd().pane(pane).and_then(|p| p.agent.clone());
+        let screen = pending::Screen::of(&session, &local);
+        let takes = pending::read(&screen, &local, agent.as_deref())
+            .await
+            .is_some_and(|p| p.options.iter().any(|o| o.text && o.key == key));
+        if !takes {
+            self.wire
+                .error(ErrorCode::BadRequest, "this answer takes no words", Some(pane));
+            return;
+        }
+        self.audit("answer", Some(pane), Some(json!({ "key": key, "text": words })));
+        let (wire, pane) = (self.wire.clone(), pane.to_string());
+        let (key, words) = (key.to_string(), words.to_string());
+        tokio::spawn(async move {
+            if let Err(why) = pending::plan::say(&session, &local, &key, &words).await {
+                wire.error(ErrorCode::BadRequest, &why, Some(&pane));
+            }
+        });
     }
 
     /// The keystrokes that get a cursor-driven dialog from wherever its cursor is **now** to the
@@ -3686,7 +3726,7 @@ pub async fn pump_pane(ctx: PaneStreamCtx) {
             _ = crate::wake::either(&mut frames, &mut status_moved), if asking > 0 && hooked_ask.is_none() && grace.is_none() => {
                 let shown = registry
                     .screen(&following)
-                    .and_then(|s| pending::detect_for(harness.as_deref(), &s.rows.join("\n")));
+                    .and_then(|s| screen.detect(harness.as_deref(), &s.rows.join("\n")));
                 if shown.is_some() && shown != asked {
                     match send_pending(&screen, &wire, &global, &local, harness.as_deref(), true, &mut asked).await {
                         None => return,
@@ -3959,18 +3999,7 @@ async fn send_pending(
         return Some(found.is_some());
     }
     *last = found.clone();
-    let sent = wire.send(&ServerMsg::Pending {
-        pane: global.to_string(),
-        question: found.as_ref().map(|f| f.question.clone()),
-        header: found.as_ref().and_then(|f| f.header.clone()),
-        multi: found.as_ref().is_some_and(|f| f.multi),
-        context: None,
-        id: None,
-        kind: None,
-        fields: Vec::new(),
-        options: found.map(|f| f.options).unwrap_or_default(),
-        source: PendingSource::Screen,
-    });
+    let sent = wire.send(&pending::frame(global, found, PendingSource::Screen));
     sent.then_some(true)
 }
 
@@ -4355,12 +4384,15 @@ mod tests {
                 registry: self.registry.clone(),
                 // Nothing that does not name a herdr reaches one; a socket that does not exist
                 // proves it for every test but the arrival one.
-                screen: pending::Screen::Herdr(kampr_herdr::Herdr::new(
-                    self.herdr
-                        .as_ref()
-                        .map(|h| h.socket.clone())
-                        .unwrap_or_else(|| "/nonexistent/kampr-test.sock".into()),
-                )),
+                screen: pending::Screen {
+                    drawn: pending::Drawn::Herdr(kampr_herdr::Herdr::new(
+                        self.herdr
+                            .as_ref()
+                            .map(|h| h.socket.clone())
+                            .unwrap_or_else(|| "/nonexistent/kampr-test.sock".into()),
+                    )),
+                    home: Default::default(),
+                },
                 herd: herd_rx,
                 wire: self.wire.clone(),
                 global: PANE.into(),
