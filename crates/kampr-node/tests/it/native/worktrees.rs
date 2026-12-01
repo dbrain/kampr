@@ -192,6 +192,9 @@ async fn what_a_removal_takes_is_said(client: &mut Client, node: &str) {
         );
     }
 
+    // As a Mac's /tmp is: the name a client has is not the one git lists.
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
+    let linked = dir.path().join("link/lost");
     let remove = |path: &Path, force: bool| json!({ "op": "worktree.remove", "node": node, "path": path, "cwd": at, "force": force });
     for (tree, why) in [
         (
@@ -200,6 +203,10 @@ async fn what_a_removal_takes_is_said(client: &mut Client, node: &str) {
         ),
         (
             &lost,
+            "this worktree has 1 commit on no branch, which removing it would lose",
+        ),
+        (
+            &linked,
             "this worktree has 1 commit on no branch, which removing it would lose",
         ),
     ] {

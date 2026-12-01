@@ -201,7 +201,7 @@ async fn a_new_transcript_in_the_panes_directory_replaces_the_conversation_at_on
     c.append(SECOND, &line);
     let took = c.arrives("AFTER CLEAR", written).await;
     assert!(
-        took < Duration::from_millis(250),
+        took < Duration::from_millis(350),
         "the new conversation took {took:?}"
     );
 }

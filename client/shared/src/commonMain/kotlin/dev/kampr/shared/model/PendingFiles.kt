@@ -149,7 +149,7 @@ class PendingFiles {
 
     fun uploading(id: String, going: Boolean) {
         val at = files.indexOfFirst { it.id == id }
-        if (at >= 0) files[at] = files[at].with(uploading = going)
+        if (at >= 0) files[at] = files[at].with(since = null, uploading = going)
     }
 
     // When a placed file began waiting for its answer: the first time anything asked once it had

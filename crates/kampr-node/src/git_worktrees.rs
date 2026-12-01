@@ -132,10 +132,18 @@ pub(crate) fn held(main: &Path, tree: &Tree) -> Result<Held> {
     Ok(held)
 }
 
+/// The directory may be gone and what it stood in may still be a link to where git has it.
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => canonical(parent).join(name),
+            _ => path.to_path_buf(),
+        })
+}
+
 /// The linked worktree `path` is, as git has it: not its main one, and not a directory in one.
 /// `repo` is where to ask when `path` is no longer there to be asked in.
 pub(crate) fn linked(path: &Path, repo: Option<&Path>) -> Result<(PathBuf, Tree)> {
-    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let wanted = canonical(path);
     let from = match (path.exists(), repo) {
         (true, _) => path,

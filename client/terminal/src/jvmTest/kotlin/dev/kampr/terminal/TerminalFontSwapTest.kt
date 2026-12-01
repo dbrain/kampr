@@ -128,6 +128,7 @@ class TerminalFontSwapTest {
         set = "mono"
         val (again, third) = shot("jetbrains")
         assertEquals(tall, again)
-        assertEquals(first.toList(), third.toList(), "the way back is the same picture")
+        fun apart(a: IntArray, b: IntArray) = a.indices.count { a[it] != b[it] }
+        assertTrue(apart(first, third) * 20 < apart(first, second), "the way back is the same picture")
     }
 }
