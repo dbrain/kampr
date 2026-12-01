@@ -949,6 +949,10 @@ impl PeerLink {
             .map_err(|_| RelayError::Wedged)
     }
 
+    fn ended(&self) -> RelayError {
+        RelayError::Offline(format!("{} is not connected", self.name))
+    }
+
     async fn manage(&self, mut message: Value) -> Result<Value, RelayError> {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         message["rid"] = json!(id);
@@ -967,7 +971,7 @@ impl PeerLink {
             _ => {
                 self.manages.lock().unwrap().remove(&id);
                 match self.gone.load(Ordering::Relaxed) {
-                    true => Err(RelayError::Offline(format!("{} is not connected", self.name))),
+                    true => Err(self.ended()),
                     false => Err(RelayError::NoAnswer),
                 }
             }
@@ -1727,6 +1731,26 @@ mod tests {
             link.manages.lock().unwrap().is_empty(),
             "a manage op that was never sent is still waiting for an answer",
         );
+    }
+
+    #[tokio::test]
+    async fn a_paste_chunk_for_a_link_that_has_ended_is_said_to_be_offline() {
+        let (requests, _rx) = mpsc::channel(1);
+        let mut live = Arc::into_inner(link(requests)).expect("the only one");
+        let (bulk, waiting) = mpsc::channel(1);
+        live.bulk = bulk;
+        let peers = Peers::new(PeersConfig::default());
+        peers.links.lock().unwrap().push(Arc::new(live));
+        let (mut paste, _events) = peers
+            .open_paste("01JA/p", json!({ "size": 12 }))
+            .expect("a paste");
+
+        paste.chunk("AAAA").expect("room");
+        let full = paste.chunk("AAAA").expect_err("no room");
+        assert!(matches!(full, RelayError::Wedged), "{full}");
+        drop(waiting);
+        let ended = paste.chunk("AAAA").expect_err("nothing reads it");
+        assert_eq!(ended.to_string(), "laptop is not connected");
     }
 
     /// A checkout with a large `target/` takes far longer to delete than any other op takes to answer.

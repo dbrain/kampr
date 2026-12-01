@@ -637,7 +637,10 @@ impl PaneRegistry {
         // 4 s, 6 s and 8 s, on the reconnect where a client re-watches all of them at once.
         drop(_opening);
         let mut watcher = self.attach(entry);
-        if let Ok(Ok(first)) = tokio::time::timeout(self.config.first_grid_wait, watcher.recv()).await
+        // The pump may have published the first grid before this joined. What comes next is then a
+        // change to it, which is the caller's to read.
+        if !watcher.ready
+            && let Ok(Ok(first)) = tokio::time::timeout(self.config.first_grid_wait, watcher.recv()).await
             && first.is_reset()
         {
             watcher.initial = first;
@@ -1109,3 +1112,6 @@ async fn accumulate_history(
 
 /// Herdr returns at most this many rows per `pane.read recent`, with no offset (probe #51).
 const HERDR_READ_CAP: usize = 1000;
+
+#[cfg(test)]
+mod opening;

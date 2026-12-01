@@ -39,10 +39,7 @@ impl PasteEvents {
         match self.events.recv().await {
             Some(event) => Ok(Some(event)),
             None => match self.link.gone.load(Ordering::Relaxed) {
-                true => Err(RelayError::Offline(format!(
-                    "{} is not connected",
-                    self.link.name
-                ))),
+                true => Err(self.link.ended()),
                 false => Ok(None),
             },
         }
@@ -80,7 +77,10 @@ impl RelayedPaste {
         self.link
             .bulk
             .try_send(json!({ "t": "paste.chunk", "rid": self.rid, "b64": b64 }).to_string())
-            .map_err(|_| RelayError::Wedged)
+            .map_err(|e| match e {
+                mpsc::error::TrySendError::Closed(_) => self.link.ended(),
+                mpsc::error::TrySendError::Full(_) => RelayError::Wedged,
+            })
     }
 
     pub fn sent(&self) -> bool {

@@ -368,9 +368,12 @@ async fn a_link_lost_half_way_through_a_paste_is_said_and_the_sender_told_to_sto
     f.herd.cut();
     let stop = f.client.reply("paste.stop").await;
     assert_eq!(stop["rid"], 3, "{stop}");
-    let error = f.client.reply("error").await;
-    assert_eq!(error["code"], "node_offline", "{error}");
-    assert_eq!(error["pane"], pane.as_str(), "{error}");
+    // The node and the watched pane are each said to be offline too, in whichever order they land.
+    let said = json!({
+        "t": "error", "code": "node_offline", "message": "peer is not connected", "pane": pane,
+    });
+    let errors: Vec<_> = f.client.others.iter().filter(|v| v["t"] == "error").collect();
+    assert!(errors.contains(&&said), "{errors:?}");
 }
 
 /// The refusals a single frame gets, in the same words, and only one line about each in the log.
