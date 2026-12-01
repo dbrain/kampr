@@ -34,8 +34,10 @@ host=${target#*@}
 home=ROOT/$host
 echo $$ > "$home/ssh.pid"
 printf 'welcome to %s' "$target"
+run=
+[ "$host" = dropped ] && run="exec "
 set -- env -i HOME="$home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$home/run" KAMPR_KEEP_LAUNCH=detached \
-  KAMPR_LINGER_DIR="$home/linger" KAMPR_LOG=debug sh -c "exec $*"
+  KAMPR_LINGER_DIR="$home/linger" KAMPR_LOG=debug sh -c "$run$*"
 [ "$host" = frozen ] || exec "$@"
 mkfifo "$home/in.$$" "$home/out.$$"
 sleep 60 <>"$home/in.$$" >/dev/null 2>&1 &

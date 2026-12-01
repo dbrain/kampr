@@ -121,8 +121,8 @@ struct Activity {
     job: Option<(u32, Option<String>)>,
     look: Option<Instant>,
     chase: Option<(u32, Instant)>,
-    /// When to look whether the keeper that died has a successor.
-    orphan: Option<Instant>,
+    /// The keeper that died, and when to look whether it has a successor.
+    orphan: Option<(u32, Instant)>,
     /// When a screen change no published status has followed yet is published anyway: whoever
     /// reads more than the status word off the screen (a dialog, #42) is told of it only then.
     settle: Option<Instant>,
@@ -494,18 +494,18 @@ impl Live {
         let mut exit = None;
         let mut keeper = None;
         while !self.stop.load(Ordering::Relaxed) {
+            if keeper.is_none() {
+                keeper = self.watch_keeper();
+            }
             let (until, job) = self.schedule();
             if job != watched {
                 watched = job;
                 exit = job.and_then(|pid| kampr_watch::Exit::open(pid).ok().flatten());
             }
-            if keeper.is_none() && self.dir.kept() {
-                keeper = self
-                    .dir
-                    .keeper()
-                    .and_then(|k| kampr_watch::Exit::open(k.keeper).ok().flatten());
-            }
-            match self.alarm.wait(until, [exit.as_ref(), keeper.as_ref()]) {
+            match self
+                .alarm
+                .wait(until, [exit.as_ref(), keeper.as_ref().map(|(_, exit)| exit)])
+            {
                 Ok([job, kept]) => {
                     let now = Instant::now();
                     if job {
@@ -514,9 +514,8 @@ impl Live {
                         activity.chase = watched.map(|pid| (pid, now + CHASE_FOR));
                         activity.look = Some(now);
                     }
-                    if kept {
-                        keeper = None;
-                        self.activity.lock().unwrap().orphan = Some(now + RETAKEN);
+                    if kept && let Some((pid, _)) = keeper.take() {
+                        self.activity.lock().unwrap().orphan = Some((pid, now + RETAKEN));
                     }
                 }
                 Err(e) => {
@@ -551,17 +550,39 @@ impl Live {
         }
     }
 
+    /// One that died before it was watched has nobody to say so.
+    fn watch_keeper(&self) -> Option<(u32, kampr_watch::Exit)> {
+        let pid = self.dir.keeper()?.keeper;
+        if self.dir.kept()
+            && let Some(exit) = kampr_watch::Exit::open(pid).ok().flatten()
+        {
+            return Some((pid, exit));
+        }
+        let typed = self.master.lock().unwrap().is_some();
+        if typed && self.dir.alive() && !self.dir.kept() {
+            let mut activity = self.activity.lock().unwrap();
+            activity.orphan.get_or_insert((pid, Instant::now() + RETAKEN));
+        }
+        None
+    }
+
     /// With its keeper gone for good nothing reads what the program writes, and the master this
     /// node typed through is all that keeps its terminal from hanging up.
     fn let_go_of_an_orphan(&self) {
-        {
+        let dead = {
             let mut activity = self.activity.lock().unwrap();
-            if !activity.orphan.is_some_and(|at| at <= Instant::now()) {
+            let Some((dead, _)) = activity.orphan.filter(|(_, at)| *at <= Instant::now()) else {
                 return;
-            }
+            };
             activity.orphan = None;
-        }
+            dead
+        };
+        // It is either a successor, whose end is watched in its turn, or the one that died, which a
+        // Mac lists as running for as long as its exit takes.
         if self.dir.kept() {
+            if self.dir.keeper().is_some_and(|k| k.keeper == dead) {
+                self.activity.lock().unwrap().orphan = Some((dead, Instant::now() + RETAKEN));
+            }
             return;
         }
         *self.master.lock().unwrap() = None;
@@ -583,7 +604,7 @@ impl Live {
             .into_iter()
             .chain(activity.look)
             .chain(activity.settle)
-            .chain(activity.orphan)
+            .chain(activity.orphan.map(|(_, at)| at))
             .min();
         let job = activity
             .job
