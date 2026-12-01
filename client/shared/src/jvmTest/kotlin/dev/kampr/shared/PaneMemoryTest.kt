@@ -30,6 +30,7 @@ import dev.kampr.shared.ui.AppScaffold
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.AuthSurface
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.NoMosaic
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneSurfaces
@@ -130,7 +131,7 @@ private fun tokens(scale: TypeScale) = themeOf("soft").on(Ground.Dark).let { spe
     KamprTokens(spec, fonts, typography(fonts, spec.label, scale))
 }
 
-private class ProbeSurfaces : PaneSurfaces {
+private class ProbeSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 

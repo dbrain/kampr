@@ -1,7 +1,7 @@
 //! Workspace names, kept apart from the sessions that name a workspace by id, so renaming one is
 //! one write rather than one per session.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -50,15 +50,29 @@ impl Workspaces {
         Ok(id)
     }
 
-    /// An id, or a name: the first workspace with it, made when there is none.
+    /// An id, or a name: the first workspace with it, made when there is none. A `kw:` id nobody
+    /// has is one that went, never a name.
     pub(crate) fn resolve(&mut self, wanted: &str) -> Result<String> {
-        let id = wanted.strip_prefix(WORKSPACE_PREFIX).unwrap_or(wanted);
-        if self.names.contains_key(id) {
-            return Ok(id.to_string());
+        if let Some(id) = wanted.strip_prefix(WORKSPACE_PREFIX) {
+            return match self.names.contains_key(id) {
+                true => Ok(id.to_string()),
+                false => bail!("there is no workspace {wanted}"),
+            };
+        }
+        if self.names.contains_key(wanted) {
+            return Ok(wanted.to_string());
         }
         match self.names.iter().find(|(_, name)| *name == wanted) {
             Some((id, _)) => Ok(id.clone()),
             None => self.create(wanted),
+        }
+    }
+
+    /// The workspace that had this id and name, the first that has the name, or a new one of it.
+    pub(crate) fn again(&mut self, id: &str, name: &str) -> Result<String> {
+        match self.name(id) == Some(name) {
+            true => Ok(id.to_string()),
+            false => self.resolve(name),
         }
     }
 
@@ -102,6 +116,8 @@ mod tests {
         assert_eq!(spaces.create("My API").unwrap(), "my-api-2");
         assert_eq!(spaces.resolve("My API").unwrap(), "my-api");
         assert_eq!(spaces.resolve("kw:my-api-2").unwrap(), "my-api-2");
+        assert!(spaces.resolve("kw:gone").is_err());
+        assert!(Workspaces::load(root.path()).name("gone").is_none());
         assert!(spaces.rename("my-api", "backend").unwrap());
         assert_eq!(Workspaces::load(root.path()).name("my-api"), Some("backend"));
         assert_eq!(spaces.resolve("新").unwrap(), "workspace");

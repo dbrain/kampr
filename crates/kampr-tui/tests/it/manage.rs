@@ -326,7 +326,7 @@ async fn an_op_the_node_refuses_is_not_a_success_and_the_in_flight_state_clears(
     assert_eq!(sent["op"], "rename");
     let waiting = painted(&mut app, 100, 20);
     assert!(
-        waiting.contains("waiting for the node"),
+        waiting.contains("rename sent"),
         "an op in flight says so and claims nothing:\n{waiting}"
     );
 
@@ -348,7 +348,7 @@ async fn an_op_the_node_refuses_is_not_a_success_and_the_in_flight_state_clears(
         "a refusal is read, not waited through:\n{after}"
     );
     assert!(
-        !after.contains("waiting for the node"),
+        !after.contains("rename sent"),
         "and the in-flight state goes with it:\n{after}"
     );
 }
@@ -530,7 +530,7 @@ async fn the_herd_does_not_move_until_the_patch_says_so() {
         !waiting.contains("build"),
         "and the screen does not claim it either:\n{waiting}"
     );
-    assert!(waiting.contains("waiting for the node"), "{waiting}");
+    assert!(waiting.contains("rename sent"), "{waiting}");
 
     let mut renamed = pane("01JNODE/w1:p1", "herdr", Some("claude"), "working");
     renamed["label"] = json!("build");
@@ -653,10 +653,10 @@ async fn a_session_ack_carries_a_bare_name_and_is_never_dressed_up_as_a_pane_id(
     conn.send(json!({ "t": "managed", "op": "tab.create", "ok": true, "id": "01JNODE/w1:t2" }));
     pump(&mut app, &mut events, |e| matches!(e, Event::Managed(_))).await;
     let container = painted(&mut app, 110, 20);
-    assert!(container.contains("01JNODE/w1:t2"), "{container}");
+    assert!(container.contains("tab.create · done"), "{container}");
     assert!(
-        container.contains("herd patch"),
-        "a container id is something the herd will bring:\n{container}"
+        !container.contains("01JNODE/w1:t2"),
+        "an id is nothing an operator can read:\n{container}"
     );
 
     conn.send(json!({ "t": "managed", "op": "session.create", "ok": true, "id": "agents" }));
@@ -667,7 +667,7 @@ async fn a_session_ack_carries_a_bare_name_and_is_never_dressed_up_as_a_pane_id(
         "a session's id is its bare name:\n{session}"
     );
     assert!(
-        !session.contains("herd patch"),
+        session.contains("joins the herd as a node"),
         "and it is a node joining the herd, not a pane arriving in it:\n{session}"
     );
 }
@@ -1088,7 +1088,7 @@ async fn a_successful_op_resolves_its_notice_rather_than_ageing_out_in_flight() 
     let sent = conn.op().await;
     assert_eq!(sent["op"], "rename");
     let waiting = painted(&mut app, 100, 20);
-    assert!(waiting.contains("waiting for the node"), "{waiting}");
+    assert!(waiting.contains("rename sent"), "{waiting}");
 
     // A success is acked and produces **no other frame** — no `error`, and the `herd.patch` names
     // no op — so an ack that is dropped leaves the surface waiting on something that is done.
@@ -1099,12 +1099,9 @@ async fn a_successful_op_resolves_its_notice_rather_than_ageing_out_in_flight() 
     tokio::time::sleep(HUSH).await;
 
     let after = painted(&mut app, 100, 20);
+    assert!(!after.contains("rename sent"), "the ack resolves it:\n{after}");
     assert!(
-        !after.contains("waiting for the node"),
-        "the ack resolves it:\n{after}"
-    );
-    assert!(
-        after.contains("rename · 01JNODE/w1:p1"),
+        after.contains("rename · done"),
         "and says what the node said:\n{after}"
     );
 }
@@ -1321,6 +1318,49 @@ async fn a_desk_holds_the_pane_it_is_looking_at_and_says_how_to_stop() {
     conn.sent_nothing().await;
 }
 
+/// A pane being given back as the window moves on is nobody's op: neither its ack nor its refusal
+/// is a sentence over the pane that was moved to, and it answers nothing the operator asked.
+#[tokio::test]
+async fn a_resize_that_worked_says_nothing_and_one_nobody_asked_for_never_does() {
+    let at = "01JNODE/w1:p1";
+    for (ok, menu) in [(true, false), (false, false), (true, true)] {
+        let mut fake = Fake::start().await;
+        let (_client, _events, mut conn, mut app) = desk(&mut fake).await;
+        let sent = if menu {
+            shifted(&mut app, 'n');
+            ch(&mut app, 'r');
+            tap(&mut app, KeyCode::Enter);
+            tap(&mut app, KeyCode::Enter);
+            conn.op().await
+        } else {
+            app.match_view(Some(at), 120, 40);
+            tokio::time::sleep(HUSH).await;
+            app.match_view(Some(at), 120, 40);
+            let claimed = conn.op().await;
+            conn.send(
+                json!({ "t": "managed", "rid": claimed["rid"], "op": "pane.size", "ok": true,
+                "cols": 120, "rows": 40, "held": true, "matched": true, "lease": 1 }),
+            );
+            tokio::time::sleep(HUSH).await;
+            let _ = painted(&mut app, 110, 24);
+            app.match_view(None, 120, 40);
+            let released = conn.op().await;
+            assert_eq!(released["mode"], "release", "{released}");
+            released
+        };
+        conn.send(
+            json!({ "t": "managed", "rid": sent["rid"], "op": "pane.size", "ok": ok,
+            "code": "herdr", "message": "no such pane" }),
+        );
+        tokio::time::sleep(HUSH).await;
+        let screen = painted(&mut app, 110, 24);
+        assert!(
+            !screen.contains("pane.size"),
+            "ok {ok}, from the menu {menu}:\n{screen}"
+        );
+    }
+}
+
 /// **A claim is an op, and an op can be refused.**
 ///
 /// herdr allows one controller on a pane at a time and refuses the second outright (#21), so a
@@ -1471,6 +1511,42 @@ async fn the_ladder_does_not_ask_the_terminal_to_grow_while_a_claim_is_out() {
         "the window asked the terminal to grow to a pane it was in the middle of claiming: {:?}",
         display.asked,
     );
+}
+
+/// Rows and columns kept back from the pane are ones nothing draws in.
+#[tokio::test]
+async fn a_desk_asks_for_every_cell_it_draws_the_pane_in() {
+    for (panes, border) in [(1, 0), (2, 2)] {
+        let mut fake = Fake::start().await;
+        let (_client, mut events, mut conn, mut app) = desk(&mut fake).await;
+        if panes == 2 {
+            conn.send(json!({
+                "t": "herd",
+                "nodes": [node("01JNODE", "comingclean", true)],
+                "panes": [
+                    pane("01JNODE/w1:p1", "herdr", None, "idle"),
+                    pane("01JNODE/w1:p2", "herdr", None, "idle")
+                ]
+            }));
+            until(&mut events, |e| matches!(e, Event::Herd).then_some(())).await;
+        }
+        let mut screen = Screen {
+            cells: (260, 75),
+            asked: Vec::new(),
+        };
+        painted(&mut app, 260, 75);
+        kampr_tui::fit(&mut app, &mut screen);
+        tokio::time::sleep(HUSH).await;
+        kampr_tui::fit(&mut app, &mut screen);
+        let claimed = conn.op().await;
+        let at = claimed["at"].as_str().expect("a pane");
+        let rect = app.layout.pane(at).expect("the pane on screen").rect;
+        assert_eq!(
+            (&claimed["cols"], &claimed["rows"]),
+            (&json!(rect.width - border), &json!(rect.height - border)),
+            "{panes} on screen: {claimed}"
+        );
+    }
 }
 
 /// A terminal that reports its size and records what it was asked to become.
@@ -1921,12 +1997,22 @@ async fn a_herdr_off_machine_makes_kampr_workspaces_agents_and_worktrees() {
     assert!(agents.contains("codex") && !agents.contains("goose"), "{agents}");
     ch(&mut app, '1');
     let sent = conn.op().await;
+    // A node up to 0.1.165 splits whatever `at` names, and this says it starts on its own.
     assert_eq!(
-        (&sent["op"], &sent["kind"], &sent["at"]),
-        (&json!("agent.start"), &json!("claude"), &json!("01JNODE/n:s1")),
+        (&sent["op"], &sent["kind"], &sent["node"], &sent["cwd"]),
+        (
+            &json!("agent.start"),
+            &json!("claude"),
+            &json!("01JNODE"),
+            &json!("/home/dbrain")
+        ),
         "{sent}"
     );
-    assert!(sent.get("provider").is_none(), "{sent}");
+    assert_eq!(sent["workspace"], "kw:api", "{sent}");
+    assert!(
+        sent.get("at").is_none() && sent.get("provider").is_none(),
+        "{sent}"
+    );
 
     shifted(&mut app, 'n');
     ch(&mut app, 'w');

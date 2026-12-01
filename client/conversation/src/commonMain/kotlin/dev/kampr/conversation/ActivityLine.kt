@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
@@ -142,7 +143,7 @@ fun ActivityLine(
                         Mark(quietWorking(), MarkShape.Circle, 6.dp)
                         KText("${launches.size} running", tokens.type.captionSmall, tokens.color.dim, maxLines = 1)
                         // A command in the sans face reads `--` as one dash.
-                        val face = if (newest.kind == "shell") tokens.type.metaSmall else tokens.type.captionSmall
+                        val face = if (newest.kind == "shell") tokens.code(tokens.type.metaSmall) else tokens.type.captionSmall
                         KText("· ${taskLabel(newest)}", face, tokens.color.mute, Modifier.weight(1f, fill = false), maxLines = 1)
                         if (launches.size == 1) since(newest, now)?.let { KText(it, tokens.type.captionSmall, tokens.color.mute, maxLines = 1) }
                     }
@@ -299,7 +300,7 @@ internal fun TaskRow(task: Task, all: List<Task>, now: Double, onOpen: ((Task) -
         )
         KText(
             listOfNotNull(label, "backgrounded".takeIf { task.backgrounded }, "has a shell".takeIf { hasShell }).joinToString(" · "),
-            tokens.type.meta,
+            if (task.kind == "shell") tokens.code(tokens.type.meta) else tokens.type.meta,
             tokens.color.text,
             Modifier.weight(1f),
             maxLines = 1,

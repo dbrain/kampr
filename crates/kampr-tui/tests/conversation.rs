@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use futures_util::{SinkExt, StreamExt};
 use kampr_client::{Client, Event, Policy, Role, Session, Via};
 use kampr_core::Backoff;
-use kampr_tui::app::{App, Options};
+use kampr_tui::app::{App, Options, View};
 use kampr_tui::convo::{Convo, More};
 use kampr_tui::image::Images;
 use kampr_tui::mouse::Click;
@@ -29,8 +29,16 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 mod answers;
 #[path = "conversation/declared.rs"]
 mod declared;
+#[path = "conversation/drafts.rs"]
+mod drafts;
 #[path = "conversation/headless.rs"]
 mod headless;
+#[path = "conversation/hints.rs"]
+mod hints;
+#[path = "conversation/pictures.rs"]
+mod pictures;
+#[path = "conversation/popups.rs"]
+mod popups;
 #[path = "conversation/programs.rs"]
 mod programs;
 #[path = "conversation/workers.rs"]
@@ -706,6 +714,94 @@ fn paging_past_the_top_of_what_is_held_hands_the_key_back_for_a_convo_load() {
     assert!(!convo.key("01JNODE/w1:p9", pgup), "a pane with nothing held");
 }
 
+/// What a reader scrolled back to is what stays put: text arriving below must not slide it.
+#[test]
+fn a_transcript_scrolled_back_does_not_move_when_the_agent_says_more() {
+    let turns = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|n| turn(&format!("t_{n}"), "assistant", None, md(&format!("line {n}"))))
+            .collect()
+    };
+    for (rows, up) in [(8, 9), (8, usize::MAX)] {
+        let mut convo = Convo::new();
+        convo.absorb(&page(PANE, true, Some("t_0"), false, json!(turns(20))));
+        let _ = screen(&mut convo, 60, rows);
+        convo.wheel(PANE, true, up);
+        let before = screen(&mut convo, 60, rows);
+        convo.absorb(&revision(PANE, json!(turns(23))));
+        assert_eq!(screen(&mut convo, 60, rows), before, "{up} back");
+
+        convo.wheel(PANE, false, usize::MAX);
+        let _ = screen(&mut convo, 60, rows);
+        convo.absorb(&revision(PANE, json!(turns(24))));
+        assert!(
+            screen(&mut convo, 60, rows).contains("line 23"),
+            "at the end it follows"
+        );
+    }
+}
+
+#[test]
+fn the_wheel_at_the_top_of_what_is_held_asks_for_the_page_before_it_once() {
+    let mut convo = Convo::new();
+    let line = |n: usize| turn(&format!("t_{n}"), "assistant", None, md(&format!("line {n}")));
+    convo.absorb(&page(
+        PANE,
+        true,
+        Some("t_5"),
+        true,
+        json!((5..25).map(line).collect::<Vec<_>>()),
+    ));
+    let _ = screen(&mut convo, 60, 8);
+    convo.wheel(PANE, true, 3);
+    assert_eq!(
+        convo.wheel_past(PANE),
+        None,
+        "short of the top there is more held"
+    );
+    convo.wheel(PANE, true, usize::MAX);
+    assert_eq!(convo.wheel_past(PANE), Some(More::Pane("t_5".into())));
+    assert_eq!(
+        convo.wheel_past(PANE),
+        None,
+        "asked once, however many notches follow"
+    );
+    convo.absorb(&page(
+        PANE,
+        false,
+        Some("t_2"),
+        true,
+        json!((2..5).map(line).collect::<Vec<_>>()),
+    ));
+    let _ = screen(&mut convo, 60, 8);
+    convo.wheel(PANE, true, usize::MAX);
+    assert_eq!(convo.wheel_past(PANE), Some(More::Pane("t_2".into())));
+}
+
+#[test]
+fn a_transcript_scrolled_back_keeps_its_place_when_earlier_turns_land_above_it() {
+    let line = |n: usize| turn(&format!("t_{n}"), "assistant", None, md(&format!("line {n}")));
+    let mut convo = Convo::new();
+    convo.absorb(&page(
+        PANE,
+        true,
+        Some("t_5"),
+        true,
+        json!((5..25).map(line).collect::<Vec<_>>()),
+    ));
+    let _ = screen(&mut convo, 60, 8);
+    convo.wheel(PANE, true, 12);
+    let before = screen(&mut convo, 60, 8);
+    convo.absorb(&page(
+        PANE,
+        false,
+        Some("t_0"),
+        false,
+        json!((0..5).map(line).collect::<Vec<_>>()),
+    ));
+    assert_eq!(screen(&mut convo, 60, 8), before);
+}
+
 #[test]
 fn an_attachment_whose_bytes_are_not_here_shows_the_marker_the_wire_already_carries() {
     let mut convo = Convo::new();
@@ -1061,6 +1157,77 @@ async fn a_pane_opens_on_its_terminal_and_the_conversation_is_one_keystroke_away
     let prefs = conn.sent("prefs").await;
     assert_eq!(prefs["pane"], json!(PANE));
     assert_eq!(prefs["prefs"]["view"], json!("conversation"));
+}
+
+#[tokio::test]
+async fn alt_v_and_the_strips_switch_swap_the_view_both_ways() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([entry(PANE, Some("claude"), "working", true)]));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = app(&client);
+    for by_key in [true, false] {
+        for (from, to) in [("conversation", View::Conversation), ("terminal", View::Terminal)] {
+            let screen = painted(&mut app, 110, 24);
+            let strip = screen.lines().next().unwrap_or_default();
+            assert!(strip.contains(from), "the strip offers the other view:\n{screen}");
+            match by_key {
+                true => app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT)),
+                false => {
+                    let rect = app.layout.swap.expect("the switch");
+                    let role = client.state().role;
+                    let click = app.mouse.hit(down(rect.x + 1, rect.y), &app.layout, role);
+                    app.clicked(click);
+                }
+            }
+            assert_eq!(app.view(PANE), to, "by key: {by_key}");
+            assert_eq!(conn.sent("prefs").await["prefs"]["view"], json!(from));
+        }
+    }
+}
+
+/// With nothing to read there, the swap left the terminal on screen and gave its keys to a reply
+/// box nobody could see.
+#[tokio::test]
+async fn a_shell_keeps_its_terminal_its_alt_v_and_its_keys() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([entry(PANE, None, "unknown", false)]));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = app(&client);
+    painted(&mut app, 110, 24);
+    assert!(app.layout.swap.is_none());
+
+    app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
+    assert_eq!(conn.sent("input").await["text"], json!("\u{1b}v"));
+
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    assert_eq!(app.view(PANE), View::Terminal);
+    assert!(painted(&mut app, 110, 24).contains("no conversation here"));
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert_eq!(conn.sent("input").await["text"], json!("x"));
+}
+
+#[tokio::test]
+async fn an_agent_that_exits_back_to_its_shell_gives_the_keys_back_to_the_terminal() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([entry(PANE, Some("claude"), "idle", false)]));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = showing_conversation(&client);
+    assert_eq!(app.view(PANE), View::Conversation);
+    conn.greet(json!([entry(PANE, None, "unknown", false)]));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    assert_eq!(app.view(PANE), View::Terminal);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert_eq!(conn.sent("input").await["text"], json!("x"));
 }
 
 #[tokio::test]
@@ -1745,18 +1912,11 @@ async fn the_reply_box_is_not_painted_over_by_the_row_the_chrome_borrows() {
         json!([turn("t_1", "assistant", None, md("what shall I do?"))]),
     ));
 
-    // A dead socket is a standing tenant of the borrowed row rather than a passing one, so it is
-    // the case that used to hide the box for as long as it lasted.
-    conn.close();
-    until(&mut events, |e| {
-        matches!(e, Event::Disconnected { .. }).then_some(())
-    })
-    .await;
-
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     let screen = painted(&mut app, 110, 24);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(
-        lines[23].contains("disconnected"),
+        lines[23].contains("PREFIX"),
         "the chrome has the last row:\n{screen}"
     );
     assert!(

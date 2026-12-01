@@ -34,6 +34,12 @@ pub async fn checks(config: &Config, service_installed: bool) -> Vec<Check> {
         };
         return vec![Check::ok("herdr", format!("{why}; Kampr sessions need none"))];
     }
+    if config.herdr.enabled.is_none() && !socket.exists() {
+        return vec![
+            Check::ok("herdr", "installed, not running; Kampr sessions need none"),
+            super::observe::check(config, &socket, service_installed).await,
+        ];
+    }
     let (herdr_check, reachable) = herdr(&socket).await;
     vec![
         herdr_check,

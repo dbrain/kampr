@@ -21,7 +21,6 @@ import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SessionFacts
 import dev.kampr.shared.wire.Suggestion
 import dev.kampr.shared.wire.Task
-import dev.kampr.shared.wire.TaskEnd
 import dev.kampr.shared.wire.Trouble
 import dev.kampr.shared.wire.Turn
 
@@ -595,12 +594,37 @@ class PaneState(val id: String, val styles: StyleTable) {
         internal set
 
     // The tasks the source is running, newest frame is the whole of it: the node republishes the
-    // list, so a frame replaces rather than merges, for the reason `facets` replaces.
+    // list, so a frame replaces rather than merges, for the reason `facets` replaces. Dropped with
+    // the socket: an older node never says that a list it did not see change is empty.
     val tasks = mutableStateListOf<Task>()
 
-    // A watched task's output, keyed by task id and held for the life of the pane: the follow is
+    // A watched task's output, keyed by task id and held until the socket goes: the follow is
     // per-socket, and the output is what a reader opened it to read.
     val taskOutput = mutableStateMapOf<String, TaskOutput>()
+
+    // How often the node has opened this conversation. A follow lives as long as one opening.
+    var openings by mutableIntStateOf(0)
+        private set
+    private var following: String? = null
+
+    fun follow(task: String) {
+        following = task
+        taskOutput[task]?.refused = false
+    }
+
+    fun unfollow(task: String) {
+        if (following == task) following = null
+    }
+
+    // An error names the pane and not the verb, so it is the follow's while one waits on a first
+    // answer.
+    internal fun refuseFollow(code: String): Boolean {
+        val task = following?.takeIf { code == "not_found" || code == "unsupported" || code == "session_unavailable" } ?: return false
+        val out = taskOutput.getOrPut(task) { TaskOutput(task) }
+        if (out.lines.isNotEmpty() || out.ended != null) return false
+        out.refused = true
+        return true
+    }
 
     // The seam's word for what the pane is doing: `idle`, `running`, `waiting`, `paused`,
     // `ended`. A running turn may have finished while the socket was down, so this is cleared on
@@ -646,6 +670,7 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     fun applyAbilities(msg: ServerMsg.ConvoAbilities) {
         abilities = msg.abilities
+        openings++
         revision++
     }
 
@@ -716,10 +741,13 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     // Words taken back go in front of whatever has been typed since, never over it.
     internal fun inputStands(msg: ServerMsg.ConvoInput) {
-        sends.stands(msg.id, msg.state, msg.text)?.let(::putBack)
+        sends.stands(msg.id, msg.state, msg.text, turns)?.let(::putBack)
     }
 
-    fun putBack(words: String) = write(if (draft.isBlank()) words else "$words\n\n$draft")
+    fun putBack(send: PendingSend) {
+        files.putBack(send.files)
+        write(if (draft.isBlank()) send.words else "${send.words}\n\n$draft")
+    }
 
     // The box holds its own text once it is composed, so a draft written from outside it has to be
     // handed to it as well.
@@ -741,9 +769,11 @@ class PaneState(val id: String, val styles: StyleTable) {
         subs.values.forEach { it.sends.dropped() }
         // The seam's live edges go with the socket: a turn may have finished, a trouble may have
         // cleared, and a suggestion list is an answer to a line that is about to change. The
-        // pane's descriptions (abilities, tasks, session, controls, actions, limits, context)
-        // are kept for the reason `facets` is, and a reconnect republishes them.
+        // pane's descriptions (abilities, session, controls, actions, limits, context) are kept
+        // for the reason `facets` is, and a reconnect republishes them.
         live = null
+        // A worker is kept: its reply box stands on it, half typed, and muffit always says its list.
+        tasks.removeAll { it.kind != "worker" }
         runState = null
         trouble = null
         taskOutput.clear()
@@ -751,20 +781,5 @@ class PaneState(val id: String, val styles: StyleTable) {
         suggestedKind = ""
         suggestedQuery = ""
         acted = null
-    }
-}
-
-// A watched task's output as this client holds it: the lines followed so far and the end, once
-// it arrives. `convo.follow` starts at a line number the node owns, so what is held here is
-// exactly what was asked for and nothing the client guessed at.
-class TaskOutput(val id: String) {
-    val lines = mutableListOf<String>()
-    var ended: TaskEnd? = null
-    var lastAt: Long = 0
-
-    fun apply(msg: ServerMsg.ConvoTask) {
-        lines += msg.text
-        lastAt = msg.at
-        msg.ended?.let { ended = it }
     }
 }

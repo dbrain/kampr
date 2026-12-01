@@ -199,6 +199,8 @@ class ThemeMatrixTest {
                 mode = if (ground == Ground.Light) ThemeMode.Light else ThemeMode.Dark,
                 onSelect = {},
                 onMode = {},
+                onTerminalFont = {},
+                onCodeFont = {},
                 onBack = {},
             )
         }

@@ -169,9 +169,8 @@ impl Pan {
 /// Where the live grid lands inside the paint rectangle, and what fills the rest of it.
 ///
 /// **Scrollback and the live grid are one continuous surface**, not two panels: history scrolls
-/// up out of the top and the live viewport sits at the bottom. **Never letterbox** — the live
-/// rows are pinned to the bottom edge and blank space below the last row is a bug, not a layout.
-/// Blank *above* is only ever an empty ring.
+/// up out of the top and the live viewport sits at the bottom. A surface too short to fill the
+/// rectangle starts at its top, as a terminal's own screen does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placement {
     pub history: Rect,
@@ -195,14 +194,14 @@ pub fn place(area: Rect, need: Need, history: u16, scroll: u16, pan: Pan) -> Pla
     let past = bottom.min(history).saturating_sub(top);
     let grid = Rect {
         x: area.x,
-        y: area.bottom() - live,
+        y: area.y + past,
         width: area.width,
         height: live,
     };
     Placement {
         history: Rect {
             x: area.x,
-            y: grid.y - past,
+            y: area.y,
             width: area.width,
             height: past,
         },

@@ -22,6 +22,7 @@ import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.wire.PaneInfo
@@ -29,7 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private class Composed : PaneSurfaces {
+private class Composed : PaneSurfaces by FallbackSurfaces {
     val terminals = mutableStateListOf<String>()
     val keyRows = mutableStateListOf<String>()
 

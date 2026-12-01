@@ -24,6 +24,7 @@ import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.PaneIo
@@ -113,7 +114,7 @@ private fun shellPane(): PaneState {
     return pane
 }
 
-private class GallerySurfaces(private val session: PaneSession) : PaneSurfaces {
+private class GallerySurfaces(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = TerminalView(pane, session, GalleryIo, modifier)
 

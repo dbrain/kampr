@@ -4,10 +4,10 @@ use crate::shadow::{History, Shadow, StyleTable};
 use crate::transport::{Incoming, Outgoing};
 use base64::Engine;
 use kampr_auth::Store;
-use kampr_core::Reflow;
 use kampr_core::registry::PaneUpdate;
 use kampr_core::scrollback::ScrollbackDoc;
 use kampr_core::wire::{Cursor, ErrorCode, HerdDelta, NodeEntry, PaneEntry, RowRuns, Styles};
+use kampr_core::{Reflow, deadline};
 use kampr_term::RowDiff;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 
+mod paste;
 mod upload;
+pub use paste::{PasteEvent, PasteEvents, RelayedPaste};
 pub use upload::Upload;
 
 /// Per-pane fan-out depth on the hub. Overflowing it costs a client one `grid.reset` out of the
@@ -447,7 +449,7 @@ impl Peers {
     /// Serves one authenticated mesh link until it ends. Every failure inside is this link's
     /// alone: it detaches, its nodes go offline, and the rest of the herd never notices.
     pub async fn serve<O: Outgoing, I: Incoming>(self: &Arc<Self>, accepted: Accepted, out: O, incoming: I) {
-        self.serve_link(accepted, out, incoming, None).await;
+        self.serve_link(accepted, out, incoming, Hosted::default()).await;
     }
 
     /// [`Self::serve`] for a node this one spawned and hosts: everything the link's own node
@@ -458,9 +460,31 @@ impl Peers {
         accepted: Accepted,
         out: O,
         incoming: I,
+        via: Option<&str>,
     ) {
-        let parent = self.config.own_node_id.clone();
-        self.serve_link(accepted, out, incoming, parent).await;
+        let hosted = Hosted {
+            parent: self.config.own_node_id.clone(),
+            via: via.map(str::to_string),
+        };
+        self.serve_link(accepted, out, incoming, hosted).await;
+    }
+
+    /// Lists a hosted node that has no link, with why. The nodes its last link advertised stay
+    /// listed and take the new reason; a node that has never linked is listed as `entry`.
+    pub fn absent(&self, pubkey: &str, entry: NodeEntry, why: &str) {
+        let links = self.links.lock().unwrap();
+        if links.iter().any(|link| link.pubkey == pubkey) {
+            return;
+        }
+        let mut remembered = self.remembered.lock().unwrap();
+        drop(links);
+        let record = remembered.entry(pubkey.to_string()).or_default();
+        if record.nodes.is_empty() {
+            record.nodes.push(entry);
+        }
+        record.detail = why.to_string();
+        drop(remembered);
+        self.publish();
     }
 
     async fn serve_link<O: Outgoing, I: Incoming>(
@@ -468,21 +492,24 @@ impl Peers {
         accepted: Accepted,
         mut out: O,
         mut incoming: I,
-        parent: Option<String>,
+        hosted: Hosted,
     ) {
         let (requests, mut outbound) = mpsc::channel(REQUEST_QUEUE);
+        let (bulk, mut bulk_out) = mpsc::channel::<String>(paste::BULK_QUEUE);
         let link = Arc::new(PeerLink {
             node_id: accepted.node.node_id.clone(),
             name: accepted.node.name.clone(),
             pubkey: accepted.node.pubkey.clone(),
             build: accepted.build.clone(),
-            parent,
+            hosted,
             requests,
+            bulk,
             state: Mutex::new(LinkState::default()),
             panes: Mutex::new(HashMap::new()),
             manages: Mutex::new(HashMap::new()),
             transfers: Mutex::new(HashMap::new()),
             uploads: Mutex::new(HashMap::new()),
+            pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),
             closed: Arc::new(tokio::sync::Notify::new()),
@@ -522,7 +549,13 @@ impl Peers {
         self.publish();
 
         let writer = tokio::spawn(async move {
-            while let Some(text) = outbound.recv().await {
+            loop {
+                let text = tokio::select! {
+                    biased;
+                    Some(text) = outbound.recv() => text,
+                    Some(text) = bulk_out.recv() => text,
+                    else => break,
+                };
                 if !out.send(text).await {
                     break;
                 }
@@ -577,6 +610,7 @@ impl Peers {
         // the wrong thing to tell somebody whose laptop just closed.
         link.gone.store(true, Ordering::Relaxed);
         link.manages.lock().unwrap().clear();
+        link.pastes.lock().unwrap().clear();
         // A superseded link is the same node's previous socket, and its successor is already
         // serving: remembering it would list that node twice, once offline for ever.
         if !link.superseded.load(Ordering::Relaxed) {
@@ -587,7 +621,8 @@ impl Peers {
                         .nodes
                         .iter()
                         .map(|node| NodeEntry {
-                            parent: link.parent_of(node),
+                            parent: link.hosted_as(node).parent,
+                            via: link.hosted_as(node).via,
                             ..node.clone()
                         })
                         .collect(),
@@ -646,12 +681,14 @@ impl Peers {
             "grid.patch" => link.grid_patch(&message),
             "scrollback" => link.scrollback(&message),
             "pending" | "convo" | "claude.hooks" | "find" | "pasted" => link.passthrough(&message),
+            "convo.input" => link.every_view(&message),
             // By prefix, so a frame a peer newer than this hub adds still reaches its pane's readers.
             t if t.starts_with("convo.") => link.passthrough(&message),
             "error" => link.error(&message),
             "managed" => link.managed(message),
             "att.open" | "att.chunk" | "att.end" | "att.error" => link.attachment(&message),
             "up.more" | "up.ok" | "up.error" => link.upload_event(&message),
+            "paste.more" | "paste.stop" => link.paste_event(&message),
             "hold.lost" => self.hold_lost(link, &message),
             // The one thing in `hello` the handshake did not already establish: whether this
             // peer's build answers `att.fetch`. A hub that guessed would advertise an attachment
@@ -748,13 +785,18 @@ impl Peers {
                     reachable: Some(node.is_reachable()),
                     rtt_ms: state.rtt_ms.map(|link_rtt| link_rtt + node.rtt_ms.unwrap_or(0.0)),
                     build: node.build.clone().or_else(|| Some(link.build.clone())),
-                    parent: link.parent_of(node),
+                    parent: link.hosted_as(node).parent,
+                    via: link.hosted_as(node).via,
+                    order: None,
                     ..node.clone()
                 });
             }
             herd.panes.extend(state.panes.iter().cloned());
         }
-        for remembered in self.remembered.lock().unwrap().values() {
+        let remembered = self.remembered.lock().unwrap();
+        let mut away: Vec<_> = remembered.iter().collect();
+        away.sort_by_key(|(key, _)| *key);
+        for (_, remembered) in away {
             for node in &remembered.nodes {
                 herd.nodes.push(NodeEntry {
                     kind: "peer".into(),
@@ -763,6 +805,7 @@ impl Peers {
                     reachable: Some(false),
                     rtt_ms: None,
                     detail: Some(remembered.detail.clone()),
+                    order: None,
                     ..node.clone()
                 });
             }
@@ -792,6 +835,7 @@ struct LinkState {
     pings: HashMap<u64, Instant>,
     attachments: bool,
     uploads: bool,
+    paste_chunk: bool,
     find: bool,
     convo_find: bool,
     grow: bool,
@@ -818,19 +862,28 @@ impl LinkState {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct Hosted {
+    parent: Option<String>,
+    via: Option<String>,
+}
+
 /// One authenticated peer, and the panes the hub is currently relaying from it.
 pub struct PeerLink {
     pub node_id: String,
     pub name: String,
     pub pubkey: String,
     pub build: String,
-    parent: Option<String>,
+    hosted: Hosted,
     requests: mpsc::Sender<String>,
+    /// Sent only when nothing on `requests` is waiting.
+    bulk: mpsc::Sender<String>,
     state: Mutex<LinkState>,
     panes: Mutex<HashMap<String, Weak<RemotePane>>>,
     manages: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     transfers: Mutex<HashMap<u64, mpsc::Sender<AttEvent>>>,
     uploads: Mutex<HashMap<u64, mpsc::Sender<upload::UpEvent>>>,
+    pastes: Mutex<HashMap<u64, mpsc::Sender<PasteEvent>>>,
     transfer_slots: Arc<tokio::sync::Semaphore>,
     next_request: AtomicU64,
     closed: Arc<tokio::sync::Notify>,
@@ -853,15 +906,18 @@ impl PeerLink {
 
     /// A node's own word on its parent is never taken for itself, only for the nodes it relays
     /// from further down, which is how a chain of hosts reaches the top with each one's parent.
-    fn parent_of(&self, node: &NodeEntry) -> Option<String> {
+    fn hosted_as(&self, node: &NodeEntry) -> Hosted {
         let own = node.id == self.node_id
             || node
                 .id
                 .strip_prefix(self.node_id.as_str())
                 .is_some_and(|rest| rest.starts_with('.'));
         match own {
-            true => self.parent.clone(),
-            false => node.parent.clone(),
+            true => self.hosted.clone(),
+            false => Hosted {
+                parent: node.parent.clone(),
+                via: node.via.clone(),
+            },
         }
     }
 
@@ -896,13 +952,17 @@ impl PeerLink {
     async fn manage(&self, mut message: Value) -> Result<Value, RelayError> {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         message["rid"] = json!(id);
+        let patience = match deadline::slow(message["op"].as_str().unwrap_or_default()) {
+            true => deadline::SLOW,
+            false => MANAGE_TIMEOUT,
+        };
         let (tx, rx) = oneshot::channel();
         self.manages.lock().unwrap().insert(id, tx);
         if let Err(e) = self.request(message) {
             self.manages.lock().unwrap().remove(&id);
             return Err(e);
         }
-        match tokio::time::timeout(MANAGE_TIMEOUT, rx).await {
+        match tokio::time::timeout(patience, rx).await {
             Ok(Ok(reply)) => Ok(reply),
             _ => {
                 self.manages.lock().unwrap().remove(&id);
@@ -939,6 +999,7 @@ impl PeerLink {
         let mut state = self.state.lock().unwrap();
         state.attachments = message["caps"]["attachments"].as_bool().unwrap_or(false);
         state.uploads = message["caps"]["upload"].as_bool().unwrap_or(false);
+        state.paste_chunk = message["caps"]["paste.chunk"].as_bool().unwrap_or(false);
         state.find = message["caps"]["find"].as_bool().unwrap_or(false);
         state.convo_find = message["caps"]["convo.find"].as_bool().unwrap_or(false);
         state.grow = message["caps"]["pane.grow"].as_bool().unwrap_or(false);
@@ -1205,6 +1266,25 @@ impl PeerLink {
     fn passthrough(&self, message: &Value) {
         if let Some(pane) = self.pane(message) {
             pane.emit(RemoteEvent::Passthrough(message.clone()));
+        }
+    }
+
+    /// An `input` names the pane and never a view of it, so its answer does too, and whoever sent it
+    /// may be watching only a view.
+    fn every_view(&self, message: &Value) {
+        let Some(id) = message["pane"].as_str() else {
+            return;
+        };
+        let views: Vec<_> = self
+            .panes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| kampr_core::split_view(key).0 == kampr_core::split_view(id).0)
+            .filter_map(|(_, pane)| pane.upgrade())
+            .collect();
+        for view in views {
+            view.emit(RemoteEvent::Passthrough(message.clone()));
         }
     }
 
@@ -1581,13 +1661,15 @@ mod tests {
             name: "laptop".into(),
             pubkey: KEY.into(),
             build: "0.1.0".into(),
-            parent: None,
+            hosted: Hosted::default(),
             requests,
+            bulk: mpsc::channel(paste::BULK_QUEUE).0,
             state: Mutex::new(LinkState::default()),
             panes: Mutex::new(HashMap::new()),
             manages: Mutex::new(HashMap::new()),
             transfers: Mutex::new(HashMap::new()),
             uploads: Mutex::new(HashMap::new()),
+            pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),
             closed: Arc::new(tokio::sync::Notify::new()),
@@ -1595,6 +1677,36 @@ mod tests {
             superseded: AtomicBool::new(false),
             gone: AtomicBool::new(false),
         })
+    }
+
+    #[tokio::test]
+    async fn a_peer_never_says_for_itself_that_it_is_hosted_and_a_live_one_is_not_absent() {
+        let node = |id: &str| -> NodeEntry {
+            from_one_node(
+                json!({ "id": id, "name": id, "kind": "local", "online": false, "parent": "01JB", "via": "ssh" }),
+            )
+        };
+        let peers = Peers::new(PeersConfig::default());
+        let link = link(mpsc::channel(1).0);
+        let claimed = link.hosted_as(&node("01JA"));
+        assert_eq!((claimed.parent, claimed.via), (None, None));
+        let relayed = link.hosted_as(&node("01JA-c-ssh-shed"));
+        assert_eq!(
+            (relayed.parent.as_deref(), relayed.via.as_deref()),
+            (Some("01JB"), Some("ssh"))
+        );
+
+        peers.absent(KEY, node("01JA"), "refused");
+        assert_eq!(peers.herd().nodes[0].detail.as_deref(), Some("refused"));
+        assert_eq!(peers.state("01JA"), PeerState::Offline);
+        peers.remembered.lock().unwrap().clear();
+        peers.links.lock().unwrap().push(link);
+        peers.absent(KEY, node("01JA"), "refused");
+        assert!(peers.remembered.lock().unwrap().is_empty());
+    }
+
+    fn from_one_node(value: Value) -> NodeEntry {
+        serde_json::from_value(value).expect("a node")
     }
 
     /// The waiter is registered before the request is sent, so the send failing has to unregister
@@ -1615,6 +1727,29 @@ mod tests {
             link.manages.lock().unwrap().is_empty(),
             "a manage op that was never sent is still waiting for an answer",
         );
+    }
+
+    /// A checkout with a large `target/` takes far longer to delete than any other op takes to answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_worktree_op_is_waited_on_longer_than_any_other() {
+        for (op, waited) in [
+            ("pane.close", MANAGE_TIMEOUT),
+            ("worktree.list", deadline::SLOW),
+            ("worktree.create", deadline::SLOW),
+            ("worktree.open", deadline::SLOW),
+            ("worktree.remove", deadline::SLOW),
+        ] {
+            let (requests, _rx) = mpsc::channel(1);
+            let link = link(requests);
+            let began = tokio::time::Instant::now();
+            let error = link
+                .manage(json!({ "t": "manage", "op": op }))
+                .await
+                .expect_err("nobody answers");
+            assert!(matches!(error, RelayError::NoAnswer), "{error}");
+            assert_eq!(began.elapsed(), waited, "{op}");
+            assert!(link.manages.lock().unwrap().is_empty());
+        }
     }
 
     /// Every verb that owes an answer is promised separately, because they arrived separately: the

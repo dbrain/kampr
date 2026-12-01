@@ -32,6 +32,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.on
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -61,7 +62,7 @@ private val INFO = PaneInfo(
 
 // The real control is 68 dp wide before its label and 44 dp tall, and the header measures whatever
 // it is handed — a probe narrower than that would reserve a slot the button does not fit in.
-private object ZoomProbe : PaneSurfaces {
+private object ZoomProbe : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

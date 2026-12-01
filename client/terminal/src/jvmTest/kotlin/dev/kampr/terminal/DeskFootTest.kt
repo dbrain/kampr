@@ -13,6 +13,7 @@ import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
@@ -42,7 +43,7 @@ private class FootIo : PaneIo {
     }
 }
 
-private class DeskTerminal(private val session: PaneSession, private val io: PaneIo) : PaneSurfaces {
+private class DeskTerminal(private val session: PaneSession, private val io: PaneIo) : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = TerminalView(pane, session, io, modifier)
 

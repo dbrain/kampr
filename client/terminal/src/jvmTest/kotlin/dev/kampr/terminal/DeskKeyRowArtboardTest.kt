@@ -10,6 +10,7 @@ import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PaneScreenDesktop
@@ -70,7 +71,7 @@ private fun deskPane(): PaneState {
     return pane
 }
 
-private class DeskSurfaces(private val session: PaneSession) : PaneSurfaces {
+private class DeskSurfaces(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = TerminalView(pane, session, DeskIo, modifier)
 

@@ -20,6 +20,7 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.wire.NodeInfo
@@ -31,7 +32,7 @@ private const val PANE = "01JNODEABCDEFGHJKMNPQRSTV/w1:p1"
 
 private val HOST = NodeInfo(id = "01JNODEABCDEFGHJKMNPQRSTV", name = "comingclean", kind = "local")
 
-private object BlankCell : PaneSurfaces {
+private object BlankCell : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

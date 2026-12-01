@@ -8,25 +8,30 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -39,46 +44,41 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.theme.Kampr
 
-// The terminal's own input never sees Ctrl+K on the web — it is a DOM element outside Compose and
-// hands the chord back through `PaneChord.Palette` — so this is how it reaches the palette.
-val LocalPalette = staticCompositionLocalOf<() -> Unit> { {} }
-
 private val DIGITS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
-
-fun isPaletteChord(event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown && event.key == Key.K && !event.isShiftPressed && !event.isAltPressed &&
-    (event.isCtrlPressed != event.isMetaPressed)
 
 @Composable
 fun PaletteHost(
     items: () -> List<PaletteItem>,
     onPick: (PaletteTarget) -> Unit,
     modifier: Modifier = Modifier,
+    deck: CommandDeck = remember { CommandDeck() },
     content: @Composable () -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    Box(
-        modifier.onPreviewKeyEvent { event ->
-            if (!isPaletteChord(event)) return@onPreviewKeyEvent false
-            open = !open
-            true
-        },
-    ) {
+    val palette = deck.palette
+    val hard = LocalHardKeyboard.current
+    SideEffect { deck.keyboard = hard }
+    Box(modifier.commandKeys(deck::press)) {
         CompositionLocalProvider(
-            LocalPalette provides { open = true },
-            LocalCovered provides (open || LocalCovered.current),
+            LocalCommandDeck provides deck,
+            LocalCovered provides (palette != null || deck.help || LocalCovered.current),
         ) { content() }
-        if (open) {
-            CommandPalette(
-                items = remember { items() },
-                onPick = {
-                    open = false
-                    onPick(it)
-                },
-                onDismiss = { open = false },
-            )
+        if (palette != null) {
+            key(palette) {
+                CommandPalette(
+                    items = remember { items() + commandItems(deck) },
+                    onPick = { target ->
+                        deck.palette = null
+                        if (target is PaletteTarget.Run) deck.run(target.command.id) else onPick(target)
+                    },
+                    onDismiss = { deck.palette = null },
+                    prefill = palette,
+                )
+            }
         }
+        if (deck.help) KeyboardHelp(deck)
     }
 }
 
@@ -86,9 +86,10 @@ private const val SEARCH_LABEL = "Search every pane and place"
 
 // Shaped like the field it opens, so it reads as search on a phone where nobody presses ctrl+K.
 @Composable
-fun PaletteBar(hint: String?, modifier: Modifier = Modifier) {
+fun PaletteBar(hint: Boolean, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
-    val open = LocalPalette.current
+    val deck = LocalCommandDeck.current
+    val open = deck.openPalette
     val shape = RoundedCornerShape(tokens.radii.sm)
     Row(
         modifier
@@ -103,21 +104,24 @@ fun PaletteBar(hint: String?, modifier: Modifier = Modifier) {
     ) {
         IconGlyph(KamprIcons.search, 13.dp, tokens.color.mute)
         KText("Search", tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f))
-        if (hint != null) KText(hint, tokens.type.micro, tokens.color.mute)
+        commandOf(GO_TO_ANYTHING)?.let(deck.keys::label)?.takeIf { hint }?.let { KText(it, tokens.type.micro, tokens.color.mute) }
     }
 }
 
 @Composable
 fun PaletteAction(target: Dp = TOUCH, modifier: Modifier = Modifier) {
-    GlyphAction(KamprIcons.search, SEARCH_LABEL, Kampr.tokens.color.dim, target, modifier, onClick = LocalPalette.current)
+    GlyphAction(KamprIcons.search, SEARCH_LABEL, Kampr.tokens.color.dim, target, modifier, onClick = LocalCommandDeck.current.openPalette)
 }
 
 @Composable
-fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, onDismiss: () -> Unit) {
+fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, onDismiss: () -> Unit, prefill: String = "") {
     val tokens = Kampr.tokens
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(prefill) }
     var selected by remember { mutableStateOf(0) }
-    val shown = remember(items, query) { paletteSearch(items, query).take(PALETTE_SHOWN) }
+    val commands = onlyCommands(query)
+    // Every command is on the list, since a phone has no other way to browse them; the digits still
+    // stop at nine.
+    val shown = remember(items, query) { paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) {
         repeat(FOCUS_FRAMES) {
@@ -179,11 +183,16 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
             if (shown.isEmpty()) {
                 KText("Nothing matches.", tokens.type.caption, tokens.color.mute, Modifier.padding(8.dp))
             }
-            shown.forEachIndexed { index, item ->
-                PaletteRow(index, item, index == selected) { onPick(item.target) }
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                shown.forEachIndexed { index, item ->
+                    PaletteRow(index, item, index == selected) { onPick(item.target) }
+                }
             }
             KText(
-                "1–9 jump · ↑↓ move · Enter open · Esc close",
+                if (commands) "1–9 run · ↑↓ move · Enter run · Esc close" else "1–9 jump · ↑↓ move · Enter open · > commands · Esc close",
                 tokens.type.micro,
                 tokens.color.mute,
                 Modifier.padding(horizontal = 8.dp),
@@ -202,16 +211,19 @@ private fun jumpDigit(before: String, after: String): Int? {
 private fun PaletteRow(index: Int, item: PaletteItem, selected: Boolean, onClick: () -> Unit) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.sm)
+    val into = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) { if (selected) into.bringIntoView() }
     Row(
         Modifier
+            .bringIntoViewRequester(into)
             .fillMaxWidth()
             .let { if (selected) it.background(tokens.color.raise, shape) else it }
-            .action("${index + 1}: ${item.title}, ${item.detail}", onClick, shape, role = Role.Button, selected = selected)
+            .action(listOfNotNull("${index + 1}: ${item.title}", item.detail, item.chord).joinToString(", "), onClick, shape, role = Role.Button, selected = selected)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        KText("${index + 1}", tokens.type.meta, if (selected) tokens.color.accent else tokens.color.mute)
+        KText(if (index < PALETTE_SHOWN) "${index + 1}" else " ", tokens.type.meta, if (selected) tokens.color.accent else tokens.color.mute)
         Box(Modifier.width(8.dp), contentAlignment = Alignment.Center) {
             item.status?.let { StatusMark(it, 7.dp) }
         }
@@ -221,5 +233,6 @@ private fun PaletteRow(index: Int, item: PaletteItem, selected: Boolean, onClick
                 KText(item.detail, tokens.type.meta, tokens.color.mute, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
         }
+        item.chord?.let { ChordCap(it) }
     }
 }

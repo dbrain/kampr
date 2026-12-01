@@ -444,3 +444,113 @@ async fn the_tasks_sheet_follows_a_shell_opens_an_agent_and_stops_one_where_decl
         "the sheet hands over to the subagent's view"
     );
 }
+
+/// A phone's sheet stood at "waiting for output" for a shell that ended two hours before.
+#[tokio::test]
+async fn the_tasks_sheet_says_what_became_of_output_that_did_not_come() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    let declared = || abilities(json!({ "streams": ["taskoutput"] }));
+    let task = json!({ "t": "convo.tasks", "pane": PANE, "tasks": [
+        { "id": "t1", "kind": "shell", "title": "cargo test", "backgrounded": true, "state": "running" }] });
+    told(&conn, &mut app, &mut events, vec![declared(), task.clone()]).await;
+    alt(&mut app, 't');
+    hit(&mut app, KeyCode::Enter);
+    assert_eq!(of(&conn.heard().await, "convo.follow").len(), 1);
+    let refusal = || {
+        json!({ "t": "error", "code": "not_found", "pane": PANE,
+                "message": "no conversation open for this pane" })
+    };
+    told(&conn, &mut app, &mut events, vec![refusal()]).await;
+    let screen = painted(&mut app, 110, 30);
+    assert!(screen.contains("its output could not be opened"), "{screen}");
+    assert!(!screen.contains("no conversation open"), "{screen}");
+
+    told(&conn, &mut app, &mut events, vec![declared()]).await;
+    assert_eq!(
+        of(&conn.heard().await, "convo.follow").len(),
+        1,
+        "a conversation opened again has no follow in it"
+    );
+    let output = |body: Value| {
+        let mut frame = json!({ "t": "convo.task", "pane": PANE, "id": "t1" });
+        frame
+            .as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        frame
+    };
+    let pieces = vec![
+        output(json!({ "at": 0, "start": true, "text": "first li" })),
+        output(json!({ "at": 8, "text": "ne\nsecond\n" })),
+    ];
+    told(&conn, &mut app, &mut events, pieces).await;
+    let screen = painted(&mut app, 110, 30);
+    assert!(
+        screen.contains("first line") && screen.contains("second"),
+        "{screen}"
+    );
+    let tail = output(json!({ "at": 900, "start": true, "text": "the tail\n" }));
+    told(&conn, &mut app, &mut events, vec![tail]).await;
+    let screen = painted(&mut app, 110, 30);
+    assert!(screen.contains("the tail") && screen.contains("earlier output is not shown"));
+    assert!(!screen.contains("first line"), "{screen}");
+    let gone = json!({ "at": 0, "start": true, "text": "", "ended": { "ok": true, "summary": "its output is gone" } });
+    told(&conn, &mut app, &mut events, vec![output(gone)]).await;
+    let screen = painted(&mut app, 110, 30);
+    assert!(screen.contains("ended: its output is gone"), "{screen}");
+    assert!(!screen.contains("waiting for output"), "{screen}");
+    told(&conn, &mut app, &mut events, vec![refusal()]).await;
+    let screen = painted(&mut app, 110, 30);
+    assert!(
+        screen.contains("no conversation open"),
+        "it answers something else:\n{screen}"
+    );
+
+    hit(&mut app, KeyCode::Esc);
+    hit(&mut app, KeyCode::Esc);
+    assert!(painted(&mut app, 110, 30).contains("1 running"));
+    app.absorb(&Event::Disconnected {
+        reason: "the wifi went".into(),
+    });
+    assert!(!painted(&mut app, 110, 30).contains("1 running"));
+    told(&conn, &mut app, &mut events, vec![task]).await;
+    assert!(painted(&mut app, 110, 30).contains("1 running"));
+}
+
+/// The words are already in the pane's own box, so a refused Enter says why and never offers them
+/// a second time; what the node could not read is said no more than before there was an answer.
+#[tokio::test]
+async fn a_terminals_enter_carries_the_messages_id_and_a_refused_one_says_why() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    for (state, said) in [
+        ("submitted", "sent"),
+        ("unconfirmed", "sent"),
+        ("refused", "a question is up"),
+    ] {
+        typed(&mut app, "run it");
+        hit(&mut app, KeyCode::Enter);
+        let frames = conn.heard().await;
+        let inputs = of(&frames, "input");
+        assert_eq!(inputs.len(), 2, "{frames:?}");
+        assert!(inputs[0].get("id").is_none(), "{frames:?}");
+        assert_eq!(inputs[1]["text"], json!("\r"));
+        let id = inputs[1]["id"].as_str().expect("the message's id").to_string();
+        let stands = |id: &str, state: &str| {
+            json!({ "t": "convo.input", "pane": PANE, "id": id, "state": state,
+                    "text": (state == "refused").then_some("a question is up") })
+        };
+        told(&conn, &mut app, &mut events, vec![stands("another's", "refused")]).await;
+        assert!(!painted(&mut app, 140, 24).contains("a question is up"));
+        told(&conn, &mut app, &mut events, vec![stands(&id, state)]).await;
+        assert!(painted(&mut app, 140, 24).contains(said), "{state}");
+        assert_eq!(app.composer.text(PANE), "", "{state}");
+    }
+}

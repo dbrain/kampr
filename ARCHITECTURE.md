@@ -643,6 +643,8 @@ record: [ADR 0010](./docs/adr/0010-the-grid-is-described-not-read-out.md).
 ### 5.5 Four themes, one token layer
 
 Every colour, font family and radius goes through a token layer, with four themes defined against it.
+The terminal's face is the exception: it is a choice per device, not per theme, and only the chosen
+set is fetched.
 The rule that keeps the other three one attribute away is the one most likely to erode, so it is
 enforced by a test that scans the tree and fails on any literal declared outside the token layer
 rather than being documented and hoped for.

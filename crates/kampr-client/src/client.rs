@@ -1,11 +1,14 @@
 use crate::dial::{self, Socket};
-use crate::frames::{ClaudeHooks, ConvoPage, Event, Failure, Hello, Managed, NodeCaps, Pending, Role};
+use crate::frames::{
+    ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending, Role,
+};
 use crate::herd::Herd;
 use crate::pane::PaneState;
+use crate::pastes::{Paste, Pastes};
 use crate::resolve::Session;
-use kampr_core::Backoff;
 use kampr_core::scrollback::ScrollbackDoc;
 use kampr_core::wire::{Cursor, HerdDelta, NodeEntry, PaneEntry, RowRuns, Styles};
+use kampr_core::{Backoff, deadline};
 use kampr_mesh::shadow::{StyleTable, decode_row};
 use kampr_mesh::{Incoming, Outgoing};
 use kampr_term::RowDiff;
@@ -84,6 +87,7 @@ pub struct State {
     /// Per-pane, per-device render preferences, as the node last published them. Values are
     /// opaque JSON: `1.6` and `"1.6"` both round-trip and a client reads either.
     pub prefs: BTreeMap<String, Value>,
+    pub book: FleetBook,
     pub connected: bool,
     panes: HashMap<String, PaneState>,
     styles: StyleTable,
@@ -97,6 +101,7 @@ impl Default for State {
             role: Role::Readonly,
             herd: Herd::default(),
             prefs: BTreeMap::new(),
+            book: FleetBook::default(),
             connected: false,
             panes: HashMap::new(),
             styles: StyleTable::default(),
@@ -141,12 +146,30 @@ impl Watch {
     }
 }
 
+/// One connection's writing half.
+pub(crate) struct Link {
+    tx: mpsc::UnboundedSender<String>,
+    /// Sent only when nothing on `tx` is waiting, and only as much as the node has asked for.
+    bulk: mpsc::UnboundedSender<String>,
+}
+
+impl Link {
+    fn send(&self, message: Value) -> bool {
+        self.tx.send(message.to_string()).is_ok()
+    }
+
+    pub(crate) fn bulk(&self, message: Value) {
+        let _ = self.bulk.send(message.to_string());
+    }
+}
+
 struct Inner {
     session: Session,
     config: Policy,
     state: Mutex<State>,
     events: broadcast::Sender<Event>,
-    link: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    link: Mutex<Option<Link>>,
+    pastes: Mutex<Pastes>,
     watched: Mutex<HashMap<String, Watch>>,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Managed>>>,
     next_rid: AtomicU64,
@@ -188,6 +211,7 @@ impl Client {
             state: Mutex::new(State::default()),
             events,
             link: Mutex::new(None),
+            pastes: Mutex::new(Pastes::default()),
             watched: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             next_rid: AtomicU64::new(1),
@@ -280,9 +304,39 @@ impl Client {
     /// Bytes for the pane's agent: the node writes them to a file on the pane's own machine and
     /// types the path in.
     pub fn paste(&self, pane: &str, bytes: &[u8], name: &str) -> bool {
-        use base64::Engine;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-        self.send(json!({ "t": "paste", "pane": pane, "b64": b64, "name": name }))
+        self.send_paste(Paste {
+            pane,
+            bytes,
+            name,
+            quiet: None,
+        })
+    }
+
+    /// The same, typing nothing: the answer is an [`Event::Pasted`] carrying `id` and what the reply
+    /// should say for the file.
+    pub fn hand_over(&self, pane: &str, bytes: &[u8], name: &str, id: &str) -> bool {
+        self.send_paste(Paste {
+            pane,
+            bytes,
+            name,
+            quiet: Some(id),
+        })
+    }
+
+    fn send_paste(&self, paste: Paste<'_>) -> bool {
+        let chunks = {
+            let state = self.state();
+            state.connected && state.caps().paste_chunk
+        };
+        if !chunks {
+            return self.send(paste.whole());
+        }
+        let link = self.inner.link.lock().expect("the link lock");
+        let Some(link) = link.as_ref() else {
+            return false;
+        };
+        let open = self.inner.pastes.lock().expect("the pastes lock").open(&paste);
+        link.send(open)
     }
 
     /// Search this pane's whole scrollback. The answer arrives as an [`Event::Found`], not as a
@@ -377,7 +431,12 @@ impl Client {
             self.inner.waiting.lock().expect("waiting").remove(&rid);
             return Err(ManageError::Offline);
         }
-        let ack = match tokio::time::timeout(self.inner.config.manage_timeout, rx).await {
+        // A hub in between waits `SLOW` for its peer, and its answer still has to get here.
+        let patience = match deadline::slow(&name) {
+            true => deadline::SLOW + self.inner.config.manage_timeout,
+            false => self.inner.config.manage_timeout,
+        };
+        let ack = match tokio::time::timeout(patience, rx).await {
             Ok(Ok(ack)) => ack,
             _ => {
                 self.inner.waiting.lock().expect("waiting").remove(&rid);
@@ -406,7 +465,7 @@ impl Inner {
     fn send(&self, message: Value) -> bool {
         let link = self.link.lock().expect("the link lock");
         match link.as_ref() {
-            Some(tx) => tx.send(message.to_string()).is_ok(),
+            Some(link) => link.send(message),
             None => false,
         }
     }
@@ -439,6 +498,10 @@ impl Inner {
         self.emit(Event::Disconnected {
             reason: reason.to_string(),
         });
+        let lost = self.pastes.lock().expect("the pastes lock").abandon();
+        for event in lost {
+            self.emit(event);
+        }
     }
 
     fn resubscribe(&self) {
@@ -457,11 +520,18 @@ impl Inner {
     async fn serve(self: &Arc<Self>, socket: Socket) -> String {
         let (mut out, mut incoming) = kampr_mesh::ws::split(socket).0.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let (bulk, mut bulk_rx) = mpsc::unbounded_channel::<String>();
         self.opening();
-        *self.link.lock().expect("the link lock") = Some(tx);
+        *self.link.lock().expect("the link lock") = Some(Link { tx, bulk });
         self.resubscribe();
         let writer = tokio::spawn(async move {
-            while let Some(text) = rx.recv().await {
+            loop {
+                let text = tokio::select! {
+                    biased;
+                    Some(text) = rx.recv() => text,
+                    Some(text) = bulk_rx.recv() => text,
+                    else => break,
+                };
                 if !out.send(text).await {
                     break;
                 }
@@ -510,6 +580,25 @@ impl Inner {
             "pending" => self.pending(message),
             "convo.heard" => self.convo_heard(&message),
             "claude.hooks" => self.claude_hooks(message),
+            "pasted" => {
+                if let Ok(pasted) = serde_json::from_value::<Pasted>(message) {
+                    if let Some(id) = &pasted.id {
+                        self.pastes.lock().expect("the pastes lock").answered(id);
+                    }
+                    self.emit(Event::Pasted(pasted));
+                }
+            }
+            "paste.more" | "paste.stop" => {
+                if let Some(link) = self.link.lock().expect("the link lock").as_ref() {
+                    self.pastes.lock().expect("the pastes lock").heard(&message, link);
+                }
+            }
+            "fleet.book" => {
+                if let Ok(book) = serde_json::from_value::<FleetBook>(message) {
+                    self.state.lock().expect("state").book = book;
+                    self.emit(Event::Book);
+                }
+            }
             "caps" => self.node_caps(message),
             "managed" => self.managed(message),
             "error" => self.error(message),

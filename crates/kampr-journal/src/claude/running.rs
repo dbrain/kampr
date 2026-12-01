@@ -178,7 +178,7 @@ fn acknowledgement(result: Option<&Value>) -> bool {
         || result.get("status") == Some(&Value::String("async_launched".into()))
 }
 
-fn tagged(text: &str, tag: &str) -> Option<String> {
+pub(super) fn tagged(text: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
     let start = text.find(&open)? + open.len();

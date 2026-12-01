@@ -59,6 +59,7 @@ fun ColumnScope.ConfirmPage(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     danger: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val tokens = Kampr.tokens
     SheetHeader(title, null, onBack, onDismiss, compact, dismiss = "Close without changing anything")
@@ -70,9 +71,9 @@ fun ColumnScope.ConfirmPage(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         KText(subject, tokens.type.bodyStrong, tokens.color.text, maxLines = 2)
-        if (detail != null) KText(detail, tokens.type.captionSmall, tokens.color.mute, maxLines = 4)
+        if (detail != null) KText(detail, tokens.type.captionSmall, tokens.color.mute, maxLines = 8)
     }
-    SheetActions(confirm, onConfirm, onCancel = onBack, danger = danger)
+    SheetActions(confirm, onConfirm, onCancel = onBack, danger = danger, enabled = enabled)
 }
 
 @Composable

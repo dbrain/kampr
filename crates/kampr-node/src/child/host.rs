@@ -1,12 +1,13 @@
-use super::PeerStdio;
+use super::{PeerStdio, Reach, Refusal, hosted};
 use crate::state::Node;
 use anyhow::{Context, Result, anyhow, bail};
 use kampr_auth::{Entry, MeshRole, NodeIdentity};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 use tokio::process::Command;
@@ -18,6 +19,12 @@ const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 /// A link that stood this long was a success, and the next failure starts the backoff again.
 const SETTLED: Duration = Duration::from_secs(10);
+/// After a refusal only a person can lift. A key retried at the usual pace gets this machine banned
+/// by whatever watches the far side's sshd.
+const REFUSED_RETRY: Duration = Duration::from_secs(300);
+/// What a command that has closed its pipes is given to exit, so its code is its own.
+const EXITING: Duration = Duration::from_secs(2);
+const STDERR_KEPT: usize = 40;
 /// Spawns in a row that ended in an error before a child is reported failing; one is a container
 /// stopping under it.
 const FAILING: u32 = 3;
@@ -31,6 +38,9 @@ pub struct ChildSpec {
     pub node_id: String,
     pub node_name: String,
     pub key: PathBuf,
+    pub reach: Reach,
+    /// How a person lets it back in after revoking its key.
+    pub reinstated: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +84,10 @@ impl Child {
         self.state.clone()
     }
 
+    pub fn pubkey(&self) -> &str {
+        &self.pubkey
+    }
+
     /// Why the last attempts to bring it up failed, until it is up again.
     pub fn failures(&self) -> watch::Receiver<Option<String>> {
         self.failure.clone()
@@ -96,8 +110,8 @@ impl Child {
         }
     }
 
-    /// [`Self::stop`], and the child's key is revoked here: nothing holding it is served again
-    /// until a spawn enrols it afresh.
+    /// [`Self::stop`], and the child's key is revoked here: nothing holding it is served again.
+    /// The caller deletes `key`, so a child started in this one's place has another.
     pub async fn release(self, node: &Node) -> Result<()> {
         let pubkey = self.pubkey.clone();
         self.stop().await;
@@ -163,6 +177,7 @@ where
         failure: failure_tx,
         pid: pid.clone(),
         stopping,
+        stood: Duration::ZERO,
     };
     let task = tokio::spawn(run.supervised(should_run, kick.clone()));
     Ok(Child {
@@ -184,6 +199,8 @@ struct Run {
     failure: watch::Sender<Option<String>>,
     pid: Arc<AtomicU32>,
     stopping: watch::Receiver<bool>,
+    /// How long the last link stood.
+    stood: Duration,
 }
 
 impl Run {
@@ -194,6 +211,7 @@ impl Run {
     {
         let mut wait = FIRST_RETRY;
         let mut failed = 0;
+        let mut warned = None;
         loop {
             if self.stopped() {
                 break;
@@ -214,20 +232,31 @@ impl Run {
                     false
                 }
             };
+            let mut refused = false;
             if wanted {
-                let began = tokio::time::Instant::now();
+                self.stood = Duration::ZERO;
                 match self.once().await {
-                    Ok(()) => failed = 0,
+                    Ok(()) => {
+                        failed = 0;
+                        warned = None;
+                    }
                     Err(e) => {
                         let why = format!("{e:#}");
-                        warn!(child = %self.spec.node_name, error = %why, "a child node ended");
+                        let child = &self.spec.node_name;
+                        match warned.as_ref() == Some(&why) {
+                            true => debug!(%child, error = %why, "a child node ended"),
+                            false => warn!(%child, error = %why, "a child node ended"),
+                        }
+                        warned = Some(why.clone());
                         failed += 1;
-                        if failed >= FAILING {
+                        let refusal = e.downcast_ref::<Refusal>();
+                        refused = refusal.is_some_and(|r| r.settled);
+                        if refusal.is_some() || failed >= FAILING {
                             self.fail(Some(why));
                         }
                     }
                 }
-                if began.elapsed() >= SETTLED {
+                if self.stood >= SETTLED {
                     wait = FIRST_RETRY;
                 }
             }
@@ -235,7 +264,11 @@ impl Run {
             if should_run.is_none() || self.stopped() {
                 break;
             }
-            let pause = if wanted { wait } else { LAST_RETRY };
+            let pause = match (wanted, refused) {
+                (_, true) => REFUSED_RETRY,
+                (true, false) => wait,
+                (false, false) => LAST_RETRY,
+            };
             wait = (wait * 2).min(LAST_RETRY);
             tokio::select! {
                 () = tokio::time::sleep(pause) => {}
@@ -264,18 +297,20 @@ impl Run {
             .upgrade()
             .ok_or_else(|| anyhow!("the host node has stopped"))?;
         let pubkey = self.identity.public_hex();
-        node.auth
-            .store()
-            .mesh()
-            .enrol(
-                &pubkey,
-                &self.spec.node_id,
-                &self.spec.node_name,
-                MeshRole::Peer,
-                None,
-                kampr_auth::now(),
-            )
-            .await?;
+        let mesh = node.auth.store().mesh();
+        if mesh.node(&pubkey).await?.is_some_and(|row| !row.active()) {
+            let why = format!("revoked here; {}", self.spec.reinstated);
+            return Err(Refusal { why, settled: true }.into());
+        }
+        mesh.enrol(
+            &pubkey,
+            &self.spec.node_id,
+            &self.spec.node_name,
+            MeshRole::Peer,
+            None,
+            kampr_auth::now(),
+        )
+        .await?;
         let secret = std::fs::read_to_string(&self.spec.key)
             .with_context(|| format!("reading {}", self.spec.key.display()))?;
         let carried = PeerStdio {
@@ -285,10 +320,13 @@ impl Run {
             hub_key: node.identity()?.public_hex(),
         };
         self.state.send_replace(ChildState::Starting);
-        let mut child = Command::new(&self.spec.argv[0])
+        let mut command = Command::new(&self.spec.argv[0]);
+        if matches!(self.spec.reach, Reach::Here) {
+            command.env(PeerStdio::ENV, carried.encode());
+        }
+        let mut child = command
             .args(&self.spec.argv[1..])
             .envs(self.spec.env.iter().map(|(k, v)| (k, v)))
-            .env(PeerStdio::ENV, carried.encode())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -302,20 +340,42 @@ impl Run {
             bail!("the child's pipes were not handed over");
         };
         let name = self.spec.node_name.clone();
-        let _log = crate::mesh::AbortOnDrop(
-            tokio::spawn(async move {
-                let mut lines = tokio::io::BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    debug!(child = %name, "{line}");
+        let said: Arc<Mutex<VecDeque<String>>> = Arc::default();
+        let heard = said.clone();
+        let mut log = tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                debug!(child = %name, "{line}");
+                let mut heard = heard.lock().unwrap();
+                if heard.len() == STDERR_KEPT {
+                    heard.pop_front();
                 }
-            })
-            .abort_handle(),
-        );
-        let ended = self.serve(&node, &pubkey, stdin, stdout).await;
+                heard.push_back(line);
+            }
+        });
+        let _log = crate::mesh::AbortOnDrop(log.abort_handle());
+        let mut ended = self.serve(&node, &pubkey, &carried, stdin, stdout).await;
         node.peers.disconnect(&pubkey);
+        let mut code = None;
+        if ended.is_err() {
+            let exited = tokio::time::timeout(EXITING, child.wait()).await;
+            code = exited.ok().and_then(Result::ok).and_then(|s| s.code());
+            let _ = tokio::time::timeout(EXITING, &mut log).await;
+        }
         let _ = child.start_kill();
         let _ = child.wait().await;
         self.pid.store(0, Ordering::Relaxed);
+        if let (Err(e), Reach::Far { explain, .. }) = (&ended, &self.spec.reach) {
+            let stderr: Vec<String> = said.lock().unwrap().iter().cloned().collect();
+            let refusal = explain.explain(&super::Ended {
+                code,
+                stderr,
+                error: format!("{e:#}"),
+            });
+            if let Some(refusal) = refusal {
+                ended = Err(refusal.into());
+            }
+        }
         ended
     }
 
@@ -323,9 +383,17 @@ impl Run {
         &mut self,
         node: &Arc<Node>,
         pubkey: &str,
-        stdin: tokio::process::ChildStdin,
+        carried: &PeerStdio,
+        mut stdin: tokio::process::ChildStdin,
         stdout: tokio::process::ChildStdout,
     ) -> Result<()> {
+        let mut stdout = tokio::io::BufReader::new(stdout);
+        if matches!(self.spec.reach, Reach::Far { .. }) {
+            tokio::select! {
+                met = hosted::meet(&mut stdout, &mut stdin, carried) => met?,
+                () = asked_to_stop(&mut self.stopping) => return Ok(()),
+            }
+        }
         let mut link = kampr_mesh::stdio::link(stdout, stdin);
         let (identity, presence) = (node.identity()?, node.presence());
         let accepted = tokio::select! {
@@ -350,9 +418,12 @@ impl Run {
         info!(child = %self.spec.node_name, node = %self.spec.node_id, "a child node is up");
         self.state.send_replace(ChildState::Up);
         self.fail(None);
+        let up = tokio::time::Instant::now();
         let (out, incoming) = link.split();
         let peers = node.peers.clone();
-        let mut serving = tokio::spawn(async move { peers.serve_adopted(accepted, out, incoming).await });
+        let via = self.spec.reach.via();
+        let mut serving =
+            tokio::spawn(async move { peers.serve_adopted(accepted, out, incoming, via).await });
         tokio::select! {
             _ = &mut serving => {}
             () = asked_to_stop(&mut self.stopping) => {
@@ -360,6 +431,7 @@ impl Run {
                 let _ = serving.await;
             }
         }
+        self.stood = up.elapsed();
         Ok(())
     }
 }

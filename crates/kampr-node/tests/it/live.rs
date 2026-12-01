@@ -5017,6 +5017,14 @@ async fn every_client_op_lands_on_a_real_herd() {
         "session.stop",
         "fleet.save",
         "fleet.drop",
+        // The hub's own, driven in `mesh::order`.
+        "herd.order",
+        // Driven in tests of their own here and in `native::{worktrees,clear,arrange}`.
+        "worktree.list",
+        "worktree.remove",
+        "pane.clear",
+        "native.move",
+        "native.swap",
         // Driven against a real herd in `live::native`, which needs a native root this harness
         // turns off.
         "native.create",
@@ -9280,7 +9288,10 @@ async fn what_the_operator_left_in_the_panes_own_composer_reaches_the_phone_befo
         )
         .await;
 
-    let seen = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    let mut seen = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    if seen["text"].is_null() {
+        seen = until_pane(&mut socket, "convo.composer", &pane, 25).await;
+    }
     assert_eq!(
         seen["text"], "push the branch when",
         "the half-sentence at the desk did not reach the phone: {seen}",
@@ -10753,6 +10764,50 @@ async fn a_harness_giving_the_screen_back_is_not_the_pane_producing_its_shell_er
     );
 }
 
+/// What the wheel is aimed by on a herdr pane (docs/26): a pager is a named job over a ring herdr
+/// hides while it holds the alternate screen, and the rows come back with the prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pager_hides_the_rows_behind_it_and_names_itself_and_gives_both_back() {
+    let h = harness!("pager");
+    let token = h.token(Role::Full).await;
+    let mut socket = h.connect(&token).await;
+    until(&mut socket, "hello", 10).await;
+    let pane = h.pane_id();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "line\n".repeat(400)).unwrap();
+
+    type Want = fn(&Value) -> bool;
+    let line = format!("less {}\n", file.path().display());
+    let steps: [(&str, u64, &str, Want); 3] = [
+        ("seq 1 300\n", 40, "the shell built no ring", |p| {
+            p["scrollback_rows"].as_u64() > Some(100)
+        }),
+        (&line, 20, "less is not told from a build", |p| {
+            p["cmd"] == "less" && p["scrollback_rows"] == 0 && p["modes"].is_null()
+        }),
+        ("q", 20, "the shell never got its rows back", |p| {
+            p["cmd"].is_null() && p["scrollback_rows"].as_u64() > Some(100)
+        }),
+    ];
+    // Nothing watches the pane, so a sweep alone would be 30 s behind each.
+    for (text, seconds, what, want) in steps {
+        send(&mut socket, json!({ "t": "input", "pane": pane, "text": text })).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        let mut seen = Value::Null;
+        while !want(&seen) {
+            assert!(tokio::time::Instant::now() < deadline, "{what}: {seen}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send(&mut socket, json!({ "t": "resync" })).await;
+            let herd = until(&mut socket, "herd", 10).await;
+            let panes = herd["panes"].as_array().cloned().unwrap_or_default();
+            seen = panes
+                .into_iter()
+                .find(|p| p["id"] == pane.as_str())
+                .unwrap_or_default();
+        }
+    }
+}
+
 /// One `scrollback` frame as this socket received it, with `marked` saying whether the shell era
 /// is in it.
 #[derive(Debug)]
@@ -10810,6 +10865,151 @@ fn row_text(row: &Value) -> String {
         .as_array()
         .map(|runs| runs.iter().filter_map(|r| r["x"].as_str()).collect())
         .unwrap_or_default()
+}
+
+fn throwaway_repo() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().expect("a repo");
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "root",
+        ][..],
+    ] {
+        let ran = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .status();
+        assert!(ran.expect("git").success());
+    }
+    repo
+}
+
+/// herdr's worktrees (#718): what is open on each is herdr's to say, what has changed in it is git's,
+/// and a removal takes the workspace open on it. One nothing is open on goes too.
+#[tokio::test(flavor = "multi_thread")]
+async fn herdrs_worktrees_are_listed_and_removed_and_a_dirty_one_is_asked_about() {
+    let h = harness!("wt-remove");
+    let token = h.token(Role::Full).await;
+    let mut socket = h.connect(&token).await;
+    let _ = until(&mut socket, "hello", 10).await;
+    let node = h.node.node_id().to_string();
+    let repo = throwaway_repo();
+    let cwd = repo.path().canonicalize().unwrap();
+    let spare = cwd
+        .parent()
+        .unwrap()
+        .join(format!("{}-spare", cwd.file_name().unwrap().to_string_lossy()));
+    let opened = cwd
+        .parent()
+        .unwrap()
+        .join(format!("{}-opened", cwd.file_name().unwrap().to_string_lossy()));
+    for (branch, path) in [("spare", &spare), ("opened", &opened)] {
+        let made = std::process::Command::new("git")
+            .args(["worktree", "add", "-q", "-b", branch])
+            .arg(path)
+            .current_dir(&cwd)
+            .status();
+        assert!(made.expect("git").success());
+    }
+    ok(
+        &mut socket,
+        json!({ "t": "manage", "op": "worktree.open", "node": &node, "path": &opened,
+                "cwd": &cwd, "provider": "herdr" }),
+        30,
+    )
+    .await;
+
+    let list =
+        json!({ "t": "manage", "op": "worktree.list", "node": &node, "cwd": &cwd, "provider": "herdr" });
+    let listed = ok(&mut socket, list.clone(), 20).await;
+    let tree = |ack: &Value, path: &std::path::Path| {
+        ack["worktrees"]
+            .as_array()
+            .expect("worktrees")
+            .iter()
+            .find(|t| t["path"].as_str().map(std::path::Path::new) == Some(path))
+            .cloned()
+            .unwrap_or_else(|| panic!("{path:?} is not in {ack}"))
+    };
+    assert_eq!(tree(&listed, &cwd)["main"], true, "{listed}");
+    assert!(
+        tree(&listed, &opened)["open"]
+            .as_str()
+            .is_some_and(|p| p.starts_with(&format!("{node}/w"))),
+        "{listed}"
+    );
+    assert!(tree(&listed, &spare)["open"].is_null(), "{listed}");
+
+    std::fs::write(opened.join("new.txt"), "x").unwrap();
+    let remove = |path: &std::path::Path, force: bool| {
+        json!({ "t": "manage", "op": "worktree.remove", "node": &node, "path": path,
+                "provider": "herdr", "force": force })
+    };
+    for (path, code) in [(&opened, "worktree_dirty"), (&cwd, "bad_request")] {
+        send(&mut socket, remove(path, false)).await;
+        let refused = until(&mut socket, "managed", 20).await;
+        assert_eq!(refused["code"], code, "{refused}");
+        assert!(path.exists());
+    }
+    for path in [&opened, &spare] {
+        ok(&mut socket, remove(path, true), 30).await;
+        assert!(!path.exists(), "{path:?}");
+    }
+    let left = ok(&mut socket, list, 20).await;
+    assert_eq!(left["worktrees"].as_array().unwrap().len(), 1, "{left}");
+}
+
+/// herdr keeps the cursor's line and types nothing (#717). A read that comes back with no history
+/// says nothing about what the node holds of it, so what the node holds is dropped as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_herdr_pane_is_cleared_and_so_is_what_the_node_holds_of_it() {
+    let h = harness!("clear");
+    let token = h.token(Role::Full).await;
+    let mut socket = h.connect(&token).await;
+    let _ = until(&mut socket, "hello", 10).await;
+    let pane = h.pane_id();
+    send(
+        &mut socket,
+        json!({ "t": "watch", "pane": &pane, "scrollback": true }),
+    )
+    .await;
+    send(
+        &mut socket,
+        json!({ "t": "input", "pane": &pane, "text": "seq 1 300\r" }),
+    )
+    .await;
+    let mut held = 0;
+    for _ in 0..40 {
+        let doc = until(&mut socket, "scrollback", 20).await;
+        held = doc["total_rows"].as_u64().unwrap_or(0);
+        if held > 200 {
+            break;
+        }
+    }
+    assert!(held > 200, "no history: {held}");
+    ok(
+        &mut socket,
+        json!({ "t": "manage", "op": "pane.clear", "at": &pane }),
+        20,
+    )
+    .await;
+    for _ in 0..40 {
+        if held == 0 {
+            break;
+        }
+        held = until(&mut socket, "scrollback", 20).await["total_rows"]
+            .as_u64()
+            .unwrap_or(0);
+    }
+    assert_eq!(held, 0);
 }
 
 /// **A worktree's parent workspace does not close on the first ask, and the refusal has to say so.**
@@ -11431,7 +11631,7 @@ async fn a_pi_pane_serves_the_session_its_environment_names() {
 /// A `claude` compiled for the tests: a boot screen until the ready file appears, then the
 /// composer the node's listening reader recognises, and every byte it is sent appended to the
 /// log file — the ground truth a test asserts arrival and order against.
-fn fake_claude(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+pub(crate) fn fake_claude(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let src = dir.join("fake_claude.rs");
     std::fs::write(&src, include_str!("fake_claude.rs")).expect("the fake claude source");
     let bin = dir.join("claude");

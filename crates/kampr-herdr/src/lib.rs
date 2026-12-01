@@ -10,7 +10,7 @@ pub use model::{
     AgentStatus, Command, ForegroundProcess, Hit, Matches, Pane, ProcessInfo, Snapshot, SnapshotReply,
 };
 pub use observe::{Observer, StreamEvent};
-pub use rpc::{Herdr, RpcError, Sub};
+pub use rpc::{Herdr, RpcError, Sub, not_running};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;

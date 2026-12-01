@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import dev.kampr.shared.net.KamprHost
 import dev.kampr.shared.net.UploadSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -81,19 +80,12 @@ private fun read(context: Context, uri: Uri): PickedFile? {
         }
     }.getOrNull()
     val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-    return bytes?.takeIf { it.isNotEmpty() }?.let { PickedFile(name, resolver.getType(uri), it) }
+    return bytes?.let { PickedFile(name, resolver.getType(uri), it) }
 }
 
 // **Android delivers a pasted file to one place: the text field it was pasted into.** There is no
-// page-wide event to listen for, so the queue here is fed by [`acceptsPastedFiles`] on the composer
-// rather than by anything this function can install, and it simply waits — a pane with no field on
-// it is a pane where no paste will ever arrive, which is a wait rather than a refusal.
-//
-// Buffered rather than rendezvous: the reader spends most of a paste's life encoding the previous
-// file and sending it, and a clipboard that arrives during that must be kept.
-private val pasted = Channel<PickedFile>(capacity = 8)
-
-actual suspend fun pastedFile(): PickedFile? = pasted.receive()
+// page-wide event to listen for, so [`acceptsPastedFiles`] on the composer is what hears one.
+internal actual fun watchPastes() = Unit
 
 // **Only a `BasicTextField` built on a `TextFieldState` can feed this** (#368). It is applied to
 // the composer's own column rather than to the field, which is what makes the same modifier a
@@ -114,7 +106,7 @@ actual fun Modifier.acceptsPastedFiles(): Modifier {
     return contentReceiver { content ->
         content.consume { item ->
             val uri = item.uri ?: return@consume false
-            scope.launch(Dispatchers.IO) { read(context, uri)?.let { pasted.send(it) } }
+            pasteTarget()?.let { take -> scope.launch(Dispatchers.IO) { read(context, uri)?.let(take) } }
             true
         }
     }

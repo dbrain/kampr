@@ -21,6 +21,7 @@ private val EVERY_SCREEN = listOf(
     Screen.Devices,
     Screen.Appearance,
     Screen.Notifications,
+    Screen.Keyboard,
 )
 
 // Android gives the window one gesture for "out of here" and finishes the activity when nothing
@@ -62,7 +63,7 @@ class SystemBackTest {
     // Back walks the ladder it was led down: the settings rungs go up to Setup, never straight out.
     @Test
     fun aSettingsRungLeadsBackToSettings() {
-        for (screen in listOf(Screen.Devices, Screen.Appearance, Screen.Notifications)) {
+        for (screen in listOf(Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard)) {
             assertEquals(Screen.Setup, backTarget(screen, Breakpoint.Portrait, paired = true), "$screen")
         }
     }

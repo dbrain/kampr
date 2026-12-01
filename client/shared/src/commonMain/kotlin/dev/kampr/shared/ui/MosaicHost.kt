@@ -10,7 +10,7 @@ import dev.kampr.shared.theme.Kampr
 // The mosaic is several renderers at once over the merged herd, so it lives outside shared for
 // the same reason the terminal does: shared owns the seam, the module owns the surface.
 interface MosaicHost {
-    val available: Boolean get() = true
+    val available: Boolean
 
     @Composable
     fun Mosaic(

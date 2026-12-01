@@ -34,7 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.BorderSpec
-import dev.kampr.shared.theme.GlyphGaps
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.withGlyphFallback
 
@@ -66,10 +65,7 @@ fun KText(
 @Composable
 fun glyphFallback(text: String, style: TextStyle): AnnotatedString? {
     val fonts = Kampr.tokens.fonts
-    val gaps = when (style.fontFamily) {
-        fonts.mono, fonts.terminal -> if (style.fontFamily == fonts.terminal) GlyphGaps.none else fonts.monoGaps
-        else -> fonts.uiGaps
-    }
+    val gaps = fonts.gapsIn(style.fontFamily)
     return remember(text, gaps, fonts.terminal) { text.withGlyphFallback(gaps, fonts.terminal) }
 }
 
@@ -78,12 +74,9 @@ fun glyphFallback(text: String, style: TextStyle): AnnotatedString? {
 @Composable
 fun AnnotatedString.glyphFallback(style: TextStyle): AnnotatedString {
     val fonts = Kampr.tokens.fonts
-    val gaps = when (style.fontFamily) {
-        fonts.mono, fonts.terminal -> if (style.fontFamily == fonts.terminal) GlyphGaps.none else fonts.monoGaps
-        else -> fonts.uiGaps
-    }
+    val gaps = fonts.gapsIn(style.fontFamily)
     val source = this
-    return remember(source, gaps, fonts.terminal) { source.withGlyphFallback(gaps, fonts.terminal) }
+    return remember(source, gaps, fonts) { source.withGlyphFallback(gaps, fonts.terminal, fonts::gapsIn) }
 }
 
 @Composable
@@ -184,6 +177,9 @@ fun Divider(modifier: Modifier = Modifier) {
     Box(modifier.background(Kampr.tokens.color.line))
 }
 
+// The room a caption keeps from its button's edge, whether or not the button was given a width.
+internal val ACTION_PAD = 14.dp
+
 // A button's caption is chrome. Dragging across a screen to copy what it says must not splice
 // the words on its buttons into the paste.
 @Composable
@@ -206,7 +202,7 @@ fun PrimaryAction(
             .edge(tokens.card, shape)
             .touchable()
             .action(label ?: text, onClick, shape, enabled = enabled)
-            .padding(vertical = vertical),
+            .padding(horizontal = ACTION_PAD, vertical = vertical),
         contentAlignment = Alignment.Center,
     ) {
         DisableSelection { KText(text, style, if (enabled) tokens.color.onAccent else tokens.color.mute) }
@@ -231,7 +227,7 @@ fun QuietAction(
             .edge(tokens.card, shape)
             .touchable()
             .action(label ?: text, onClick, shape, enabled = enabled)
-            .padding(vertical = vertical),
+            .padding(horizontal = ACTION_PAD, vertical = vertical),
         contentAlignment = Alignment.Center,
     ) {
         DisableSelection { KText(text, style, if (enabled) tokens.color.text else tokens.color.mute) }

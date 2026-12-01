@@ -2,10 +2,6 @@ package dev.kampr.terminal
 
 import dev.kampr.shared.platform.touchBrowser
 import dev.kampr.terminal.input.PaneChord
-import dev.kampr.terminal.input.deliverChordsTo
-import dev.kampr.terminal.input.deliverInputTo
-import dev.kampr.terminal.input.deliverKeysTo
-import dev.kampr.terminal.input.drainInput
 import dev.kampr.terminal.input.focusInput
 import dev.kampr.terminal.input.holdsInput
 import dev.kampr.terminal.input.installInput
@@ -396,45 +392,35 @@ class BrowserInputTest {
 
     @Test
     fun aKeyPressedOnTheFocusedInputArrivesAsItsEscapeSequence() {
-        installInput()
-        focusInput(true)
-        drainInput()
+        val pane = StandingPane()
         typeKey("Enter")
-        assertEquals("\r", drainInput(), "a hardware Enter never reached the pane")
+        assertEquals("\r", pane.typed(), "a hardware Enter never reached the pane")
         typeKey("ArrowUp")
-        assertEquals("\u001b[A", drainInput(), "a hardware arrow never reached the pane")
-        focusInput(false)
+        assertEquals("\u001b[A", pane.typed(), "a hardware arrow never reached the pane")
+        pane.leave()
     }
 
     // Every physical keyboard sends a back-tab for shift+tab; the handler used to send a plain
     // tab, so the pane read the two as one.
     @Test
     fun aShiftTabFromHardwareIsABacktab() {
-        installInput()
-        focusInput(true)
-        drainInput()
+        val pane = StandingPane()
         shiftKey("Tab")
-        assertEquals("\u001b[Z", drainInput(), "shift+tab reached the pane as a plain tab")
-        focusInput(false)
+        assertEquals("\u001b[Z", pane.typed(), "shift+tab reached the pane as a plain tab")
+        pane.leave()
     }
 
     // A legacy terminal sends the same byte for Enter and shift+Enter, so the pane cannot tell
-    // them apart out of the text stream: the chord is a named key, delivered beside the queue.
+    // them apart out of the text stream: the chord is a named key, delivered beside the text.
     @Test
     fun aShiftEnterFromHardwareIsANamedKey() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val named = mutableListOf<String>()
-        deliverKeysTo { named += it }
+        val pane = StandingPane()
         try {
             shiftKey("Enter")
-            assertEquals(listOf("shift+enter"), named, "the chord never left as a key")
-            assertEquals("", drainInput(), "the chord also leaked into the text stream")
+            assertEquals(listOf("shift+enter"), pane.named, "the chord never left as a key")
+            assertEquals("", pane.typed(), "the chord also leaked into the text stream")
         } finally {
-            deliverKeysTo(null)
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -444,21 +430,16 @@ class BrowserInputTest {
     // never an `ESC` delivered on its own with the `CR` behind it.
     @Test
     fun altEnterLeavesTheBrowserAsOneKeystrokeRatherThanAnEscapeAndAnEnter() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val delivered = mutableListOf<String>()
-        deliverInputTo { delivered += it }
+        val pane = StandingPane()
         try {
             altKey("Enter")
             assertEquals(
                 listOf("\u001b\r"),
-                delivered,
+                pane.delivered,
                 "alt+enter left the browser as something other than one Escape-Return keystroke",
             )
         } finally {
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -466,11 +447,7 @@ class BrowserInputTest {
     // prompt box sent the message. The alt was let go of before the return went down.
     @Test
     fun anAltLetGoJustBeforeTheReturnStillRidesIt() = runTest {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val delivered = mutableListOf<String>()
-        deliverInputTo { delivered += it }
+        val pane = StandingPane()
         try {
             val cases = listOf<Triple<String, String, suspend () -> Unit>>(
                 Triple("let go just before", "\u001b\r") {
@@ -492,16 +469,15 @@ class BrowserInputTest {
             )
             for ((what, sent, before) in cases) {
                 before()
-                delivered.clear()
+                pane.delivered.clear()
                 bareKey("keydown", "Enter")
-                assertEquals(listOf(sent), delivered, what)
+                assertEquals(listOf(sent), pane.delivered, what)
                 bareKey("keyup", "AltGraph")
                 if (sent != "\r") continue
                 withContext(Dispatchers.Default) { delay(300) }
             }
         } finally {
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -512,22 +488,17 @@ class BrowserInputTest {
     // So the frames are taken away outright here: delivery that needs one does not deliver.
     @Test
     fun aKeystrokeReachesThePaneWithNoAnimationFrameHavingRun() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val typed = StringBuilder()
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             parkTheTab()
             typeKey("Enter")
-            assertEquals("\r", typed.toString(), "a keystroke was still waiting for a frame")
+            assertEquals("\r", pane.typed(), "a keystroke was still waiting for a frame")
             typeText("x")
-            assertEquals("\rx", typed.toString(), "a typed character was still waiting for a frame")
+            assertEquals("x", pane.typed(), "a typed character was still waiting for a frame")
             assertEquals(0, framesAskedFor(), "delivering a keystroke asked for an animation frame")
         } finally {
             showTheTab()
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -538,37 +509,28 @@ class BrowserInputTest {
     // a hidden tab does not throttle, and there is no clock left to park.
     @Test
     fun aTabThatIsHiddenDeliversWhatIsTypedAtItInsteadOfHoardingItUntilItIsShown() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val typed = StringBuilder()
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             parkTheTab()
             typeText("l")
             typeText("s")
             typeKey("Enter")
-            assertEquals("ls\r", typed.toString(), "a hidden tab hoarded what was typed at it")
+            assertEquals("ls\r", pane.typed(), "a hidden tab hoarded what was typed at it")
             showTheTab()
-            assertEquals("ls\r", typed.toString(), "the tab coming back delivered something twice")
+            assertEquals("", pane.typed(), "the tab coming back delivered something twice")
         } finally {
             showTheTab()
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
-    // Ordering is the only reason the queue is still there. An IME's `compositionupdate` fires
+    // An IME's `compositionupdate` fires
     // between the `beforeinput` of the keys typed around it, and the diff against what was
     // composed last is only correct read in the order it arrived — so delivering per event rather
     // than per frame has to produce the same bytes, in the same order, once each.
     @Test
     fun anImeCommitBetweenTwoTypedKeysArrivesInTheOrderItWasTyped() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val typed = StringBuilder()
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             typeText("a")
             composeKey("compositionstart", "")
@@ -580,32 +542,11 @@ class BrowserInputTest {
             typeKey("Enter")
             assertEquals(
                 "aka\u007f\u007f\u304bb\r",
-                typed.toString(),
+                pane.typed(),
                 "the pane was sent something other than what was typed, in some other order",
             )
         } finally {
-            deliverInputTo(null)
-            focusInput(false)
-        }
-    }
-
-    // The seam the frame loop used to cover: it came round again whoever was listening, so a
-    // keystroke that landed between two panes was picked up by the next turn. Nothing comes round
-    // any more, so the handover itself has to carry what is waiting.
-    @Test
-    fun aKeystrokeThatLandedWithNoPaneToTakeItGoesToTheNextPaneRatherThanNowhere() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        deliverInputTo(null)
-        typeKey("ArrowUp")
-        val typed = StringBuilder()
-        try {
-            deliverInputTo { typed.append(it) }
-            assertEquals("\u001b[A", typed.toString(), "a keystroke typed between two panes was stranded")
-        } finally {
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -614,67 +555,45 @@ class BrowserInputTest {
     // and looked it straight up in the control table. `⌘C` hit the same branch, which made
     // Command-C a SIGINT on macOS.
     //
-    // This is the browser half, in a real browser: what the DOM handler queues, and what it lets
+    // This is the browser half, in a real browser: what the DOM handler sends, and what it lets
     // the page keep. The meaning of each chord is `paneChord`'s, tested against its own table.
     @Test
     fun theCopyAndPasteChordsAreTakenOffTheKeyPathInsteadOfBeingSentToThePane() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val chords = mutableListOf<PaneChord>()
-        val typed = StringBuilder()
-        deliverChordsTo { chords += it }
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             for (chord in listOf("c" to PaneChord.Copy, "v" to PaneChord.Paste)) {
-                chords.clear()
-                typed.clear()
+                pane.chords.clear()
                 assertFalse(
                     chordKey(chord.first.uppercase(), ctrl = true, meta = false, shift = true),
                     "ctrl+shift+${chord.first} left the page its default",
                 )
-                assertEquals(listOf(chord.second), chords, "ctrl+shift+${chord.first} reached nothing")
-                assertEquals("", typed.toString(), "ctrl+shift+${chord.first} was sent to the pane as bytes")
+                assertEquals(listOf(chord.second), pane.chords, "ctrl+shift+${chord.first} reached nothing")
+                assertEquals("", pane.typed(), "ctrl+shift+${chord.first} was sent to the pane as bytes")
 
-                chords.clear()
+                pane.chords.clear()
                 assertFalse(
                     chordKey(chord.first, ctrl = false, meta = true, shift = false),
                     "the command chord left the page its default",
                 )
-                assertEquals(listOf(chord.second), chords, "the command chord reached nothing")
-                assertEquals("", typed.toString(), "the command chord was sent to the pane as bytes")
+                assertEquals(listOf(chord.second), pane.chords, "the command chord reached nothing")
+                assertEquals("", pane.typed(), "the command chord was sent to the pane as bytes")
             }
         } finally {
-            deliverChordsTo(null)
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
-    // ctrl+K opens the palette, and the input it would have reached is a DOM element Compose never
-    // sees — so the browser half has to hand it back rather than queue `^K`, and ctrl+shift+K is
+    // The palette takes ctrl+K before the pane sees it (BrowserPaletteTest), and ctrl+shift+K is
     // where `^K` went.
     @Test
-    fun ctrlKIsHandedBackForThePaletteAndCtrlShiftKIsStillKillLine() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val chords = mutableListOf<PaneChord>()
-        val typed = StringBuilder()
-        deliverChordsTo { chords += it }
-        deliverInputTo { typed.append(it) }
+    fun ctrlShiftKIsKillLine() {
+        val pane = StandingPane()
         try {
-            assertFalse(chordKey("k", ctrl = true, meta = false, shift = false), "ctrl+K left the browser its default")
-            assertEquals(listOf(PaneChord.Palette), chords, "ctrl+K reached nothing")
-            assertEquals("", typed.toString(), "ctrl+K was sent to the pane as bytes")
-            chords.clear()
             chordKey("K", ctrl = true, meta = false, shift = true)
-            assertEquals("\u000b", typed.toString(), "ctrl+shift+K stopped sending ^K")
-            assertTrue(chords.isEmpty(), "ctrl+shift+K was taken for the palette")
+            assertEquals("\u000b", pane.typed(), "ctrl+shift+K stopped sending ^K")
+            assertTrue(pane.chords.isEmpty(), "ctrl+shift+K was taken for a copy")
         } finally {
-            deliverChordsTo(null)
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -682,24 +601,15 @@ class BrowserInputTest {
     // the whole of a terminal, and a shifted one that is not C or V still is too.
     @Test
     fun aPlainControlChordStillReachesThePaneAsItsByte() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val chords = mutableListOf<PaneChord>()
-        val typed = StringBuilder()
-        deliverChordsTo { chords += it }
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             chordKey("c", ctrl = true, meta = false, shift = false)
-            assertEquals("\u0003", typed.toString(), "ctrl+C stopped interrupting the pane")
-            typed.clear()
+            assertEquals("\u0003", pane.typed(), "ctrl+C stopped interrupting the pane")
             chordKey("A", ctrl = true, meta = false, shift = true)
-            assertEquals("\u0001", typed.toString(), "ctrl+shift+A stopped producing its control byte")
-            assertTrue(chords.isEmpty(), "a control chord was taken for a copy")
+            assertEquals("\u0001", pane.typed(), "ctrl+shift+A stopped producing its control byte")
+            assertTrue(pane.chords.isEmpty(), "a control chord was taken for a copy")
         } finally {
-            deliverChordsTo(null)
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 
@@ -708,13 +618,7 @@ class BrowserInputTest {
     // `⌘L` both interrupted the pane and never reached the browser.
     @Test
     fun aCommandChordThatIsNotCopyOrPasteIsLeftEntirelyToTheBrowser() {
-        installInput()
-        focusInput(true)
-        drainInput()
-        val chords = mutableListOf<PaneChord>()
-        val typed = StringBuilder()
-        deliverChordsTo { chords += it }
-        deliverInputTo { typed.append(it) }
+        val pane = StandingPane()
         try {
             for (key in listOf("t", "w", "l", "r")) {
                 assertTrue(
@@ -722,12 +626,10 @@ class BrowserInputTest {
                     "the browser's own command-$key was swallowed by the pane",
                 )
             }
-            assertEquals("", typed.toString(), "a command chord was sent to the pane as a control byte")
-            assertTrue(chords.isEmpty(), "a command chord was taken for a copy")
+            assertEquals("", pane.typed(), "a command chord was sent to the pane as a control byte")
+            assertTrue(pane.chords.isEmpty(), "a command chord was taken for a copy")
         } finally {
-            deliverChordsTo(null)
-            deliverInputTo(null)
-            focusInput(false)
+            pane.leave()
         }
     }
 }

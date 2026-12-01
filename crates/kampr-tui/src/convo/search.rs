@@ -43,6 +43,10 @@ impl Search {
         self.prompt = Some(Prompt::new(false));
     }
 
+    pub fn paste(&mut self, line: &str) -> bool {
+        Prompt::paste(&mut self.prompt, line)
+    }
+
     pub fn key(&mut self, key: crossterm::event::KeyEvent) -> Took {
         let Some(prompt) = self.prompt.as_mut() else {
             return Took::Ignored;

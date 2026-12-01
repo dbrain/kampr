@@ -14,6 +14,7 @@ import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalSafeArea
@@ -50,6 +51,7 @@ private val HERD: Herd = (
 private val RECORDS = mapOf(
     BOX to listOf(
         ResumeRecord("01k8/74877", "notes", listOf("/usr/bin/nvim", "-S", "/home/u/.local/state/nvim/notes.vim"), "/home/u/notes"),
+        ResumeRecord("01k7/shell", "build box", listOf("/usr/bin/zsh", "-l"), "/home/u/dev/kampr", true, 1_796_000_000L - 3 * 3600, "My API"),
         ResumeRecord("01k9/1102", null, listOf("sh", "-c", "tail -f log; \$(reboot)"), "/home/u"),
     ),
 )
@@ -62,7 +64,7 @@ private object Asking : ManageIo {
     override fun resumable(nodeId: String): List<ResumeRecord> = RECORDS[nodeId].orEmpty()
 }
 
-private object Unpainted : PaneSurfaces {
+private object Unpainted : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
@@ -105,7 +107,7 @@ class ProgramResumeArtboardTest {
 
     @Test
     fun herd() = board("program-resume-herd", 411, 900) {
-        HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null)
+        HerdPortrait(HERD, ConnectionStatus.Live("full"), 1_796_000_000_000.0, 12.0, emptyList(), {}, null)
     }
 
     @Test

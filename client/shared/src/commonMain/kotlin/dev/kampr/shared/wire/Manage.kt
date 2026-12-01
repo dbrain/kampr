@@ -128,8 +128,8 @@ sealed interface ManageOp {
         override val op: String get() = "focus"
     }
 
-    // Herdr's starts in the pane `at` names. A Kampr one starts beside a Kampr pane `at` names, or
-    // as a new tab of `workspace`, or on its own on `node`.
+    // Herdr's starts in the pane `at` names. A Kampr one starts in the directory and the workspace of
+    // the Kampr pane `at` names, split beside it with a `direction`, or on its own on `node`.
     data class AgentStart(
         val kind: String,
         val at: String? = null,
@@ -139,6 +139,7 @@ sealed interface ManageOp {
         val workspace: String? = null,
         val cwd: String? = null,
         val provider: String? = null,
+        val direction: SplitDirection? = null,
     ) : ManageOp {
         override val op: String get() = "agent.start"
     }
@@ -162,6 +163,55 @@ sealed interface ManageOp {
         val provider: String? = null,
     ) : ManageOp {
         override val op: String get() = "worktree.open"
+    }
+
+    data class WorktreeList(val node: String, val cwd: String, val provider: String? = null) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "worktree.list"
+        }
+    }
+
+    // `force` is the operator's yes to a `worktree_dirty` refusal, never the first press. `cwd` is its
+    // repository, where git is asked about one whose directory is gone.
+    data class WorktreeRemove(
+        val node: String,
+        val path: String,
+        val provider: String? = null,
+        val force: Boolean = false,
+        val cwd: String? = null,
+    ) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "worktree.remove"
+        }
+    }
+
+    data class PaneClear(val at: String) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "pane.clear"
+        }
+    }
+
+    // Out of its split to stand alone, or beside another session of the same machine.
+    data class NativeMove(
+        val at: String,
+        val beside: String? = null,
+        val direction: SplitDirection? = null,
+    ) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "native.move"
+        }
+    }
+
+    data class LeaveWorkspace(val at: String) : ManageOp {
+        override val op: String get() = NativeMove.OP
     }
 
     data class LayoutExport(val at: String) : ManageOp {
@@ -230,6 +280,11 @@ sealed interface ManageOp {
     // automatic half is a reduction rather than a filter, so this is the part that actually holds.
     data class FleetDrop(val entry: String) : ManageOp {
         override val op: String get() = "fleet.drop"
+    }
+
+    // The hub's own, so it names no `node` to be routed by.
+    data class HerdOrder(val nodes: List<String>) : ManageOp {
+        override val op: String get() = "herd.order"
     }
 
     // A session Kampr keeps itself, with no herdr behind it (docs/17). `node` routes it the way it
@@ -430,6 +485,7 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             opt("name", name)
             if (args.isNotEmpty()) put("args", buildJsonArray { args.forEach { add(JsonPrimitive(it)) } })
             opt("provider", provider)
+            opt("direction", direction?.wire)
         }
 
         is ManageOp.WorktreeCreate -> {
@@ -447,6 +503,33 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             opt("cwd", cwd)
             opt("label", label)
             opt("provider", provider)
+        }
+
+        is ManageOp.WorktreeList -> {
+            put("node", node)
+            put("cwd", cwd)
+            opt("provider", provider)
+        }
+
+        is ManageOp.WorktreeRemove -> {
+            put("node", node)
+            put("path", path)
+            opt("provider", provider)
+            if (force) put("force", true)
+            opt("cwd", cwd)
+        }
+
+        is ManageOp.PaneClear -> put("at", at)
+
+        is ManageOp.NativeMove -> {
+            put("at", at)
+            opt("beside", beside)
+            opt("direction", direction?.wire)
+        }
+
+        is ManageOp.LeaveWorkspace -> {
+            put("at", at)
+            put("workspace", JsonNull)
         }
 
         is ManageOp.LayoutExport -> put("at", at)
@@ -482,6 +565,8 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
         }
 
         is ManageOp.FleetDrop -> put("entry", entry)
+
+        is ManageOp.HerdOrder -> put("nodes", buildJsonArray { nodes.forEach { add(JsonPrimitive(it)) } })
 
         is ManageOp.NativeCreate -> {
             put("node", node)
@@ -568,16 +653,41 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
     }
 }
 
+// One worktree `worktree.list` lists. `open` is a pane whose session is in it, `gone` one whose
+// directory has been deleted, `commits` those no branch or tag has, and `ignored` what git ignores in
+// it, in the node's words.
+@Immutable
+@Serializable
+data class Worktree(
+    val path: String,
+    val branch: String? = null,
+    val main: Boolean = false,
+    val dirty: Boolean = false,
+    val open: String? = null,
+    val gone: Boolean = false,
+    val commits: Int = 0,
+    val ignored: String? = null,
+)
+
 // One conversation `claude.resumable` lists: Claude's own session id, where it ran, and its first
 // prompt.
 @Serializable
 data class StoredConversation(val id: String, val cwd: String? = null, val title: String? = null)
 
 // One command `native.resumable` lists (docs/25): run as a list, never through a shell, so it is
-// shown escaped by `displayArgv`.
+// shown escaped by `displayArgv`. With `shell` it is a shell nobody registered, brought back under
+// what it last showed; `ended` is in seconds.
 @Immutable
 @Serializable
-data class ResumeRecord(val id: String, val label: String? = null, val argv: List<String> = emptyList(), val cwd: String? = null)
+data class ResumeRecord(
+    val id: String,
+    val label: String? = null,
+    val argv: List<String> = emptyList(),
+    val cwd: String? = null,
+    val shell: Boolean = false,
+    val ended: Long? = null,
+    val workspace: String? = null,
+)
 
 // Herdr's id grammar, which the node re-derives on every op: `w3` is a workspace, `w3:t1` a tab,
 // `w3:p2` a pane, all prefixed with the node id.

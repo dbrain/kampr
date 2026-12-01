@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ResumeRecord
 import dev.kampr.shared.wire.ServerMsg
 
@@ -19,7 +20,8 @@ private const val DROP = "resume-drop:"
 // machine in the `rid`.
 //
 // Asked once per machine per socket rather than per herd frame, which arrive with every status. A
-// machine that drops out of the herd and comes back may have rebooted, so it is asked again.
+// machine that drops out of the herd and comes back may have rebooted, and one that loses a session
+// has it to offer, so either is asked again.
 @Stable
 class ResumeOffers(
     private val send: (ClientMsg) -> Unit,
@@ -28,16 +30,19 @@ class ResumeOffers(
 ) {
     private var offered by mutableStateOf<Map<String, List<ResumeRecord>>>(emptyMap())
 
-    private val asked = HashSet<String>()
+    private val asked = HashMap<String, Set<String>>()
 
     fun on(node: String): List<ResumeRecord> = offered[node].orEmpty()
 
-    fun herd(nodes: List<NodeInfo>) {
+    fun herd(nodes: List<NodeInfo>, panes: List<PaneInfo> = emptyList()) {
         val keeping = nodes.filter { it.resume == true && it.isReachable }.map { it.id }.toSet()
-        asked.retainAll(keeping)
+        asked.keys.retainAll(keeping)
         offered = offered.filterKeys { it in keeping }
         for (node in keeping) {
-            if (asked.add(node)) send(ClientMsg.Manage(ManageOp.NativeResumable(node), ASK + node))
+            val lost = panes.filter { it.nodeId == node && it.exited != null && it.exited.code == null }.map { it.id }.toSet()
+            if (asked[node]?.containsAll(lost) == true) continue
+            asked[node] = lost
+            send(ClientMsg.Manage(ManageOp.NativeResumable(node), ASK + node))
         }
     }
 

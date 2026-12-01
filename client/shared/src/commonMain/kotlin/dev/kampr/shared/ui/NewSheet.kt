@@ -123,7 +123,8 @@ fun NewSheet(
     var base by remember { mutableStateOf(TextFieldValue()) }
     var sessionName by remember { mutableStateOf(TextFieldValue()) }
     var nativeCommand by remember { mutableStateOf(TextFieldValue()) }
-    var nativeDesk by remember { mutableStateOf(true) }
+    // On the desk a session is a herdr workspace as well, so it is asked for.
+    var nativeDesk by remember { mutableStateOf(false) }
     var muffitPrompt by remember { mutableStateOf(TextFieldValue()) }
     var muffitTerminal by remember { mutableStateOf(true) }
     var claudePrompt by remember { mutableStateOf(TextFieldValue()) }
@@ -132,6 +133,8 @@ fun NewSheet(
     var resumableRefusal by remember(node.id) { mutableStateOf<String?>(null) }
     var worktreePath by remember { mutableStateOf(TextFieldValue()) }
     var existingWorktree by remember { mutableStateOf(false) }
+    val worktrees = remember(node.id) { WorktreeList() }
+    var agentBeside by remember(node.id) { mutableStateOf(false) }
     var agentPane by remember(node.id) { mutableStateOf<String?>(null) }
     var agentName by remember { mutableStateOf(TextFieldValue()) }
     var agentFlags by remember { mutableStateOf(TextFieldValue()) }
@@ -177,6 +180,14 @@ fun NewSheet(
             stored = ack.resumable.orEmpty()
             return@LaunchedEffect
         }
+        if (ack.op == ManageOp.WorktreeList.OP) {
+            worktrees.listed(ack)
+            return@LaunchedEffect
+        }
+        if (ack.op == ManageOp.WorktreeRemove.OP) {
+            refusal = worktrees.removed(ack)
+            return@LaunchedEffect
+        }
         if (ack.op != inFlight) return@LaunchedEffect
         inFlight = null
         when {
@@ -213,6 +224,18 @@ fun NewSheet(
         resumableRefusal = null
         delay(RESUMABLE_SETTLE)
         onAsk(ManageOp.ClaudeResumable(node.id, resumeIn), "resumable-${++resumableAsks}")
+    }
+
+    // Every node since 0.1.165 names the ops it takes; one before puts a worktree in a workspace of
+    // its own, named after the branch.
+    val ownWorkspace = !viaHerdr && node.ops.isEmpty()
+    val lists = step == Step.Worktree && existingWorktree && ManageOp.WorktreeList.OP in node.ops
+    LaunchedEffect(lists, resumeIn, viaHerdr, live, worktrees.revision) {
+        worktrees.reset()
+        if (!live) worktrees.unanswered()
+        if (!lists || resumeIn == null) return@LaunchedEffect
+        delay(RESUMABLE_SETTLE)
+        onAsk(ManageOp.WorktreeList(node.id, resumeIn, PROVIDER_HERDR.takeIf { viaHerdr }), worktrees.ask())
     }
 
     fun run(op: ManageOp) {
@@ -253,7 +276,7 @@ fun NewSheet(
             Pick.Native -> "Start Kampr session" to startNative
 
             Pick.Workspace -> "Create workspace" to {
-                run(ManageOp.WorkspaceCreate(nodeId, cwd = trimmedCwd))
+                run(ManageOp.WorkspaceCreate(nodeId, cwd = trimmedCwd, provider = PROVIDER_HERDR))
             }
 
             Pick.Split -> "Split ${direction.wire}" to (
@@ -289,12 +312,7 @@ fun NewSheet(
             Pick.KamprAgent -> "Start ${kind ?: "an agent"}" to kind?.takeIf { it in kamprKinds }?.let { chosen ->
                 {
                     run(
-                        ManageOp.AgentStart(
-                            kind = chosen,
-                            at = kamprPane?.id,
-                            node = nodeId.takeIf { kamprPane == null },
-                            args = parseArgs(agentArgs.get(chosen)),
-                        ),
+                        kamprAgent(nodeId, chosen, kamprPane, agentBeside, parseArgs(agentArgs.get(chosen))),
                     )
                 }
             }
@@ -357,7 +375,8 @@ fun NewSheet(
     // Deeper than the sheet's own handler in `SystemBack`, so this is the one that answers while
     // a step is open: back walks the sheet's ladder before it closes the sheet.
     val stepBack = {
-        step = Step.Menu
+        if (worktrees.removing == null) step = Step.Menu
+        worktrees.remove(null)
         refusal = null
     }
     NavigationBackHandler(
@@ -367,6 +386,15 @@ fun NewSheet(
     )
 
     BottomSheet(breakpoint, onDismiss) {
+        worktrees.removing?.let { tree ->
+            val going = worktrees.going != null
+            RemoveWorktreePage(tree, worktrees.dirty, going, viaHerdr, breakpoint != Breakpoint.Portrait, stepBack, onDismiss) {
+                refusal = null
+                val op = ManageOp.WorktreeRemove(nodeId, tree.path, provider, worktrees.dirty != null, worktrees.repository)
+                onAsk(op, worktrees.askRemoval())
+            }
+            return@BottomSheet
+        }
         SheetHeader(
             title = when (step) {
                 Step.Menu -> "New"
@@ -430,6 +458,8 @@ fun NewSheet(
                             pick = Pick.KamprAgent
                         },
                         kamprLaunch = kind?.takeIf { pick == Pick.KamprAgent }?.let { commandLine(it, parseArgs(agentArgs.get(it))) },
+                        agentBeside = agentBeside,
+                        onAgentBeside = { agentBeside = it },
                         onMoreKinds = { allKinds = true },
                         agentPanes = ownPanes,
                         agentTarget = agentTarget,
@@ -448,25 +478,14 @@ fun NewSheet(
 
                     Step.Node -> Fields {
                         for (machine in nodes) {
-                            // `online` is whether the machine's *herdr* answers; `isReachable` is
-                            // whether its *kampr* does. A manage op is served by the node, and the node
-                            // starts a stopped herdr for one (#324, #325) — so a machine with a node
-                            // behind it is something to create on however cold its herdr is, and one
-                            // with no node behind it is not, whoever it belongs to.
-                            //
-                            // This asked `kind == "local"`, which is a different question that happens
-                            // to share an answer on exactly one machine. The operator rebooted a peer,
-                            // its kampr came back, its herdr did not, and the one surface that could
-                            // have started it refused: the machine was listed with its herdr socket
-                            // error under it and no way to press it.
-                            val cold = machine.herdrOn && !machine.online && machine.isReachable && !machine.isServing
+                            // A manage op is served by the node, and the node starts a stopped herdr
+                            // for one (#324, #325), so a machine that answers is one to create on.
                             SheetCard(
                                 icon = null,
                                 iconTint = null,
                                 title = machine.name,
                                 subtitle = when {
-                                    cold -> "Herdr is not running here — making something starts it"
-                                    !machine.isReachable -> machine.detail ?: "Unreachable"
+                                    !machine.isReachable -> machine.trouble ?: "Unreachable"
                                     machine.id == node.id -> "What this sheet is aimed at"
                                     machine.kind == "local" -> "The node this device is connected to"
                                     else -> "A paired machine"
@@ -540,18 +559,36 @@ fun NewSheet(
                             Modifier.fillMaxWidth(),
                         )
                         if (existingWorktree) {
+                            if (lists) {
+                                LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd) { cwd = it }
+                                WorktreeRows(
+                                    worktrees,
+                                    asked = resumeIn != null,
+                                    onOpen = { tree ->
+                                        when (val open = tree.open) {
+                                            null -> run(ManageOp.WorktreeOpen(nodeId, tree.path, trimmedCwd, trimmedLabel, provider))
+
+                                            else -> {
+                                                onCreated(open)
+                                                onDismiss()
+                                            }
+                                        }
+                                    },
+                                    removable = ManageOp.WorktreeRemove.OP in node.ops,
+                                )
+                            }
                             LabelledField("Path", "/home/dbrain/dev/kampr-feat-x", worktreePath) { worktreePath = it }
                         } else {
                             LabelledField("Branch", "feat/mesh-auth", branch) { branch = it }
                             LabelledField("Base", "main", base) { base = it }
                             LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd) { cwd = it }
                         }
-                        LabelledField("Label", "mesh-auth", label) { label = it }
+                        if (!ownWorkspace) LabelledField("Label", "mesh-auth", label) { label = it }
                         Note(
-                            if (viaHerdr) {
-                                "Herdr's own git support: a worktree for the branch, and a workspace opened on it."
-                            } else {
-                                "A git worktree for the branch, and a Kampr workspace opened on it."
+                            when {
+                                viaHerdr -> "Herdr's own git support: a worktree for the branch, and a workspace opened on it."
+                                ownWorkspace -> "A git worktree for the branch, and a Kampr workspace named after it with a session in it."
+                                else -> "A git worktree for the branch, and a Kampr session in it."
                             },
                         )
                     }
@@ -692,6 +729,8 @@ private fun Menu(
     onKind: (String) -> Unit,
     onKamprKind: (String) -> Unit,
     kamprLaunch: String?,
+    agentBeside: Boolean,
+    onAgentBeside: (Boolean) -> Unit,
     onMoreKinds: () -> Unit,
     agentPanes: List<PaneInfo>,
     agentTarget: PaneInfo?,
@@ -710,7 +749,7 @@ private fun Menu(
         onKeepFlags, onKind, onMoreKinds, node.name, agentPanes, agentTarget, agentPane, onAgentPane,
     )
     val extras = Extras(pane, pick, direction, ratio, sessions, { onStep(it, true) }, onPick, onDirection, onRatio)
-    val kampr = KamprPick(node, pick, muffit, kamprKinds, kind, kamprPane, kamprLaunch, onStep, onPick, onKamprKind)
+    val kampr = KamprPick(node, pick, muffit, kamprKinds, kind, kamprPane, kamprLaunch, agentBeside, onAgentBeside, onStep, onPick, onKamprKind)
     val tokens = Kampr.tokens
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         // First, because it governs everything under it: everything this sheet makes is made on
@@ -772,6 +811,8 @@ private class KamprPick(
     val kind: String?,
     val pane: PaneInfo?,
     val launch: String?,
+    val beside: Boolean,
+    val onBeside: (Boolean) -> Unit,
     val onStep: (Step, Boolean) -> Unit,
     val onPick: (Pick) -> Unit,
     val onKind: (String) -> Unit,
@@ -849,7 +890,7 @@ private fun KamprCards(compact: Boolean, kampr: KamprPick) {
             icon = KamprIcons.branch,
             iconTint = tokens.color.dim,
             title = "Kampr worktree",
-            subtitle = "A branch in its own directory, and a workspace on it",
+            subtitle = "A branch in its own directory, and a session in it",
             compact = compact,
             onClick = if (native) ({ onStep(Step.Worktree) }) else null,
         )
@@ -872,12 +913,15 @@ private fun KamprCards(compact: Boolean, kampr: KamprPick) {
                     }
                     kampr.launch?.let { line ->
                         KText(
-                            listOfNotNull(line, kampr.pane?.let { "beside ${paneTitle(it)}" }).joinToString(" · "),
+                            listOfNotNull(line, kampr.pane?.cwd).joinToString(" · "),
                             tokens.type.meta,
                             tokens.color.dim,
                             Modifier.named("Starts $line"),
                             maxLines = 2,
                         )
+                        kampr.pane?.let { pane ->
+                            Toggle(kampr.beside, "Beside ${paneTitle(pane)}", "Split from it, rather than on its own", kampr.onBeside)
+                        }
                     }
                 }
             }

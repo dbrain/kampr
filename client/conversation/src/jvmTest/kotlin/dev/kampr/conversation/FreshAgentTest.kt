@@ -81,14 +81,16 @@ class FreshAgentTest {
 
     @Test
     fun whatIsTypedBeforeTheFirstRecordGoesToThePaneItself() = runComposeUiTest {
-        val io = conversation(demoInfo(conversation = false, converses = true, status = "idle"))
+        val store = KamprStore()
+        val io = conversation(demoInfo(conversation = false, converses = true, status = "idle"), store)
         onNodeWithContentDescription(REPLY).performTextInput("run the tests")
         onNodeWithContentDescription("Send this reply to claude").performClick()
         waitForIdle()
+        val sent = store.pane(PANE_ID).sends.all.single()
         assertEquals(
-            listOf<ClientMsg>(ClientMsg.InputText(PANE_ID, "run the tests"), ClientMsg.InputText(PANE_ID, "\r")),
+            listOf<ClientMsg>(ClientMsg.InputText(PANE_ID, "run the tests"), ClientMsg.InputText(PANE_ID, "\r", id = sent.id)),
             io.sent.toList(),
-            "the first thing said to a fresh agent is typed at its prompt like any other reply",
+            "the first thing said to a fresh agent is typed at its prompt like any other reply, its Enter under the send's id",
         )
     }
 

@@ -1,4 +1,4 @@
-use super::{Area, Hosts, Row, Tab, host, push_pane, spread};
+use super::{Area, Hosts, Row, Spot, Tab, host, push_pane, spread};
 use crate::kind::has_terminal;
 use crate::theme::Theme;
 use kampr_client::NodeGroup;
@@ -136,7 +136,7 @@ pub(super) fn background<Q: Fn(&str) -> Option<String>>(
     look: &Look<'_, Q>,
 ) {
     for pane in branch.group.panes.iter().copied().filter(|p| !has_terminal(p)) {
-        push_pane(rows, pane, None, false, false, look.questions);
+        push_pane(rows, pane, Spot::default(), look.questions);
     }
 }
 
@@ -170,10 +170,10 @@ pub(super) fn containers<Q: Fn(&str) -> Option<String>>(
             rows.push(Row::Note(phrase(container, look.now)));
             let mut under = Vec::new();
             for pane in shells(branch, container) {
-                push_pane(&mut under, pane, None, false, false, look.questions);
+                push_pane(&mut under, pane, Spot::default(), look.questions);
             }
             if let Some(child) = child(branch, container) {
-                host(&mut under, child, look);
+                host(&mut under, child, look, true);
             }
             rows.extend(under.into_iter().map(|r| Row::Nested(Box::new(r))));
         }
@@ -202,9 +202,7 @@ pub(super) fn strays<Q: Fn(&str) -> Option<String>>(
         if !all && node.containers.iter().any(|c| c.child.as_deref() == Some(id)) {
             continue;
         }
-        let mut under = Vec::new();
-        host(&mut under, child, look);
-        rows.extend(under.into_iter().map(|r| Row::Nested(Box::new(r))));
+        host(rows, child, look, child.group.node.via.is_none());
     }
 }
 
@@ -275,8 +273,8 @@ pub(super) fn stopped_line<'a>(
     width: u16,
 ) -> Line<'a> {
     let text = match open {
-        true => format!("    hide {count} stopped"),
-        false => format!("    +{count} stopped"),
+        true => format!("   hide {count} stopped"),
+        false => format!("   +{count} stopped"),
     };
     Line::from(spread((text, lifted.fg(t.dim)), None, width, base)).style(base)
 }
@@ -310,14 +308,14 @@ pub(super) fn container_line<'a>(
     let tone = if alarm { t.blocked } else { t.working };
     let right = (!badges.is_empty()).then(|| (format!("{} ", badges.join(" ")), base.fg(tone)));
     let mut spans = vec![
-        Span::styled("  ", base),
+        Span::styled(" ", base),
         Span::styled(format!("{glyph} "), base.fg(colour)),
     ];
     let plus = shellable(entry);
     spans.extend(spread(
         (entry.name.clone(), lifted),
         right,
-        width.saturating_sub(if plus { 7 } else { 4 }),
+        width.saturating_sub(if plus { 6 } else { 3 }),
         base,
     ));
     if plus {

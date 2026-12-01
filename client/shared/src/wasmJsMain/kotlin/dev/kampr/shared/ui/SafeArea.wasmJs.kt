@@ -14,8 +14,7 @@ import androidx.compose.ui.unit.dp
 // two is the same fact `WindowInsets.ime` carries on Android, and it is the only way to get it
 // here: no Compose inset reports it on the web.
 // Pushed, not polled: a frame awaited to read this is a `requestAnimationFrame` and a repaint of
-// the whole scene, so polling it held every open tab at the display's refresh rate. There is one
-// caller, `systemSafeArea` at the app's root, so one listener slot is enough.
+// the whole scene, so polling it held every open tab at the display's refresh rate.
 private fun watchOsk(notify: (Double) -> Unit): Double = js(
     """
     (function () {
@@ -42,12 +41,16 @@ private fun watchOsk(notify: (Double) -> Unit): Double = js(
     """,
 )
 
+private val watchers = Claims<(Double) -> Unit>()
+
 @Composable
 internal actual fun imeInset(): Dp {
     var inset by remember { mutableStateOf(0.dp) }
     DisposableEffect(Unit) {
-        inset = watchOsk { inset = it.dp }.dp
-        onDispose { watchOsk {} }
+        val watcher = { px: Double -> inset = px.dp }
+        watchers.take(watcher)
+        watcher(watchOsk { watchers.holder?.invoke(it) })
+        onDispose { watchers.release(watcher) }
     }
     return inset
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.ConversationPalette
 import dev.kampr.conversation.rememberConversationPalette
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.glyphFallback
 
 data class SideCell(val number: Int, val text: String, val changed: Boolean)
@@ -93,9 +94,10 @@ fun diffCounts(diff: String): DiffCounts {
 // out at once.
 @Composable
 fun SideBySideDiff(diff: String, modifier: Modifier = Modifier) {
+    val tokens = Kampr.tokens
     val palette = rememberConversationPalette()
     val rows = remember(diff) { sideBySide(diff) }
-    val gutter = remember(rows) { gutterFor(rows) }
+    val gutter = rememberDigitWidth(tokens.code(tokens.type.micro)) * remember(rows) { gutterDigits(rows) } + 6.dp
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
         items(rows.size) { index ->
             when (val row = rows[index]) {
@@ -111,11 +113,11 @@ fun SideBySideDiff(diff: String, modifier: Modifier = Modifier) {
     }
 }
 
-private fun gutterFor(rows: List<SideRow>): Dp {
+private fun gutterDigits(rows: List<SideRow>): Int {
     val widest = rows.maxOfOrNull { row ->
         if (row is SideRow.Pair) maxOf(row.left?.number ?: 0, row.right?.number ?: 0) else 0
     } ?: 0
-    return (widest.toString().length * 7 + 6).dp
+    return widest.toString().length
 }
 
 @Composable
@@ -130,7 +132,7 @@ private fun Half(
     val tokens = Kampr.tokens
     val tinted = if (cell?.changed == true) modifier.background(ground) else modifier
     Row(tinted.fillMaxHeight()) {
-        val style = tokens.type.micro.copy(fontFamily = tokens.fonts.mono, color = tokens.color.mute, textAlign = TextAlign.End)
+        val style = tokens.code(tokens.type.micro).copy(color = tokens.color.mute, textAlign = TextAlign.End)
         BasicText(
             cell?.number?.toString() ?: "",
             Modifier.width(gutter).padding(end = 4.dp, top = 1.dp),
@@ -143,7 +145,7 @@ private fun Half(
 @Composable
 private fun Cell(text: String, ink: Color, modifier: Modifier) {
     val tokens = Kampr.tokens
-    val style = tokens.type.micro.copy(fontFamily = tokens.fonts.mono, color = ink)
+    val style = tokens.code(tokens.type.micro).copy(color = ink)
     BasicText(
         AnnotatedString(text.ifEmpty { " " }).glyphFallback(style),
         modifier.padding(horizontal = 4.dp, vertical = 1.dp),

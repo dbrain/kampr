@@ -805,7 +805,9 @@ node's executable and socket is silently dead under every other, and no card, no
 whole plan says why. A Kampr session carries its own node in `KAMPR_BIN` and `KAMPR_HOOK_SOCKET`;
 anywhere else (a herdr pane, a terminal of the operator's) the machine's own node is found, at
 `default`: `hooks.sock` in this user's runtime directory. A node with its own `hooks.socket` or
-state directory is reached only from the panes it launches.
+state directory is reached only from the panes it launches. `kampr hosted`
+([docs/15](./15-mesh-deployment.md)) listens where the machine's own node would, and each of the two
+waits for the other to let the socket go.
 
 Not `exec`: with it the trailing `exit 0` never runs, and a binary that does not know `hook` — a
 rollback to an older release — exits 2, which Claude reads as *block* (a prompt erased, a request

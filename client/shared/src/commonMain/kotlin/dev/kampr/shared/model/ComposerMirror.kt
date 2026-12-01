@@ -1,5 +1,7 @@
 package dev.kampr.shared.model
 
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import dev.kampr.shared.wire.EditKeys
 import kotlin.time.TimeSource
 
@@ -35,8 +37,22 @@ class ComposerMirror {
 
     // What each `[Image #n]` this box placed was pasted as, so a send that has to type one again
     // pastes the file rather than typing its name. Learned when the token comes back as the line.
-    private val placing = ArrayDeque<String>()
-    private val pictures = mutableMapOf<String, String>()
+    private val placing = mutableStateListOf<String>()
+    private val pictures = mutableStateMapOf<String, String>()
+
+    // The same for a queue asked back of the harness, which draws all of it at once or none of it.
+    private val returning = mutableStateListOf<String>()
+
+    val pasted: Set<String> get() = pictures.values.toSet() + placing + returning
+
+    fun tokenOf(pasted: String): String? = pictures.entries.firstOrNull { it.value == pasted }?.key
+
+    fun awaits(pasted: String): Boolean = images && pasted in placing
+
+    fun returning(pasted: List<String>) {
+        returning.clear()
+        returning += pasted
+    }
 
     val at: Int get() = caret
 
@@ -121,6 +137,7 @@ class ComposerMirror {
             }
         }
         out += SUBMIT
+        returning.clear()
         line = ""
         caret = 0
         quietUntil = now + QUIET + arriving(box)
@@ -136,6 +153,7 @@ class ComposerMirror {
         if (!live || box != line) return null
         val to = IMAGE_TOKEN.findAll(box).firstOrNull { at > it.range.first && at <= it.range.last }?.let { it.range.last + 1 } ?: at
         quietUntil = now + QUIET
+        returning.clear()
         val apart = " ".takeIf { to > 0 && !box[to - 1].isWhitespace() }
         return listOfNotNull(walk(keys, box, to), apart)
     }
@@ -143,16 +161,20 @@ class ComposerMirror {
     // What the node typed for a file this box placed. Only a picture is pasted bracketed, and only
     // a picture draws a token: the next new one the pane's line shows is that file.
     fun placed(text: String) {
-        if (text.startsWith(BRACKETED_PASTE)) placing.addLast(text)
+        if (text.startsWith(BRACKETED_PASTE)) placing += text
     }
 
     private fun learn(before: String?, after: String) {
         if (after.isBlank()) pictures.clear()
-        if (placing.isEmpty()) return
+        if (placing.isEmpty() && returning.isEmpty()) return
         val had = before?.let { IMAGE_TOKEN.findAll(it).map { token -> token.value }.toSet() }.orEmpty()
-        IMAGE_TOKEN.findAll(after).map { it.value }.filter { it !in had }.forEach { token ->
-            placing.removeFirstOrNull()?.let { pictures[token] = it }
+        val drawn = IMAGE_TOKEN.findAll(after).map { it.value }.filter { it !in had }.toList()
+        if (returning.isNotEmpty() && drawn.isNotEmpty()) {
+            if (drawn.size == returning.size) drawn.zip(returning).forEach { (token, pasted) -> pictures[token] = pasted }
+            returning.clear()
+            return
         }
+        drawn.forEach { token -> placing.removeFirstOrNull()?.let { pictures[token] = it } }
     }
 
     private fun retyped(text: String, keys: EditKeys): List<String> {

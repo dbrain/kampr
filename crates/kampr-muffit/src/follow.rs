@@ -135,6 +135,7 @@ pub enum Update {
     Limits(Limits),
     Cost(Cost),
     Live(SeamLive),
+    Standing,
     Suggested {
         kind: SuggestKind,
         query: String,
@@ -285,6 +286,7 @@ struct State<E> {
     cost: Option<Cost>,
     followed: Option<(String, u64)>,
     trouble: Option<Trouble>,
+    stood: bool,
     last: Option<StatusSnapshot>,
     /// The messages asked back for and not answered yet. The daemon's refusal names none.
     unqueues: VecDeque<String>,
@@ -327,6 +329,7 @@ impl Follow {
             cost: None,
             followed: None,
             trouble: None,
+            stood: false,
             last: None,
             unqueues: VecDeque::new(),
         };
@@ -721,7 +724,8 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
             }
         }
         self.controls(&snapshot);
-        !workers_changed || self.send_changes()
+        let stood = std::mem::replace(&mut self.stood, true);
+        (stood || (self.emit)(Update::Standing)) && (!workers_changed || self.send_changes())
     }
 
     fn controls(&mut self, snapshot: &StatusSnapshot) {

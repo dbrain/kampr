@@ -42,6 +42,21 @@ class PastedWireTest {
         )
     }
 
+    // A whole day's pictures are not kept for a box that could still hand one back.
+    @Test
+    fun onlySoManyBytesOfPlacedAndSentPicturesAreKept() {
+        val pane = KamprStore().pane(PANE)
+        val bytes = ByteArray(8 * 1024 * 1024)
+        repeat(5) {
+            val file = pane.files.add("shot$it.png", bytes, inline = true, picture = true)
+            pane.files.answered(ServerMsg.Pasted(PANE, file.id, path = "/p/$it", text = "\u001b[200~/p/$it\u001b[201~"))
+        }
+        assertEquals(listOf("shot2.png", "shot3.png", "shot4.png"), pane.files.all.map { it.name })
+
+        repeat(5) { n -> pane.sends.sent("say $n", emptyList(), emptyList(), true, n.toDouble(), files = listOf(PendingFile("f$n", "shot.png", bytes, PendingFile.State.Ready("/p", "/p ")))) }
+        assertEquals(listOf(0, 0, bytes.size, bytes.size, bytes.size), pane.sends.all.map { it.files.single().bytes.size })
+    }
+
     @Test
     fun aPaneErrorWithNoIdRefusesOnlyWhatIsStillOnItsWay() {
         val store = KamprStore()

@@ -26,7 +26,8 @@ pub use handshake::{
     Accepted, HandshakeError, HubIdentity, MESH_PROTOCOL, Presence, accept, greet, valid_node_id,
 };
 pub use peers::{
-    ATT_CHUNK_BYTES, ATT_TRANSFERS, ATT_WINDOW, AttHeader, FetchError, PeerHerd, PeerState, Peers,
-    PeersConfig, RelayError, RemoteEvent, RemoteWatcher, Span, Transfer, Upload,
+    ATT_CHUNK_BYTES, ATT_TRANSFERS, ATT_WINDOW, AttHeader, FetchError, PasteEvent, PasteEvents, PeerHerd,
+    PeerState, Peers, PeersConfig, RelayError, RelayedPaste, RemoteEvent, RemoteWatcher, Span, Transfer,
+    Upload,
 };
 pub use transport::{Heard, Incoming, Link, Outgoing};

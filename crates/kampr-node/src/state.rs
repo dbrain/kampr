@@ -70,6 +70,7 @@ pub struct Node {
     pub handshakes: Arc<Semaphore>,
     pub stream_tickets: crate::stream_tickets::StreamTickets,
     pub(crate) children: crate::adopt::Children,
+    pub(crate) ssh: crate::ssh::Machines,
     journals: watch::Sender<Arc<Journals>>,
     caps: crate::caps::Caps,
     herd: watch::Sender<Arc<HerdModel>>,
@@ -77,6 +78,7 @@ pub struct Node {
     /// Bumped whenever the fleet book changes, so a save made on the phone reaches the desktop
     /// that is looking at the same node right now rather than at its next connection.
     book: watch::Sender<u64>,
+    order: watch::Sender<u64>,
     /// Loaded on first use rather than at startup: a node that never meshes never needs a key,
     /// and writing one it will not use is a file written for nothing.
     identity: OnceLock<NodeIdentity>,
@@ -107,6 +109,7 @@ impl Node {
         let (herd, _) = watch::channel(Arc::new(HerdModel::default()));
         let reads = Arc::new(crate::reads::Reads::load(state_dir.join("reads.json")));
         let (book, _) = watch::channel(0u64);
+        let (order, ordered) = watch::channel(0u64);
         let home = config.journal_home();
         let ledger = Ledger::load(state_dir.join("sessions.json"));
         let (journals, _) =
@@ -119,6 +122,7 @@ impl Node {
                 HerdOut {
                     herd: herd.clone(),
                     reads: reads.clone(),
+                    order: crate::order::Order::new(auth.clone(), ordered),
                 },
                 journals.clone(),
                 ledger,
@@ -159,11 +163,13 @@ impl Node {
             toaster: crate::toast::Toaster::default(),
             stream_tickets: crate::stream_tickets::StreamTickets::default(),
             children: crate::adopt::Children::default(),
+            ssh: crate::ssh::Machines::default(),
             journals,
             caps: crate::caps::Caps::default(),
             herd,
             reads,
             book,
+            order,
             identity: OnceLock::new(),
             tasks: Mutex::new(tasks),
         });
@@ -176,6 +182,8 @@ impl Node {
         if let Some(task) = crate::adopt::follow(&node) {
             node.tasks.lock().unwrap().push(task);
         }
+        let machines = crate::ssh::follow(&node);
+        node.tasks.lock().unwrap().push(machines);
         Ok(node)
     }
 
@@ -243,6 +251,10 @@ impl Node {
         self.book.send_modify(|n| *n = n.wrapping_add(1));
     }
 
+    pub fn order_changed(&self) {
+        self.order.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
     /// Test-visible: the model is built by [`refresh_herd`] from what a herdr reports, and a test
     /// that needs a *particular* herd — or one that moves at a particular moment — cannot make a
     /// herdr produce it.
@@ -290,6 +302,7 @@ impl Node {
             docker.stop();
         }
         self.children.clear();
+        self.ssh.clear();
     }
 
     pub fn node_id(&self) -> &str {
@@ -390,12 +403,13 @@ async fn build_auth(config: &Config, state_dir: &Path) -> Result<Auth> {
 struct HerdOut {
     herd: watch::Sender<Arc<HerdModel>>,
     reads: Arc<crate::reads::Reads>,
+    order: crate::order::Order,
 }
 
 async fn refresh_herd(
     sessions: Arc<Sessions>,
     peers: Arc<Peers>,
-    out: HerdOut,
+    mut out: HerdOut,
     journals: watch::Sender<Arc<Journals>>,
     ledger: Arc<Ledger>,
     home: PathBuf,
@@ -439,6 +453,7 @@ async fn refresh_herd(
                 .filter(|p| !ours(&p.node_id) && !ours(&p.id))
                 .cloned(),
         );
+        out.order.arrange(&mut model.nodes).await;
         settle(&mut stamps, &out.reads, &mut model);
         out.herd.send_replace(Arc::new(model));
 
@@ -458,6 +473,7 @@ async fn refresh_herd(
             _ = wait_for_change(&mut changes) => false,
             _ = moved(&mut mesh) => false,
             _ = moved(&mut update) => false,
+            _ = out.order.moved() => false,
             _ = files.changed() => true,
             _ = tokio::time::sleep(sweep) => pending && rearmed,
         };
@@ -856,6 +872,9 @@ async fn build_model(
             docker: session.docker.as_ref().and_then(|d| d.reported()),
             containers: containers(&session),
             parent: None,
+            via: None,
+            order: None,
+            ops: crate::manage::offered(session.native.is_some()),
         });
         // A herdr restart keeps its workspaces and panes (probe #70), so an outage marks the node
         // offline and leaves the last-known panes standing rather than emptying the herd under a

@@ -24,6 +24,7 @@ import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalZoomGlyph
 import dev.kampr.shared.ui.PaneScreenDesktop
@@ -40,7 +41,7 @@ import kotlin.test.assertEquals
 
 private const val PANE_ID = "01JNODE/w1:p1"
 
-private object Blank : PaneSurfaces {
+private object Blank : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

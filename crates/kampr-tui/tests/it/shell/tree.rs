@@ -5,6 +5,7 @@ use super::{Fake, app, node, painted, pane, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::Event;
 use kampr_tui::app::App;
+use kampr_tui::mouse::Click;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -40,6 +41,10 @@ async fn open(panes: Value) -> (App, super::Conn) {
     conn.greet(json!([node("01JNODE", "comingclean", true)]), panes, "full");
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
+    app.clicked(Click::Edge {
+        width: 30,
+        done: false,
+    });
     painted(&mut app, WIDTH, HEIGHT);
     conn.heard().await;
     (app, conn)

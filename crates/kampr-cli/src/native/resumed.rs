@@ -5,8 +5,8 @@ use kampr_native::{ResumeMode, resume_offered, resume_start};
 use kampr_node::{Config, ConfigError};
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 
-/// A session the machine lost whose program registered how to bring it back (docs/25): started
-/// again under `auto`, offered under `ask` to a person at the pane, never under `off`.
+/// A session the machine lost, as its program registered it (docs/25) or as a shell under its last
+/// screen: started again under `auto`, offered under `ask` to a person at the pane, never under `off`.
 pub(super) fn offer(dirs: &Dirs, query: &str) -> Result<Option<SessionDir>> {
     let (settings, state) = match Config::load(&dirs.config()) {
         Ok(config) => {
@@ -28,10 +28,11 @@ pub(super) fn offer(dirs: &Dirs, query: &str) -> Result<Option<SessionDir>> {
             return Ok(None);
         }
         let cwd = record.command.cwd.as_deref().unwrap_or("its home directory");
-        eprint!(
-            "kampr: session {query} ended with the machine. It can be resumed by running\r\n  {:?}\r\nin {cwd:?}. Resume it? [y/N] ",
-            record.command.argv
-        );
+        let how = match record.shell {
+            Some(_) => "It can be resumed as a shell under what it last showed".to_string(),
+            None => format!("It can be resumed by running\r\n  {:?}", record.command.argv),
+        };
+        eprint!("kampr: session {query} ended with the machine. {how} in {cwd:?}. Resume it? [y/N] ");
         std::io::stderr().flush()?;
         let mut answer = String::new();
         stdin.lock().read_line(&mut answer)?;

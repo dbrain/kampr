@@ -3,13 +3,17 @@
 
 mod intake;
 mod restore;
+mod shells;
+mod standing;
 mod store;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use intake::Intake;
-pub use restore::{Resumable, offered, start};
-pub(crate) use restore::{forget, launch_argv, listed, take};
+pub use restore::{Lost, Resumable, offered, start};
+pub(crate) use restore::{Taken, forget, give_back, listed, take};
+pub(crate) use shells::{Shell, Shells, shell_argv};
+pub(crate) use standing::{CLOSED, Standing, gone, of as standing_of, standing};
 
 use kampr_core::resume::{TOKEN_ENV, Token};
 use kampr_keep::Spec;
@@ -45,6 +49,8 @@ impl std::str::FromStr for Mode {
 #[derive(Debug, Clone)]
 pub struct Resume {
     pub mode: Mode,
+    /// `[native] resume_shells`: sessions that registered nothing come back as shells too.
+    pub shells: bool,
     /// Not the session root, which is tmpfs: a record is worth something only if it outlives a boot.
     pub dir: PathBuf,
 }
@@ -52,6 +58,28 @@ pub struct Resume {
 impl Resume {
     pub(crate) fn active(&self) -> bool {
         self.mode != Mode::Off && stores_for(rustix::process::geteuid())
+    }
+
+    /// The one way to the shells, so that off is off for whoever asks.
+    pub(crate) fn kept_shells(&self) -> Option<Shells> {
+        (self.shells && self.active()).then(|| Shells::new(self))
+    }
+
+    /// What was kept before it was turned off. Root keeps nothing and deletes nothing: the files may
+    /// be those of the person who ran it.
+    pub(crate) fn settle(&self) {
+        if !self.shells || self.mode == Mode::Off {
+            Shells::new(self).remove_all();
+        }
+    }
+
+    pub(crate) fn refused(&self, id: &str, what: &str) -> String {
+        match shells::session_of(id) {
+            Some(_) if self.kept_shells().is_none() => {
+                format!("{id} cannot be {what}: this machine keeps no shells ([native] resume_shells)")
+            }
+            _ => format!("{id} cannot be {what}"),
+        }
     }
 }
 

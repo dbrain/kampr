@@ -225,10 +225,21 @@ pub struct NodeEntry {
     pub docker: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub containers: Vec<ContainerEntry>,
-    /// The host that adopted this node into one of its containers. Stamped by that host's
+    /// The host that adopted this node into one of its containers, or runs it over ssh. Stamped by that host's
     /// `Peers::publish` for the link it spawned, never taken from the node's own claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// How that host reaches this node when it is not one of its containers: `ssh`. Stamped with
+    /// [`Self::parent`], by the same host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    /// Where this hub's operator put the node among the machines, never a node's own claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
+    /// The manage ops since 0.1.165 this node takes, by name: a client offers one only where it is
+    /// listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -628,12 +639,31 @@ impl PaneEntry {
 }
 
 impl NodeEntry {
+    /// The one order of the machines. Kept in step with `Herd.orderedNodes` in the Kotlin client.
+    pub fn cmp_listed(&self, other: &Self) -> std::cmp::Ordering {
+        let key = |n: &Self| {
+            (
+                n.order.unwrap_or(u32::MAX),
+                n.kind != "local",
+                n.name.to_lowercase(),
+            )
+        };
+        key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
+    }
+
     /// Whether anything can be *asked* of this node.
     ///
     /// A herdr that is down takes the panes with it and leaves the node perfectly able to run a
     /// fleet command, so this is the question a fan-out asks — never `online`.
     pub fn is_reachable(&self) -> bool {
         self.reachable.unwrap_or(self.online)
+    }
+
+    /// [`Self::detail`] where it is news. A machine that answers has only its herdr's absence to
+    /// report there, and herdr is the optional extra.
+    pub fn trouble(&self) -> Option<&str> {
+        let answers = self.is_reachable() || self.kind == "local";
+        self.detail.as_deref().filter(|_| !answers)
     }
 
     /// Whether anything on this node can be served: its herdr's panes, its native sessions, or its
@@ -799,6 +829,12 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refused: Option<String>,
     },
+    /// How many more chunks of a `paste.open` the node will take.
+    #[serde(rename = "paste.more")]
+    PasteMore { rid: u64, n: u32 },
+    /// The node wants no more of that paste. Why is on the `pasted` or `error` beside it.
+    #[serde(rename = "paste.stop")]
+    PasteStop { rid: u64 },
     /// What a `convo.find` matched, over the pane's whole transcript.
     ///
     /// `total` is every matching **turn**; `matches` is a capped list of them, newest first —
@@ -1007,6 +1043,9 @@ pub enum ServerMsg {
         id: String,
         at: u64,
         text: String,
+        /// `text` is the beginning of what is served, and what a client holds of it goes.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        start: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         ended: Option<crate::conversation::TaskEnd>,
     },
@@ -1164,6 +1203,9 @@ pub enum ErrorCode {
     /// A Claude hand-over that would stop a turn, a question or a command in flight. The message
     /// names what; the same op with `interrupt` stops it and moves.
     Busy,
+    /// A `worktree.remove` that would lose changed files. The message counts them; the same op with
+    /// `force` removes the worktree.
+    WorktreeDirty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1232,7 +1274,8 @@ pub enum ClientMsg {
         from: Option<String>,
         /// The message's own id, minted by the client that sends it: a conversation pane queues
         /// under it and an `input.unqueue` names it. Absent is a client that mints none, and the
-        /// node mints one, which that client cannot name.
+        /// node mints one, which that client cannot name. On a terminal it goes with the lone Enter
+        /// that submits the message, which a native pane answers with `convo.input`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         /// The queue word the pane's composer chose: `now` preempts the turn in flight, `next`
@@ -1269,6 +1312,30 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
+    /// A `paste` sent a chunk at a time, so nothing else on the link waits behind the whole of it:
+    /// `size` characters of base64, each chunk sent against the node's `paste.more`. Only where
+    /// `caps["paste.chunk"]` says so.
+    #[serde(rename = "paste.open")]
+    PasteOpen {
+        /// The sender's own, and its socket's.
+        rid: u64,
+        pane: String,
+        size: usize,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default = "yes")]
+        typed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// As `input`'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    /// The next slice of that base64. The last one completes the paste.
+    #[serde(rename = "paste.chunk")]
+    PasteChunk { rid: u64, b64: String },
+    #[serde(rename = "paste.stop")]
+    PasteStop { rid: u64 },
     #[serde(rename = "answer")]
     Answer {
         pane: String,

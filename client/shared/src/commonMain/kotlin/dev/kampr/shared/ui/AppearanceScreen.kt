@@ -24,8 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.AllThemes
+import dev.kampr.shared.theme.CodeFont
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.KamprTheme
+import dev.kampr.shared.theme.TerminalFont
 import dev.kampr.shared.theme.ThemeId
 import dev.kampr.shared.theme.ThemeMode
 import dev.kampr.shared.theme.ThemeSpec
@@ -40,6 +42,8 @@ fun AppearanceScreen(
     mode: ThemeMode,
     onSelect: (ThemeId) -> Unit,
     onMode: (ThemeMode) -> Unit,
+    onTerminalFont: (TerminalFont) -> Unit,
+    onCodeFont: (CodeFont) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -89,6 +93,8 @@ fun AppearanceScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 GroundPicker(mode, onMode, Modifier.width(grid))
+                TerminalFontPicker(onTerminalFont, Modifier.width(grid))
+                CodeFontPicker(onCodeFont, Modifier.width(grid))
                 AllThemes.chunked(columns).forEach { row ->
                     Row(Modifier.width(grid), horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                         for (spec in row) {
@@ -108,37 +114,31 @@ fun AppearanceScreen(
 @Composable
 private fun GroundPicker(mode: ThemeMode, onMode: (ThemeMode) -> Unit, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LabelText("Ground", tokens.type.sectionLabel, tokens.color.mute)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (option in ThemeMode.entries) {
-                val active = option == mode
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .background(if (active) tokens.color.accent else tokens.color.raise, shape)
-                        .edge(tokens.card, shape)
-                        .touchable()
-                        .action(
-                            "${option.title} ground",
-                            { onMode(option) },
-                            shape,
-                            role = Role.RadioButton,
-                            selected = active,
-                        )
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DisableSelection {
-                        LabelText(
-                            option.title,
-                            tokens.type.buttonSmall,
-                            if (active) tokens.color.onAccent else tokens.color.text,
-                        )
-                    }
-                }
+                Choice(option.title, "${option.title} ground", option == mode, Modifier.weight(1f)) { onMode(option) }
             }
+        }
+    }
+}
+
+@Composable
+internal fun Choice(text: String, label: String, active: Boolean, modifier: Modifier = Modifier, onPick: () -> Unit) {
+    val tokens = Kampr.tokens
+    val shape = RoundedCornerShape(tokens.radii.md)
+    Box(
+        modifier
+            .background(if (active) tokens.color.accent else tokens.color.raise, shape)
+            .edge(tokens.card, shape)
+            .touchable()
+            .action(label, onPick, shape, role = Role.RadioButton, selected = active)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        DisableSelection {
+            LabelText(text, tokens.type.buttonSmall, if (active) tokens.color.onAccent else tokens.color.text)
         }
     }
 }

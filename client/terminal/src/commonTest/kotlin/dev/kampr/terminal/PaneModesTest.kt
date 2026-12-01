@@ -23,13 +23,13 @@ class PaneModesTest {
     private val scrolls = listOf(
         Triple("claude's own request", "claude", claude) to ScrollKeys.Wheel,
         Triple("muffit's", "muffit", claude) to ScrollKeys.Notch,
-        Triple("a program nobody measured that took the mouse", "codex", claude) to ScrollKeys.Report,
-        Triple("any program with no agent that took the mouse", null, claude) to ScrollKeys.Report,
+        Triple("a program nobody measured that took the mouse", "codex", claude) to ScrollKeys.Notch,
+        Triple("any program with no agent that took the mouse", null, claude) to ScrollKeys.Notch,
         Triple("drag tracking", "claude", claude.copy(mouse = "drag")) to ScrollKeys.Wheel,
-        Triple("motion tracking", "foo", claude.copy(mouse = "any")) to ScrollKeys.Report,
+        Triple("motion tracking", "foo", claude.copy(mouse = "any")) to ScrollKeys.Notch,
         Triple("less on the alternate screen", null, less) to ScrollKeys.CursorKeys,
         Triple("vim named as an agent", "vim", less) to ScrollKeys.CursorKeys,
-        Triple("the mouse beats alternate scroll", "foo", claude.copy(altScroll = false)) to ScrollKeys.Report,
+        Triple("the mouse beats alternate scroll", "foo", claude.copy(altScroll = false)) to ScrollKeys.Notch,
         Triple("alternate scroll switched off", null, less.copy(altScroll = false)) to null,
         Triple("alternate scroll with no alternate screen", null, shell) to null,
         Triple("the legacy mouse form is sent nothing", "claude", legacyMouse) to null,
@@ -80,7 +80,16 @@ class PaneModesTest {
         assertTrue(paneWheelBeatsTheRing(agent = null, cmd = "muffit-tui", modes = null))
         assertFalse(paneWheelBeatsTheRing(agent = null, cmd = "claude", modes = null), "a classic Claude's ring is its conversation")
         assertFalse(paneWheelBeatsTheRing(agent = null, cmd = "bash", modes = null))
-        assertEquals(ScrollKeys.CursorKeys, paneScrollKeys(agent = null, cmd = "claude", modes = null), "Claude is tuned by its label alone")
+    }
+
+    // The job is named before the label, and cursor keys in between walk Claude's prompt history
+    // (#613). A bare `muffit` is its line REPL (#699), which a report would be typed into.
+    @Test
+    fun anUnlabelledClaudeIsKnownByItsJob() {
+        assertEquals(ScrollKeys.Wheel, paneScrollKeys(agent = null, cmd = "claude", modes = null))
+        assertEquals(ScrollKeys.Wheel, paneScrollKeys(agent = null, cmd = "/usr/local/bin/claude", modes = null))
+        assertEquals(ScrollKeys.Wheel, paneScrollKeys(agent = null, cmd = "claude", modes = claude))
+        assertEquals(ScrollKeys.CursorKeys, paneScrollKeys(agent = null, cmd = "muffit", modes = null))
     }
 
     @Test
@@ -93,10 +102,12 @@ class PaneModesTest {
     }
 
     @Test
-    fun aReportMovesAProgramOneRowAndTheFingerAndTheWheelAgree() {
+    fun anUnmeasuredProgramIsSentANotchOfReportsForANotchOfRows() {
         val sent = mutableListOf<String>()
-        PaneScroll(ScrollKeys.Report) { sent += it }.wheel(rows = -4, col = 9, row = 2)
-        assertEquals(List(4) { "\u001b[<65;10;3M" }, sent)
-        assertEquals(5, ScrollKeys.Report.land(count = 5, reversed = true).rows, "no ramp and no loss on a reversal")
+        val scroll = PaneScroll(checkNotNull(paneScrollKeys(null, "vim", claude))) { sent += it }
+        scroll.wheel(rows = -6, col = 9, row = 2)
+        assertEquals(List(2) { "\u001b[<65;10;3M" }, sent, "a browser's notch is six rows and vim moves three a report")
+        scroll.wheel(rows = -100_000, col = 9, row = 2)
+        assertTrue(sent.size <= 42, "one event put ${sent.size} reports on the wire")
     }
 }

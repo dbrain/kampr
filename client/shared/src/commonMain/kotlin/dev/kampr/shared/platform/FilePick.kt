@@ -1,10 +1,15 @@
 package dev.kampr.shared.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import dev.kampr.shared.net.UploadSource
+import dev.kampr.shared.ui.Claims
+import kotlinx.coroutines.channels.Channel
 
 // What the operator chose to hand the agent. `name` is a hint at the stem and nothing more — the
 // node owns the directory it writes to and derives the extension from the bytes, because an
@@ -24,22 +29,33 @@ expect suspend fun pickUpload(): UploadSource?
 
 // A file the operator *pasted*, which is a different gesture from the one the attach button
 // serves and — in a browser, where the clipboard is the only path between a screenshot tool and
-// this page — the one that was missing. Suspends until one arrives; null means nothing more will,
-// which is what a platform with no paste event of its own says immediately.
-expect suspend fun pastedFile(): PickedFile?
+// this page — the one that was missing. Starts whatever on this platform hears a paste, once.
+internal expect fun watchPastes()
 
-// Watches for as long as it is composed and no longer, so a paste is never handled twice and
-// never lands on a pane that has gone off screen. Files arrive one at a time: several in one
-// clipboard are several calls, in the order the platform listed them.
+private val pasteTargets = Claims<() -> (PickedFile) -> Unit>()
+
+// Who a paste happening now is for, or null when nothing on screen takes one. Asked while the
+// paste is happening: its bytes are read later, and the pane on screen by then may be another.
+internal fun pasteTarget(): ((PickedFile) -> Unit)? = pasteTargets.holder?.invoke()
+
+// Takes pastes for as long as it is composed and enabled, and finishes the ones it took for as
+// long as it is composed. Files arrive one at a time: several in one clipboard are several calls.
 @Composable
 fun PastedFiles(enabled: Boolean, onFile: suspend (PickedFile) -> Unit) {
-    // Keyed on `enabled` and nothing else. A live pane recomposes on every frame it paints and the
-    // handler is a fresh lambda each time, so keying the effect on it would cancel the waiter
-    // before any clipboard could reach it.
-    val handler = rememberUpdatedState(onFile)
-    LaunchedEffect(enabled) {
-        if (!enabled) return@LaunchedEffect
-        while (true) handler.value(pastedFile() ?: break)
+    val handler by rememberUpdatedState(onFile)
+    val taken = remember { Channel<suspend () -> Unit>(Channel.UNLIMITED) }
+    LaunchedEffect(Unit) { for (handOver in taken) handOver() }
+    DisposableEffect(enabled) {
+        val target = {
+            val then = handler
+            val take: (PickedFile) -> Unit = { taken.trySend { then(it) } }
+            take
+        }
+        if (enabled) {
+            watchPastes()
+            pasteTargets.take(target)
+        }
+        onDispose { pasteTargets.release(target) }
     }
 }
 

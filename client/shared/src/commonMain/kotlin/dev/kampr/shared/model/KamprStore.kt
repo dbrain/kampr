@@ -201,6 +201,14 @@ class KamprStore {
         if (delivered) pane.noteDelivered() else pane.noteUndelivered()
     }
 
+    fun noteUpload(paneId: String, id: String?, going: Boolean) {
+        if (id != null) paneStates[paneId]?.files?.uploading(id, going)
+    }
+
+    fun refuseFile(paneId: String, id: String, reason: String) {
+        paneStates[paneId]?.files?.refuse(id, reason)
+    }
+
     // The node's socket plane reporting a pane doing things is only evidence about that pane's
     // stream if this client is actually watching it — so it is counted against the panes there is
     // a `PaneState` for, which is the set that has a grid on screen to be wrong. Creating one here
@@ -248,9 +256,13 @@ class KamprStore {
     // recovery was added to stop.
     private fun dropRepairedFault() {
         val failure = _failure.value ?: return
-        if (failure.code != "stream_unavailable" && failure.code != "node_offline") return
-        val pane = failure.pane ?: return
-        if (paneInfo(pane)?.detail == null) _failure.value = null
+        val node = failure.node?.let { id -> herdNow.nodes.firstOrNull { it.id == id } }
+        val repaired = when (failure.code) {
+            "stream_unavailable", "node_offline" -> failure.pane?.let { paneInfo(it)?.detail == null } ?: node?.isServing
+            "herdr_unavailable" -> node?.online
+            else -> null
+        }
+        if (repaired == true) _failure.value = null
     }
 
     fun accept(msg: ServerMsg) {
@@ -371,7 +383,8 @@ class KamprStore {
 
             is ServerMsg.FleetBook -> _book.value = msg
 
-            is ServerMsg.Failure -> {
+            // Drawn where the output would have been, on the sheet that asked for it.
+            is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.refuseFollow(msg.code) != true) {
                 _failure.value = msg
                 // Read without creating: a refusal about a pane nobody has open is not news about
                 // any grid on screen.
@@ -403,7 +416,7 @@ class KamprStore {
 
             is ServerMsg.NodeCaps -> _nodeCaps.value = _nodeCaps.value + (msg.node to msg)
 
-            is ServerMsg.Pong -> Unit
+            is ServerMsg.Pong, is ServerMsg.PasteMore, is ServerMsg.PasteStop -> Unit
 
             // Read without creating: a send is only ever held on a pane somebody has open.
             is ServerMsg.ConvoHeard -> paneStates[msg.pane]?.let { it.sends.acknowledged(msg.text, it.turns) }

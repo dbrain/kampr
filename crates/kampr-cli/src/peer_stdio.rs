@@ -14,14 +14,7 @@ pub fn run(dirs: &Dirs) -> Result<()> {
     unsafe { std::env::remove_var(PeerStdio::ENV) };
     let spec = spec?;
     let link = take_stdout()?;
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("KAMPR_LOG")
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    log_to_stderr();
     let runtime = tokio::runtime::Runtime::new()?;
     let served = runtime.block_on(async {
         let (config, state) = prepare(&dirs.config(), dirs.state_override(), &spec)?;
@@ -36,9 +29,20 @@ pub fn run(dirs: &Dirs) -> Result<()> {
     std::process::exit(i32::from(served.is_err()))
 }
 
+pub fn log_to_stderr() {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("KAMPR_LOG")
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+}
+
 /// The link keeps stdout to itself: anything else that writes to fd 1 lands on stderr instead of
 /// in the middle of a mesh message.
-fn take_stdout() -> Result<OwnedFd> {
+pub fn take_stdout() -> Result<OwnedFd> {
     let link = unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 3) };
     if link < 0 {
         return Err(std::io::Error::last_os_error()).context("keeping stdout for the link");

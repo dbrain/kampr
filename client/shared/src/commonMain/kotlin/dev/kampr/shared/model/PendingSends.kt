@@ -25,13 +25,18 @@ class PendingSend(
     // answer to it, which retires a send whose own record never matches (a slash command's).
     internal val replies: Set<String> = emptySet(),
     val why: String? = null,
+    // The reply as it stood in the box, and the files its labels and tokens stand for.
+    val words: String = text,
+    val files: List<PendingFile> = emptyList(),
 ) {
     // `Queued` is a source's own word that it holds the message and may not have read it;
     // `Withdrawing` is one asked back for, which it may yet read, and `Kept` one it would not give
     // back. A reply to what came before it may still be on its way, so only its record retires it.
     enum class State { Sending, Queued, Withdrawing, Kept, Undelivered, Unseen, Delivered }
 
-    internal fun with(state: State, replies: Set<String> = this.replies, why: String? = null) = PendingSend(id, text, state, at, key, known, queuedBefore, replies, why)
+    internal fun with(state: State, replies: Set<String> = this.replies, why: String? = null) = PendingSend(id, text, state, at, key, known, queuedBefore, replies, why, words, files)
+
+    internal fun with(files: List<PendingFile>) = PendingSend(id, text, state, at, key, known, queuedBefore, replies, why, words, files)
 }
 
 // Replies this client has sent and the harness has not yet been seen to take, held on the pane
@@ -51,15 +56,25 @@ class PendingSends {
 
     val all: List<PendingSend> get() = sends
 
-    fun sent(text: String, turns: List<Turn>, queued: List<Queued>, delivered: Boolean, at: Double, id: String = newSendId()): PendingSend {
-        val send = fresh(id, text, turns, queued, delivered, at)
+    fun sent(
+        text: String,
+        turns: List<Turn>,
+        queued: List<Queued>,
+        delivered: Boolean,
+        at: Double,
+        id: String = newSendId(),
+        words: String = text,
+        files: List<PendingFile> = emptyList(),
+    ): PendingSend {
+        val send = fresh(id, text, turns, queued, delivered, at, words, files)
         sends += send
+        trim()
         return send
     }
 
     fun resent(id: String, turns: List<Turn>, queued: List<Queued>, delivered: Boolean, at: Double) {
         val index = sends.indexOfFirst { it.id == id }
-        if (index >= 0) sends[index] = fresh(id, sends[index].text, turns, queued, delivered, at)
+        if (index >= 0) sends[index] = fresh(id, sends[index].text, turns, queued, delivered, at, sends[index].words, sends[index].files)
     }
 
     fun unseen(id: String) {
@@ -71,13 +86,16 @@ class PendingSends {
 
     fun unwithdrawn(id: String, why: String) = move(id) { if (it.state == PendingSend.State.Withdrawing) it.with(PendingSend.State.Queued, why = why) else it }
 
-    // `convo.input`. The words of a message this client asked back for and now has.
-    fun stands(id: String, state: String, why: String?): String? {
+    // `convo.input`. A message this client asked back for and now has.
+    fun stands(id: String, state: String, why: String?, turns: List<Turn>): PendingSend? {
         val send = sends.firstOrNull { it.id == id } ?: return null
         when (state) {
             "queued" -> if (send.state == PendingSend.State.Sending || send.state == PendingSend.State.Unseen) move(id) { it.with(PendingSend.State.Queued) }
 
             "refused" -> move(id) { it.with(PendingSend.State.Undelivered, why = why) }
+
+            // What a box did not say (`unconfirmed`) leaves the send as it stands.
+            "submitted" -> if (send.state in ON_ITS_WAY) move(id) { it.with(PendingSend.State.Delivered, replies = repliesIn(turns)) }
 
             "kept" -> move(id) { it.with(PendingSend.State.Kept, why = why) }
 
@@ -85,7 +103,7 @@ class PendingSends {
 
             "withdrawn" -> {
                 dismiss(id)
-                return send.text.takeIf { send.state == PendingSend.State.Withdrawing }
+                return send.takeIf { it.state == PendingSend.State.Withdrawing }
             }
         }
         return null
@@ -126,8 +144,22 @@ class PendingSends {
         sends.removeAll { it.id == id }
     }
 
-    // The harness gave its whole queue back, so no record is owed for anything that was in it.
-    fun recalled() = owed.clear()
+    // The harness gave its whole queue back, so no record is owed for anything that was in it. The
+    // files it carried, in order, where all of that queue was sent from here.
+    fun recalled(queued: Int = 0): List<PendingFile> {
+        val back = if (owed.size == queued) owed.flatMap { it.files } else emptyList()
+        owed.clear()
+        return back
+    }
+
+    private fun trim() {
+        val held = (owed + sends).sortedBy { it.at }.flatMap { it.files }
+        val kept = held.zip(withinBudget(held, MOST_GIVEN_BYTES)).filter { (file, left) -> left !== file }.associate { it.first.id to it.second }
+        if (kept.isEmpty()) return
+        for (list in listOf(owed, sends)) {
+            for (at in list.indices) if (list[at].files.any { it.id in kept }) list[at] = list[at].with(list[at].files.map { kept[it.id] ?: it })
+        }
+    }
 
     fun heard(turns: List<Turn>, queued: List<Queued>) {
         if (sends.isEmpty() && owed.isEmpty()) {
@@ -183,7 +215,16 @@ class PendingSends {
         }
     }
 
-    private fun fresh(id: String, text: String, turns: List<Turn>, queued: List<Queued>, delivered: Boolean, at: Double): PendingSend {
+    private fun fresh(
+        id: String,
+        text: String,
+        turns: List<Turn>,
+        queued: List<Queued>,
+        delivered: Boolean,
+        at: Double,
+        words: String,
+        files: List<PendingFile>,
+    ): PendingSend {
         val key = sentKey(text)
         return PendingSend(
             id = id,
@@ -193,11 +234,15 @@ class PendingSends {
             key = key,
             known = turns.filter { it.role == "user" }.mapTo(HashSet()) { it.id },
             queuedBefore = queued.count { sentKey(it.text) == key },
+            words = words,
+            files = files,
         )
     }
 }
 
-// Also the message's id on the wire where the source can take one back (`input.unqueue`).
+private val ON_ITS_WAY = setOf(PendingSend.State.Sending, PendingSend.State.Queued, PendingSend.State.Unseen)
+
+// Also the message's id on the wire, on a whole message or on the Enter that submits it.
 fun newSendId(): String = Random.nextLong().toULong().toString(36)
 
 // After the last reply it knew of, so a page of older turns paged in above is not the answer.

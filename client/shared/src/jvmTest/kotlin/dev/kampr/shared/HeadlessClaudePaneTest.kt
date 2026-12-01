@@ -28,6 +28,7 @@ import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.MenuAnchor
 import dev.kampr.shared.ui.PaneMenu
 import dev.kampr.shared.ui.PaneScreenDesktop
@@ -71,7 +72,7 @@ private fun herd(): ServerMsg.Herd = Wire.decode(HERD) as ServerMsg.Herd
 
 private fun headless(): PaneInfo = herd().panes.first { it.id == HEADLESS_ID }
 
-private class HeadlessProbe : PaneSurfaces {
+private class HeadlessProbe : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier.named(TERMINAL_SURFACE))
 

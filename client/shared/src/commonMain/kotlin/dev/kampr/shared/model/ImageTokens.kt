@@ -4,7 +4,7 @@ import dev.kampr.shared.wire.EditKeys
 
 internal val IMAGE_TOKEN = Regex("""\[Image #\d+]""")
 
-internal const val BRACKETED_PASTE = "\u001b[200~"
+const val BRACKETED_PASTE = "\u001b[200~"
 
 // What one key moves over between `from` and `to`: a character, or a whole token on a harness
 // that draws a picture as one (#620).

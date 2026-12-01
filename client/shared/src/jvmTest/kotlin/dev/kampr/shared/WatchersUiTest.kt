@@ -35,6 +35,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.on
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -67,7 +68,7 @@ private const val SETTLE = 400L
 private val ALONE = pane("w1:p1", null)
 private val SHARED = pane("w2:p1", 2)
 
-private class WatchProbe : PaneSurfaces {
+private class WatchProbe : PaneSurfaces by FallbackSurfaces {
     var chrome: Dp? = null
 
     @Composable

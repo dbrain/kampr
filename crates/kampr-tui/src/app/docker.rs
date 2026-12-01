@@ -9,10 +9,15 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::time::Instant;
 
+/// How long an ack stays worth opening what it made: past it, the operator is doing something else.
+const OPENING: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl App {
     pub(super) fn hit(&mut self, hit: Hit) {
         match hit {
             Hit::Host { node } => self.host = Some(crate::host::HostMenu::new(&node)),
+            Hit::Quick { node } => self.quick_session(&node),
+            Hit::Make { node } => self.make_menu(&node),
             Hit::Area { node, area } => self.show_area(&node, area),
             Hit::Stopped { node } => {
                 self.prefs.hosts.flip_stopped(&node);
@@ -33,6 +38,7 @@ impl App {
                 self.open(Screen::Panes);
             }
             Pick::Container { node, id } => self.detail = Some(Detail::new(&node, &id)),
+            Pick::Run(bind) => self.run_bind(bind),
         }
     }
 
@@ -67,7 +73,9 @@ impl App {
                 let entry = self.container(&node, &id);
                 self.docker_op(op, &node, entry);
             }
-            _ => self.note("s, r, x and a act on a container row — ] shows a host's containers"),
+            _ => self.note_keys(
+                "{container-shell/container-restart/container-power/container-adopt} act on a container row — {next-list} shows a host's containers",
+            ),
         }
     }
 
@@ -96,15 +104,16 @@ impl App {
             return;
         }
         let body = op.body(node, &entry);
-        self.manage.sent(body.clone());
-        self.send_manage(body);
+        if self.manage.sent(body.clone()) {
+            self.send_manage(body);
+        }
     }
 
     /// `docker.detail` is this panel's own refresh, never an op the operator typed, so its acks stop
     /// here; a shell's ack names the pane the herd will bring.
     pub(super) fn docker_ack(&mut self, ack: &Managed) -> bool {
         if ack.op == "docker.shell" && ack.ok {
-            self.opening = ack.id.clone();
+            self.open_when_listed(ack.id.clone());
         }
         if ack.op != "docker.detail" {
             return false;
@@ -127,15 +136,31 @@ impl App {
         true
     }
 
+    pub(super) fn open_when_listed(&mut self, made: Option<String>) {
+        self.opening = made.map(|id| (id, Instant::now()));
+    }
+
     pub(super) fn tick_docker(&mut self) {
-        if let Some(id) = self.opening.clone() {
+        if self
+            .opening
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > OPENING)
+        {
+            self.opening = None;
+        }
+        if let Some((id, _)) = self.opening.clone() {
             let found = {
                 let state = self.client.state();
                 state
                     .herd
                     .panes
                     .iter()
-                    .find(|p| p.id == id || p.tab_id.as_deref() == Some(id.as_str()))
+                    .find(|p| {
+                        p.id == id
+                            || [&p.tab_id, &p.workspace_id]
+                                .into_iter()
+                                .any(|at| at.as_deref() == Some(id.as_str()))
+                    })
                     .map(|p| p.id.clone())
             };
             if let Some(pane) = found {

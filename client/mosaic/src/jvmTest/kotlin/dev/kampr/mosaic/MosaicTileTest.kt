@@ -22,6 +22,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.ui.Screen
@@ -36,7 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private object TileBlank : PaneSurfaces {
+private object TileBlank : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

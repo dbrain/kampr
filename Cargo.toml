@@ -7,7 +7,7 @@ members = ["crates/*"]
 # `kampr update` compares against the release tag. **Bump it to the tag before tagging**: a
 # release whose binary reports the previous version tells every node in the herd, forever, that
 # it is one release behind — and updating does not clear it.
-version = "0.1.165"
+version = "0.1.166"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -72,6 +72,7 @@ time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "process", "net", "io-util", "sync", "time", "signal", "fs"] }
 tokio-stream = "0.1.19"
 toml = "1.1.8"
+toml_edit = "0.25.21"
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "set-header", "trace"] }
 tracing = "0.1.44"

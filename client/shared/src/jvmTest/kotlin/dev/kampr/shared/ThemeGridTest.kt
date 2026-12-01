@@ -43,7 +43,7 @@ private fun body(width: Dp, height: Dp = 1400.dp, block: SkikoComposeUiTest.() -
     setContent {
         CompositionLocalProvider(LocalTokens provides phoneTokens()) {
             Box(Modifier.fillMaxSize()) {
-                AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {})
+                AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {}, {}, {})
             }
         }
     }

@@ -1,6 +1,8 @@
 package dev.kampr.conversation
 
+import dev.kampr.shared.model.BRACKETED_PASTE
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.PendingFile
 import dev.kampr.shared.model.PendingSend
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.wire.ClientMsg
@@ -25,7 +27,9 @@ internal fun recallable(pane: PaneState, agent: String?, live: Boolean): Boolean
 internal fun recall(pane: PaneState, io: PaneIo, now: Double) {
     if (now - pane.recalledAt < RECALL_SETTLES_MS) return
     pane.recalledAt = now
-    pane.sends.recalled()
+    val back = pane.sends.recalled(pane.facets.queued.size).filter { it.typedAs?.startsWith(BRACKETED_PASTE) == true }
+    pane.mirror.returning(back.mapNotNull { it.typedAs })
+    pane.files.putBack(back.map { it.with(PendingFile.State.Placed(it.typedAs.orEmpty())) })
     io.send(ClientMsg.InputText(pane.id, CLAUDES_UP))
 }
 
@@ -35,7 +39,7 @@ internal fun takeBack(pane: PaneState, io: PaneIo, agent: String?, live: Boolean
     when {
         last?.state == PendingSend.State.Undelivered -> {
             pane.sends.dismiss(last.id)
-            pane.putBack(last.text)
+            pane.putBack(last)
         }
 
         last != null -> withdraw(pane, io, last)

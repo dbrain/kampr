@@ -100,6 +100,11 @@ impl Theme {
         Self { skinned, ..self }
     }
 
+    /// What a pane's own blank cell is painted on.
+    pub fn ground(&self) -> Color {
+        self.ink(Ink::Default, true)
+    }
+
     fn ink(&self, ink: Ink, ground: bool) -> Color {
         match (ink, self.skinned) {
             (Ink::Default, false) => Color::Reset,

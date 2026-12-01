@@ -11,6 +11,7 @@ import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.wire.PaneInfo
 
 private const val KEY_ARRANGEMENT = "mosaic.panes"
+private const val KEY_SPLITS = "mosaic.splits"
 private const val KEY_PAIRED = "mosaic.paired"
 private const val OWNER = "mosaic"
 
@@ -52,13 +53,20 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
     // the moment it has, and Prefs is invisible to recomposition.
     private var persisted by mutableStateOf("")
 
-    val saved: Boolean get() = encodeArrangement(panes) == persisted
+    var splits: Splits by mutableStateOf(Splits())
+        private set
+
+    private var persistedSplits by mutableStateOf(Splits())
+
+    val saved: Boolean get() = encodeArrangement(panes) == persisted && splits == persistedSplits
 
     val full: Boolean get() = panes.size >= MAX_CELLS
 
     fun restore() {
         persisted = prefs.get(KEY_ARRANGEMENT).orEmpty()
         panes = decodeArrangement(persisted)
+        persistedSplits = Splits.decode(prefs.get(KEY_SPLITS))
+        splits = persistedSplits
         paired = prefs.get(KEY_PAIRED) == "1"
         stacked = false
         // A saved layout was made from panes in a herd, so they count as seen: one that closed
@@ -88,6 +96,7 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
             for (gone in panes - kept.toSet()) connection.unwatch(gone, OWNER)
             for (added in kept - panes.toSet()) connection.watch(added, OWNER)
         }
+        if (kept.toSet() != panes.toSet()) forgetGrid()
         panes = kept
         this.stacked = stacked
         halves = emptyList()
@@ -97,6 +106,7 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
     fun add(paneId: String) {
         if (paneId in panes || full) return
         stacked = false
+        forgetGrid()
         panes = panes + paneId
         if (attached) connection.watch(paneId, OWNER)
         land(paneId)
@@ -145,6 +155,7 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
     private fun drop(gone: List<String>) {
         if (attached) for (id in gone) connection.unwatch(id, OWNER)
         val before = panes
+        forgetGrid()
         panes = panes - gone.toSet()
         if (focused in panes) return land(focused)
         val at = before.indexOf(focused)
@@ -185,9 +196,25 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
         focus(panes[((at + delta) % panes.size + panes.size) % panes.size])
     }
 
+    // A share of the window this device is drawing in, and nothing else: the pane behind a cell keeps
+    // the size it has (ADR 0015).
+    fun divide(place: SplitPlace, path: String, ratio: Int?) {
+        splits = splits.with(place, path, ratio)
+    }
+
+    private fun forgetGrid() {
+        splits = splits.without(::isGrid)
+    }
+
     fun save() {
         persisted = encodeArrangement(panes)
         prefs.set(KEY_ARRANGEMENT, persisted)
+        keepSplits(splits)
+    }
+
+    private fun keepSplits(next: Splits) {
+        persistedSplits = next
+        prefs.set(KEY_SPLITS, next.encode().ifEmpty { null })
     }
 
     // Only a shell that exited takes its cell. A node that left may come back with the pane still on
@@ -204,6 +231,7 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
         if (kept.size != saved.size) {
             persisted = encodeArrangement(kept)
             prefs.set(KEY_ARRANGEMENT, persisted)
+            keepSplits(persistedSplits.without(::isGrid))
         }
         drop(closed)
     }

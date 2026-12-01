@@ -57,7 +57,7 @@ impl Conn {
         self.send(json!({
             "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "comingclean",
             "build": "0.1.29", "role": role,
-            "caps": { "push": false, "scrollback": true, "conversation": true, "manage": true }
+            "caps": { "push": false, "scrollback": true, "conversation": true, "manage": true, "find": true }
         }));
         self.send(json!({ "t": "herd", "nodes": nodes, "panes": panes }));
         self.send(json!({ "t": "prefs", "panes": {} }));
@@ -182,7 +182,8 @@ pub(crate) fn pane(id: &str, workspace: &str, agent: Option<&str>, status: &str)
         "id": id, "node_id": id.split('/').next().unwrap(),
         "workspace_id": "01JNODE/w1", "tab_id": "01JNODE/w1:t1",
         "workspace": workspace, "tab": "1", "cwd": "/home/dbrain/dev/kampr",
-        "agent": agent, "agent_status": status, "rows": 4, "cols": 12
+        "agent": agent, "agent_status": status, "rows": 4, "cols": 12,
+        "converses": agent.is_some()
     })
 }
 
@@ -297,8 +298,8 @@ async fn the_sidebar_groups_spaces_by_node_and_keeps_an_offline_nodes_row() {
         "an offline node keeps its row:\n{screen}"
     );
     assert!(
-        screen.lines().any(|l| l.contains("laptop") && l.contains('○')),
-        "an offline node's dot is hollow:\n{screen}"
+        screen.lines().any(|l| l.contains("laptop") && l.contains('◇')),
+        "an offline node's mark is hollow:\n{screen}"
     );
     assert!(screen.contains("1 pane · seen 13:44"), "{screen}");
 }
@@ -328,8 +329,44 @@ async fn a_machine_with_no_herdr_serving_native_sessions_is_not_drawn_offline() 
     let screen = painted(&mut app, 110, 22);
     let spaces = sidebar_of(&screen);
     assert!(!spaces.contains("offline"), "{screen}");
-    assert!(spaces.contains("no herdr"), "{screen}");
-    assert!(spaces.contains("  kept"), "{screen}");
+    assert!(!spaces.contains("herdr"), "{screen}");
+    assert!(spaces.contains("○ kept"), "{screen}");
+
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    let menu = painted(&mut app, 110, 22);
+    assert!(menu.contains("this machine"), "{menu}");
+    assert!(!menu.contains("No such file"), "{menu}");
+}
+
+/// herdr going is news only to somebody looking at one of its panes.
+#[tokio::test]
+async fn herdr_going_is_said_only_over_one_of_its_panes() {
+    for (provider, said) in [(Some("native"), false), (None, true)] {
+        let mut fake = Fake::start().await;
+        let client = Arc::new(fake.client());
+        let mut events = client.events();
+        let conn = fake.accept().await;
+        let mut shown = pane("01JNODE/w1:p1", "herdr", None, "idle");
+        if let Some(provider) = provider {
+            shown["provider"] = json!(provider);
+        }
+        conn.greet(
+            json!([node("01JNODE", "comingclean", true)]),
+            json!([shown]),
+            "full",
+        );
+        until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+        let mut app = app(&client);
+        painted(&mut app, 110, 22);
+        conn.send(json!({
+            "t": "error", "code": "herdr_unavailable", "message": "herdr went", "node": "01JNODE"
+        }));
+        absorb_until(&mut app, &mut events, |e| matches!(e, Event::Error(_))).await;
+        let screen = painted(&mut app, 110, 22);
+        assert_eq!(screen.contains("herdr went"), said, "{provider:?}\n{screen}");
+    }
 }
 
 /// A node whose operator turned herdr off, or never installed it, is just a machine serving its
@@ -358,7 +395,7 @@ async fn a_machine_with_herdr_off_never_says_herdr() {
     let spaces = sidebar_of(&screen);
     assert!(!spaces.contains("herdr"), "{screen}");
     assert!(!spaces.contains("offline"), "{screen}");
-    assert!(spaces.contains("  kept"), "{screen}");
+    assert!(spaces.contains("○ kept"), "{screen}");
 }
 
 #[tokio::test]
@@ -424,9 +461,9 @@ async fn two_panes_from_two_hosts_stand_side_by_side() {
     let press = |app: &mut App, key: KeyEvent| app.key(key);
     press(&mut app, KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     press(&mut app, KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-    // spaces · comingclean · ▸herdr · pane · workbox · ▸data-pipeline — five steps to the peer's
-    // workspace row, because a node header is a stop too: its list switch and menu are keys on it.
-    for _ in 0..5 {
+    // spaces · comingclean · pane · workbox · pane — three steps to the peer's pane, because a node
+    // header is a stop too: its list switch and menu are keys on it.
+    for _ in 0..3 {
         press(&mut app, KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
     }
     press(&mut app, KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
@@ -524,8 +561,10 @@ async fn the_herd_view_is_one_binding_away_and_puts_blocked_first() {
         .expect("a flag");
     let local = screen
         .lines()
-        .position(|l| l.contains("comingclean") && l.contains("herdr"))
-        .expect("the local node's own row");
+        .position(|l| {
+            l.contains("◆ comingclean") && !l.contains("priority") && l.chars().skip(30).any(|c| c == '◆')
+        })
+        .expect("the local node's heading");
     assert!(
         flagged < local,
         "the blocked agent on the other host sorts to the top:\n{screen}"
@@ -777,11 +816,98 @@ async fn the_navigator_brings_the_sidebar_back_rather_than_walking_one_nobody_ca
     );
 }
 
-/// A terminal too narrow for a sidebar drops it however the operator set the toggle
-/// (`chrome.rs`'s `area.width > sidebar::WIDTH * 2`), so there the navigator has to fall back to
-/// the one list that is always drawn.
+/// The web's sidebar in cells, giving up to two thirds of a smaller screen to the pane, and nothing
+/// beside the pane on a phone's.
 #[tokio::test]
-async fn a_terminal_too_narrow_for_a_sidebar_navigates_the_herd_instead() {
+async fn the_sidebar_is_the_webs_width_and_gives_way_on_a_smaller_screen() {
+    let mut fake = Fake::start().await;
+    let (_client, _conn, mut app) = one_shell(&mut fake).await;
+    for (width, wide) in [(160, 38), (120, 38), (90, 30), (80, 26), (79, 0), (45, 0)] {
+        painted(&mut app, width, 20);
+        assert_eq!(app.layout.sidebar.width, wide, "at {width}");
+    }
+}
+
+fn tap(app: &mut App, client: &Arc<Client>, rect: ratatui::layout::Rect) {
+    let event = crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column: rect.x,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let role = client.state().role;
+    let click = app.mouse.hit(event, &app.layout, role);
+    app.clicked(click);
+}
+
+/// A phone over ssh has taps and no easy chord: the list opens from the strip, fills the screen,
+/// keeps the keyboard from the pane under it, and goes away with the choice.
+#[tokio::test]
+async fn on_a_narrow_screen_a_tap_opens_the_sidebar_over_the_pane_and_a_row_closes_it() {
+    let mut fake = Fake::start().await;
+    let (client, mut conn) = greeted(
+        &mut fake,
+        json!([
+            pane("01JNODE/w1:p1", "herdr", None, "idle"),
+            pane("01JNODE/w1:p2", "herdr", None, "idle")
+        ]),
+    )
+    .await;
+    let mut app = app(&client);
+    painted(&mut app, 45, 20);
+    conn.heard().await;
+    let button = app.layout.drawer.expect("the strip offers the list");
+
+    tap(&mut app, &client, button);
+    painted(&mut app, 45, 20);
+    assert_eq!(app.layout.sidebar.width, 45);
+    assert!(app.layout.panes.is_empty(), "nothing under it takes a tap");
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert!(inputs(&conn.heard().await).is_empty());
+
+    let (_, row) = app
+        .layout
+        .rows
+        .iter()
+        .find(|(id, _)| id.as_deref() == Some("01JNODE/w1:p2"))
+        .cloned()
+        .expect("the second pane's row");
+    tap(&mut app, &client, row);
+    painted(&mut app, 45, 20);
+    assert_eq!(app.focused(), Some("01JNODE/w1:p2"));
+    assert_eq!(app.layout.sidebar.width, 0);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert_eq!(
+        inputs(&conn.heard().await).len(),
+        1,
+        "and the keyboard is the pane's again"
+    );
+
+    let button = app.layout.drawer.expect("still offered");
+    tap(&mut app, &client, button);
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    painted(&mut app, 45, 20);
+    assert_eq!(app.layout.sidebar.width, 0, "esc puts it away");
+}
+
+/// Hidden with `prefix b` on a wide screen, the same button brings it back beside the pane.
+#[tokio::test]
+async fn a_hidden_sidebar_is_a_click_away_on_a_wide_screen() {
+    let mut fake = Fake::start().await;
+    let (client, _conn, mut app) = one_shell(&mut fake).await;
+    assert!(app.layout.drawer.is_none(), "not offered beside the list itself");
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+    painted(&mut app, 120, 20);
+    assert_eq!(app.layout.sidebar.width, 0);
+    let button = app.layout.drawer.expect("offered");
+    tap(&mut app, &client, button);
+    painted(&mut app, 120, 20);
+    assert_eq!(app.layout.sidebar.width, 38);
+}
+
+#[tokio::test]
+async fn a_terminal_too_narrow_for_a_sidebar_navigates_it_over_the_pane() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());
     let mut events = client.events();
@@ -799,12 +925,7 @@ async fn a_terminal_too_narrow_for_a_sidebar_navigates_the_herd_instead() {
     app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     let screen = painted(&mut app, 50, 20);
     assert!(screen.contains("NAVIGATE"), "the mode is open:\n{screen}");
-    // The herd view is a table; the panes screen draws a bordered box. The status line names the
-    // pane on either, so the border is what tells them apart.
-    assert!(
-        !screen.contains('\u{250c}'),
-        "and it fell back to the herd, which is drawn at any width:\n{screen}"
-    );
+    assert_eq!(app.layout.sidebar.width, 50, "{screen}");
 }
 
 /// A grid of `rows` lines, each naming its own index, so an assertion can say which line of the
@@ -879,12 +1000,20 @@ async fn a_lone_pane_has_no_border_and_a_second_pane_brings_one_back() {
         !alone.contains('┌') && !alone.contains('└'),
         "one pane is flush, with no box around it:\n{alone}"
     );
-    // A grid shorter than its box sits at the bottom of it, as a shell's own screen does — so
-    // the row that proves the border is gone is the last one, hard against the screen's edge.
     assert!(
-        alone.lines().nth(11).is_some_and(|l| l.starts_with("row2")),
-        "and its last row is hard against the screen's bottom:\n{alone}"
+        alone.lines().nth(1).is_some_and(|l| l.starts_with("row0")),
+        "and its first row is hard against the strip:\n{alone}"
     );
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("a test terminal");
+    terminal.draw(|frame| app.draw(frame)).expect("a frame");
+    let buffer = terminal.backend().buffer();
+    for at in [(0, 1), (59, 1), (0, 11), (59, 11)] {
+        assert_eq!(
+            buffer[at].bg,
+            ratatui::style::Color::Reset,
+            "what is left over is the pane's own ground at {at:?}"
+        );
+    }
 
     // A second pane on the same tab is kampr's mosaic, and now there is something to separate.
     let mut beside = pane("01JNODE/w1:p2", "herdr", None, "idle");
@@ -943,7 +1072,7 @@ async fn the_prefix_footer_borrows_the_pane_s_last_row_and_hands_it_straight_bac
 }
 
 #[tokio::test]
-async fn the_bottom_row_says_what_is_wrong_and_is_otherwise_the_pane_s() {
+async fn the_strip_says_what_is_wrong_and_the_bottom_row_stays_the_pane_s() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());
     let mut events = client.events();
@@ -969,8 +1098,8 @@ async fn the_bottom_row_says_what_is_wrong_and_is_otherwise_the_pane_s() {
     until(&mut events, |e| matches!(e, Event::Role(_)).then_some(())).await;
     let demoted = painted(&mut app, 60, 12);
     assert!(
-        demoted.lines().nth(11).is_some_and(|l| l.contains("readonly")),
-        "a read-only device says so on the borrowed row:\n{demoted}"
+        demoted.lines().next().is_some_and(|l| l.contains("readonly")),
+        "a read-only device says so on the strip:\n{demoted}"
     );
 
     // **A note is joined to what is standing, never substituted for it.** Something passing —
@@ -978,20 +1107,21 @@ async fn the_bottom_row_says_what_is_wrong_and_is_otherwise_the_pane_s() {
     // told the socket is down or that this device cannot type.
     app.note("something passing");
     let both = painted(&mut app, 60, 12);
-    let row = both.lines().nth(11).unwrap_or_default();
+    let row = both.lines().next().unwrap_or_default();
     assert!(
         row.contains("readonly") && row.contains("something passing"),
         "the standing state survives the note:\n{both}"
     );
+    assert!(
+        both.lines().nth(11).is_some_and(|l| l.starts_with("row10")),
+        "and neither covers the pane's last row:\n{both}"
+    );
 }
 
-/// **The fit ladder explains itself once, when it climbs.** Its report is long — *"rung 3 · crop
-/// and pan · rung 2 was not tried — this terminal did not answer CSI 14t"* — and it used to be a
-/// standing tenant of the chrome, which on any pane wider than the window meant it was on screen
-/// for ever. The borrowed row is for departures from steady state, and a ladder that settled some
-/// minutes ago is not one; the pan window beside it says the pane is cropped in eight characters.
+/// The ladder's report is a long sentence about this terminal's escape sequences. The strip's pan
+/// window says the pane is cropped in eight characters, and `App::rung` keeps the rest.
 #[tokio::test]
-async fn the_fit_ladders_explanation_is_raised_when_it_climbs_and_does_not_camp_on_the_row() {
+async fn the_fit_ladder_climbs_without_a_word() {
     struct Headless(u16, u16);
     impl kampr_tui::render::fit::Display for Headless {
         fn cells(&mut self) -> Option<(u16, u16)> {
@@ -1023,10 +1153,6 @@ async fn the_fit_ladders_explanation_is_raised_when_it_climbs_and_does_not_camp_
     until(&mut events, |e| matches!(e, Event::Grid { .. }).then_some(())).await;
     let mut app = app(&client);
 
-    // Nothing has climbed yet, and the pane is drawn without a word about ladders.
-    let before = painted(&mut app, 60, 12);
-    assert!(!before.contains("rung"), "{before}");
-
     // A pane far wider than the window, against a terminal that refuses to grow (#291).
     app.fit(
         &mut Headless(60, 12),
@@ -1035,34 +1161,10 @@ async fn the_fit_ladders_explanation_is_raised_when_it_climbs_and_does_not_camp_
     );
     let climbed = painted(&mut app, 60, 12);
     assert!(
-        climbed.contains("crop and pan"),
-        "the ladder says what it did, when it does it:\n{climbed}"
+        !climbed.contains("rung") && !climbed.contains("crop and pan"),
+        "{climbed}"
     );
-
-    // And it is a note rather than a standing fact, so anything else with something to say takes
-    // the row from it — which a permanent tenant could never allow.
-    app.note("something else entirely");
-    let after = painted(&mut app, 60, 12);
-    assert!(
-        after.contains("something else entirely") && !after.contains("crop and pan"),
-        "the ladder is not still camped on the row:\n{after}"
-    );
-
-    // Rung 1 is not news. A wide terminal opening on a pane that fits says nothing about ladders,
-    // which is most launches.
-    let mut fresh = App::new(client.clone(), Options::default(), Images::default());
-    fresh.refocus();
-    fresh.fit(
-        &mut Headless(200, 60),
-        kampr_tui::render::fit::Need { cols: 80, rows: 24 },
-        kampr_tui::render::fit::Chrome::default(),
-    );
-    let quiet = painted(&mut fresh, 200, 60);
-    assert!(
-        !quiet.contains("rung"),
-        "the ordinary case announces nothing:\n{}",
-        quiet.lines().next_back().unwrap_or_default()
-    );
+    assert_eq!(app.rung().map(kampr_tui::render::fit::Rung::number), Some(3));
 }
 
 /// A ring of `rows` history lines, each naming its own index, above the pane's live grid.
@@ -1190,7 +1292,7 @@ async fn a_fresh_pane_that_grows_keeps_following_the_tail() {
 
     let tail = painted(&mut app, 60, 12);
     assert!(
-        tail.lines().nth(11).is_some_and(|l| l.starts_with("row9")),
+        tail.lines().nth(10).is_some_and(|l| l.starts_with("row9")),
         "{tail}"
     );
 
@@ -1395,12 +1497,12 @@ async fn the_sidebar_lists_each_pane_once_and_its_order_is_a_control() {
         line(&grouped, "fix the wheel"),
     );
     assert!(
-        node_at.starts_with(" comingclean"),
-        "a node sits flush under the header:\n{grouped}"
+        node_at.starts_with(" ◆ comingclean"),
+        "a node is marked rather than outdented:\n{grouped}"
     );
     assert!(
-        indent(node_at.clone()) < indent(space_at.clone()) && indent(space_at) < indent(pane_at),
-        "and each level below it steps in:\n{grouped}"
+        indent(node_at.clone()) == indent(space_at.clone()) && indent(space_at) == indent(pane_at),
+        "and nothing under it steps in:\n{grouped}"
     );
     let order = |screen: &str| -> (usize, usize) {
         let at = |t: &str| screen.lines().position(|l| l.contains(t)).unwrap_or(usize::MAX);
@@ -1542,19 +1644,15 @@ async fn a_kampr_workspace_groups_its_sessions_and_names_its_tabs() {
     let mut app = app(&client);
 
     let spaces = sidebar_of(&painted(&mut app, 110, 22));
-    assert_eq!(spaces.matches("  api").count(), 1, "{spaces}");
     let at = |word: &str| {
         spaces
             .lines()
             .position(|l| l.contains(word))
             .unwrap_or_else(|| panic!("no {word}:\n{spaces}"))
     };
+    assert!(at("api · serve") < at("server"), "{spaces}");
     assert!(
-        at("  api") < at("serve") && at("serve") < at("server"),
-        "{spaces}"
-    );
-    assert!(
-        at("server") < at("check") && at("check") < at("tests"),
+        at("server") < at("api · check") && at("api · check") < at("tests"),
         "{spaces}"
     );
 }
@@ -1597,5 +1695,195 @@ async fn a_tab_too_big_for_a_small_terminal_is_flattened_to_a_strip() {
             .lines()
             .any(|l| l.contains("server") && l.contains("tests")),
         "a strip names both:\n{narrow}"
+    );
+}
+
+async fn one_shell(fake: &mut Fake) -> (Arc<Client>, Conn, App) {
+    let (client, mut conn) = greeted(fake, json!([pane("01JNODE/w1:p1", "herdr", None, "idle")])).await;
+    let mut app = app(&client);
+    painted(&mut app, 120, 20);
+    conn.heard().await;
+    (client, conn, app)
+}
+
+fn inputs(frames: &[Value]) -> Vec<&Value> {
+    frames.iter().filter(|f| f["t"] == "input").collect()
+}
+
+#[tokio::test]
+async fn the_go_to_chord_opens_and_shuts_the_switcher_and_never_reaches_the_pane() {
+    let goto = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT);
+    for (bound, opens) in [(Some(goto), true), (None, false)] {
+        let mut fake = Fake::start().await;
+        let (_client, mut conn, mut app) = one_shell(&mut fake).await;
+        app.router.keys.goto = bound.map(kampr_tui::keys::Chord::of);
+        app.key(goto);
+        assert_eq!(painted(&mut app, 120, 20).contains("┌ go to "), opens);
+        assert_eq!(
+            inputs(&conn.heard().await).is_empty(),
+            opens,
+            "the pane's key when unbound"
+        );
+        if opens {
+            app.paste("herd");
+            assert!(
+                painted(&mut app, 120, 20).contains("herd▏"),
+                "a paste is the query's"
+            );
+            app.key(goto);
+            assert!(!painted(&mut app, 120, 20).contains("┌ go to "));
+            assert!(
+                conn.heard()
+                    .await
+                    .iter()
+                    .all(|f| f["t"] != "input" && f["t"] != "paste")
+            );
+        }
+    }
+}
+
+/// The keys of an open prompt were its own while a paste still went to the pane behind it.
+#[tokio::test]
+async fn a_paste_goes_to_the_prompt_that_has_the_keyboard_and_never_past_it() {
+    for (opens, takes) in [
+        (vec!['/'], true),
+        (vec!['P'], true),
+        (vec!['N'], false),
+        (vec!['?'], false),
+        (vec!['w', '.'], false),
+    ] {
+        let mut fake = Fake::start().await;
+        let (_client, mut conn, mut app) = one_shell(&mut fake).await;
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        for c in &opens {
+            app.key(KeyEvent::new(KeyCode::Char(*c), KeyModifiers::NONE));
+        }
+        let heard = conn.heard().await;
+        assert!(inputs(&heard).is_empty(), "{opens:?} opens a prompt: {heard:?}");
+        app.paste("needle\nhay");
+        let screen = painted(&mut app, 120, 24);
+        assert_eq!(screen.contains("needle hay"), takes, "{opens:?}:\n{screen}");
+        let heard = conn.heard().await;
+        assert!(
+            heard
+                .iter()
+                .all(|f| f["t"] != "input" && f["t"] != "paste" && f["t"] != "manage"),
+            "{opens:?}: {heard:?}"
+        );
+    }
+}
+
+/// With no pane on screen the keyboard went to the one that was there before it.
+#[tokio::test]
+async fn a_key_on_the_herd_or_fleet_screen_is_that_screens_and_esc_goes_back() {
+    for open in ['H', 'F'] {
+        let mut fake = Fake::start().await;
+        let (_client, mut conn, mut app) = one_shell(&mut fake).await;
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char(open), KeyModifiers::SHIFT));
+        app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.paste("rm -rf build");
+        let screen = painted(&mut app, 120, 20);
+        assert!(
+            screen.lines().next().is_some_and(|l| l.contains("esc back")),
+            "{screen}"
+        );
+        assert!(
+            conn.heard()
+                .await
+                .iter()
+                .all(|f| f["t"] != "input" && f["t"] != "paste"),
+            "shift+{open}"
+        );
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!painted(&mut app, 120, 20).contains("esc back"));
+    }
+}
+
+#[tokio::test]
+async fn the_herd_screen_scrolls_to_its_cursor_and_enter_opens_the_pane_under_it() {
+    let mut fake = Fake::start().await;
+    let panes: Vec<Value> = (1..=30)
+        .map(|n| pane(&format!("01JNODE/w1:p{n:02}"), "herdr", None, "idle"))
+        .collect();
+    let (client, _conn) = greeted(&mut fake, json!(panes)).await;
+    let mut app = app(&client);
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    painted(&mut app, 120, 12);
+    assert!(app.layout.herd.iter().all(|(pane, _)| pane != "01JNODE/w1:p30"));
+    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    painted(&mut app, 120, 12);
+    assert!(app.layout.herd.iter().any(|(pane, _)| pane == "01JNODE/w1:p30"));
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.focused(), Some("01JNODE/w1:p30"));
+}
+
+/// Every session in no workspace has a `workspace_id` of none, and the strip read that as one
+/// workspace: the tabs of every loose session on every machine, named by their ULIDs.
+#[tokio::test]
+async fn the_strip_has_no_tabs_for_sessions_in_no_workspace_and_says_where_the_pane_is() {
+    let mut fake = Fake::start().await;
+    let loose = |n: u16| {
+        let mut p = native(&format!("01JNODE/n:0{n}"), None, 80);
+        p["tab_id"] = json!(format!("01JNODE/k:01M82RNRNQ1R{n}"));
+        for field in ["workspace_id", "workspace", "tab"] {
+            p.as_object_mut().unwrap().remove(field);
+        }
+        p
+    };
+    let (client, _conn) = greeted(&mut fake, json!([loose(1), loose(2)])).await;
+    let mut app = app(&client);
+    let screen = painted(&mut app, 120, 20);
+    let strip = screen.lines().next().unwrap_or_default();
+    assert!(app.layout.tabs.is_empty(), "{screen}");
+    assert!(!screen.contains("01M82"), "{screen}");
+    assert!(strip.contains("comingclean"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_click_on_the_strips_plus_opens_the_new_menu() {
+    let mut fake = Fake::start().await;
+    let (_client, _conn, mut app) = one_shell(&mut fake).await;
+    let add = app.layout.add.expect("a writer is offered it");
+    let click = app.mouse.hit(
+        crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: add.x + 1,
+            row: add.y,
+            modifiers: KeyModifiers::NONE,
+        },
+        &app.layout,
+        kampr_client::Role::Full,
+    );
+    app.clicked(click);
+    assert!(app.manage.active());
+}
+
+#[tokio::test]
+async fn a_digit_in_the_navigator_goes_to_that_machine() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let conn = fake.accept().await;
+    conn.greet(
+        json!([
+            node("01JNODE", "comingclean", true),
+            { "id": "01JWORKBOX", "name": "workbox", "kind": "peer", "online": true, "rtt_ms": 41.0 }
+        ]),
+        json!([pane("01JNODE/w1:p1", "herdr", None, "idle")]),
+        "full",
+    );
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = app(&client);
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    let screen = painted(&mut app, 120, 20);
+    let at = app.picked_row().expect("the navigator is open");
+    assert!(
+        screen.lines().nth(at).is_some_and(|l| l.contains("workbox")),
+        "{screen}"
     );
 }

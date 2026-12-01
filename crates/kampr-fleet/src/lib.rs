@@ -11,7 +11,6 @@ pub mod env;
 pub mod job;
 mod ladder;
 pub mod provider;
-pub mod secretish;
 mod tail;
 pub mod waiting;
 
@@ -20,5 +19,4 @@ pub use job::Job;
 pub use kampr_core::question::{self as prompt, Question, Shape};
 pub use ladder::State;
 pub use provider::{FleetProvider, Geometry};
-pub use secretish::secretish;
 pub use waiting::Waiting;

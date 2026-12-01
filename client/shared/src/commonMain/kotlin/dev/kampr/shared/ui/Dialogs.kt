@@ -54,7 +54,7 @@ fun SheetActions(
 }
 
 // A dialog's button is its caption's width plus a margin either side, never narrower than
-// `WIDE_BUTTON`. The buttons pad only vertically, so the margin is added here as a wider measure.
+// `WIDE_BUTTON`.
 private fun Modifier.roomy(): Modifier = layout { measurable, constraints ->
     val want = (measurable.maxIntrinsicWidth(constraints.maxHeight) + WIDE_PAD.roundToPx() * 2)
         .coerceAtLeast(WIDE_BUTTON.roundToPx())
@@ -63,7 +63,7 @@ private fun Modifier.roomy(): Modifier = layout { measurable, constraints ->
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
-private val WIDE_PAD = 20.dp
+private val WIDE_PAD = 6.dp
 
 // A command in a menu or an actions sheet: what it does, with the glyph that says so at a glance.
 // Destructive rows are red and belong last in their group, after a `MenuDivider`.

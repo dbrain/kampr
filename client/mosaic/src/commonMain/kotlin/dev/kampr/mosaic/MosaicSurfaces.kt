@@ -1,6 +1,7 @@
 package dev.kampr.mosaic
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -11,11 +12,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.CommandHook
+import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.MosaicHost
 import dev.kampr.shared.ui.PaneSurfaces
 
 // The arrangement outlives the screen — leaving the mosaic drops the streams, not the layout.
 class MosaicSurfaces : MosaicHost {
+    override val available: Boolean get() = true
+
     internal var held: MosaicState? = null
         private set
 
@@ -53,32 +58,40 @@ class MosaicSurfaces : MosaicHost {
         }
         // A phone's mosaic shows one or two cells, and a finish in a cell swiped past is unread.
         val showing = if (breakpoint == Breakpoint.Desktop) mosaic.panes else mosaic.shown
-        LaunchedEffect(showing) { state.showing(showing) }
+        LaunchedEffect(showing, mosaic.focused) { state.showing(showing, mosaic.focused) }
         LaunchedEffect(herd) { mosaic.reconcile(herd) }
+        val several = mosaic.panes.size > 1
+        CommandHook("pane.next", several) { mosaic.step(1) }
+        CommandHook("pane.previous", several) { mosaic.step(-1) }
+        CommandHook("mosaic.add", !mosaic.full) { picking = true }
+        CommandHook("mosaic.remove", mosaic.focused != null) { mosaic.focused?.let(mosaic::remove) }
+        CommandHook("mosaic.save", !mosaic.saved, mosaic::save)
 
-        if (breakpoint == Breakpoint.Desktop) {
-            MosaicScreen(
-                store = state.store,
-                mosaic = mosaic,
-                herd = herd,
-                connectionStatus = connectionStatus,
-                build = hello?.build,
-                surfaces = surfaces,
-                onHerd = state::back,
-                onAdd = { picking = true },
-                modifier = modifier,
-            )
-        } else {
-            MosaicSwitcher(
-                store = state.store,
-                mosaic = mosaic,
-                herd = herd,
-                surfaces = surfaces,
-                landscape = breakpoint == Breakpoint.Landscape,
-                onHerd = state::back,
-                onAdd = { picking = true },
-                modifier = modifier,
-            )
+        CompositionLocalProvider(LocalCovered provides (picking || LocalCovered.current)) {
+            if (breakpoint == Breakpoint.Desktop) {
+                MosaicScreen(
+                    store = state.store,
+                    mosaic = mosaic,
+                    herd = herd,
+                    connectionStatus = connectionStatus,
+                    build = hello?.build,
+                    surfaces = surfaces,
+                    onHerd = state::back,
+                    onAdd = { picking = true },
+                    modifier = modifier,
+                )
+            } else {
+                MosaicSwitcher(
+                    store = state.store,
+                    mosaic = mosaic,
+                    herd = herd,
+                    surfaces = surfaces,
+                    landscape = breakpoint == Breakpoint.Landscape,
+                    onHerd = state::back,
+                    onAdd = { picking = true },
+                    modifier = modifier,
+                )
+            }
         }
 
         if (picking) {

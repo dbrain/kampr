@@ -199,6 +199,10 @@ native session. Two checks keep another uid out of it:
 
 Session logs are on tmpfs in the same private directory and hold everything the program printed, as
 herdr's scrollback does in memory. They end with the session or a reboot.
+Only under `[native] resume_shells = true`, which is off by default, is what a session last showed (500
+rows, 256 KiB) also kept in the state directory, 0600 in a 0700 directory, so it can be offered after one
+([docs/25](./25-program-resume.md)). Closing, forgetting or dismissing it deletes it, and a node that
+starts without the setting, or with `resume = "off"`, deletes whatever an earlier one kept.
 
 **The environment a session starts with is on disk only until the child has it.** `spec.json` carries
 the creator's environment to the keeper, which may be started by systemd with nothing else in
@@ -302,6 +306,19 @@ compared, an impostor at that address is already holding a live single-use code.
 is deliberate (it is what makes the peer's pin check precede its own signature) and is not changing;
 what covers the code is TLS. Join over `wss://`, and treat a `wrong_hub` refusal as a code to
 re-mint and an incident to look at, not as a typo.
+
+**A machine run over ssh trusts the node that runs it as it trusts the ssh login itself**, and no
+further: the child's key is minted by the hub and is good only while the hub enrols it. Three things
+are held in code. The target and the remote path are limited to characters neither ssh nor the far
+side's shell reads as anything else, the target cannot start with `-` in either half, and `--` ends
+ssh's options before it. The key is written to the command's stdin only after the command has greeted
+as kampr, never to an argv or an environment. What the far side writes about why it failed is cut to
+300 characters with control characters removed before it reaches a herd. The link runs in batch mode
+with no agent forwarding, no other forwards and no shared connection, whatever `~/.ssh/config` says;
+it may still log in with any agent the node's own environment names. Host key checking is left as the operator
+configured it. `[[ssh]] program` names a program the node runs, so whoever can write `config.toml` can run one, as they could through `[herdr] binary`. A machine that was taken over
+can say anything about its own panes, like any peer, and nothing about another node's. What it does
+not defend: whoever holds the hub's ssh key has the same login without kampr.
 
 Exercised on one machine, not across two hosts. `crates/kampr-node/tests/mesh.rs` drives real nodes
 over a real socket into the hub's own `/mesh` endpoint — the handshake, the enrolment store on disk
@@ -665,7 +682,7 @@ measured here and unreachable by anything speaking the protocol honestly.
 
 Live sockets and inbound message size are bounded too: `limits.sockets` client sessions at once,
 `limits.mesh_handshakes` handshakes, and about 11 MiB per message on `/ws` (the largest paste,
-base64'd) and 16 MiB on `/mesh` — against tungstenite's 64 MiB/16 MiB defaults when it served them.
+base64'd, or up to four of them being put together from chunks) and 16 MiB on `/mesh` — against tungstenite's 64 MiB/16 MiB defaults when it served them.
 The two differ because a mesh link is the client protocol backwards, so a hub *reads* a peer's
 server frames, and a scrollback document runs to several megabytes on a pane deep enough to fill
 the ring. **Both ceilings are on what a message inflates to**, not its bytes on the wire: both

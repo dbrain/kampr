@@ -2,7 +2,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 /// Everything a child needs from its host, in one variable so a `docker exec -e NAME` can carry it
-/// from the host's environment without the key ever appearing in an argv.
+/// from the host's environment without the key ever appearing in an argv. A command on another
+/// machine is handed it as the first line of its stdin instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerStdio {
     pub node_id: String,
@@ -22,10 +23,13 @@ impl PeerStdio {
 
     pub fn from_env() -> Result<Self> {
         let raw = std::env::var(Self::ENV).with_context(|| format!("{} is not set", Self::ENV))?;
-        let spec: Self =
-            serde_json::from_str(&raw).with_context(|| format!("{} is not readable", Self::ENV))?;
+        Self::decode(&raw).with_context(|| Self::ENV.to_string())
+    }
+
+    pub fn decode(raw: &str) -> Result<Self> {
+        let spec: Self = serde_json::from_str(raw).context("the identity handed over is not readable")?;
         if !kampr_mesh::valid_node_id(&spec.node_id) {
-            bail!("{} names a node id a node cannot have", Self::ENV);
+            bail!("the identity handed over names a node id a node cannot have");
         }
         Ok(spec)
     }

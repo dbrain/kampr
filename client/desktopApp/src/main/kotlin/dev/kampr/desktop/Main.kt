@@ -12,7 +12,7 @@ import dev.kampr.terminal.bench.TerminalBenchApp
 
 // ConversationSurfaces wraps: it renders the transcript and delegates the terminal and the
 // key row to its base, so both halves of the pane are live.
-private val surfaces = ConversationSurfaces(TerminalSurfaces())
+internal val surfaces = ConversationSurfaces(TerminalSurfaces())
 private val mosaic = MosaicSurfaces()
 
 fun main() = application {

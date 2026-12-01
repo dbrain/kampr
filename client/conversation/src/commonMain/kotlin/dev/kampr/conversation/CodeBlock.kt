@@ -27,6 +27,7 @@ import dev.kampr.conversation.md.markUrls
 import dev.kampr.conversation.syntax.langSpec
 import dev.kampr.conversation.syntax.scan
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.ui.glyphFallback
@@ -54,7 +55,7 @@ fun CodeCard(lang: String?, code: String, query: String, modifier: Modifier = Mo
                 DisableSelection { CopyButton(code, lang) }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.rule))
-            val style = tokens.type.caption.copy(fontFamily = tokens.fonts.mono, fontWeight = FontWeight.W400, color = palette.plain)
+            val style = tokens.code(tokens.type.caption).copy(fontWeight = FontWeight.W400, color = palette.plain)
             BasicText(
                 text = marked.glyphFallback(style),
                 modifier = Modifier

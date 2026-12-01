@@ -1,22 +1,30 @@
 #[global_allocator]
 static ALLOCATOR: kampr_testkit::alloc::Counting = kampr_testkit::alloc::Counting;
 
+mod adding;
 mod alerts;
+mod arrange;
 mod copy;
 mod desk;
 mod docker;
 mod docker_rows;
+mod fleet;
 mod images;
 mod keys;
 mod links;
 mod manage;
+mod menus;
+mod narrow;
+mod order;
 mod pairing;
 mod paste;
 mod pictures;
 mod pointer;
+mod rebind;
 mod remember;
 mod render_alloc;
 mod restore;
 mod route;
+mod settings;
 mod shell;
 mod surface;

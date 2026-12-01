@@ -199,6 +199,9 @@ fn node() -> NodeEntry {
             adopt_error: Some("db no longer exists".into()),
         }],
         parent: Some("h".into()),
+        via: Some("ssh".into()),
+        order: Some(1),
+        ops: vec!["native.move".into()],
     }
 }
 
@@ -475,6 +478,7 @@ fn server() -> Vec<ServerMsg> {
             id: "t1".into(),
             at: 1,
             text: "out".into(),
+            start: true,
             ended: Some(kampr_core::conversation::TaskEnd {
                 ok: true,
                 summary: Some("s".into()),
@@ -604,6 +608,8 @@ fn server() -> Vec<ServerMsg> {
             text: Some("/p ".into()),
             refused: Some("r".into()),
         },
+        ServerMsg::PasteMore { rid: 1, n: 1 },
+        ServerMsg::PasteStop { rid: 1 },
         ServerMsg::Pong { n: 1 },
     ]
 }
@@ -648,6 +654,20 @@ fn client() -> Vec<ClientMsg> {
             typed: false,
             id: Some("c1".into()),
         },
+        ClientMsg::PasteOpen {
+            rid: 1,
+            pane: pane(),
+            size: 4,
+            name: Some("a.png".into()),
+            typed: false,
+            id: Some("c1".into()),
+            from: Some("01J".into()),
+        },
+        ClientMsg::PasteChunk {
+            rid: 1,
+            b64: "dA==".into(),
+        },
+        ClientMsg::PasteStop { rid: 1 },
         ClientMsg::Answer {
             pane: pane(),
             key: "1".into(),

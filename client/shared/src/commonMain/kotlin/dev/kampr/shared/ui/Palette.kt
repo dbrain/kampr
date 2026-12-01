@@ -4,6 +4,7 @@ import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.homeRelative
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.anchorPane
@@ -17,6 +18,7 @@ sealed interface PaletteTarget {
     data class NewOn(val nodeId: String) : PaletteTarget
     data class Files(val place: FilesPlace) : PaletteTarget
     data class Container(val nodeId: String, val containerId: String) : PaletteTarget
+    data class Run(val command: Command) : PaletteTarget
 }
 
 data class PaletteField(val text: String, val weight: Int)
@@ -27,26 +29,28 @@ data class PaletteItem(
     val target: PaletteTarget,
     val fields: List<PaletteField>,
     val status: AgentStatus? = null,
+    val chord: String? = null,
 )
 
 // Nine, because a result is picked by its digit and there is no tenth digit to press.
 const val PALETTE_SHOWN = 9
 
 fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boolean): List<PaletteItem> {
-    val names = herd.nodes.associate { it.id to it.name }
+    val nodes = herd.orderedNodes()
+    val names = nodes.associate { it.id to it.name }
     val listed = herd.groups().flatMap { it.panes }
     val fleet = herd.panes.filter { it.fleet != null }
     val panes = (listed + fleet).map { paneItem(it, names[it.nodeId] ?: it.nodeId) }
-    val containers = herd.nodes.flatMap { node -> node.containers.map { containerItem(it, node) } }
+    val containers = nodes.flatMap { node -> node.containers.map { containerItem(it, node) } }
     val places = buildList {
         add(place("Fleet", "one command across the herd", Screen.Fleet, "fleet run broadcast"))
         if (mosaic) add(place("Mosaic", "several panes at once", Screen.Mosaic, "grid tile split"))
         add(place("Settings", "address, pairing, machines", Screen.Setup, "setup nodes machines pair"))
         add(place("Devices", "paired devices", Screen.Devices, "tokens revoke"))
-        add(place("Appearance", "theme and mode", Screen.Appearance, "theme dark light colour"))
+        add(place("Appearance", "theme, mode and terminal font", Screen.Appearance, "theme dark light colour font"))
         add(place("Notifications", "push and alerts", Screen.Notifications, "push alerts"))
         if (canCreate) {
-            for (node in herd.nodes.filter { it.isServing }) {
+            for (node in nodes.filter { it.isServing }) {
                 add(
                     PaletteItem(
                         "New on ${node.name}",
@@ -58,7 +62,7 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
             }
         }
         if (canBrowse) {
-            for (node in herd.nodes.filter { it.isReachable }) {
+            for (node in nodes.filter { it.isReachable }) {
                 add(
                     PaletteItem(
                         "Files on ${node.name}",
@@ -71,6 +75,16 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
         }
     }
     return panes + containers + places
+}
+
+fun commandItems(deck: CommandDeck): List<PaletteItem> = deck.offered().map { command ->
+    PaletteItem(
+        title = command.title,
+        detail = command.group.title,
+        target = PaletteTarget.Run(command),
+        fields = listOf(PaletteField(command.title, 3), PaletteField("${command.group.title} ${command.words}", 1)),
+        chord = deck.keys.label(command).takeIf { deck.keyboard },
+    )
 }
 
 private fun containerItem(container: ContainerInfo, node: NodeInfo) = PaletteItem(
@@ -123,14 +137,20 @@ private fun place(title: String, detail: String, screen: Screen, words: String) 
 // Every word typed has to land somewhere in the item, and an item ranks by how well each landed.
 // Ties keep the input's order, which for an empty query is the sidebar's.
 fun paletteSearch(items: List<PaletteItem>, query: String): List<PaletteItem> {
-    val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
-    if (words.isEmpty()) return items
-    return items
+    val commands = onlyCommands(query)
+    val words = query.trimStart().removePrefix(COMMAND_PREFIX).lowercase().split(' ').filter { it.isNotEmpty() }
+    val offered = items.filter { item -> (item.target as? PaletteTarget.Run)?.let { commands || it.command.listed } ?: !commands }
+    if (words.isEmpty()) return offered
+    return offered
         .map { item -> item to words.sumOf { word -> bestScore(item, word) ?: return@map item to -1 } }
         .filter { it.second > 0 }
         .sortedByDescending { it.second }
         .map { it.first }
 }
+
+const val COMMAND_PREFIX = ">"
+
+fun onlyCommands(query: String): Boolean = query.trimStart().startsWith(COMMAND_PREFIX)
 
 private fun bestScore(item: PaletteItem, word: String): Int? = item.fields.maxOfOrNull { field -> fuzzy(field.text.lowercase(), word) * field.weight }?.takeIf { it > 0 }
 

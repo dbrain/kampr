@@ -21,6 +21,7 @@ use tracing::debug;
 use wake::{Dirs, Paced, Tail};
 
 mod hooked;
+mod shells;
 mod wake;
 
 /// Turns in a page, as a floor rather than a ceiling. A client pages backwards from the cursor
@@ -546,10 +547,11 @@ pub async fn pump(
     let mut transcript_trouble: Option<kampr_journal::Trouble> = None;
     let mut trouble_out: Option<kampr_core::conversation::Trouble> = None;
     let mut tasks_out: Vec<kampr_core::conversation::Task> = Vec::new();
-    // The task output files this pump has taken up: the file, how much of it is sent, and the
-    // tool it runs under, where one names it.
-    let mut task_files: std::collections::HashMap<String, (PathBuf, u64, Option<String>)> =
-        std::collections::HashMap::new();
+    let mut shells = shells::Shells::default();
+    let mut shell_read = Paced::new(POLL);
+    let mut controls_stated = false;
+    let mut standing = false;
+    let stranded = holds_live(&held);
     let mut live = Watch::default();
     let mut was_working = false;
     let mut desk = ComposerFeed::default();
@@ -601,8 +603,9 @@ pub async fn pump(
                 return;
             }
         }
-        if mode_out.is_some() && !moves_by_mode(now.agent.as_deref()) {
+        if (mode_out.is_some() || !controls_stated) && !moves_by_mode(now.agent.as_deref()) {
             mode_out = None;
+            controls_stated = true;
             if !emit(kampr_core::conversation::Update::Controls(Vec::new())) {
                 return;
             }
@@ -788,7 +791,7 @@ pub async fn pump(
                     inherited = false;
                     *journal.lock().unwrap() = Some(fresh);
                     warm.lock().unwrap().opened = opened.clone();
-                    task_files.clear();
+                    shells.moved();
                     let (delivered, news) =
                         deliver(&journal, &mut emit, &held, &path, relayed, &mut hooked_live).await;
                     apply_news(&mut transcript_trouble, news);
@@ -876,12 +879,13 @@ pub async fn pump(
                 }
                 _ => {}
             }
-            // The shells the agent runs write their output to the per-user tmp task directory,
-            // not beside the transcript (#649), and a watched one is read for its growth.
-            if let Some(path) = opened.clone()
-                && !tasks_tick(&path, &hooks, &herd_pane, &mut emit, &mut task_files).await
-            {
-                return;
+            if let Some(path) = opened.as_deref() {
+                let facts = hooks.facts(&herd_pane).unwrap_or_default();
+                for update in shells.tick(shells::dir(path), facts).await {
+                    if !emit(update) {
+                        return;
+                    }
+                }
             }
             match drain(&journal).await {
                 Ok((mut turns, news)) if !turns.is_empty() => {
@@ -935,6 +939,23 @@ pub async fn pump(
                 return;
             }
             tasks_out = wanted;
+            shell_read.owe();
+        }
+        if shell_read.due() {
+            if wire.outbox().congested() {
+                shell_read.owe_after(POLL);
+            } else {
+                shell_read.ran();
+                let facts = hooks.facts(&herd_pane).unwrap_or_default();
+                for update in shells.read(opened.as_deref().map(shells::dir), facts).await {
+                    if !emit(update) {
+                        return;
+                    }
+                }
+                if shells.reading() {
+                    shell_read.owe_after(POLL);
+                }
+            }
         }
 
         // What the harness wrote down beside the turns moves while the turns do: a prompt the
@@ -1063,6 +1084,19 @@ pub async fn pump(
             return;
         }
 
+        if !std::mem::replace(&mut standing, true) {
+            let shows = live_now || hooked_live.showing();
+            if stranded && !shows && send_live(&mut emit, Change::Retire, &held).is_err() {
+                return;
+            }
+            if composer.is_none() && !emit(kampr_core::conversation::Update::Composer(None)) {
+                return;
+            }
+            if !emit(kampr_core::conversation::Update::Standing) {
+                return;
+            }
+        }
+
         if now.agent.as_deref() == Some("claude") {
             let marker = describe(&local);
             let claude = marker.as_ref().map(|m| m.pid);
@@ -1089,6 +1123,7 @@ pub async fn pump(
             reading_live.then_some(&live_read),
             Some(&screen_facets),
             Some(&look),
+            Some(&shell_read),
         ]
         .into_iter()
         .flatten()
@@ -1205,6 +1240,11 @@ pub async fn pump(
                             return;
                         }
                     }
+                    Some(kampr_core::conversation::Command::Task { id, .. }) => {
+                        shells.open(id);
+                        shell_read.owe_after(Duration::ZERO);
+                    }
+                    Some(kampr_core::conversation::Command::Unfollow { id }) => shells.close(&id),
                     Some(kampr_core::conversation::Command::Steer(
                         kampr_core::conversation::Steer::Interrupt,
                         _,
@@ -1245,7 +1285,6 @@ pub async fn pump(
                         kampr_core::conversation::Command::Steer(..)
                             | kampr_core::conversation::Command::Set { .. }
                             | kampr_core::conversation::Command::Act { .. }
-                            | kampr_core::conversation::Command::Task { .. }
                             | kampr_core::conversation::Command::Say { .. }
                             | kampr_core::conversation::Command::Suggest { .. },
                     )
@@ -1597,6 +1636,14 @@ fn holding(held: &Held, turns: &[Turn]) {
     }
 }
 
+/// Whether the client may be holding a live turn this pump never showed it.
+fn holds_live(held: &Held) -> bool {
+    held.lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(_, ids)| ids.iter().any(|id| id == kampr_journal::LIVE_ID))
+}
+
 /// Takes the previous conversation off the client before a different one is sent.
 ///
 /// **A page merges; it does not replace.** Turns are matched by id, and the ids of another
@@ -1873,18 +1920,18 @@ fn tasks_now(hooks: &crate::hooks::Hooks, pane: &str) -> Vec<kampr_core::convers
             },
         })
         .collect::<Vec<_>>();
-    tasks.extend(facts.bg.iter().map(|bg| kampr_core::conversation::Task {
+    let listed = facts.bg.iter().filter(|bg| !facts.subs.contains_key(&bg.id));
+    tasks.extend(listed.map(|bg| kampr_core::conversation::Task {
         id: bg.id.clone(),
-        kind: "shell".to_string(),
+        kind: bg.kind.clone(),
         call: None,
         parent: None,
         title: bg.description.clone(),
         since: None,
         backgrounded: true,
-        state: if bg.status == "running" {
-            kampr_core::conversation::TaskState::Running
-        } else {
-            kampr_core::conversation::TaskState::Ended
+        state: match bg.over {
+            None => kampr_core::conversation::TaskState::Running,
+            Some(_) => kampr_core::conversation::TaskState::Ended,
         },
     }));
     tasks
@@ -1905,205 +1952,6 @@ fn stamp(at: SystemTime) -> String {
                 .replace("+00:00", "Z")
         })
         .unwrap_or_default()
-}
-
-/// One task output file's movement since the last tick: what it has grown by, and whether the
-/// tool it runs under has come back.
-struct TaskTick {
-    id: String,
-    path: PathBuf,
-    offset: u64,
-    text: String,
-    ended: Option<bool>,
-    tool: Option<String>,
-}
-
-/// The shells the pane's agent runs write their output to the harness's per-user tmp task
-/// directory, `<tmp>/claude-<uid>/<cwd-slug>/<session>/tasks` — never beside the transcript,
-/// which Claude writes no task file to (#649, #310) — where the transcript's parent name is the
-/// `<cwd-slug>` and its file stem the `<session>`, and a watched one is read for whatever it
-/// has grown by. A file is taken up for the one tool in flight it was written after (#649), or
-/// for the shell Claude's own `Stop` names it by, and it is let go when that tool comes back.
-async fn tasks_tick(
-    transcript: &Path,
-    hooks: &crate::hooks::Hooks,
-    pane: &str,
-    emit: &mut kampr_core::conversation::Emit,
-    files: &mut std::collections::HashMap<String, (PathBuf, u64, Option<String>)>,
-) -> bool {
-    let dir = std::env::temp_dir()
-        .join(format!("claude-{}", rustix::process::getuid().as_raw()))
-        .join(transcript.parent().and_then(Path::file_name).unwrap_or_default())
-        .join(transcript.file_stem().unwrap_or_default())
-        .join("tasks");
-    let facts = hooks.facts(pane).unwrap_or_default();
-    let known: Vec<(String, u64, Option<String>)> = files
-        .iter()
-        .map(|(id, (_path, offset, tool))| (id.clone(), *offset, tool.clone()))
-        .collect();
-    let ticks = tokio::task::spawn_blocking(move || {
-        let mut entries: Vec<(String, PathBuf, Option<SystemTime>)> = Vec::new();
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            return Vec::new();
-        };
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(stem) = name.strip_suffix(".output") else {
-                continue;
-            };
-            let mtime = entry.metadata().and_then(|m| m.modified()).ok();
-            entries.push((stem.to_string(), entry.path(), mtime));
-        }
-        // The file a shell writes can land before its `PreToolUse` reaches the node, so a file
-        // that does not postdate the one tool in flight is taken up where it is the newest one
-        // not already followed: one foreground command at a time, the newest file is the answer
-        // (#649).
-        let newest = entries
-            .iter()
-            .filter(|(stem, _, _)| !known.iter().any(|(id, _, _)| id == stem))
-            .filter_map(|(stem, _, mtime)| (*mtime).map(|m| (stem.as_str(), m)))
-            .max_by_key(|(_, mtime)| *mtime)
-            .map(|(stem, _)| stem.to_string());
-        let mut ticks = Vec::new();
-        for (stem, path, mtime) in entries {
-            match known.iter().find(|(id, _, _)| id == &stem) {
-                Some((_, offset, tool)) => {
-                    let (text, ended) = grown(&path, *offset, tool.as_deref(), &facts);
-                    // A shell Claude's own `Stop` still names as running keeps going after its
-                    // tool call came back: it was backgrounded, not finished.
-                    let ended = ended.filter(|_| !facts.bg.iter().any(|b| b.id == stem));
-                    ticks.push(TaskTick {
-                        id: stem,
-                        offset: text_end(&path, *offset),
-                        text,
-                        ended,
-                        tool: tool.clone(),
-                        path,
-                    });
-                }
-                None => {
-                    let bound = bind(&stem, mtime.as_ref(), newest.as_deref(), &facts);
-                    if bound.is_some() || facts.bg.iter().any(|b| b.id == stem) {
-                        let (text, ended) = grown(&path, 0, bound.as_deref(), &facts);
-                        let offset = text_end(&path, 0);
-                        ticks.push(TaskTick {
-                            id: stem,
-                            path,
-                            offset,
-                            text,
-                            ended,
-                            tool: bound,
-                        });
-                    }
-                }
-            }
-        }
-        ticks
-    })
-    .await
-    .unwrap_or_default();
-    for tick in ticks {
-        let ended = tick.ended;
-        let text = tick.text;
-        let moved = !text.is_empty() || ended.is_some();
-        if !moved {
-            continue;
-        }
-        // The stream is the file's, but it goes out under the call's own id, which is what the
-        // client's tool card carries; a shell Claude's `Stop` names by id has no call, and keeps
-        // its own (#649).
-        let id = tick.tool.clone().unwrap_or_else(|| tick.id.clone());
-        match ended {
-            Some(ok) => {
-                files.remove(&tick.id);
-                if !emit(kampr_core::conversation::Update::TaskOutput {
-                    id,
-                    at: now_ms(),
-                    text,
-                    ended: Some(kampr_core::conversation::TaskEnd { ok, summary: None }),
-                }) {
-                    return false;
-                }
-            }
-            None => {
-                files.insert(tick.id.clone(), (tick.path, tick.offset, tick.tool));
-                if text.is_empty() {
-                    continue;
-                }
-                if !emit(kampr_core::conversation::Update::TaskOutput {
-                    id,
-                    at: now_ms(),
-                    text,
-                    ended: None,
-                }) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-/// A file the pump has not taken up, bound to the tool it was written for: the one tool in
-/// flight, where the file postdates it — or, where it does not, where it is the newest file not
-/// already followed (#649). A shell Claude's own `Stop` names by id is never bound: it has no
-/// tool call, and binding it would end the shell under the tool's id.
-fn bind(
-    stem: &str,
-    mtime: Option<&SystemTime>,
-    newest: Option<&str>,
-    facts: &crate::hooks::Facts,
-) -> Option<String> {
-    if facts.bg.iter().any(|b| b.id == stem) {
-        return None;
-    }
-    let mut in_flight: Vec<String> = facts.tools.keys().cloned().collect();
-    in_flight.sort();
-    if in_flight.len() != 1 {
-        return None;
-    }
-    let tool = in_flight.pop().unwrap();
-    let postdates = mtime.is_some_and(|mtime| facts.tools.get(&tool).is_some_and(|started| mtime >= started));
-    (postdates || Some(stem) == newest).then_some(tool)
-}
-
-/// How much a taken-up file has grown, and whether its tool has come back.
-fn grown(
-    path: &Path,
-    offset: u64,
-    tool: Option<&str>,
-    facts: &crate::hooks::Facts,
-) -> (String, Option<bool>) {
-    let ended = tool
-        .filter(|t| !facts.tools.contains_key(*t))
-        .and_then(|t| facts.tools_done.get(t).copied());
-    let mut text = String::new();
-    if ended.is_none()
-        && let Ok(mut file) = std::fs::File::open(path)
-    {
-        use std::io::{Read, Seek, SeekFrom};
-        if let Ok(len) = file.metadata().map(|m| m.len())
-            && len > offset
-        {
-            let mut buf = Vec::new();
-            let _ = file.seek(SeekFrom::Start(offset));
-            let _ = file.read_to_end(&mut buf);
-            text = String::from_utf8_lossy(&buf).into_owned();
-        }
-    }
-    (text, ended)
-}
-
-/// Where a file's read has reached after taking its growth.
-fn text_end(path: &Path, offset: u64) -> u64 {
-    std::fs::metadata(path).map(|m| m.len()).unwrap_or(offset)
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 pub fn found(pane: &str, query: &str, found: kampr_journal::ConvoFound) -> ServerMsg {

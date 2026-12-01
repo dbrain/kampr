@@ -1,16 +1,16 @@
 //! What a bind does. The keymap is herdr's, the router is [`crate::input`], and this is the far
 //! end of both: one arm per [`Action`], plus the surfaces a key reaches before the pane does.
 
-use super::{Acked, App, Claim, Screen, View, navigable, open_url};
-use crate::convo::box_of;
+use super::{Acked, App, Asker, Claim, Screen, View, navigable, open_url};
+use crate::convo::{Part, box_of};
 use crate::input::Outcome;
-use crate::keymap::{Action, Dir, Mode};
+use crate::keymap::{Action, Bind, Dir, Mode};
 use crate::manage::{MATCH_MIN_COLS, MATCH_MIN_ROWS, Progress};
 use crate::mosaic::Axis;
 use crate::mouse::Link;
 use crate::render::fit;
 use crate::sidebar::{self, Row};
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{Event, ManageError, Managed};
 use kampr_term::Cell;
 use serde_json::json;
@@ -49,6 +49,10 @@ impl App {
             self.new_claude_key(key);
             return;
         }
+        if self.new_muffit.is_some() && !self.manage.active() {
+            self.new_muffit_key(key);
+            return;
+        }
         if self.sheet.is_some() && !self.manage.active() {
             self.sheet_key(key);
             return;
@@ -65,6 +69,10 @@ impl App {
             return;
         }
         if self.switcher.active() {
+            if self.router.keys.is(self.router.keys.goto, key) {
+                self.switcher.close();
+                return;
+            }
             let items = self.switch_items();
             if let crate::switcher::Went::To(to) = self.switcher.key(key, &items) {
                 self.go_to(to);
@@ -76,13 +84,10 @@ impl App {
         // into a manage prompt, on a pane in conversation view with an outstanding question,
         // would otherwise be eaten as the answer to that question.
         if self.manage.active() {
-            match self.manage.key(key) {
-                Progress::Idle => {}
-                Progress::Consumed | Progress::Cancelled => return,
-                Progress::Send(op) => {
-                    self.dispatch(op);
-                    return;
-                }
+            let went = self.manage.key(key);
+            if !matches!(went, Progress::Idle) {
+                self.manage_went(went);
+                return;
             }
         }
         // The find prompt takes the keyboard the same way the modal above it does, and for the
@@ -105,24 +110,52 @@ impl App {
                 return;
             }
         }
+        if self.router.mode() == Mode::Pane && self.router.keys.is(self.router.keys.goto, key) {
+            self.switcher.open();
+            return;
+        }
+        if self.router.mode() == Mode::Pane && self.screen != Screen::Panes && !self.router.prefixes(key) {
+            self.board_key(key);
+            return;
+        }
+        // Only where there are two views: everywhere else the chord is the pane's.
         if self.router.mode() == Mode::Pane
-            && key.code == crossterm::event::KeyCode::Char('v')
-            && key.modifiers == crossterm::event::KeyModifiers::CONTROL
+            && self.router.keys.is(self.router.keys.swap, key)
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|pane| self.has_terminal(pane) && self.converses(pane))
+        {
+            self.toggle_view();
+            return;
+        }
+        if self.router.mode() == Mode::Pane
+            && key.code == KeyCode::Char('v')
+            && key.modifiers == KeyModifiers::CONTROL
             && self.paste_picture()
         {
             return;
         }
-        if self.router.mode() == Mode::Pane
-            && !crate::keymap::same(key, self.router.prefix())
-            && self.conversation_key(key)
-        {
+        if self.router.mode() == Mode::Pane && !self.router.prefixes(key) && self.conversation_key(key) {
             return;
         }
         let before = self.router.mode();
         if before == Mode::Copy && self.copy_key(key) {
             return;
         }
-        match self.router.key(key) {
+        let outcome = self.router.key(key);
+        self.carry_out(outcome, before);
+    }
+
+    /// A command picked from the box: what pressing its keys would have done.
+    pub(super) fn run_bind(&mut self, bind: Bind) {
+        let before = self.router.mode();
+        let outcome = self.router.apply(bind);
+        self.carry_out(outcome, before);
+    }
+
+    fn carry_out(&mut self, outcome: Outcome, before: Mode) {
+        match outcome {
             Outcome::Nothing => {}
             Outcome::Redrew => {}
             Outcome::Do(action) => self.act(action),
@@ -130,8 +163,12 @@ impl App {
             Outcome::ToKeys(keys) => self.send_keys(&keys),
         }
         self.copy_follows(before);
+        // The navigator has to have something to navigate, and the sidebar may be hidden.
         if before != Mode::Navigate && self.router.mode() == Mode::Navigate {
-            self.show_what_is_being_navigated();
+            self.sidebar_open = true;
+        }
+        if before == Mode::Navigate && self.router.mode() != Mode::Navigate {
+            self.moving = None;
         }
         // Leaving the results puts the line down with them: a standing count over a transcript
         // nothing is stepping any more is a surface that looks live and answers no key.
@@ -140,26 +177,7 @@ impl App {
         }
     }
 
-    /// **The navigator has to have something to navigate.** It used to force the herd screen for
-    /// as long as it was open, and that screen is always drawn; walking the sidebar instead means
-    /// it can be opened against one that is hidden — `prefix b` — or one the terminal is too
-    /// narrow to draw at all, and then the cursor moves and the arrows are swallowed with nothing
-    /// on screen to show for it.
-    ///
-    /// The last frame's rects are what say whether the sidebar was drawable, because the width
-    /// test belongs to the draw and the keyboard does not know the terminal's size. **A frame that
-    /// has not happened yet is not a frame that drew no sidebar** — `status` is zero-sized only
-    /// before the first draw, and reading the two the same way sent every fresh client to the herd.
-    fn show_what_is_being_navigated(&mut self) {
-        self.sidebar_open = true;
-        let drawn = self.layout.status.height > 0;
-        if drawn && self.layout.sidebar.width == 0 {
-            self.open(Screen::Herd);
-        }
-    }
-
     fn help_key(&mut self, key: KeyEvent) {
-        use crossterm::event::KeyCode;
         match key.code {
             KeyCode::Up => self.scroll_help(-1),
             KeyCode::Down => self.scroll_help(1),
@@ -195,7 +213,7 @@ impl App {
         // talking to a worker is never the question's: its first character may be the `1`.
         if worker.is_none()
             && self.composer.idle(&pane)
-            && let crossterm::event::KeyCode::Char(c) = key.code
+            && let KeyCode::Char(c) = key.code
             && let Some(offered) = self.convo.answer(&pane, c)
         {
             let id = self.convo.pending(&pane).and_then(|p| p.id.clone());
@@ -204,7 +222,7 @@ impl App {
         }
         if worker.is_none()
             && self.composer.idle(&pane)
-            && key.code == crossterm::event::KeyCode::Enter
+            && key.code == KeyCode::Enter
             && key.modifiers.is_empty()
             && self.convo.pending(&pane).is_some_and(|p| p.multi)
         {
@@ -212,8 +230,8 @@ impl App {
             self.submit(&pane, id.as_deref());
             return true;
         }
-        if key.modifiers == crossterm::event::KeyModifiers::ALT
-            && key.code == crossterm::event::KeyCode::Char('o')
+        if key.modifiers == KeyModifiers::ALT
+            && key.code == KeyCode::Char('o')
             && self.convo.open_context(&pane)
         {
             self.teardown();
@@ -223,8 +241,8 @@ impl App {
             return true;
         }
         let role = self.client.state().role;
-        if key.modifiers == crossterm::event::KeyModifiers::ALT
-            && let crossterm::event::KeyCode::Char(c) = key.code
+        if key.modifiers == KeyModifiers::ALT
+            && let KeyCode::Char(c) = key.code
             && let Some(choice) = self.convo.hook_key(&pane, c, role)
         {
             self.hooks(&pane, choice.act);
@@ -233,7 +251,7 @@ impl App {
         // **Back out of a launched conversation before the box gets the key.** A draft the
         // composer would have cleared is kept: the reader is leaving a surface, not abandoning
         // what they were writing to the pane underneath it.
-        if key.code == crossterm::event::KeyCode::Esc
+        if key.code == KeyCode::Esc
             && self.composer.answering(&pane).is_none()
             && self.convo.leave_launched(&pane)
         {
@@ -243,22 +261,12 @@ impl App {
         // from the box below it. Left and right are the box's, so they are not offered here.
         if matches!(
             key.code,
-            crossterm::event::KeyCode::Up
-                | crossterm::event::KeyCode::Down
-                | crossterm::event::KeyCode::PageUp
-                | crossterm::event::KeyCode::PageDown
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
         ) {
-            if key.code == crossterm::event::KeyCode::PageUp
+            if key.code == KeyCode::PageUp
                 && let Some(more) = self.convo.load_more(&pane)
             {
-                match more {
-                    crate::convo::More::Pane(before) => {
-                        self.client.convo_load(&pane, Some(&before));
-                    }
-                    crate::convo::More::Launched { id, before } => {
-                        self.client.convo_sub(&pane, &id, Some(&before));
-                    }
-                }
+                self.load(&pane, more);
                 return true;
             }
             if self.convo.key(&pane, key) {
@@ -376,23 +384,54 @@ impl App {
             self.note("this device is read-only");
             return;
         }
-        if self.say_queued(pane, text) {
+        let Some(pieces) = self.carried(pane, text) else {
+            self.composer.replace(pane, text);
+            return;
+        };
+        let whole: String = pieces.iter().map(Part::text).collect();
+        if self.say_queued(pane, text, &whole) {
             return;
         }
         let sent = match text.contains('\n') {
-            true => self.client.pasted(pane, text, false),
-            false => self.client.input(pane, text),
+            false => self.client.input(pane, &whole),
+            true => pieces.iter().all(|piece| match piece {
+                Part::Words(words) if words.contains('\n') => self.client.pasted(pane, words, false),
+                piece => self.client.input(pane, piece.text()),
+            }),
         };
-        if !sent || !self.client.input(pane, "\r") {
+        if !sent || !self.enter(pane) {
+            self.composer.take(pane, text);
             self.note("not delivered — the socket is down");
             return;
         }
         self.note("sent");
     }
 
+    /// The reply as it goes, or nothing while a picture in it is still on its way to the node.
+    pub(super) fn carried(&mut self, pane: &str, text: &str) -> Option<Vec<Part>> {
+        match self.composer.pictures.carry(pane, text) {
+            Ok(pieces) => Some(pieces),
+            Err(label) => {
+                self.note(format!("{label} is still on its way"));
+                None
+            }
+        }
+    }
+
     pub fn paste(&mut self, data: &str) {
-        if let Some((bytes, name)) = crate::picture::dropped(data) {
-            self.send_picture(&bytes, &name);
+        if self.switcher.active() {
+            self.switcher.insert(data);
+            return;
+        }
+        if self.prompted(data) {
+            return;
+        }
+        if self.screen != Screen::Panes {
+            return;
+        }
+        let pictures = crate::picture::dropped(data);
+        if !pictures.is_empty() {
+            self.send_pictures(pictures);
             return;
         }
         let Some(pane) = self.focus.clone() else { return };
@@ -405,9 +444,49 @@ impl App {
             self.composer.insert(&box_of(&pane, Some(&worker.id)), &text);
             return;
         }
+        // The box on screen is what is being written in; the pane's own line is behind it.
+        if self.view(&pane) == View::Conversation {
+            let text = data.replace("\r\n", "\n").replace('\r', "\n");
+            self.composer.insert(&pane, &text);
+            self.suggest(&pane);
+            return;
+        }
         if !self.client.pasted(&pane, data, true) {
             self.note("not delivered — the socket is down");
         }
+    }
+
+    /// Whether something over the pane has the keyboard, which a paste belongs to as a key does: the
+    /// line being typed takes it, and a menu takes nothing.
+    fn prompted(&mut self, data: &str) -> bool {
+        let line = data.split_whitespace().collect::<Vec<_>>().join(" ");
+        if self.keybinds || (self.invite.is_some() && !self.manage.active()) {
+            return true;
+        }
+        if let Some(pairing) = self.pairing.as_mut() {
+            let taken = line
+                .chars()
+                .map(|c| pairing.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+            if taken.fold(false, |any, took| any | took) {
+                return true;
+            }
+        }
+        if self.manage.active() {
+            self.manage.paste(&line);
+            return true;
+        }
+        if let Some(modal) = self.new_claude.as_mut() {
+            modal.paste(&line);
+            return true;
+        }
+        if let Some(modal) = self.new_muffit.as_mut() {
+            modal.paste(&line);
+            return true;
+        }
+        if self.detail.is_some() || self.host.is_some() || self.sheet.is_some() {
+            return true;
+        }
+        self.find.paste(&line) || self.search.paste(&line)
     }
 
     /// Whether the clipboard held a picture to send; a `ctrl+v` with none is the pane's own key.
@@ -415,11 +494,12 @@ impl App {
         let Some(bytes) = (self.pictures)() else {
             return false;
         };
-        self.send_picture(&bytes, "clipboard");
+        self.send_pictures(vec![(bytes, "clipboard".to_string())]);
         true
     }
 
-    fn send_picture(&mut self, bytes: &[u8], name: &str) {
+    /// Typed into a terminal as they come; held in a reply box until the reply goes.
+    fn send_pictures(&mut self, pictures: Vec<(Vec<u8>, String)>) {
         let Some(pane) = self.focus.clone() else { return };
         if !self.writes() {
             self.note("this device is read-only");
@@ -428,9 +508,53 @@ impl App {
         if self.talking_past(&pane, "a picture") {
             return;
         }
-        match self.client.paste(&pane, bytes, name) {
-            true => self.note(format!("sent a picture · {} KB", bytes.len().div_ceil(1024))),
-            false => self.note("not delivered — the socket is down"),
+        let held = self.view(&pane) == View::Conversation;
+        if held && self.composer.answering(&pane).is_some() {
+            self.note("an answer takes words · esc first");
+            return;
+        }
+        if held && !self.attaches(&pane) {
+            self.note("this conversation takes no pictures");
+            return;
+        }
+        let many = pictures.len();
+        let bytes: usize = pictures.iter().map(|(bytes, _)| bytes.len()).sum();
+        for (bytes, name) in pictures {
+            let sent = match held {
+                true => {
+                    let id = super::declared::mint();
+                    let sent = self.client.hand_over(&pane, &bytes, &name, &id);
+                    if sent {
+                        self.composer.attach(&pane, &id, &name);
+                    }
+                    sent
+                }
+                false => self.client.paste(&pane, &bytes, &name),
+            };
+            if !sent {
+                self.note("not delivered — the socket is down");
+                return;
+            }
+        }
+        let what = match many {
+            1 => "a picture".to_string(),
+            n => format!("{n} pictures"),
+        };
+        let verb = if held { "attached" } else { "sent" };
+        self.note(format!("{verb} {what} · {} KB", bytes.div_ceil(1024)));
+    }
+
+    pub(super) fn picture_answered(&mut self, answer: &kampr_client::Pasted) {
+        if let Some((label, why)) = self.composer.pictures.answered(answer) {
+            self.composer.detach(&answer.pane, &label);
+            self.note(format!("{label} was refused · {why}"));
+        }
+    }
+
+    pub(super) fn pictures_lost(&mut self, pane: Option<&str>) {
+        for (pane, label) in self.composer.pictures.lost(pane) {
+            self.composer.detach(&pane, &label);
+            self.note(format!("{label} was not delivered"));
         }
     }
 
@@ -471,12 +595,20 @@ impl App {
     /// **The expansion happens here rather than in the panel** because it needs the herd as it is
     /// at the moment of sending, and because one instruction reaching several machines is worth
     /// having in exactly one place.
-    fn dispatch(&mut self, op: serde_json::Value) {
+    pub(super) fn manage_went(&mut self, went: Progress) {
+        match went {
+            Progress::Idle | Progress::Consumed | Progress::Cancelled => {}
+            Progress::Make(making, node) => self.make(making, &node),
+            Progress::Send(op) => self.dispatch(op),
+        }
+    }
+
+    pub(super) fn dispatch(&mut self, op: serde_json::Value) {
         if op["op"] == "fleet.run" && op["node"].is_null() {
             let command = op["command"].as_str().unwrap_or_default().to_string();
             let ops = {
                 let state = self.client.state();
-                kampr_client::fleet::fan_out(&command, &state.herd)
+                kampr_client::fleet::fan_out(&command, op["cwd"].as_str(), &state.herd)
             };
             match ops {
                 Ok(ops) => {
@@ -565,7 +697,11 @@ impl App {
         if standing != target
             && let Some((held, _, _)) = self.matching.take().or_else(|| self.asking.take())
         {
-            self.send_manage(json!({ "op": "pane.size", "at": held, "mode": "release" }));
+            self.spawn_manage(
+                json!({ "op": "pane.size", "at": held, "mode": "release" }),
+                Asker::Release,
+                None,
+            );
         }
         if self.lost.is_some() && self.lost != target {
             self.lost = None;
@@ -604,25 +740,22 @@ impl App {
         let claim = self.settling.take().expect("a settled size").0;
         let (pane, cols, rows) = claim.clone();
         self.asking = Some(claim.clone());
-        self.send_manage_claiming(
+        self.spawn_manage(
             json!({ "op": "pane.size", "at": pane, "cols": cols, "rows": rows, "mode": "match" }),
-            Some(claim),
+            Asker::Claim(claim),
+            None,
         );
     }
 
     pub(super) fn send_manage(&mut self, op: serde_json::Value) {
-        self.send_manage_claiming(op, None);
-    }
-
-    fn send_manage_claiming(&mut self, op: serde_json::Value, claim: Option<Claim>) {
-        self.spawn_manage(op, claim, None);
+        self.spawn_manage(op, Asker::Operator, None);
     }
 
     pub(super) fn send_manage_about(&mut self, op: serde_json::Value, about: String) {
-        self.spawn_manage(op, None, Some(about));
+        self.spawn_manage(op, Asker::Operator, Some(about));
     }
 
-    fn spawn_manage(&mut self, op: serde_json::Value, claim: Option<Claim>, about: Option<String>) {
+    fn spawn_manage(&mut self, op: serde_json::Value, asker: Asker, about: Option<String>) {
         let client = self.client.clone();
         let acked = self.acked.clone();
         let name = op["op"].as_str().unwrap_or_default().to_string();
@@ -643,22 +776,26 @@ impl App {
                     ..Managed::default()
                 },
             };
-            let _ = acked.send(Acked { ack, claim, about });
+            let _ = acked.send(Acked { ack, asker, about });
         });
     }
 
     /// #241 sanctions this: a session ack is a promise the host already agrees, and the kinds and
     /// sessions a menu draws come from `caps` alone — so an op that changed them asks again.
     pub(super) fn settle_manage(&mut self) {
-        while let Ok(Acked { ack, claim, about }) = self.acks.try_recv() {
+        while let Ok(Acked { ack, asker, about }) = self.acks.try_recv() {
             let refresh = ack.ok && ack.op.starts_with("session.");
             // **And it stops there.** The manage panel reports ops the operator typed; the
             // standing hold is not one, and putting its ack on the panel's strip covered the
             // sentence that says the pane is being held with a notice about an op nobody asked
             // for, for eight seconds, on every window resize.
-            if let Some(claim) = claim {
-                self.claim_answered(claim, ack.ok);
-                continue;
+            match asker {
+                Asker::Operator => {}
+                Asker::Claim(claim) => {
+                    self.claim_answered(claim, ack.ok);
+                    continue;
+                }
+                Asker::Release => continue,
             }
             if self.docker_ack(&ack) || self.headless_ack(&ack, about) {
                 continue;
@@ -695,7 +832,7 @@ impl App {
         match action {
             Detach => self.quit = true,
             Keybinds => self.keybinds = true,
-            ToggleSidebar => self.sidebar_open = !self.sidebar_open,
+            ToggleSidebar => self.toggle_sidebar(),
             HerdView => self.open(match self.screen {
                 Screen::Herd => Screen::Panes,
                 Screen::Panes | Screen::Fleet => Screen::Herd,
@@ -757,6 +894,7 @@ impl App {
             OpenWorkspace => self.open_pick(),
             ToggleOrder => self.flip_order(),
             Switcher => self.switcher.open(),
+            Commands => self.switcher.open_commands(),
             PairDevice => self.invite = Some(crate::invite::Invite::mint(self.client.session())),
             PinPane => self.pin(),
             ClearMosaic => {
@@ -765,8 +903,17 @@ impl App {
                 self.note("the mosaic is this tab's panes again");
             }
             SwitchWorkspace(n) => {
-                self.pick = n as usize;
-                self.open_pick();
+                let machine = self
+                    .rows()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| matches!(row, Row::Node { .. }))
+                    .nth(n as usize - 1)
+                    .map(|(i, _)| i);
+                if let Some(at) = machine {
+                    self.moving = None;
+                    self.pick = at;
+                }
             }
             Wider => self.resize(Axis::Across, true),
             Narrower => self.resize(Axis::Across, false),
@@ -776,6 +923,9 @@ impl App {
             Docker(op) => self.docker_on_pick(op),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
+            MoveMachine(by) => self.move_machine(by),
+            QuickSession => self.add_on_pick(Self::quick_session),
+            MakeOnHost => self.add_on_pick(Self::make_menu),
             OpenLaunched => self.open_launched(),
             TakeDeskLine => self.take_desk_line(),
             ToggleView => self.toggle_view(),
@@ -787,7 +937,11 @@ impl App {
                     _ => crate::copy::Kind::Chars,
                 };
                 if !self.copy_select(kind) {
-                    self.note("copy mode selects on a terminal — y copies the code block here");
+                    let copies = self.router.keys.hint(" — {copy} copies the code block here");
+                    self.note(format!(
+                        "copy mode selects on a terminal{}",
+                        copies.unwrap_or_default()
+                    ));
                 }
             }
             // The one gesture that navigates a URL a pane's output offered, and it is the
@@ -806,7 +960,7 @@ impl App {
         }
     }
 
-    fn begin_manage(&mut self, action: Action) {
+    pub(super) fn begin_manage(&mut self, action: Action) {
         let pane = self.focus.clone();
         let state = self.client.state();
         let caps = state.caps();
@@ -827,10 +981,14 @@ impl App {
         }
     }
 
-    fn toggle_view(&mut self) {
+    pub(super) fn toggle_view(&mut self) {
         let Some(pane) = self.focus.clone() else { return };
         if !self.has_terminal(&pane) {
             self.note("this pane has no terminal");
+            return;
+        }
+        if !self.converses(&pane) {
+            self.note("no conversation here");
             return;
         }
         let next = match self.view(&pane) {
@@ -947,7 +1105,10 @@ impl App {
     fn open_launched(&mut self) {
         let Some(pane) = self.focus.clone() else { return };
         if self.view(&pane) != View::Conversation {
-            self.note("prefix shift+v for the conversation first");
+            self.note(match self.router.keys.swapping() {
+                Some(keys) => format!("{keys} for the conversation first"),
+                None => "open the conversation first".into(),
+            });
             return;
         }
         let launches = self.convo.launches(&pane);
@@ -999,7 +1160,8 @@ impl App {
                 // A navigable one is carried by `offered` on the borrowed row until it is
                 // replaced; only the refusal needs a note of its own.
                 if !navigable(&url) {
-                    self.note(format!("{url} — not a web link; prefix o will not open it"));
+                    let keys = self.router.keys.keys("open-link").unwrap_or("open-link".into());
+                    self.note(format!("{url} — not a web link; {keys} will not open it"));
                 }
                 self.offered = Some(url);
             }
@@ -1033,17 +1195,13 @@ impl App {
             .herd
             .panes
             .iter()
-            .filter(|p| p.workspace_id == entry.workspace_id)
+            .filter(|p| entry.workspace_id.is_some() && p.workspace_id == entry.workspace_id)
         {
             let Some(id) = pane.tab_id.clone() else { continue };
             if seen.iter().any(|(t, _)| *t == id) {
                 continue;
             }
-            let name = pane
-                .tab
-                .clone()
-                .or_else(|| pane.agent.clone())
-                .unwrap_or_else(|| id.rsplit(':').next().unwrap_or("tab").to_string());
+            let name = pane.tab.clone().unwrap_or_else(|| sidebar::row_name(pane, true));
             seen.push((id, name));
         }
         seen
@@ -1105,7 +1263,9 @@ impl App {
         let Some(held) = state.pane(pane) else { return };
         let rows: Vec<Vec<kampr_term::Cell>> =
             held.history().doc().rows.into_iter().map(|r| r.cells).collect();
+        let end = held.history().end();
         drop(state);
+        self.hidden.held(pane, end, std::time::Instant::now());
         self.rings.insert(pane.to_string(), rows);
     }
 
@@ -1221,17 +1381,22 @@ impl App {
 
     pub(super) fn rows(&self) -> Vec<Row> {
         let state = self.client.state();
-        sidebar::rows(
+        let mut rows = sidebar::rows(
             &state.herd,
             self.prefs.order,
             self.hub_row(),
             &self.prefs.hosts,
             super::unix_now(),
             |pane| self.convo.pending(pane).and_then(|p| p.question.clone()),
-        )
+        );
+        if !state.caps().manage || !state.role.writes() {
+            rows.iter_mut().for_each(Row::makes_nothing);
+        }
+        rows
     }
 
     fn move_pick(&mut self, dir: Dir) {
+        self.moving = None;
         let rows = self.rows();
         let step = |from: usize, by: i32| -> usize {
             let mut at = from as i32;

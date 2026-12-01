@@ -2,21 +2,25 @@
 //! as rows above the reply box, and asked by the keys before they offer anything. A piece the
 //! source does not declare takes no row and answers no key, which is the web client's rule.
 
+use super::output::Output;
+use super::plain;
 use crate::theme::Theme;
 use kampr_client::Event;
 use kampr_client::convo::{Abilities, Control, ConvoUpdate, Live, Task, Trouble};
 use kampr_core::conversation::{
-    Action, ContextUse, Fact, InputAbility, Limits, SessionFacts, Steer, Suggestion, TaskEnd,
+    Action, ContextUse, Fact, InputAbility, Limits, SessionFacts, Steer, Suggestion,
 };
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const FACTS: [Fact; 4] = [Fact::Account, Fact::Billing, Fact::Limits, Fact::Context];
 
 #[derive(Debug, Default)]
 pub struct Declared {
     panes: HashMap<String, Held>,
+    /// Enters that went under an id and have not been answered.
+    entered: HashSet<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -37,12 +41,6 @@ pub struct Held {
     pub queued: Vec<(String, String)>,
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct Output {
-    pub lines: Vec<String>,
-    pub ended: Option<TaskEnd>,
-}
-
 #[derive(Debug, Clone)]
 pub struct Suggested {
     pub kind: String,
@@ -61,6 +59,11 @@ impl Held {
 
     pub fn can(&self, ability: InputAbility) -> bool {
         self.abilities.input(ability)
+    }
+
+    /// A source that declares no input at all is a terminal, which takes what is typed into it.
+    pub fn attaches(&self) -> bool {
+        self.abilities.input.is_empty() || self.can(InputAbility::Images) || self.can(InputAbility::Files)
     }
 
     pub fn stops(&self) -> bool {
@@ -145,17 +148,21 @@ impl Declared {
             Event::ConvoUpdate { pane, update } => self.apply(pane, update.clone()),
             Event::ConvoHeard { pane, text } => {
                 if let Some(held) = self.panes.get_mut(pane)
-                    && let Some(at) = held.queued.iter().position(|(_, t)| t.trim() == text.trim())
+                    && let Some(at) = held.queued.iter().position(|(_, t)| plain(t) == plain(text))
                 {
                     held.queued.remove(at);
                 }
             }
             Event::Disconnected { .. } => {
+                self.entered.clear();
                 for held in self.panes.values_mut() {
                     held.live = None;
                     held.state = None;
                     held.trouble = None;
                     held.output.clear();
+                    // An older node never says that a list it did not see change is empty. A
+                    // worker is kept: its reply box stands on it and muffit always says its list.
+                    held.tasks.retain(|t| t.kind == "worker");
                     held.suggested = None;
                     held.queued.clear();
                 }
@@ -173,9 +180,18 @@ impl Declared {
                     .then_some(live)
             }
             ConvoUpdate::Tasks(tasks) => held.tasks = tasks,
-            ConvoUpdate::Task { id, text, ended, .. } => {
+            ConvoUpdate::Task {
+                id,
+                at,
+                text,
+                start,
+                ended,
+            } => {
                 let out = held.output.entry(id).or_default();
-                out.lines.extend(text.lines().map(str::to_string));
+                if start {
+                    out.restart(at);
+                }
+                out.push(&text);
                 if ended.is_some() {
                     out.ended = ended;
                 }
@@ -194,6 +210,16 @@ impl Declared {
         }
     }
 
+    /// Whether an error about the pane answers a follow still waiting on its first word, which it
+    /// then says of the output.
+    pub fn refuse_follow(&mut self, pane: &str, task: &str, code: &str) -> bool {
+        if !matches!(code, "not_found" | "unsupported" | "session_unavailable") {
+            return false;
+        }
+        let held = self.panes.entry(pane.to_string()).or_default();
+        held.output.entry(task.to_string()).or_default().refuse()
+    }
+
     pub fn get(&self, pane: &str) -> Option<&Held> {
         self.panes.get(pane)
     }
@@ -204,6 +230,14 @@ impl Declared {
             .or_default()
             .queued
             .push((id, text));
+    }
+
+    pub fn enter(&mut self, id: String) {
+        self.entered.insert(id);
+    }
+
+    pub fn entered(&mut self, id: &str) -> bool {
+        self.entered.remove(id)
     }
 
     pub fn newest(&self, pane: &str) -> Option<String> {
@@ -220,14 +254,21 @@ impl Declared {
     /// The rows above the reply box, top to bottom: trouble, the turn being written, what is
     /// running, the session's facts, and the suggestions for the word being typed. No `draft` is a
     /// box that is not the pane's, which the pane's own words and queue keys are no part of.
-    pub fn lines(&self, pane: &str, draft: Option<&str>, width: u16, t: &Theme) -> Vec<Line<'static>> {
+    pub fn lines(
+        &self,
+        pane: &str,
+        draft: Option<&str>,
+        width: u16,
+        swap: Option<&str>,
+        t: &Theme,
+    ) -> Vec<Line<'static>> {
         let Some(held) = self.panes.get(pane) else {
             return Vec::new();
         };
         let room = width as usize;
         let mut lines = Vec::new();
         if let Some(trouble) = &held.trouble {
-            lines.push(row(" ⚠ ", &trouble_text(trouble), t.blocked, t, room));
+            lines.push(row(" ⚠ ", &trouble_text(trouble, swap), t.blocked, t, room));
         }
         if let Some(live) = &held.live {
             lines.push(row(" ✎ ", &live_text(live), t.working, t, room));
@@ -284,7 +325,7 @@ pub fn task_name(task: &Task) -> String {
     }
 }
 
-pub fn trouble_text(trouble: &Trouble) -> String {
+fn trouble_text(trouble: &Trouble, swap: Option<&str>) -> String {
     let mut parts = vec![trouble.text.clone()];
     if let Some(r) = trouble.retry {
         parts.push(format!(
@@ -298,7 +339,7 @@ pub fn trouble_text(trouble: &Trouble) -> String {
         parts.push(format!("held until {until}"));
     }
     match trouble.fix() {
-        Some("login") => parts.push("log in at the terminal · prefix shift+v".into()),
+        Some("login") => parts.push(super::keyed("log in at the terminal", swap)),
         Some("billing") => parts.push("alt+s for options".into()),
         _ => {}
     }

@@ -6,8 +6,9 @@ use crate::streaming::{self, Client, MIB};
 use crate::upload::{self, listing};
 use kampr_auth::{MeshRole, Role};
 use kampr_journal::attach::{FileRef, Source};
+use kampr_mesh::Outgoing;
 use kampr_mesh::handshake::Accepted;
-use kampr_mesh::transport::pair;
+use kampr_mesh::transport::{Sender, pair};
 use kampr_node::session::{self, Caller};
 use kampr_node::{Config, Node};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ const KEY: &str = "3333333333333333333333333333333333333333333333333333333333333
 pub(crate) struct Herd {
     pub(crate) c: Client,
     pub(crate) peer: Arc<Node>,
+    device: String,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     _state: tempfile::TempDir,
 }
@@ -39,6 +41,15 @@ impl Herd {
     }
 
     pub(crate) async fn start_with(role: Role, tweak: impl FnOnce(&mut Config)) -> Self {
+        Self::start_over(role, tweak, |out| out).await
+    }
+
+    /// `link` wraps the hub's writing half, which is what a test slows or cuts.
+    pub(crate) async fn start_over<O: Outgoing>(
+        role: Role,
+        tweak: impl FnOnce(&mut Config),
+        link: impl FnOnce(Sender) -> O,
+    ) -> Self {
         let c = Client::start().await;
         let state = tempfile::tempdir().expect("a state dir");
         let home = state.path().join("home");
@@ -59,6 +70,7 @@ impl Herd {
             .create_device("hub", role, kampr_auth::now(), None, None, None)
             .await
             .expect("a device");
+        let device_id = device.id.clone();
         let store = c.h.node.auth.store().clone();
         let enrolled = store
             .mesh()
@@ -74,6 +86,7 @@ impl Herd {
             .expect("an enrolment");
         let (hub_side, peer_side) = pair();
         let (out, incoming) = hub_side.split();
+        let out = link(out);
         let accepted = Accepted {
             node: enrolled,
             build: "0.1.0".into(),
@@ -96,6 +109,7 @@ impl Herd {
                 return Self {
                     c,
                     peer,
+                    device: device_id,
                     tasks: vec![serve, session],
                     _state: state,
                 };
@@ -103,6 +117,22 @@ impl Herd {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the hub never heard the peer say it serves attachments");
+    }
+
+    /// The link, gone without either end closing it in good order.
+    pub(crate) fn cut(&self) {
+        self.tasks[1].abort();
+    }
+
+    /// Takes the hub's own device on the peer down to read-only.
+    pub(crate) async fn demote(&self) {
+        let store = self.peer.auth.store();
+        assert!(
+            store
+                .set_role(&self.device, Role::Readonly)
+                .await
+                .expect("a demotion")
+        );
     }
 
     pub(crate) fn peer_id(&self) -> String {

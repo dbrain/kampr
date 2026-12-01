@@ -196,6 +196,9 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.reachable == b.reachable
         && a.native == b.native
         && a.muffit == b.muffit
+        && a.claude == b.claude
+        && a.resume == b.resume
+        && a.herdr == b.herdr
         && a.herdr_version == b.herdr_version
         && a.build == b.build
         && a.update == b.update
@@ -203,6 +206,8 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.docker == b.docker
         && a.containers == b.containers
         && a.parent == b.parent
+        && a.order == b.order
+        && a.ops == b.ops
 }
 
 fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
@@ -210,6 +215,8 @@ fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
         && a.title == b.title
         && a.workspace == b.workspace
         && a.tab == b.tab
+        && a.tab_id == b.tab_id
+        && a.workspace_id == b.workspace_id
         && a.cwd == b.cwd
         && a.label == b.label
         && a.agent == b.agent
@@ -304,6 +311,20 @@ mod tests {
         let (added, changed, removed) = patch(&after.diff(&before).unwrap());
         assert!(added.is_empty() && removed.is_empty());
         assert_eq!(changed, ["01J/w1:p1"]);
+    }
+
+    #[test]
+    fn a_pane_moved_between_two_workspaces_of_one_name_shows_up_as_changed() {
+        let before = model(&[("n:a", 74)]);
+        for moved in [
+            |p: &mut PaneEntry| p.workspace_id = Some("01J/kw:other".into()),
+            |p: &mut PaneEntry| p.tab_id = Some("01J/k:other".into()),
+        ] {
+            let mut after = before.clone();
+            moved(&mut after.panes[0]);
+            let (_, changed, _) = patch(&after.diff(&before).unwrap());
+            assert_eq!(changed, ["01J/n:a"]);
+        }
     }
 
     #[test]
@@ -528,6 +549,9 @@ mod tests {
                 docker: None,
                 containers: Vec::new(),
                 parent: None,
+                via: None,
+                order: None,
+                ops: Vec::new(),
             }],
             panes: Vec::new(),
         }
@@ -552,6 +576,23 @@ mod tests {
 
         // And an update that was taken by an install is a change in the other direction.
         assert!(before.diff(&after).is_some(), "the update line would never clear");
+    }
+
+    #[test]
+    fn what_a_node_comes_to_offer_is_a_change_a_client_is_told_about() {
+        let before = node("0.1.0", None);
+        let offers: [fn(&mut NodeEntry); 5] = [
+            |n| n.claude = Some(true),
+            |n| n.resume = Some(true),
+            |n| n.herdr = Some(false),
+            |n| n.muffit = Some(true),
+            |n| n.ops = vec!["pane.clear".into()],
+        ];
+        for (i, offer) in offers.into_iter().enumerate() {
+            let mut after = before.clone();
+            offer(&mut after.nodes[0]);
+            assert!(after.diff(&before).is_some(), "offer {i} reached nobody");
+        }
     }
 
     /// A node that restarts onto a new binary keeps its id, so the build is the only thing that

@@ -36,6 +36,7 @@ fn a_record_raced_for_by_separate_stores_is_taken_once() {
         let dir = tempfile::tempdir().unwrap();
         let resume = Resume {
             mode: Mode::Ask,
+            shells: false,
             dir: dir.path().to_path_buf(),
         };
         Store::new(resume.dir.clone())

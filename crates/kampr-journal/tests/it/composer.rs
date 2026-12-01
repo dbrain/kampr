@@ -210,7 +210,7 @@ fn a_screen_with_no_composer_on_it_reports_nothing() {
 
 /// The same rule `FacetFeed` follows: a conversation is polled several times a second and a desk
 /// line moves when somebody types, so an unchanged composer is not a frame. The first look at an
-/// empty one is silence too — it is the same message as never having sent anything.
+/// empty one is silence too, and may be a frame being drawn.
 #[test]
 fn an_unchanged_composer_is_not_a_frame_and_an_empty_one_opens_in_silence() {
     let mut feed = ComposerFeed::default();
@@ -242,6 +242,17 @@ fn a_composer_missing_from_a_reading_or_two_is_not_published_as_gone() {
         assert_eq!(feed.moved(None), None);
     }
     assert_eq!(feed.moved(None), Some(None));
+}
+
+/// A client may hold a line from before it was away.
+#[test]
+fn a_composer_missing_from_the_first_reading_on_is_published_as_gone_once() {
+    let mut feed = ComposerFeed::default();
+    for _ in 1..GONE_AFTER {
+        assert_eq!(feed.moved(None), None);
+    }
+    assert_eq!(feed.moved(None), Some(None));
+    assert_eq!(feed.moved(None), None);
 }
 
 /// A pane whose agent is quit and a different one started in its place can be left holding the

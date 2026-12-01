@@ -57,6 +57,8 @@ hostname would buy (findings §3.7).
             "find": true,     // this node answers `find`; absent means it does not — see below
             "convo.find": true,    // and the transcript search beside it, promised separately
             "pane.grow": true,     // `pane.size` takes `grow`; a client sends none to a node without it
+            "paste.chunk": true,   // a `paste` may come as `paste.open` and chunks
+            "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
             "reflow": true,        // a hub may relay a reflowed watch as a view; see "Relay, and backpressure per hop"
             "docker": true },      // ABSENT without a docker source; see "Docker containers"
   "device": { "id": "01J...", "name": "pixel", "expires_at": 1788000000 },
@@ -89,6 +91,25 @@ it without a socket.
 two are pushed unasked so a client can restore per-pane zoom and view before it paints, and offer
 the commands this node remembers without asking for them — see `prefs` and `fleet.book` below. A
 client that has never heard of `fleet.book` ignores it, as it ignores any unknown `t`.
+
+### The machines' order
+
+The machines are listed in one order on every client of a hub: by `order`, the ones with none last,
+then `kind: "local"` first, then by name without regard to case, then by id. The node sends `nodes`
+sorted that way; a client sorts again, because a patch appends. A node adopted into a container has
+no place of its own and hangs under its `parent`.
+
+```jsonc
+{ "t":"manage", "op":"herd.order", "nodes":["01JB…","01JA…","01JC…"] }   // every top-level machine, first to last
+```
+
+The order belongs to the hub the client dialled, like the fleet book: it is in that node's database,
+the op is never relayed whatever `node` it carries, and a peer's own `order` is cleared as it arrives.
+It takes 1 to 256 ids and answers `bad_request` otherwise; the role gate and the audit line are the
+ones every manage op gets. A machine left out keeps its place after the one it followed, since the
+sender may never have seen it: a link that has not been up since the hub started is in no herd. The
+change reaches every client as a `herd.patch` of the nodes that moved. A client dialling a peer
+directly sees that peer's order.
 
 ### `role` — this device's role changed mid-connection
 
@@ -126,12 +147,15 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "muffit": true,             // it lists its muffit daemon's sessions; ABSENT when it does not
                "claude": true,             // it starts Claude with no terminal (docs/21); ABSENT when it does not
                "resume": true,             // it answers native.resumable (docs/25); ABSENT on 0.1.153, which keeps sessions and refuses it
+               "ops": ["pane.clear"],      // the manage ops since 0.1.165 it takes, by name; a client offers one only where it is listed. ABSENT from an older node
                "rtt_ms": 0.4, "herdr_version": "0.8.2",
                "build": "0.1.21",          // this node's kampr build — see "Version skew"
                "update": "0.1.2",          // ABSENT unless a newer release exists — see below
                "docker": true,             // ABSENT: no docker source; false: configured and not answering
                "containers": [ { } ],      // ABSENT when empty — see "Docker containers"
-               "parent": "01J...",         // ABSENT unless a host adopted this node into a container
+               "parent": "01J...",         // ABSENT unless a host adopted this node into a container, or runs it over ssh
+               "via": "ssh",               // how that parent reaches it; ABSENT for a container
+               "order": 0,                 // ABSENT until somebody placed it — see "The machines' order"
                "detail": "…" } ],   // ABSENT when the node is up — see below
   "panes": [ { "id": "01J.../w3:p2", "node_id": "01J...",
                "workspace_id": "01J.../w3", "tab_id": "01J.../w3:t1",  // node-qualified, usable as `at`
@@ -200,6 +224,8 @@ while its link is up. `native: true` says the node keeps native sessions, which 
 native pane (`"provider": "native"`) and a muffit pane (`"provider": "muffit"`) need only
 `reachable`. A machine with no herdr at all is
 `online: false, reachable: true, native: true` — serving, with a `detail` saying why herdr is not.
+No client draws that `detail` while the node is `reachable`, except over one of herdr's own panes:
+herdr is the optional extra, and a machine without it has nothing wrong with it.
 `online` was not widened to "any provider serves" because every installed client reads it as
 herdr's health, and a herdr outage on a machine that also keeps native sessions would then
 vanish from all of them.
@@ -1419,7 +1445,7 @@ node -> client  { "t": "pasted", "pane": "01J/w1:p1", "id": "c2",
                   "refused": "8388609 bytes is larger than this node will take" }
 ```
 
-The conversation's composer holds a file as a chip until its reply is sent, so it asks the node to
+The conversation's composer holds a file as a tile until its reply is sent, so it asks the node to
 write the bytes and **type nothing**. A path typed at once lands on the harness's input line, which
 the node reads straight back as the desk line and the composer's mirror. `typed` defaults to `true`,
 so every older client, and the terminal view, still get the path typed in.
@@ -1432,8 +1458,8 @@ same frame instead of an `error`, so it names the file it is about. Gating is un
 may not type is still refused with `not_writer`.
 
 A typed `paste` with an `id` is answered the same way once the pane has taken the path (or a
-harness still starting up has it queued), so a client can drop the chip it held for the upload; a
-pane that refuses the write answers `refused`, so the chip stays to say so. A picture typed into a harness that takes one
+harness still starting up has it queued), so a client knows its upload is done; a
+pane that refuses the write answers `refused`, so the tile stays to say so. A picture typed into a harness that takes one
 from a bracketed paste (Claude and Codex, whose `keys` carry `images: true`) goes in as one, and
 the harness draws `[Image #n]` at the pane's caret and sends the picture itself (#620). The
 composer moves the pane's caret to its own before it asks, so the token lands where the
@@ -1444,6 +1470,41 @@ A lone Enter waits on the node until 300 ms after that pane's last other write, 
 client: Claude keeps one written at once behind a retyped line or a pasted picture as a newline
 (#619, #621). It waits by itself: the socket goes straight on to its next message, and only
 writes to that pane, from any socket, queue behind it.
+
+#### In chunks
+```jsonc
+client -> node  { "t": "paste.open", "rid": 1, "pane": "01J/w1:p1", "size": 5592408, "name": "shot",
+                  "typed": false, "id": "c1" }
+node -> client  { "t": "paste.more", "rid": 1, "n": 4 }
+client -> node  { "t": "paste.chunk", "rid": 1, "b64": "<the next slice of the base64>" }
+either way      { "t": "paste.stop", "rid": 1 }
+```
+
+A `paste` is one frame, and a keystroke or a ping behind it waits until all of it has crossed: 5.2 s
+for 4 MiB at 1 MiB/s, and at 300 KB/s the hub dropped the peer over an 8 MiB one for not answering
+its keepalives. Where `caps["paste.chunk"]` says so, the same file goes as a `paste.open` naming its
+`size`, the base64's length in characters, and then slices of that base64, each against the credit
+the node gives with `paste.more`: four chunks to begin with and one more for each it takes. A client
+sends 22,000 characters a chunk, and a chunk only when no other frame is waiting. The paste is
+complete when `size` characters have arrived, and from there it is the `paste` above in every
+respect, its answer, its refusals and its one audit line included. `rid` is the sender's own and
+means nothing off its socket.
+
+A `paste.stop` from the node means it wants no more of it; why is the `pasted` or the `error` beside
+it. From a sender it abandons the file. A `size` of 0 is refused as an empty `paste` is,
+before anything waits for it. A paste that stops moving for the upload idle limit
+(`limits.upload_idle_secs`) is refused, and one whose socket goes is forgotten. A node receives four
+files a socket at a time, one for each client behind a hub, and grants the rest their first credit
+as those finish.
+
+**What the same client types at a pane after a typed paste waits for its path**, on the pane's own
+node, up to 1 MiB or 1,024 messages: past it the path would land in the middle of what was typed
+next. Answers to a dialog do not wait, nothing waits for a `typed: false` paste, and a paste that is
+refused, abandoned or given up lets go of what was behind it.
+
+A hub relays the chunks as they come, or cuts a single frame into them itself, towards a peer whose
+`hello` carries the capability. For one whose does not, it puts the file together and sends the
+single frame.
 
 Through a hub, the `paste` is relayed with `typed` and `id`, and the peer's `pasted` reaches the
 clients **watching** that pane, as a `convo.find` answer does; `id` is how the asker tells its own
@@ -1687,9 +1748,44 @@ takes `input.unqueue` answers every such message and every take-back. `state` is
 | `refused` | the source did not take it; `text` is why |
 | `withdrawn` | taken back before it was read |
 | `kept` | too late to take back: it has been read, or will be |
+| `submitted` | the native pane's box it was typed into took it, which is not yet a turn |
+| `unconfirmed` | its Enter went, and nothing the node can read says what became of it |
+
+The last two, and `refused`, also answer the lone `"\r"` of a message typed into a native pane with an
+agent in it, when that `input` carries the message's `id` (below). The node reads the box before the
+Enter goes and for about two seconds after. A question on the screen is `refused` and no Enter is
+written. A box that let its words go, or a `UserPromptSubmit` hook with the same words, is
+`submitted`. A box that kept the Enter as a newline under the same words gets one more Enter, unless
+anything has been written to the pane since; nothing is typed again. A harness with no measured box, a
+box that cannot be read and one still holding the words are `unconfirmed`, which a client treats as no
+answer. `text` is why, on `refused`.
 
 A client puts a message's words back in its box on `withdrawn` and never on the press: until then they
 may be read as well. A node that predates the frame answers nothing.
+
+### `convo.tasks`, `convo.task`, `convo.follow`
+
+`convo.tasks { pane, tasks }` is the whole list of what the source is running or has just ended, and
+replaces the one held. `convo.follow { pane, id, from }` asks for a task's output, which arrives as
+`convo.task { pane, id, at, text, start?, ended? }`: pieces of a stream, cut anywhere. `start` says
+`text` is the beginning of what is served and whatever was held of that task goes; with it, `at`
+greater than 0 says there was more before. A read-only device may follow, and a hub relays it.
+
+A follow lives as long as one opening of the conversation, so a client with a task on screen asks
+again at each `convo.abilities`, and `start` is what keeps that from doubling. `from` is always 0.
+
+A Claude in a terminal is followed by its task file, `<id>.output`: the last 256 KiB from the start of
+a line, then its growth, then `ended` once Claude no longer lists it running or its notification says
+so (#656). An id that is not `[A-Za-z0-9_-]`, a link and a missing file are all answered
+`ended.summary: "its output is gone"`, a file a running shell has not written yet once it ends. An
+agent is opened by `convo.sub`. A node before this answered every follow on a terminal with
+`not_found`; a client says that where the output would have been.
+
+**What stands is stated at every opening.** A source speaks when something changes and a client keeps
+what it last held, so after its own word each of `convo.live`, `.state`, `.trouble`, `.tasks`,
+`.controls`, `.actions` and `pending` it did not say goes out once at nothing (a terminal's `pending`
+excepted, which its screen or its hooks answer, and a Claude terminal's controls, read off its
+footer). An older node never sends those, so a client drops its tasks with the socket.
 
 ### `convo.say`
 ```jsonc
@@ -1712,7 +1808,9 @@ Codes: `not_writer` · `unknown_pane` · `node_offline` · `herdr_unavailable` �
 `not_found` · `revoked` · `unsupported` (the node does not implement that op) ·
 `stream_unavailable` (the herd is reachable and this pane's *screen* is not) ·
 `session_unavailable` (a native session refused: it has ended, or its keeper is not answering) ·
-`busy` (a Claude hand-over would stop a turn, a question or a command; `message` names it).
+`busy` (a Claude hand-over would stop a turn, a question or a command; `message` names it) ·
+`worktree_dirty` (removing the worktree would lose changed files, or commits no ref has; `message`
+counts them).
 
 There is no `rate_limited` error code. Pairing throttling is an HTTP **429**, so nothing ever
 emitted one and a client written to expect it was written against a code that does not exist.
@@ -1803,6 +1901,9 @@ the same path but is **not** an error and does not close anything — it arrives
 // the node mints one that client cannot name. `when` is the queue word: `now` preempts the turn in
 // flight, `next` waits behind it; absent, the message goes when the conversation is idle.
 { "t": "input", "pane": "01J.../c:01k8…", "text": "and the tests", "id": "m-7f3a", "when": "next" }
+// On a terminal the words are typed first and the `id` goes only on the lone "\r" that submits them,
+// which a native pane's node answers with `convo.input`. Never on live typing or an answer to a question.
+{ "t": "input", "pane": "01J.../n:01k8…", "text": "\r", "id": "m-7f3a" }
 // Drop a queued message before it goes, by its `id`. A new `t` rather than a flag on `input`: a
 // node that predates it ignores the frame, which leaves the queue as it was.
 { "t": "input.unqueue", "pane": "01J.../c:01k8…", "id": "m-7f3a" }
@@ -2074,6 +2175,8 @@ A client must never letterbox a pane. Blank space below the last row is a bug, n
 - **Scrollback and the live grid are one continuous surface**, not two panels. History scrolls up out
   of the top; the live viewport sits at the bottom and stays pinned there unless the user scrolls
   away. There is no divider and no separate scrollback mode.
+- **A terminal client has no zoom**, so a pane another window is holding shorter than this one, with
+  no ring to fill the rest, starts at the top of its box and leaves the rest blank below it.
 - **Default zoom fills at least one axis.** Compute `max(fit-width, fit-height)` and pan the other,
   rather than `min(...)`, which is what produces letterboxing. A user may zoom further out, but the
   default never leaves a margin.
@@ -2198,6 +2301,11 @@ replies `error{code:"unsupported"}`, and a client hides what a node's `hello.cap
 // Worktrees — Herdr has first-class git support and it maps straight through.
 { "t": "manage", "op": "worktree.create", "node": "01J...", "cwd": "~/dev/kampr", "branch": "feat/x", "base": "main" }
 { "t": "manage", "op": "worktree.open",   "node": "01J...", "path": "~/dev/kampr-feat-x" }
+{ "t": "manage", "op": "worktree.list",   "node": "01J...", "cwd": "~/dev/kampr" }          // or `at`, a pane in it — see "Worktrees"
+{ "t": "manage", "op": "worktree.remove", "node": "01J...", "path": "/home/me/dev/kampr-feat-x" }
+
+// Clear a pane's screen and scrollback, keeping the line its cursor is on — see "Clearing a pane".
+{ "t": "manage", "op": "pane.clear",      "at": "01J.../w3:p2" }
 
 // Layouts. `layout` is Herdr's own nestable split tree, opaque to the client.
 { "t": "manage", "op": "layout.export", "at": "01J.../w3:t1" }
@@ -2254,7 +2362,7 @@ PTY's foreground process (`claude`, `codex`, `omp`, `pi`, `agy`).
 `native.create` acks the pane it made, as `fleet.run` does, and is routed by `node`. With
 `"desk": true` it is also shown on the desk: beside `at`, or in a new workspace of its own when there
 is no `at`, never as a split of whatever the desk has focused. A desk herdr cannot give is
-`herdr_unavailable` and makes no session; the host's own + asks again without the desk.
+`herdr_unavailable` and makes no session.
 
 A session leaves the herd by itself once it ends after `native.close`, or when its program exits
 with status 0, as a herdr pane does when its shell exits. Any other end is kept, with its `exited`,
@@ -2263,25 +2371,36 @@ until `native.forget`, which refuses a session that is still running.
 #### Resume after a reboot
 
 A program in a native session may register the command that brings it back (`OSC 7577`,
-[docs/25](./25-program-resume.md)); a keeper and its log are on tmpfs, the records are not. After a
-boot, what is left is listed and started on request, both routed by `node`:
+[docs/25](./25-program-resume.md)); a keeper and its log are on tmpfs, the records are not. Under
+`[native] resume_shells`, off by default, one that registered nothing is kept as a shell: its directory,
+its place and its last screen. After a
+boot, or the crash of its keeper, what is left is listed and started on request, both routed by `node`:
 
 ```jsonc
 { "t":"manage", "op":"native.resumable", "node":"01J…" }
 // ack: { "t":"managed", "op":"native.resumable", "ok":true,
-//        "resumable":[ { "id":"01k8…/74877", "label":"work", "argv":["nvim","-S","/home/u/s.vim"], "cwd":"/home/u" } ] }
+//        "resumable":[ { "id":"01k8…/74877", "label":"work", "argv":["nvim","-S","/home/u/s.vim"], "cwd":"/home/u" },
+//                      { "id":"01k9…/shell", "shell":true, "label":"build", "workspace":"My API",
+//                        "argv":["/usr/bin/zsh","-l"], "cwd":"/home/u", "ended":1796000000 } ] }
 { "t":"manage", "op":"native.resume", "node":"01J…", "id":"01k8…/74877" }   // acks the new pane's `id`
 { "t":"manage", "op":"native.resume.dismiss", "node":"01J…", "id":"01k8…/74877" }   // spends it unrun
 ```
 
 `argv` is a list and is run as one, never through a shell; a client shows each element escaped. A
-record is listed only while its session is gone, its `cwd` exists and no resume was tried; one
-`native.resume` spends it whatever becomes of the run, and a second is `bad_request`. Under
-`[native] resume = "auto"` the node starts them itself at start, and under `"off"` (or as root)
-nothing is stored and both answer empty or refuse. `native.resume.dismiss` spends a record the way a
+record is listed only while its session is gone or lost, its `cwd` exists and no resume was tried; one
+`native.resume` spends it whatever becomes of the run, and a second is `bad_request`. A `shell`
+record is listed where none of its session's programs is, `ended` is unix
+seconds, and resuming it opens `argv` in `cwd` with the old screen above it as text; it is spent only
+once the shell has started. A client that does not know `shell` shows its `argv` and can still send
+both verbs. Without `resume_shells` none is listed and
+a `/shell` id is `bad_request`, naming the setting. A lost session's pane goes when its shell is resumed;
+one whose program is resumed stays, with what it printed, until `native.forget`. Under
+`[native] resume = "auto"` the node starts at start those a boot or a dead keeper took; one whose program
+a signal killed is only listed. Under `"off"` (or as root) nothing is stored and both answer empty or
+refuse. `native.resume.dismiss` spends a record the way a
 tried one is spent, without running it, and a second is `bad_request`. The client asks
 `native.resumable` of each reachable node that keeps sessions, once per socket and again when a node
-drops out of the herd and comes back, with the node in the `rid` (the ack names none), and draws the
+drops out of the herd and comes back or has another pane whose `exited` carries no `code`, with the node in the `rid` (the ack names none), and draws the
 answer as that node's **Resume after reboot** group; a node that refuses the op shows nothing.
 
 #### Workspaces, tabs, agents, worktrees and layouts of Kampr sessions
@@ -2296,7 +2415,7 @@ names nothing at all — Kampr first, herdr on or not. A herdr op on a node with
 { "t":"manage", "op":"workspace.create", "label":"api", "cwd":"~/dev/api" }       // a workspace and its first session
 { "t":"manage", "op":"tab.create",       "at":"01J…/kw:api" }                      // a session as a new tab of it
 { "t":"manage", "op":"native.create",    "args":["sh"], "workspace":"api" }        // joins by id or name; a new name makes one
-{ "t":"manage", "op":"agent.start",      "kind":"claude", "at":"01J…/n:01k8…", "args":["--resume"] } // split beside `at`
+{ "t":"manage", "op":"agent.start",      "kind":"claude", "at":"01J…/n:01k8…", "args":["--resume"] } // where `at` is; split beside it only with a `direction`
 { "t":"manage", "op":"worktree.create",  "cwd":"~/dev/api", "branch":"feat/y", "base":"main" }
 { "t":"manage", "op":"worktree.open",    "path":"~/.kampr/worktrees/api/feat-y" }
 { "t":"manage", "op":"layout.export",    "at":"01J…/k:01k8…" }                     // ack carries `layout`
@@ -2310,9 +2429,76 @@ Each creating op acks the first session it made as its `id`. A Kampr session's p
 `kw:` id, the tab numbered `1`, `2`… oldest first and named by `k:` and the session it began with.
 `agent.start` runs only the harnesses Kampr reads the conversations of whose binary is on the node's
 PATH, listed as `caps.native_agents`. A worktree is checked out at
-`~/.kampr/worktrees/<repo>/<branch, / made ->` (herdr's own shape, #617) in a workspace named for
-it. `layout.export` gives herdr's tree (#47) with each leaf's `cwd` and `command`, and
+`~/.kampr/worktrees/<repo>/<branch, / made ->` (herdr's own shape, #617) with one session in it,
+labelled `label` or the branch.
+
+**Nothing joins a workspace unasked.** A worktree's session is in one only when `workspace`, or an
+`at` that is a workspace, names it; an `at` that is a pane says only which repository. `agent.start`
+takes its directory and its workspace from `at`, and is split beside it only when `direction` (`right`
+or `down`) is there. A `kw:` id nobody has is `bad_request`, never a new workspace.
+
+`layout.export` gives herdr's tree (#47) with each leaf's `cwd` and `command`, and
 `layout.apply` starts a session per leaf as a new tab.
+
+#### Worktrees
+
+```jsonc
+{ "t":"manage", "op":"worktree.list", "node":"01J…", "cwd":"~/dev/api" }   // or "at": a pane, for the repository it is in
+// ack: { "t":"managed", "op":"worktree.list", "ok":true, "worktrees":[
+//        { "path":"/home/me/dev/api", "branch":"main", "main":true, "dirty":false },
+//        { "path":"/home/me/.kampr/worktrees/api/feat-y", "branch":"feat/y", "main":false, "dirty":true, "open":"01J…/n:01k8…" } ] }
+{ "t":"manage", "op":"worktree.remove", "node":"01J…", "path":"/home/me/.kampr/worktrees/api/feat-y", "cwd":"/home/me/dev/api" }   // "force": true after worktree_dirty
+```
+
+`open` is a pane whose session is in that worktree, absent when none is. `branch` is null on a
+detached head, and `commits` counts those made there that no ref has (absent at none). `ignored` names
+what git ignores in it, a directory for everything inside it, as a sentence to show (`".env, target/"`,
+at most eight names), and is absent when there is nothing. `gone` is true on a worktree whose directory
+somebody deleted, which git goes on listing.
+
+A removal takes the checkout and never the branch. It is refused with `bad_request` for the main
+worktree, for a path git does not list as a worktree of its repository (a directory inside one
+included) and while anything is running in it, naming what; with `herdr_unavailable` when a herdr that
+is running does not say what is; and with `worktree_dirty`, whose `message` counts the changed files and
+the commits no ref has and names the ignored files, until `force` is sent. Ignored files alone do not
+refuse it, so a client names `ignored` before it asks. `cwd` is any directory of the repository, and only
+a `gone` worktree needs it: there is nothing at its path to ask git in, and removing one takes git's
+record of it away.
+
+The four `worktree.*` ops run git over whole checkouts, so they are answered off the session loop: a
+socket goes on being read while one runs, acks of other ops may come first, and a hub waits two minutes
+for its peer's answer rather than ten seconds. A client waits longer than that and shows the op as under
+way meanwhile.
+
+With `"provider":"herdr"` the list is git's, with `open` a pane of the workspace herdr has open on each.
+herdr removes a worktree by that workspace and closes it (#718), so its own panes do not stand in the
+way; one nothing is open on, or that is `gone`, is removed by git.
+
+#### Clearing a pane
+
+`pane.clear {at}` empties a pane's screen and scrollback and keeps the line its cursor is on, at the
+top. Nothing is typed and no size is claimed (ADR 0015). On a Kampr session every watcher gets a fresh
+`grid.reset` and an empty `scrollback` of a new `era`, and it stays cleared across a node restart.
+The program is told nothing: a shell draws relative to its cursor and goes on as before, with the rows
+of a many-line prompt above the cursor's own gone until the next prompt. A program that had placed
+text at absolute rows of the primary screen would draw at those rows still, which is why the node
+refuses on the alternate screen and while an agent has the session. On a herdr pane it is herdr's own
+`pane.clear` (#717), which keeps the cursor's row and does nothing under a full-screen program.
+
+#### Moving Kampr sessions
+
+```jsonc
+{ "t":"manage", "op":"native.move", "at":"01J…/n:01k8…" }                        // out of its split, to stand alone
+{ "t":"manage", "op":"native.move", "at":"01J…/n:01k8…", "beside":"01J…/n:01k9…", "direction":"down", "ratio":0.5 }
+{ "t":"manage", "op":"native.move", "at":"01J…/n:01k8…", "workspace":"01J…/kw:api" }   // null leaves the one it is in
+{ "t":"manage", "op":"native.swap", "at":"01J…/n:01k8…", "with":"01J…/n:01k9…" }
+```
+
+Both sessions are on one machine. `beside` takes it from wherever it is, into the other's tab and its
+workspace; `direction` is `right` when absent. A tab is in one workspace, so a session that changes its
+workspace leaves its split. `beside` and `workspace` together are `bad_request`. A swap exchanges
+places, workspaces included, and one of the two may stand alone. A tab is named for a session in it,
+so moving that one renames the tab. No PTY is touched.
 
 #### A reflowed view: `watch` with `reflow`
 
@@ -2514,6 +2700,11 @@ carries **`parent`**, the host's id. `parent` is stamped by the host on everythi
 advertises and never taken from the child, so a node cannot claim to be somebody's container. A
 client draws a node with `parent` under its container's row; one that ignores both shows it as an
 ordinary host.
+
+A node run over ssh ([docs/15](./15-mesh-deployment.md)) carries `parent` too, and **`via`**:
+`"ssh"`, stamped beside it under the same rule. It is listed from the moment it is configured, with
+`reachable: false` and `detail` saying why whenever it is not up, including when it never has been.
+A hub that predates `via` drops it, and a client behind one calls the node a container's.
 
 ### Fleet runs
 
@@ -2719,7 +2910,8 @@ doing it.
 Kampr's own **split view is a different thing entirely**: a client-side mosaic of independent
 `observe` streams that may come from different sessions on different nodes. The Herdr TUI cannot do
 that, because a TUI client attaches to exactly one server. It needs no protocol support beyond
-watching several panes at once.
+watching several panes at once. A divider dragged in it is that device's own drawing and is sent
+nowhere, and the phone's map of a tab is the same watches again, asking for no scrollback.
 
 
 ## The mesh

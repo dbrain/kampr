@@ -18,7 +18,7 @@ pub use dir::{
     list_tree, make_private_dir, new_id, orphans, register_host, root, runtime, view_holder,
 };
 pub use keeper::{HANDOVER, UNWATCHED, serve};
-pub use launch::{Launch, UNIT_PREFIX, spawn, unit_name};
+pub use launch::{Launch, UNIT_PREFIX, spawn, spawn_after, unit_name};
 pub use log::{DEFAULT_CAP, SEGMENT, segment_name, segments};
 pub use pipe::{PipeDir, PipeEntry, PipeLog, PipeRead, SeqReader};
 pub use procs::{Proc, ProcState};

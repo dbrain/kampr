@@ -1,3 +1,4 @@
+use crate::field::Field;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_core::wire::FindMatch;
 use ratatui::buffer::Buffer;
@@ -25,7 +26,7 @@ pub struct Find {
 /// like one prompt.
 #[derive(Debug)]
 pub struct Prompt {
-    pub buf: String,
+    pub buf: Field,
     pub backward: bool,
 }
 
@@ -39,9 +40,14 @@ pub enum Typing {
 }
 
 impl Prompt {
+    /// Whether there is a prompt open to take it.
+    pub fn paste(prompt: &mut Option<Self>, line: &str) -> bool {
+        prompt.as_mut().map(|p| p.buf.insert_str(line)).is_some()
+    }
+
     pub fn new(backward: bool) -> Self {
         Self {
-            buf: String::new(),
+            buf: Field::default(),
             backward,
         }
     }
@@ -51,24 +57,19 @@ impl Prompt {
             KeyCode::Esc => Typing::Cancelled,
             KeyCode::Enter => match self.buf.is_empty() {
                 true => Typing::Cancelled,
-                false => Typing::Run(std::mem::take(&mut self.buf)),
+                false => Typing::Run(self.buf.take()),
             },
-            KeyCode::Backspace => {
-                self.buf.pop();
+            _ => {
+                self.buf.key(key);
                 Typing::Changed
             }
-            KeyCode::Char(c) => {
-                self.buf.push(c);
-                Typing::Changed
-            }
-            _ => Typing::Changed,
         }
     }
 
     /// `/query  ↵ search · esc cancel`
     pub fn line(&self) -> String {
         let lead = if self.backward { '?' } else { '/' };
-        format!("{lead}{}  ↵ search · esc cancel", self.buf)
+        format!("{lead}{}  ↵ search · esc cancel", self.buf.marked('▏'))
     }
 }
 
@@ -92,6 +93,10 @@ pub enum Took {
 }
 
 impl Find {
+    pub fn paste(&mut self, line: &str) -> bool {
+        Prompt::paste(&mut self.prompt, line)
+    }
+
     pub fn open(&mut self, backward: bool) {
         self.prompt = Some(Prompt::new(backward));
     }

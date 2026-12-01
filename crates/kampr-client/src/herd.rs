@@ -126,9 +126,6 @@ impl Herd {
         self.panes.iter().find(|p| p.id == id)
     }
 
-    /// Panes grouped by the node that owns them, local nodes first — the sidebar's data model.
-    /// An offline node keeps its group, empty or not: dropping it empties a node out of the UI at
-    /// the moment the operator most needs to see that it exists and is unreachable.
     /// Every fleet run, gathered into the fan-outs that produced them, newest first.
     pub fn cohorts(&self) -> Vec<Cohort<'_>> {
         let mut by_id: std::collections::HashMap<&str, Vec<&PaneEntry>> = std::collections::HashMap::new();
@@ -158,10 +155,39 @@ impl Herd {
         cohorts
     }
 
+    pub fn ordered_nodes(&self) -> Vec<&NodeEntry> {
+        let mut nodes: Vec<&NodeEntry> = self.nodes.iter().collect();
+        nodes.sort_by(|a, b| a.cmp_listed(b));
+        nodes
+    }
+
+    /// The order to send for one machine stepping `by` places among those standing on their own.
+    pub fn moved(&self, id: &str, by: isize) -> Option<Vec<String>> {
+        let mut order: Vec<String> = self
+            .ordered_nodes()
+            .into_iter()
+            .filter(|n| self.host(n).is_none())
+            .map(|n| n.id.clone())
+            .collect();
+        let at = order.iter().position(|o| o == id)?;
+        let to = at.checked_add_signed(by).filter(|to| *to < order.len())?;
+        order.swap(at, to);
+        Some(order)
+    }
+
+    /// The host that adopted this node into one of its containers, where the herd has it.
+    pub fn host(&self, node: &NodeEntry) -> Option<&NodeEntry> {
+        node.parent
+            .as_deref()
+            .filter(|p| *p != node.id)
+            .and_then(|p| self.node(p))
+    }
+
+    /// Panes grouped by the node that owns them — the sidebar's data model. An offline node keeps
+    /// its group, empty or not: dropping it empties a node out of the UI at the moment the
+    /// operator most needs to see that it exists and is unreachable.
     pub fn groups(&self) -> Vec<NodeGroup<'_>> {
-        let mut ordered: Vec<&NodeEntry> = self.nodes.iter().collect();
-        ordered.sort_by_key(|n| n.kind != "local");
-        ordered
+        self.ordered_nodes()
             .into_iter()
             .map(|node| {
                 // **Fleet runs are not on the operator's desk and must not be listed as if they
@@ -218,8 +244,8 @@ fn board_rank(pane: &PaneEntry) -> u8 {
 fn rank(status: AgentStatus) -> u8 {
     match status {
         AgentStatus::Blocked => 0,
-        AgentStatus::Working => 1,
-        AgentStatus::Done => 2,
+        AgentStatus::Done => 1,
+        AgentStatus::Working => 2,
         AgentStatus::Idle => 3,
         AgentStatus::Unknown => 4,
     }

@@ -235,9 +235,11 @@ async fn the_keys_on_a_container_send_its_ops_with_no_confirmation() {
         ('a', "docker.adopt"),
         ('s', "docker.shell"),
     ] {
-        ch(&mut app, c);
+        for _ in 0..3 {
+            ch(&mut app, c);
+        }
         let sent = ops(&mut conn).await;
-        assert_eq!(sent.len(), 1, "{c}: {sent:?}");
+        assert_eq!(sent.len(), 1, "{c} held down: {sent:?}");
         assert_eq!(sent[0]["op"], op);
         assert_eq!(sent[0]["node"], "01JNODE");
         assert_eq!(sent[0]["id"], "web-id");
@@ -631,10 +633,13 @@ async fn the_host_menu_says_its_reach_and_offers_a_new_session() {
 
     ch(&mut app, 'm');
     assert!(painted(&mut app, W, H).contains("New…"), "m opens it too");
-    ch(&mut app, 'n');
+    ch(&mut app, 'N');
     let new = painted(&mut app, W, H);
     assert!(!new.contains("New…"), "{new}");
-    assert!(new.contains(" manage "), "the new-session menu:\n{new}");
+    assert!(
+        new.contains(" new on comingclean "),
+        "that machine's menu:\n{new}"
+    );
 }
 
 #[tokio::test]

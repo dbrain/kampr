@@ -152,25 +152,13 @@ fun NodeCountPill(online: Int, connection: ConnectionStatus, compact: Boolean, o
     }
 }
 
-// Four different pieces of news, and the operator can act on only some of them. Painting nothing
-// at all said the healthiest of the four to the device that had the worst of them.
-// A machine drawn with nothing under it, answering the question that leaves. `online` false with a
-// node still answering means its herdr is stopped rather than the machine being gone — and a manage
-// op sent there starts it (#324, #325), so the + in the bar is the answer and is worth naming:
-// nothing else on this screen says that starting a workspace on a cold host is a thing that works.
-//
-// Asked of `isReachable` and not of `kind`. A rebooted peer whose kampr came back as a service and
-// whose herdr did not is exactly this case, and it was being shown its own herdr socket errno —
-// a sentence that answers a question nobody asked, in place of the one thing to do about it.
+// A machine drawn with nothing under it.
 @Composable
 fun NodeQuiet(node: NodeInfo, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
     val said = when {
-        !node.herdrOn && node.isReachable -> "nothing running on this machine"
-        node.isServing && !node.online -> "nothing running on this machine · no herdr"
-        !node.online && node.isReachable -> "herdr is not running on ${node.name} — New (+) starts it"
-        !node.online -> node.detail ?: "this machine is not reachable"
-        else -> "nothing running on this machine"
+        node.isReachable -> "nothing running on this machine"
+        else -> node.trouble ?: "this machine is not reachable"
     }
     KText(said, tokens.type.captionSmall, tokens.color.mute, modifier.announce(said), maxLines = 2)
 }
@@ -245,14 +233,13 @@ fun nodeReach(node: NodeInfo): String = if (node.kind == "local") "local" else "
 // from nothing at all.
 fun nodeFacts(node: NodeInfo, withStatus: Boolean = false): List<String> = listOfNotNull(
     if (node.kind == "local") "this machine" else "peer",
-    "in a container".takeIf { node.parent != null },
+    node.parent?.let { if (node.via == null) "in a container" else "over ${node.via}" },
     node.session.takeIf { it != "default" }?.let { "session $it" },
     if (withStatus) (if (node.isServing) "online" else "offline") else null,
-    "no herdr".takeIf { node.herdrOn && node.isServing && !node.online },
     node.build?.let { "kampr $it" },
     node.update?.let { "$it available" },
     node.herdrVersion?.takeIf { node.herdrOn }?.let { "herdr $it" },
-    node.detail,
+    node.trouble,
 )
 
 @Composable

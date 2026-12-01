@@ -39,8 +39,7 @@ private val NATIVE_PANE = PaneInfo("01JN/n:01ja", "01JN", label = "build", provi
 private val HERDR_PANE = PaneInfo("01JN/w1:p1", "01JN", label = "shell")
 
 // A machine with no herdr and native sessions was drawn as a machine that is gone: ring, "offline",
-// "herdr is not running". Its sessions worked. herdr's absence is still true, so it is said — once,
-// quietly — and a herdr-only machine losing herdr must read exactly as it did.
+// "herdr is not running". Its sessions worked, and herdr is the optional extra: nothing says it is missing.
 @OptIn(ExperimentalTestApi::class)
 class NodeServingTest {
     @Test
@@ -52,13 +51,21 @@ class NodeServingTest {
     }
 
     @Test
-    fun aNativeMachineReadsOnlineAndSaysItHasNoHerdr() {
+    fun aMachineThatAnswersNeverSaysItHasNoHerdr() {
         assertEquals(
-            listOf("peer", "online", "no herdr", NO_HERDR),
+            listOf("peer", "online"),
             nodeFacts(NATIVE, withStatus = true),
         )
-        assertEquals(listOf("peer", "offline", NO_HERDR), nodeFacts(COLD, withStatus = true))
+        assertEquals(listOf("peer", "offline"), nodeFacts(COLD, withStatus = true))
         assertEquals(listOf("peer", "offline", "unreachable"), nodeFacts(GONE, withStatus = true))
+    }
+
+    @Test
+    fun aMachineAnotherOneRunsSaysHowItIsReached() {
+        val boxed = node("""{"id":"01JB","name":"db","kind":"peer","online":false,"reachable":true,"native":true,"parent":"01JN"}""")
+        val far = node("""{"id":"01JS","name":"shed","kind":"peer","online":false,"reachable":false,"parent":"01JN","via":"ssh","detail":"dan@shed refused the login"}""")
+        assertEquals(listOf("peer", "in a container"), nodeFacts(boxed))
+        assertEquals(listOf("peer", "over ssh", "dan@shed refused the login"), nodeFacts(far))
     }
 
     @Test
@@ -77,7 +84,7 @@ class NodeServingTest {
             }
         }
         waitForIdle()
-        onNodeWithText("nothing running on this machine · no herdr").assertIsDisplayed()
+        onNodeWithText("nothing running on this machine").assertIsDisplayed()
     }
 
     @Test

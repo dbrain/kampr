@@ -212,7 +212,8 @@ its disk instead of forwarded. Both get a two-hop test and a fix.
 
 - Per host, a small icon switch beside its name picks which list is under it: **terminals**, **containers**
   (Docker's whale, with the running count) or **muffit** (the daggit's face, with its session count), each
-  count capped at `9+`. Only the lists a host has are offered, and a host with only terminals has no
+  count capped at `9+`. Its segments are the height of the `+` and `…` on the same line, and 40 dp across
+  to a finger whatever they draw. Only the lists a host has are offered, and a host with only terminals has no
   switch. The pick is remembered per device and per node (prefs `herd.folds`); terminals is the default,
   and a pick whose list has gone falls back to it.
 - The terminals list is **every terminal this host can open**: its own, the shells into its containers,
@@ -242,7 +243,7 @@ its disk instead of forwarded. Both get a two-hop test and a fix.
 ### Terminal client
 
 `kampr` (the TUI) mirrors this in its sidebar. A host's heading carries the same switch, drawn as
-`›_ │ ▣ 2 │ ◉ 1` (terminals, containers with the running count, muffit with its session count, each
+`›_  ▣ 2  ◉ 1` (terminals, containers with the running count, muffit with its session count, each
 capped at `9+`), the list showing in reverse video, and only when the host has more than terminals.
 The terminals list is the same union, and a shell into a container ends its row in a `▣`.
 This machine's name is in the accent colour, and the heading carries no latency. The pick, and

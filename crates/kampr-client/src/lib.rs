@@ -23,6 +23,7 @@ pub mod frames;
 pub mod herd;
 pub mod pair;
 pub mod pane;
+mod pastes;
 pub mod profile;
 pub mod resolve;
 
@@ -30,8 +31,8 @@ pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
 pub use dial::{DialError, ws_url};
 pub use frames::{
-    Caps, ClaudeHooks, ConvoPage, Event, Failure, Hello, Managed, NodeCaps, Pending, PendingField,
-    PendingOption, Role, Security, SessionCaps,
+    BookEntry, Caps, ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted,
+    Pending, PendingField, PendingOption, Role, Security, SessionCaps,
 };
 pub use herd::{Gone, Herd, NodeGroup};
 pub use pair::{Minted, PairError, Paired, mint, pair};

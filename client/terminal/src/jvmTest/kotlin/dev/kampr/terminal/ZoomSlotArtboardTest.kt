@@ -11,6 +11,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.ManageIo
@@ -48,7 +49,7 @@ private object Manage : ManageIo {
 
 // The real control, because the slot is whatever it measures: the header is not being shown a 40 dp
 // stand-in here, it is being shown the button an operator taps.
-private class RealZoom(private val session: PaneSession) : PaneSurfaces {
+private class RealZoom(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

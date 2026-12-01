@@ -223,10 +223,9 @@ fn the_ladder_refuses_a_window_the_display_cannot_show() {
 }
 
 #[test]
-fn default_zoom_fills_an_axis_rather_than_letterboxing() {
-    // A pane shorter than its box does not sit in the middle of one. The live viewport is pinned
-    // to the bottom and the history above it fills everything else: scrollback and the live grid
-    // are one continuous surface, and blank space below the last row is a bug, not a layout.
+fn a_surface_fills_its_box_or_starts_at_the_top_of_it() {
+    // A pane shorter than its box is filled out with the history above it: scrollback and the live
+    // grid are one continuous surface.
     let area = Rect::new(3, 2, 60, 30);
     // With a ring above it, the two rectangles tile the whole box and nothing is blank.
     let placed = fit::place(area, Need { cols: 93, rows: 12 }, 40, 0, Pan::default());
@@ -244,11 +243,15 @@ fn default_zoom_fills_an_axis_rather_than_letterboxing() {
     );
     assert_eq!(placed.grid.width, area.width, "and the surface fills the width");
 
-    // With no ring there is nothing above to fill with, and the live rows are still pinned to
-    // the bottom rather than floating in the middle of a letterbox.
-    let bare = fit::place(area, Need { cols: 93, rows: 12 }, 0, 0, Pan::default());
-    assert_eq!(bare.grid.bottom(), area.bottom());
-    assert_eq!(bare.history.height, 0);
+    // With too little to fill the box the surface starts at its top, as a screen does, and what is
+    // left over is below it.
+    for (ring, label) in [(0, "no ring"), (5, "a short one")] {
+        let short = fit::place(area, Need { cols: 93, rows: 12 }, ring, 0, Pan::default());
+        assert_eq!(short.history.y, area.y, "{label}");
+        assert_eq!(short.history.height, ring, "{label}");
+        assert_eq!(short.grid.y, area.y + ring, "{label}");
+        assert_eq!(short.grid.height, 12, "{label}");
+    }
 }
 
 #[test]

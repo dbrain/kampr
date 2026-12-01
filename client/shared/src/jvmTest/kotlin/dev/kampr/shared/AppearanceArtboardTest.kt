@@ -2,6 +2,7 @@ package dev.kampr.shared
 
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.theme.AllThemes
 import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.ThemeMode
 import dev.kampr.shared.theme.TypeScale
@@ -28,7 +29,16 @@ class AppearanceArtboardTest {
                 ground = Ground.Dark,
                 density = Density(1.5f),
             ) {
-                AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {})
+                AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {}, {}, {})
+            }
+        }
+    }
+
+    @Test
+    fun everyThemeNamesItsOwnCodeFaceOnAPhone() {
+        for (spec in AllThemes) {
+            render(360.dp, 800.dp, spec, TypeScale.Phone, File("build/artboards/appearance-${spec.id.key}-phone.png"), ground = Ground.Dark) {
+                AppearanceScreen(spec.id, ThemeMode.Dark, {}, {}, {}, {}, {})
             }
         }
     }
@@ -46,7 +56,7 @@ class AppearanceArtboardTest {
             ground = Ground.Dark,
             density = Density(1f),
         ) {
-            AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {})
+            AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {}, {}, {})
         }
     }
 }

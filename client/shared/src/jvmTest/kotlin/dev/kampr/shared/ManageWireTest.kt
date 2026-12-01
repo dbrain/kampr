@@ -4,6 +4,7 @@ import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.DockerAction
 import dev.kampr.shared.wire.HooksScope
 import dev.kampr.shared.wire.ManageOp
+import dev.kampr.shared.wire.PROVIDER_HERDR
 import dev.kampr.shared.wire.SizeMode
 import dev.kampr.shared.wire.SplitDirection
 import dev.kampr.shared.wire.Wire
@@ -84,6 +85,14 @@ class ManageWireTest {
             label = "mesh-auth",
         ),
         "worktree.open" to ManageOp.WorktreeOpen("01JNODE", "/home/dbrain/dev/kampr-feat-x"),
+        "worktree.list" to ManageOp.WorktreeList("01JNODE", "/home/dbrain/dev/kampr"),
+        "worktree.remove" to ManageOp.WorktreeRemove("01JNODE", "/home/dbrain/dev/kampr-feat-x", cwd = "/home/dbrain/dev/kampr"),
+        "worktree.remove.force" to ManageOp.WorktreeRemove("01JNODE", "/home/dbrain/dev/kampr-feat-x", PROVIDER_HERDR, force = true),
+        "pane.clear" to ManageOp.PaneClear("01JNODE/w3:p2"),
+        "native.move" to ManageOp.NativeMove("01JNODE/n:01k8native"),
+        "native.move.beside" to ManageOp.NativeMove("01JNODE/n:01k8native", "01JNODE/n:01k9native", SplitDirection.Down),
+        "native.move.leave" to ManageOp.LeaveWorkspace("01JNODE/n:01k8native"),
+        "agent.start.beside" to ManageOp.AgentStart(kind = "claude", at = "01JNODE/n:01k8native", direction = SplitDirection.Right),
         "layout.export" to ManageOp.LayoutExport("01JNODE/w3:t1"),
         "layout.apply" to ManageOp.LayoutApply(
             at = "01JNODE/w3:t1",
@@ -97,6 +106,7 @@ class ManageWireTest {
         "fleet.save" to ManageOp.FleetSave(args = listOf("kampr", "update"), label = "update everything"),
         "fleet.save.entry" to ManageOp.FleetSave(entry = "01JBOOK"),
         "fleet.drop" to ManageOp.FleetDrop("01JBOOK"),
+        "herd.order" to ManageOp.HerdOrder(listOf("01JPEER", "01JNODE")),
         "native.create" to ManageOp.NativeCreate(
             node = "01JNODE",
             command = "claude --resume",

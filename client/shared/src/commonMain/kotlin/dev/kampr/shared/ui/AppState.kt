@@ -19,8 +19,8 @@ import dev.kampr.shared.model.anyAdoptionFailing
 import dev.kampr.shared.model.closed
 import dev.kampr.shared.model.createdPane
 import dev.kampr.shared.model.fleetTargets
-import dev.kampr.shared.model.hasDesk
 import dev.kampr.shared.model.newCohortId
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.readDone
 import dev.kampr.shared.model.tabOf
@@ -46,10 +46,14 @@ import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.platform.createPrefs
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
+import dev.kampr.shared.theme.CodeFont
+import dev.kampr.shared.theme.TerminalFont
 import dev.kampr.shared.theme.ThemeId
 import dev.kampr.shared.theme.ThemeMode
 import dev.kampr.shared.theme.ThemeSpec
+import dev.kampr.shared.theme.codeFontOf
 import dev.kampr.shared.theme.modeOf
+import dev.kampr.shared.theme.terminalFontOf
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.DockerAction
@@ -90,7 +94,7 @@ fun screenFor(tab: Tab): Screen = when (tab) {
 }
 
 fun tabFor(screen: Screen): Tab = when (screen) {
-    Screen.Setup, Screen.Devices, Screen.Appearance, Screen.Notifications -> Tab.Settings
+    Screen.Setup, Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
     Screen.Fleet -> Tab.Fleet
     Screen.Herd, Screen.Mosaic, is Screen.Pane -> Tab.Herd
 }
@@ -114,13 +118,14 @@ sealed interface Screen {
     data object Devices : Screen
     data object Appearance : Screen
     data object Notifications : Screen
+    data object Keyboard : Screen
 }
 
 // The herd-management surfaces, which float over whatever screen is showing rather than
 // replacing it — everything they act on is behind them.
 sealed interface Sheet {
     data class New(val nodeId: String, val paneId: String?) : Sheet
-    data class Actions(val paneId: String) : Sheet
+    data class Actions(val paneId: String, val start: ActionStart? = null) : Sheet
 
     // The list menu, off a row rather than off a screen. `at` is where it hangs from on a desk and
     // null on a phone, which has no pointer and gets the bottom sheet instead.
@@ -128,6 +133,9 @@ sealed interface Sheet {
 
     data class Container(val nodeId: String, val containerId: String) : Sheet
 }
+
+// The step of the actions sheet a command opens on.
+enum class ActionStart { Rename, Close }
 
 // One field carried both endings and one strip painted both, so a refusal arrived in the colour
 // of a success — which on the screen about credentials is the worst version of getting it wrong.
@@ -142,6 +150,8 @@ fun passkeyNoteOf(outcome: PasskeyOutcome): PasskeyNote? = when (outcome) {
 
 private const val KEY_THEME = "theme"
 private const val KEY_MODE = "mode"
+private const val KEY_TERMINAL_FONT = "terminal.font"
+private const val KEY_CODE_FONT = "code.font"
 private const val KEY_ENDPOINT = "endpoint"
 private const val KEY_TOKEN = "token"
 private const val KEY_DEVICE = "device"
@@ -161,14 +171,10 @@ private const val RECENT_ADDRESSES = 5
 // it is that the operator lands on the herd, which is where they were.
 private const val CREATE_OPEN_WINDOW_MS = 15_000.0
 
-// The desk is the extra half of a quick session. Herdr not answering is no reason to lose the
-// session itself, so the press is asked again without it.
-private const val DESK_UNAVAILABLE = "herdr_unavailable"
-
 // A node from before 0.1.119 keeps no sessions and does not say `native`, so its + makes the
 // workspace it always did: a herd is upgraded a host at a time.
 fun quickSessionOp(node: NodeInfo): ManageOp = when (node.native) {
-    true -> ManageOp.NativeCreate(node.id, desk = node.hasDesk)
+    true -> ManageOp.NativeCreate(node.id)
     else -> ManageOp.WorkspaceCreate(node.id)
 }
 
@@ -201,6 +207,12 @@ class AppState(
     var themeMode: ThemeMode by mutableStateOf(modeOf(prefs.get(KEY_MODE)))
         private set
 
+    var terminalFont: TerminalFont by mutableStateOf(terminalFontOf(prefs.get(KEY_TERMINAL_FONT)))
+        private set
+
+    var codeFont: CodeFont by mutableStateOf(codeFontOf(prefs.get(KEY_CODE_FONT)))
+        private set
+
     // A device with nothing to connect *with* opens on the screen that asks for it, rather than on
     // a herd it cannot fetch behind an error about a connection nobody asked it to make. An address
     // is not enough: the browser is served by the node, so it can always derive one, and a page that
@@ -225,7 +237,7 @@ class AppState(
     val resumes = ResumeOffers({ connection.send(it) }, { opening(it) }, { store.noteRefusal(it) })
 
     private fun askResumes(herd: Herd) {
-        if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
+        if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes, herd.panes)
     }
 
     private fun show(which: Sheet?) {
@@ -522,6 +534,16 @@ class AppState(
         prefs.set(KEY_MODE, mode.key)
     }
 
+    fun selectTerminalFont(font: TerminalFont) {
+        terminalFont = font
+        prefs.set(KEY_TERMINAL_FONT, font.key)
+    }
+
+    fun selectCodeFont(font: CodeFont) {
+        codeFont = font
+        prefs.set(KEY_CODE_FONT, font.key)
+    }
+
     fun openSheet(which: Sheet) {
         if (!store.canManage) return
         // A stale ack from an earlier op would otherwise close the sheet the moment it opened.
@@ -533,6 +555,12 @@ class AppState(
 
     fun closeSheet() {
         show(null)
+    }
+
+    val map = PaneMap(connection)
+
+    fun openMap() {
+        (screen as? Screen.Pane)?.let { map.show(store.herd.value.tabOf(it.paneId)) }
     }
 
     var files: List<FilesPlace> by mutableStateOf(emptyList())
@@ -562,8 +590,8 @@ class AppState(
     // does for a create — open what it made, and say when the node refused — are both here.
     //
     // Nothing is filled in on purpose: a session with no command and no directory is the login
-    // shell in the operator's home, shown on the desk too wherever the machine has one. Everything
-    // that has a decision in it is still behind the bar's +.
+    // shell in the operator's home. Everything that has a decision in it, the desk included, is
+    // still behind the bar's +.
     fun quickSession(nodeId: String) {
         if (!store.canManage) return
         val node = store.herd.value.nodes.firstOrNull { it.id == nodeId } ?: NodeInfo(nodeId)
@@ -575,7 +603,22 @@ class AppState(
         ask(QuickSession(ManageOp.Docker(DockerAction.Shell, nodeId, containerId), wallClockMillis() + CREATE_OPEN_WINDOW_MS))
     }
 
+    // Both halves open together only where a mosaic can show them.
+    fun splitPane(paneId: String, direction: SplitDirection, mosaic: Boolean) {
+        if (!store.canManage) return
+        ask(QuickSession(ManageOp.PaneSplit(paneId, direction), wallClockMillis() + CREATE_OPEN_WINDOW_MS, (paneId to direction).takeIf { mosaic }))
+    }
+
+    fun clearPane(paneId: String) {
+        if (!store.canManage) return
+        ask(QuickSession(ManageOp.PaneClear(paneId), wallClockMillis() + CREATE_OPEN_WINDOW_MS))
+    }
+
     private fun ask(press: QuickSession) {
+        val pending = quickSession
+        if (pending != null && wallClockMillis() <= pending.by) {
+            return store.noteRefusal(ServerMsg.Managed(press.op.op, ok = false, id = null, message = "Still waiting for the node to answer the last one."))
+        }
         // A stale ack from an earlier op would otherwise be read as this one's.
         store.clearManaged()
         quickSession = press
@@ -584,7 +627,7 @@ class AppState(
 
     // Bounded for the same reason `creating` is: nothing settles a structural op before its ack,
     // and an intent nobody cancelled would one day act on somebody else's.
-    private data class QuickSession(val op: ManageOp, val by: Double)
+    private data class QuickSession(val op: ManageOp, val by: Double, val split: Pair<String, SplitDirection>? = null)
 
     private var quickSession: QuickSession? = null
 
@@ -596,13 +639,12 @@ class AppState(
         // A press that silently does nothing is the worst of the three endings, and the node's
         // refusal is the only thing that knows why — a keeper that would not start, a machine that
         // has gone since the herd was drawn.
+        val made = ack.id
+        val split = press.split
         when {
-            ack.ok -> opening(ack.id)
-
-            press.op is ManageOp.NativeCreate && press.op.desk && ack.code == DESK_UNAVAILABLE ->
-                ask(press.copy(op = press.op.copy(desk = false)))
-
-            else -> store.noteRefusal(ack)
+            !ack.ok -> store.noteRefusal(ack)
+            made != null && split != null -> openingSplit(split.first, made, split.second)
+            else -> opening(made)
         }
     }
 
@@ -642,7 +684,7 @@ class AppState(
     fun runFleet(command: String) {
         val line = command.trim()
         if (line.isEmpty()) return
-        val targets = fleetTargets(store.herd.value.nodes)
+        val targets = fleetTargets(store.herd.value.orderedNodes())
         if (targets.isEmpty()) return
         val cohort = newCohortId(wallClockMillis().toLong())
         targets.forEach { node ->
@@ -651,6 +693,12 @@ class AppState(
         go(Screen.Fleet)
     }
 
+    private var visited: String? = null
+
+    // The pane that was open before this one.
+    var lastPane: String? = null
+        private set
+
     // Watch on arrival, unwatch on departure: an observer that outlives the screen holding it is
     // exactly the thing the mosaic's observer count would then be lying about.
     fun go(target: Screen) {
@@ -658,7 +706,12 @@ class AppState(
         files = emptyList()
         val leaving = (screen as? Screen.Pane)?.paneId
         if (target is Screen.Pane) connection.watch(target.paneId)
+        map.close()
         if (leaving != null && leaving != (target as? Screen.Pane)?.paneId) connection.unwatch(leaving)
+        if (target is Screen.Pane && target.paneId != visited) {
+            lastPane = visited
+            visited = target.paneId
+        }
         screen = target
         leaveClosedPane(store.herd.value)
     }
@@ -899,8 +952,19 @@ class AppState(
 
     private var mosaicShowing: List<String> = emptyList()
 
-    fun showing(panes: List<String>) {
+    var mosaicFocus: String? by mutableStateOf(null)
+        private set
+
+    // The pane a key or a command acts on: the one on screen, or the mosaic's focused cell.
+    val paneInHand: String? get() = when (val current = screen) {
+        is Screen.Pane -> current.paneId
+        Screen.Mosaic -> mosaicFocus
+        else -> null
+    }
+
+    fun showing(panes: List<String>, focused: String? = null) {
         mosaicShowing = panes
+        mosaicFocus = focused
         reconcileNotifications(store.herd.value)
     }
 

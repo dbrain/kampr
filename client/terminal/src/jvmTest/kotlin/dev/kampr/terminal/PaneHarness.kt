@@ -21,6 +21,7 @@ import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
@@ -117,6 +118,7 @@ internal fun ComposeUiTest.phoneTerminal(
     io: PaneIo = HushIo,
     keyboard: SoftwareKeyboardController? = null,
     clipboard: String? = null,
+    reduceMotion: Boolean? = null,
 ): MutableState<SafeArea> {
     val bars = mutableStateOf(Phone.BARS)
     setContent {
@@ -124,6 +126,7 @@ internal fun ComposeUiTest.phoneTerminal(
             LocalSoftwareKeyboardController provides (keyboard ?: LocalSoftwareKeyboardController.current),
             LocalTokens provides Phone.tokens(),
             LocalPaneIo provides io,
+            LocalReduceMotion provides (reduceMotion ?: LocalReduceMotion.current),
             LocalClipboardText provides (clipboard?.let { { it } } ?: LocalClipboardText.current),
             LocalSafeArea provides bars.value,
             LocalPaneChrome provides PaneChrome(Phone.HEADER),

@@ -30,6 +30,7 @@ import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.ZoomMode
+import dev.kampr.shared.wire.hasTerminal
 import dev.kampr.shared.wire.isHeadlessClaude
 import dev.kampr.shared.wire.isMuffit
 import dev.kampr.shared.wire.isTerminalClaude
@@ -39,6 +40,7 @@ private sealed interface ActionStep {
     data class Rename(val kind: String, val name: String, val at: String, val clearable: Boolean) : ActionStep
     data class Close(val kind: String, val name: String, val holds: Int, val verb: String, val op: ManageOp) : ActionStep
     data class Focus(val kind: String, val name: String, val at: String) : ActionStep
+    data object Beside : ActionStep
     data class Hand(val title: String, val name: String, val detail: String, val confirm: String, val op: ManageOp) : ActionStep
 }
 
@@ -59,14 +61,17 @@ fun PaneActionsSheet(
     desk: Boolean = false,
     // Whether the pane's node starts Claude with no terminal, so a terminal Claude can move there.
     headless: Boolean = false,
+    // What the pane's node takes, so an older one is never offered what it would refuse.
+    ops: List<String> = emptyList(),
     // A hand-over makes the pane the conversation continues in, which is the one to look at next.
     onCreated: (String) -> Unit = {},
     // A hand-over carries a rid so that a second refusal, equal to the first, is still an ack.
     onAsk: (ManageOp, rid: String) -> Unit = { op, _ -> onManage(op) },
+    start: ActionStart? = null,
 ) {
     val compact = breakpoint != Breakpoint.Portrait
     var refusal by remember { mutableStateOf<String?>(null) }
-    var step by remember(pane.id) { mutableStateOf<ActionStep?>(null) }
+    var step by remember(pane.id, start) { mutableStateOf(start?.let { startStep(it, pane, desk) }) }
     // Herdr's split tree, held exactly as it was handed over: the client never reads inside it,
     // it just gives the same bytes back to `layout.apply`.
     var snapshot by remember(pane.tabId) { mutableStateOf<JsonObject?>(null) }
@@ -110,7 +115,7 @@ fun PaneActionsSheet(
     }
 
     val back = { step = null }
-    val scopes = paneScopes(pane, panes, snapshot, desk, headless, handing, ::send, { step = it }, onDismiss, onFind, onFiles, tools)
+    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, tools)
     BottomSheet(breakpoint, onDismiss, wideWidth = if (step == null && scopes.size > 1) SHEET_WIDE_WIDTH else DIALOG_WIDTH) {
         when (val at = step) {
             is ActionStep.Rename -> RenamePage(at.kind, if (at.at == pane.id) paneTitle(pane) else at.name, at.name, at.clearable, compact, back, onDismiss) { send(ManageOp.Rename(at.at, it)) }
@@ -141,6 +146,15 @@ fun PaneActionsSheet(
                 onBack = back,
                 onDismiss = onDismiss,
                 onConfirm = { send(at.op) },
+            )
+
+            ActionStep.Beside -> BesidePage(
+                name = paneTitle(pane),
+                sessions = movableBeside(pane, panes),
+                compact = compact,
+                onBack = back,
+                onDismiss = onDismiss,
+                onPick = { beside, direction -> send(ManageOp.NativeMove(pane.id, beside, direction)) },
             )
 
             is ActionStep.Focus -> ConfirmPage(
@@ -192,6 +206,7 @@ private fun paneScopes(
     snapshot: JsonObject?,
     desk: Boolean,
     headless: Boolean,
+    ops: List<String>,
     handing: String?,
     send: (ManageOp) -> Unit,
     ask: (ActionStep) -> Unit,
@@ -219,6 +234,22 @@ private fun paneScopes(
             MenuRow("Browse files", leaving(it), KamprIcons.folder, label = "Browse the files where this $kind is working")
         }
         if (!pane.isMuffit) tools()
+        if (pane.clears(ops)) {
+            MenuRow(
+                "Clear",
+                { send(ManageOp.PaneClear(pane.id)) },
+                KamprIcons.forget,
+                label = "Clear this $kind's screen and scrollback, keeping the line its cursor is on",
+            )
+        }
+        if (ManageOp.NativeMove.OP in ops && pane.isNative) {
+            if (pane.tile != null) {
+                MenuRow("Take out of split", { send(ManageOp.NativeMove(pane.id)) }, KamprIcons.unlink, label = "Take this session out of its split, to stand alone")
+            }
+            if (movableBeside(pane, panes).isNotEmpty()) {
+                MenuRow("Move beside…", { ask(ActionStep.Beside) }, KamprIcons.split, label = "Move this session beside another on the same machine")
+            }
+        }
         if (headless && pane.isTerminalClaude) {
             MenuRow(
                 "Continue without terminal",
@@ -255,8 +286,7 @@ private fun paneScopes(
         }
         // The title is muffit's own, and docs/18 gives the node no way to rename a session.
         if (!pane.isMuffit) RenameRow(kind, name, pane.id, clearable = true, ask)
-        val closing = if (native) nativeActions(pane, desk).firstOrNull { it.confirm } else null
-        CloseRow(kind, name, 0, closing?.verb ?: "close", closing?.op ?: ManageOp.Close(pane.id), ask)
+        CloseRow(closeStep(pane, desk), ask)
         val facts = if (native && !pane.isMuffit) nativeFacts(pane) else emptyList()
         if (facts.isNotEmpty()) Note(facts.joinToString(" · "))
     }
@@ -288,7 +318,7 @@ private fun paneScopes(
                 Note("The remembered splits live on this device, and only until this sheet closes.")
             }
             if (focusable) RenameRow("tab", tab, tabId, clearable = false, ask)
-            CloseRow("tab", tab, holds, "close", ManageOp.Close(tabId), ask)
+            CloseRow(ActionStep.Close("tab", tab, holds, "close", ManageOp.Close(tabId)), ask)
         })
     }
     pane.workspaceKey?.let { workspaceId ->
@@ -298,7 +328,10 @@ private fun paneScopes(
             SheetSection("This workspace · $workspace")
             if (focusable) FocusRow("workspace", workspace, workspaceId, ask)
             RenameRow("workspace", workspace, workspaceId, clearable = false, ask)
-            CloseRow("workspace", workspace, holds, "close", ManageOp.Close(workspaceId), ask)
+            if (ManageOp.NativeMove.OP in ops && pane.isNative) {
+                MenuRow("Leave workspace", { send(ManageOp.LeaveWorkspace(pane.id)) }, KamprIcons.unlink, label = "Take this session out of $workspace and keep it running")
+            }
+            CloseRow(ActionStep.Close("workspace", workspace, holds, "close", ManageOp.Close(workspaceId)), ask)
         })
     }
     return scopes
@@ -319,19 +352,36 @@ private fun RenameRow(kind: String, name: String, at: String, clearable: Boolean
 }
 
 @Composable
-private fun CloseRow(kind: String, name: String, holds: Int, verb: String, op: ManageOp, ask: (ActionStep) -> Unit) {
-    val title = verb.replaceFirstChar(Char::uppercase)
+private fun CloseRow(close: ActionStep.Close, ask: (ActionStep) -> Unit) {
+    val title = close.verb.replaceFirstChar(Char::uppercase)
     MenuDivider()
     MenuRow(
-        "$title $kind…",
-        { ask(ActionStep.Close(kind, name, holds, verb, op)) },
-        if (verb == "forget") KamprIcons.forget else KamprIcons.cross,
+        "$title ${close.kind}…",
+        { ask(close) },
+        if (close.verb == "forget") KamprIcons.forget else KamprIcons.cross,
         danger = true,
-        label = "$title this $kind",
+        label = "$title this ${close.kind}",
     )
 }
 
-private val DISMISSING = setOf("close", "native.close", "native.forget", ManageOp.ClaudeEnd.OP)
+private val PaneInfo.kind: String get() = if (isNative || !hasTerminal) "session" else "pane"
+
+private val PaneInfo.shortName: String get() = label ?: id.substringAfter('/')
+
+private fun closeStep(pane: PaneInfo, desk: Boolean): ActionStep.Close {
+    val closing = nativeActions(pane, desk).firstOrNull { it.confirm }
+    return ActionStep.Close(pane.kind, pane.shortName, 0, closing?.verb ?: "close", closing?.op ?: ManageOp.Close(pane.id))
+}
+
+private fun startStep(start: ActionStart, pane: PaneInfo, desk: Boolean): ActionStep = when (start) {
+    ActionStart.Rename -> ActionStep.Rename(pane.kind, pane.shortName, pane.id, clearable = true)
+    ActionStart.Close -> closeStep(pane, desk)
+}
+
+// An agent draws its own screen, and the node refuses to clear it from under one.
+internal fun PaneInfo.clears(ops: List<String>): Boolean = ManageOp.PaneClear.OP in ops && hasTerminal && agent == null && exited == null
+
+private val DISMISSING = setOf("close", "native.close", "native.forget", ManageOp.ClaudeEnd.OP, ManageOp.PaneClear.OP, ManageOp.NativeMove.OP)
 
 private val HANDING = setOf(ManageOp.ClaudeToTerminal.OP, ManageOp.ClaudeFromTerminal.OP)
 
@@ -360,7 +410,7 @@ private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: 
         enabled = handing == null,
         busy = handing == ManageOp.ClaudeToTerminal.OP,
     )
-    CloseRow("session", name, 0, "end", ManageOp.ClaudeEnd(pane.id), ask)
+    CloseRow(closeStep(pane, desk = false), ask)
 }
 
 private fun held(kind: String, name: String, holds: Int): String = when {

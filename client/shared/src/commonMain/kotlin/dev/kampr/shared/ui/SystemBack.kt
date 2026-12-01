@@ -20,7 +20,7 @@ internal fun backTarget(screen: Screen, breakpoint: Breakpoint, paired: Boolean)
 
     Screen.Mosaic, Screen.Fleet -> Screen.Herd
 
-    Screen.Devices, Screen.Appearance, Screen.Notifications -> Screen.Setup
+    Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Screen.Setup
 
     Screen.Setup -> Screen.Herd.takeIf { paired }
 
@@ -38,13 +38,14 @@ internal fun lineage(screen: Screen): List<Screen> = generateSequence(screen) { 
 // back button is fed the same decision, since nothing in Compose hears it.
 private fun AppState.backTarget(breakpoint: Breakpoint): Screen? = backTarget(screen, breakpoint, endpoint?.token != null)
 
-private fun AppState.canGoBack(breakpoint: Breakpoint): Boolean = files.isNotEmpty() || sheet != null || backTarget(breakpoint) != null
+private fun AppState.canGoBack(breakpoint: Breakpoint): Boolean = files.isNotEmpty() || sheet != null || map.open || backTarget(breakpoint) != null
 
 private fun AppState.goBack(breakpoint: Breakpoint) {
     val target = backTarget(breakpoint)
     when {
         files.isNotEmpty() -> backFiles()
         sheet != null -> closeSheet()
+        map.open -> map.close()
         target != null -> go(target)
     }
 }

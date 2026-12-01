@@ -10,6 +10,7 @@ pub mod agent_view;
 pub mod backoff;
 pub mod child_env;
 pub mod conversation;
+pub mod deadline;
 pub mod desk;
 pub mod herdr_provider;
 pub mod keys;
@@ -28,6 +29,7 @@ pub mod registry;
 pub mod reporter;
 pub mod resume;
 pub mod scrollback;
+pub mod secretish;
 pub mod tile;
 pub mod wire;
 

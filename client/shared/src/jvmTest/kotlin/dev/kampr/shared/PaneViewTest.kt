@@ -29,6 +29,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.on
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneSurfaces
@@ -60,7 +61,7 @@ private fun pane(conversation: Boolean) = PaneInfo(
     hasConversation = conversation,
 )
 
-private class SurfaceProbe : PaneSurfaces {
+private class SurfaceProbe : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier.named(TERMINAL_SURFACE))
 

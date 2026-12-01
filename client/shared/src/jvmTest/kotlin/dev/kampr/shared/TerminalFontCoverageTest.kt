@@ -6,18 +6,23 @@ import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Typeface
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 // Probe #270. The face is asked through Skia rather than by parsing its cmap, because Skia is what
 // actually resolves a codepoint in the browser, and the browser is where this bites: there is no
 // system font behind it and a FontFamily of loaded fonts resolves to exactly one typeface, so a
 // codepoint terminalmono lacks is tofu and nothing else can supply it.
-private val FACES = listOf(
-    "terminalmono_regular",
-    "terminalmono_bold",
-    "terminalmono_italic",
-    "terminalmono_bolditalic",
-)
+internal val STYLES = listOf("regular", "bold", "italic", "bolditalic")
+private val DEFAULT_SET = STYLES.map { "terminalmono_$it" }
+private val HACK_SET = STYLES.map { "terminalhack_$it" }
+private val SETS = listOf(DEFAULT_SET, HACK_SET)
+private val FACES = SETS.flatten()
+
+// The frame, the block and the arrow a status line is drawn from: each has to reach the edge of
+// its own cell on the sides it joins, or the frame shows a seam.
+private const val ACROSS = "─━═█▀▄"
+private const val DOWN = "│┃║█▌▐"
 
 private class Face(val name: String, root: File = File("src/commonMain/composeResources/font")) {
     private val bytes = File(root, "$name.ttf").readBytes()
@@ -34,6 +39,8 @@ private class Face(val name: String, root: File = File("src/commonMain/composeRe
         val glyph = typeface.getUTF32Glyph(codePoint)
         return font.getWidths(shortArrayOf(glyph)).single()
     }
+
+    fun inkOf(codePoint: Int) = font.getBounds(shortArrayOf(typeface.getUTF32Glyph(codePoint))).single()
 
     companion object {
         const val EM = 100f
@@ -137,15 +144,56 @@ class TerminalFontCoverageTest {
     // ever drawn, so the four faces must agree with each other and with the base family.
     @Test
     fun noFaceGrowsTheLineTheOthersDraw() {
-        val metrics = FACES.associateWith { name ->
-            val m = Face(name).font.metrics
-            listOf(m.ascent, m.descent, m.leading).map { it / Face.EM }
+        for (set in SETS) {
+            val metrics = set.associateWith { name ->
+                val m = Face(name).font.metrics
+                listOf(m.ascent, m.descent, m.leading).map { it / Face.EM }
+            }
+            val distinct = metrics.values.distinct()
+            assertTrue(
+                distinct.size == 1,
+                "the four faces do not share one line box, so a pane's row height depends on style:\n" +
+                    metrics.entries.joinToString("\n") { "    ${it.key} ${it.value}" },
+            )
         }
-        val distinct = metrics.values.distinct()
-        assertTrue(
-            distinct.size == 1,
-            "the four faces do not share one line box, so a pane's row height depends on style:\n" +
-                metrics.entries.joinToString("\n") { "    ${it.key} ${it.value}" },
-        )
+    }
+
+    @Test
+    fun aPickedFaceDrawsEverythingTheDefaultOneDoes() {
+        for ((default, hack) in DEFAULT_SET.zip(HACK_SET)) {
+            val wanted = Face(default).codePoints()
+            val face = Face(hack)
+            val absent = wanted.filterNot { face.draws(it) }
+            assertTrue(wanted.size > 3000, "$default did not load: ${wanted.size} codepoints")
+            assertTrue(absent.isEmpty(), "$hack lacks ${absent.size}: ${absent.take(8).map { "U+%04X".format(it) }}")
+        }
+    }
+
+    @Test
+    fun everyGlyphOfEveryFaceIsOneCellOrAMark() {
+        for (name in FACES) {
+            val face = Face(name)
+            val cell = face.advanceOf('M'.code)
+            val wrong = face.codePoints().filter { it < 0xE0000 && face.advanceOf(it) != cell && face.advanceOf(it) != 0f }
+            assertTrue(wrong.isEmpty(), "$name draws ${wrong.size} at another advance: ${wrong.take(8).map { "U+%04X".format(it) }}")
+        }
+        for (set in SETS) assertEquals(1, set.map { Face(it).advanceOf('M'.code) }.distinct().size, "$set")
+    }
+
+    @Test
+    fun boxDrawingReachesTheEdgesOfItsCell() {
+        for (name in FACES) {
+            val face = Face(name)
+            val cell = face.advanceOf('M'.code)
+            val metrics = face.font.metrics
+            for (char in ACROSS) {
+                val ink = face.inkOf(char.code)
+                assertTrue(ink.left <= 0.5f && ink.right >= cell - 0.5f, "$name $char spans ${ink.left}..${ink.right} of $cell")
+            }
+            for (char in DOWN) {
+                val ink = face.inkOf(char.code)
+                assertTrue(ink.top <= metrics.ascent + 0.5f && ink.bottom >= metrics.descent - 0.5f, "$name $char spans ${ink.top}..${ink.bottom} of ${metrics.ascent}..${metrics.descent}")
+            }
+        }
     }
 }

@@ -1,33 +1,46 @@
 use crate::theme::Theme;
+use crate::{popup, resume};
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_core::wire::NodeEntry;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
-
-const WIDTH: u16 = 72;
+use std::cell::RefCell;
 
 pub enum Took {
     Stay,
     Close,
+    /// A session there now.
+    Quick,
     New,
     Claude,
+    Muffit,
     Resume(String),
+    /// Asked to run a command that has not been on screen whole.
+    Unread,
     Dismiss(String),
+    DismissAll,
+    /// Folds or unfolds what there is to resume.
+    Fold,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
-/// Claude, and the programs it kept to resume after a reboot.
+/// Claude, a muffit session where it serves a daemon's, and the programs it kept to resume after a reboot.
 pub struct Offers<'a> {
     pub claude: bool,
-    pub records: &'a [crate::resume::Record],
+    pub muffit: bool,
+    pub records: &'a [resume::Record],
+    pub folded: bool,
 }
 
 pub struct HostMenu {
     pub node: String,
     at: usize,
+    /// The record last drawn with nothing of it cut, the only one `enter` runs.
+    read: RefCell<Option<String>>,
+    /// `X` was pressed, and the next one dismisses them all.
+    sure: bool,
 }
 
 pub fn reach(node: &NodeEntry) -> String {
@@ -39,9 +52,7 @@ pub fn reach(node: &NodeEntry) -> String {
     if let Some(ms) = node.rtt_ms.filter(|_| node.is_serving()) {
         parts.push(format!("{ms:.0} ms ping"));
     }
-    if let Some(detail) = &node.detail {
-        parts.push(detail.clone());
-    }
+    parts.extend(node.trouble().map(str::to_string));
     parts.join(" · ")
 }
 
@@ -50,29 +61,47 @@ impl HostMenu {
         Self {
             node: node.into(),
             at: 0,
+            read: RefCell::default(),
+            sure: false,
         }
     }
 
     pub fn key(&mut self, key: KeyEvent, offers: &Offers<'_>) -> Took {
-        let picked = offers.records.get(self.at).map(|r| r.id.clone());
+        let shown = match offers.folded {
+            true => &[],
+            false => offers.records,
+        };
+        self.at = self.at.min(shown.len().saturating_sub(1));
+        let picked = shown.get(self.at);
+        let sure = std::mem::take(&mut self.sure);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('.') | KeyCode::Char('m') => Took::Close,
-            KeyCode::Char('n') => Took::New,
+            KeyCode::Char('n') => Took::Quick,
+            KeyCode::Char('N') => Took::New,
             KeyCode::Char('c') if offers.claude => Took::Claude,
+            KeyCode::Char('u') if offers.muffit => Took::Muffit,
             KeyCode::Up => {
                 self.at = self.at.saturating_sub(1);
                 Took::Stay
             }
             KeyCode::Down => {
-                self.at = (self.at + 1).min(offers.records.len().saturating_sub(1));
+                self.at = (self.at + 1).min(shown.len().saturating_sub(1));
                 Took::Stay
             }
-            KeyCode::Enter => picked.map_or(Took::Stay, Took::Resume),
-            KeyCode::Char('x') => {
-                let took = picked.map_or(Took::Stay, Took::Dismiss);
-                self.at = self.at.saturating_sub(1);
-                took
+            KeyCode::Enter => match picked {
+                Some(r) if r.shell || self.read.borrow().as_ref() == Some(&r.id) => {
+                    Took::Resume(r.id.clone())
+                }
+                Some(_) => Took::Unread,
+                None => Took::Stay,
+            },
+            KeyCode::Char('x') => picked.map_or(Took::Stay, |r| Took::Dismiss(r.id.clone())),
+            KeyCode::Char('X') if sure => Took::DismissAll,
+            KeyCode::Char('X') => {
+                self.sure = !shown.is_empty();
+                Took::Stay
             }
+            KeyCode::Char('r') if !offers.records.is_empty() => Took::Fold,
             _ => Took::Stay,
         }
     }
@@ -94,54 +123,93 @@ impl HostMenu {
             Line::default(),
             Line::from(vec![
                 Span::styled(" n ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+                Span::styled("New session", Style::default().fg(t.text)),
+                Span::styled("  a shell, now", Style::default().fg(t.mute)),
+            ]),
+            Line::from(vec![
+                Span::styled(" N ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
                 Span::styled("New…", Style::default().fg(t.text)),
-                Span::styled("  a session, tab or workspace", Style::default().fg(t.mute)),
+                Span::styled("  a command, an agent, a worktree", Style::default().fg(t.mute)),
             ]),
         ];
-        if offers.claude {
-            lines.push(Line::from(vec![
-                Span::styled(" c ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
-                Span::styled("Claude without a terminal", Style::default().fg(t.text)),
-            ]));
-        }
-        if !offers.records.is_empty() {
-            lines.push(Line::default());
-            lines.push(Line::from(Span::styled(
-                "resume after reboot · enter resume · x dismiss",
-                Style::default().fg(t.dim),
-            )));
-            for (i, record) in offers.records.iter().enumerate() {
-                let on = i == self.at;
-                lines.push(Line::from(Span::styled(
-                    format!("{} {}", if on { "▸" } else { " " }, record.line()),
-                    match on {
-                        true => Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                        false => Style::default().fg(t.text),
-                    },
-                )));
+        for (key, what, on) in [
+            (" c ", "Claude without a terminal", offers.claude),
+            (" u ", "muffit session", offers.muffit),
+        ] {
+            if on {
+                lines.push(Line::from(vec![
+                    Span::styled(key, Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(what, Style::default().fg(t.text)),
+                ]));
             }
         }
-        let width = area.width.min(WIDTH);
-        let height = (lines.len() as u16 + 2).min(area.height);
-        let rect = Rect {
-            x: area.x + (area.width - width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 3,
-            width,
-            height,
+        let keys = match offers.records {
+            [] => " n new · N more · esc close ".to_string(),
+            all if self.sure => format!(" X again dismisses all {} ", all.len()),
+            _ if offers.folded => " r show · esc close ".to_string(),
+            _ => " enter resume · x dismiss · X dismiss all · r hide · esc close ".to_string(),
         };
-        Clear.render(rect, buf);
-        Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(t.accent))
-                    .title(Span::styled(
-                        format!(" {name} "),
-                        Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                    ))
-                    .title_bottom(Span::styled(" n new · esc close ", Style::default().fg(t.mute))),
-            )
-            .style(Style::default().bg(t.surface))
-            .render(rect, buf);
+        let (width, height) = popup::inside(area);
+        let chosen = self.resumes(offers, width, height, &mut lines, t);
+        popup::draw(name, &keys, lines, chosen, area, buf, t);
+    }
+
+    /// The line to keep in sight: the last of the picked record's, so that all of it is.
+    fn resumes(
+        &self,
+        offers: &Offers<'_>,
+        width: usize,
+        height: usize,
+        lines: &mut Vec<Line<'static>>,
+        t: &Theme,
+    ) -> usize {
+        *self.read.borrow_mut() = None;
+        let n = offers.records.len();
+        if n == 0 {
+            return 0;
+        }
+        lines.push(Line::default());
+        let dim = Style::default().fg(t.dim);
+        let mark = if offers.folded { "▸" } else { "▾" };
+        lines.push(Line::from(Span::styled(
+            format!("{mark} resume after reboot · {n}"),
+            dim,
+        )));
+        if offers.folded {
+            return 0;
+        }
+        let at = self.at.min(n - 1);
+        let rows = resume::window(n, at);
+        for i in rows.clone() {
+            let line = offers.records[i].line(crate::app::unix_now());
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "{} {}",
+                    if i == at { "▸" } else { " " },
+                    crate::sidebar::elide(&line, width.saturating_sub(2))
+                ),
+                match i == at {
+                    true => Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
+                    false => Style::default().fg(t.text),
+                },
+            )));
+        }
+        if n > rows.len() {
+            lines.push(Line::from(Span::styled(
+                format!("  … {} more", n - rows.len()),
+                Style::default().fg(t.mute),
+            )));
+        }
+        let picked = &offers.records[at];
+        let whole = picked.whole(width.saturating_sub(4));
+        if whole.len() <= height {
+            *self.read.borrow_mut() = Some(picked.id.clone());
+        }
+        lines.extend(
+            whole
+                .into_iter()
+                .map(|line| Line::from(Span::styled(format!("    {line}"), dim))),
+        );
+        lines.len() - 1
     }
 }

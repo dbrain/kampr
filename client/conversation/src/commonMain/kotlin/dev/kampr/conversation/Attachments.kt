@@ -182,7 +182,7 @@ class AttachmentStore(
 
             is AttachmentBytes.Ok -> withContext(Dispatchers.Default) {
                 heldBytes?.put(pane, att.id, got)
-                decodeImage(got.bytes)?.let { Thumbnail.Shown(it.within(THUMBNAIL_PX)) }
+                decodeThumbnail(got.bytes)?.let { Thumbnail.Shown(it) }
                     ?: Thumbnail.Failed("Those bytes are not a picture this device can read.")
             }
         }

@@ -26,6 +26,7 @@ import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.groups
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.saidOutLoud
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.model.tabOf
@@ -156,10 +157,11 @@ fun KamprApp(
         onDismissFailure = { authFailure = null },
     )
 
+    val deck = remember(state) { CommandDeck(state, mosaic.available) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val breakpoint = breakpointOf(maxWidth, maxHeight)
         val scale = if (breakpoint == Breakpoint.Desktop) TypeScale.Desk else TypeScale.Phone
-        KamprTheme(state.theme, scale, groundOf(state.themeMode)) {
+        KamprTheme(state.theme, scale, groundOf(state.themeMode), state.terminalFont, state.codeFont) {
             CompositionLocalProvider(
                 // Provided once, here, so a screen cannot forget it — and so a test can put the
                 // system bars back, which is the only way this suite can see them at all.
@@ -178,7 +180,7 @@ fun KamprApp(
                 },
                 LocalFleet provides remember(state) { { state.go(Screen.Fleet) } },
                 LocalKeystrokeMs provides state.store.keystrokeMs.collectAsState().value,
-                LocalCovered provides (state.sheet != null || state.files.isNotEmpty()),
+                LocalCovered provides (state.sheet != null || state.files.isNotEmpty() || state.map.open),
             ) {
                 PaletteHost(
                     items = {
@@ -196,9 +198,11 @@ fun KamprApp(
                             is PaletteTarget.NewOn -> state.openSheet(Sheet.New(target.nodeId, null))
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
+                            is PaletteTarget.Run -> Unit
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
+                    deck = deck,
                 ) {
                     AppScaffold(state, breakpoint, surfaces, mosaic, now, auth, connectionStatus, deepLink)
                 }
@@ -303,6 +307,7 @@ internal fun AppScaffold(
             "devices" -> Screen.Devices
             "appearance" -> Screen.Appearance
             "notifications" -> Screen.Notifications
+            "keyboard" -> Screen.Keyboard
             "herd" -> Screen.Herd
             else -> null
         }
@@ -354,7 +359,7 @@ internal fun AppScaffold(
                     security = security,
                     running = connectionStatus is ConnectionStatus.Live,
                     endpoint = state.endpoint,
-                    nodes = herd.nodes,
+                    nodes = herd.orderedNodes(),
                     pairingCode = auth.pairingCode,
                     pairingError = state.pairingError,
                     onConnect = state::useEndpoint,
@@ -362,6 +367,7 @@ internal fun AppScaffold(
                     onDevices = { state.go(Screen.Devices) },
                     onAppearance = { state.go(Screen.Appearance) },
                     onNotifications = { state.go(Screen.Notifications) },
+                    onKeyboard = { state.go(Screen.Keyboard) },
                     confirmRisky = state.confirmRisky,
                     onConfirmRisky = state::confirmRisky,
                     onPasskeys = passkeys,
@@ -381,7 +387,7 @@ internal fun AppScaffold(
                     auth.onRenew,
                 )
 
-                Screen.Appearance -> AppearanceScreen(state.theme.id, state.themeMode, state::selectTheme, state::selectMode, onBack = { state.go(Screen.Setup) })
+                Screen.Appearance -> AppearanceScreen(state.theme.id, state.themeMode, state::selectTheme, state::selectMode, state::selectTerminalFont, state::selectCodeFont, onBack = { state.go(Screen.Setup) })
 
                 Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
 
@@ -397,6 +403,8 @@ internal fun AppScaffold(
                     onBook = state::manage,
                     onForget = { state.manage(ManageOp.FleetForget(it)) },
                 )
+
+                Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
 
                 Screen.Herd, Screen.Mosaic -> home()
             }
@@ -421,6 +429,7 @@ internal fun AppScaffold(
                     onView = state::setPaneView,
                     tab = herd.tabOf(screen.paneId),
                     onTab = state::openPane,
+                    onMap = state::openMap,
                 )
             },
         ) {
@@ -453,7 +462,7 @@ internal fun AppScaffold(
     // A sheet is modal, and a screen reader has no idea unless the screen behind it stops being
     // readable. Clearing the subtree is what a focus trap buys, without turning a sheet that is
     // deliberately part of the same window into a platform dialog.
-    val modal = state.sheet != null || state.files.isNotEmpty()
+    val modal = state.sheet != null || state.files.isNotEmpty() || state.map.open
     fun Modifier.behindSheet(): Modifier = if (modal) clearAndSetSemantics { } else this
 
     // Paid for once, at the root, because the keyboard covers the window rather than resizing it:
@@ -539,6 +548,8 @@ internal fun AppScaffold(
                     Breakpoint.Portrait -> Phone(landscape = false)
                 }
             }
+
+            PaneMapLayer(state, herd, breakpoint, surfaces)
 
             // Loud only about the pane in hand or the node it is on. Everything else is said quietly
             // where it belongs — the herd screen's offline dot, or the pane's own surface when the

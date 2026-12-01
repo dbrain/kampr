@@ -9,9 +9,11 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.KamprFonts
@@ -20,6 +22,8 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.wire.NodeInfo
@@ -44,7 +48,7 @@ private fun cellPane(detail: String?) = PaneInfo(
     detail = detail,
 )
 
-private object Blank : PaneSurfaces {
+private object Blank : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
@@ -129,6 +133,24 @@ class MosaicStreamFaultTest {
     fun aNativePaneOnAMachineWithNoHerdrIsNotWashedOver() = runComposeUiTest {
         cell(cellPane(null).copy(id = "01JNODE/n:01ja", provider = "native", sessionId = "01ja"), NATIVE_NODE)
         assertEquals(0, onAllNodesWithContentDescription("is unavailable", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun anEmptyMachineWithNoHerdrIsPickedFromAsOneWithNoPanes() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalTokens provides cellTokens()) {
+                PanePicker(
+                    Herd(nodes = listOf(NATIVE_NODE), panes = emptyList()),
+                    Breakpoint.Portrait,
+                    emptyList(),
+                    full = false,
+                    onPick = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        waitForIdle()
+        onNodeWithText("No panes").assertExists()
     }
 
     @Test

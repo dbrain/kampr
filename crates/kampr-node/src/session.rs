@@ -1,15 +1,20 @@
+mod chunked_paste;
+pub(crate) mod managing;
+
 use crate::convo::{self, ConvoCtx};
 use crate::herd::Reach;
 use crate::lost::Lost;
-use crate::manage::{self, ManageOp, Managed, Manager, Settle};
+use crate::manage::{ManageOp, Settle};
 use crate::outbox::{Frame, Outbox};
 use crate::pending;
 use crate::state::{BUILD, Node};
+use crate::submit::Submit;
 use crate::wire::Wire;
 use base64::Engine;
 use kampr_auth::{Device, Entry, Role};
 use kampr_core::PaneRegistry;
 use kampr_core::conversation::{InputState, Reply, Steer, SuggestKind};
+use kampr_core::deadline;
 use kampr_core::provider::Input;
 use kampr_core::registry::{PaneHold, Source, Written};
 use kampr_core::wire::{ClientMsg, ErrorCode, PROTOCOL, PendingSource, ServerMsg};
@@ -23,6 +28,8 @@ use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
+
+use managing::Ran;
 
 /// The least time between two `scrollback` frames on one socket.
 ///
@@ -121,13 +128,16 @@ const SUB_PAGE: usize = 200;
 /// reached by a narrower query rather than by a longer frame.
 const CONVO_MATCHES: usize = 50;
 
-const CLIENT_VERBS: [&str; 20] = [
+const CLIENT_VERBS: [&str; 23] = [
     "watch",
     "unwatch",
     "answer.submit",
     "input",
     "input.unqueue",
     "paste",
+    "paste.open",
+    "paste.chunk",
+    "paste.stop",
     "answer",
     "convo.load",
     "convo.sub",
@@ -269,6 +279,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         taken: HashSet::new(),
         sending: HashMap::new(),
         receiving: HashMap::new(),
+        pastes: chunked_paste::Pastes::default(),
         boot_holds: HashMap::new(),
         lines: HashMap::new(),
         origin: ulid::Ulid::generate().to_string(),
@@ -305,7 +316,13 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     let mut look_at = tokio::time::Instant::now();
 
     loop {
+        let paste_due = session.paste_due();
         tokio::select! {
+            () = tokio::time::sleep_until(paste_due.unwrap_or_else(tokio::time::Instant::now)), if paste_due.is_some() => {
+                if !session.expire_pastes().await {
+                    break;
+                }
+            }
             text = incoming.recv() => {
                 let Some(text) = text else { break };
                 if !session.dispatch(&text).await {
@@ -625,6 +642,7 @@ struct Session {
     /// Uploads a hub is pushing into this node, by rid. Dropping one is the cancellation: its task
     /// sees the channel close and removes what it had written.
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
+    pastes: chunked_paste::Pastes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
     /// them. Dropped with the session, which is what aborts the task.
     boot_holds: HashMap<String, BootHoldEntry>,
@@ -652,13 +670,27 @@ struct Sending {
 /// herd. The episode's deadline starts at its first input, so a burst pays one hold, not one per
 /// keystroke.
 struct BootHold {
-    inputs: Mutex<VecDeque<Input>>,
+    inputs: Mutex<VecDeque<Parked>>,
     notify: Notify,
     listening: ListeningReader,
     /// Which harness this is, because a dialog is read per harness: omp asks with a cursor and
     /// publishes a numbered list of its own that is not a question (#489).
     agent: Option<String>,
     deadline: tokio::time::Instant,
+}
+
+struct Parked {
+    input: Input,
+    submit: Option<Arc<Submit>>,
+}
+
+impl Parked {
+    async fn send(self, session: &crate::sessions::SessionNode, local: &str, source: Source) -> Written {
+        match self.submit {
+            Some(submit) => submit.send().await,
+            None => session.registry.send(local, self.input, source).await,
+        }
+    }
 }
 
 /// The map entry: the episode and the task that flushes it, which dies with the session.
@@ -814,6 +846,7 @@ impl Session {
                     | "input"
                     | "input.unqueue"
                     | "paste"
+                    | "paste.open"
                     | "answer"
                     | "answer.submit"
                     | "convo.steer"
@@ -844,7 +877,13 @@ impl Session {
             }
             Some(known) if CLIENT_VERBS.contains(&known) => {
                 match serde_json::from_value::<ClientMsg>(value) {
-                    Ok(msg) => self.client_msg(msg).await,
+                    Ok(ClientMsg::PasteChunk { rid, b64 }) => return self.paste_chunk(rid, &b64).await,
+                    Ok(ClientMsg::PasteStop { rid }) => return self.paste_stopped(rid).await,
+                    Ok(msg) => {
+                        if let Some(msg) = self.hold_behind_paste(msg).await {
+                            self.run_msg(msg).await;
+                        }
+                    }
                     Err(e) => {
                         self.wire.error(ErrorCode::BadRequest, &e.to_string(), None);
                     }
@@ -858,7 +897,7 @@ impl Session {
         true
     }
 
-    async fn client_msg(&mut self, msg: ClientMsg) {
+    async fn run_msg(&mut self, msg: ClientMsg) {
         match msg {
             ClientMsg::Watch {
                 pane,
@@ -892,6 +931,28 @@ impl Session {
                 typed,
                 id,
             } => self.paste(&pane, &b64, name.as_deref(), typed, id).await,
+            ClientMsg::PasteOpen {
+                rid,
+                pane,
+                size,
+                name,
+                typed,
+                id,
+                from,
+            } => {
+                let opening = chunked_paste::Opening {
+                    pane,
+                    size,
+                    name,
+                    typed,
+                    id,
+                    from,
+                };
+                self.open_paste(rid, opening).await;
+            }
+            ClientMsg::PasteChunk { .. } | ClientMsg::PasteStop { .. } => {
+                unreachable!("dispatch answers these, as either may close the socket")
+            }
             ClientMsg::Answer {
                 pane,
                 key,
@@ -2007,6 +2068,9 @@ impl Session {
         }
         let source = if typed { Source::Terminal } else { Source::Reply };
         let reader = (!typed).then(|| self.boot_hold_reader(pane)).flatten();
+        let id = id.as_deref().filter(|_| !typed);
+        let submit = Submit::of(&self.node, &session, &self.wire, pane, &local, &input, id);
+        let input = Parked { input, submit };
         match reader {
             Some((listening, agent)) => {
                 self.park_input(pane, local, &session, input, listening, agent);
@@ -2022,7 +2086,7 @@ impl Session {
                 entry.hold.notify.notify_one();
                 true
             }
-            None => match session.registry.send(&local, input, source).await {
+            None => match input.send(&session, &local, source).await {
                 Written::Done(Ok(())) => true,
                 Written::Done(Err(e)) => {
                     self.wire
@@ -2071,7 +2135,7 @@ impl Session {
         pane: &str,
         local: String,
         session: &Arc<crate::sessions::SessionNode>,
-        input: Input,
+        input: Parked,
         listening: ListeningReader,
         agent: Option<String>,
     ) {
@@ -2133,7 +2197,7 @@ impl Session {
             };
             let mut status = crate::wake::native_changes(&session, &local).status;
             let mut frames = None;
-            let written = loop {
+            loop {
                 if frames.is_none() {
                     frames = session.registry.frames(&local);
                 }
@@ -2145,10 +2209,10 @@ impl Session {
                         warn!(pane = %pane, "the harness never started reading its keys; the input goes anyway");
                         warned = true;
                     }
-                    break session.registry.write(&local, input, Source::Reply).await;
+                    break;
                 }
                 if Self::reading(&session, &local, &hold).await {
-                    break session.registry.write(&local, input, Source::Reply).await;
+                    break;
                 }
                 let look = match frames {
                     Some(_) => BOOT_BACKSTOP,
@@ -2156,6 +2220,10 @@ impl Session {
                 };
                 let until = (tokio::time::Instant::now() + look).min(hold.deadline);
                 crate::wake::either_before(&mut frames, &mut status, until).await;
+            }
+            let written = match input.send(&session, &local, Source::Reply).await {
+                Written::Done(written) => written,
+                Written::Held(write) => write.await.unwrap_or_else(|e| Err(e.into())),
             };
             if let Err(e) = written {
                 wire.error(offline_code(&session, &local), &e.to_string(), Some(&pane));
@@ -2212,44 +2280,27 @@ impl Session {
         }
         let Some((session, local)) = self.node.resolve(pane) else {
             self.audit("paste", Some(pane), Some(json!({ "peer": true })));
-            let mut relayed = json!({ "t": "paste", "pane": pane, "b64": b64, "name": name });
-            if !typed {
-                relayed["typed"] = Value::Bool(false);
-            }
-            if id.is_some() {
-                relayed["id"] = json!(id);
-            }
-            self.relay_to_peer(pane, relayed);
+            self.relay_paste(pane, b64, name, typed, id);
             return;
         };
-        let answered = !typed || id.is_some();
-        let refuse = |wire: &crate::wire::Wire, why: &str| match answered {
-            false => wire.error(ErrorCode::BadRequest, why, Some(pane)),
-            true => wire.send(&ServerMsg::Pasted {
-                pane: pane.to_string(),
-                id: id.clone(),
-                path: None,
-                text: None,
-                refused: Some(why.to_string()),
-            }),
-        };
+        let refuse = |why: &str| self.refuse_paste(pane, id.clone(), typed, why);
         // The length is read off the base64 before anything is allocated, so a body claiming a
         // gigabyte costs a comparison rather than a gigabyte.
         if kampr_journal::attach::decoded_len(b64) > kampr_journal::attach::MAX_BYTES {
-            refuse(&self.wire, "that is larger than this node will take");
+            refuse("that is larger than this node will take");
             return;
         }
         let Ok(body) = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64))
         else {
-            refuse(&self.wire, "the body was not base64");
+            refuse("the body was not base64");
             return;
         };
         let path = match crate::paste::write(&self.node.state_dir, &body, name) {
             Ok(path) => path,
             Err(e) => {
-                refuse(&self.wire, &e.to_string());
+                refuse(&e.to_string());
                 return;
             }
         };
@@ -2279,12 +2330,12 @@ impl Session {
                 )
                 .await
         {
-            if answered {
-                refuse(&self.wire, "the pane did not take it");
+            if id.is_some() {
+                self.refuse_paste(pane, id, typed, "the pane did not take it");
             }
             return;
         }
-        if answered {
+        if !typed || id.is_some() {
             self.wire.send(&ServerMsg::Pasted {
                 pane: pane.to_string(),
                 id,
@@ -2631,7 +2682,19 @@ impl Session {
             self.audit("manage", op.at.as_deref(), Some(manage_detail(&op)));
         }
         if crate::docker::off_the_loop(&op.op) {
-            self.docker_served(op, raw, rid);
+            let (node, asked) = (self.node.clone(), op.clone());
+            self.answer_later(
+                op,
+                rid,
+                async move { crate::docker::served(&node, &asked, raw).await },
+            );
+            return;
+        }
+        if deadline::slow(&op.op) {
+            let (node, device, asked) = (self.node.clone(), self.device.name.clone(), op.clone());
+            self.answer_later(op, rid, async move {
+                managing::served(&node, &device, &asked, raw).await
+            });
             return;
         }
         // **Before routing, deliberately.** The book is this node's and names no host, so a
@@ -2651,6 +2714,20 @@ impl Session {
                     }
                     self.wire.send_json(&ack);
                     self.node.book_changed();
+                }
+                Err(e) => self.refuse(&op.op, None, e.code(), &e.to_string(), rid.as_ref()),
+            }
+            return;
+        }
+        if op.op.trim() == crate::order::OP {
+            match crate::order::apply(self.node.auth.store(), &op).await {
+                Ok(()) => {
+                    let mut ack = json!({ "t": "managed", "op": op.op, "ok": true });
+                    if let Some(rid) = &rid {
+                        ack["rid"] = rid.clone();
+                    }
+                    self.wire.send_json(&ack);
+                    self.node.order_changed();
                 }
                 Err(e) => self.refuse(&op.op, None, e.code(), &e.to_string(), rid.as_ref()),
             }
@@ -2755,57 +2832,18 @@ impl Session {
         if op.op == "muffit.create" && op.cwd.as_deref().is_none_or(str::is_empty) {
             op.cwd = Some(self.node.config.journal_home().display().to_string());
         }
-        let claude_settings = self.node.hooks.launch_settings();
-        let journals = self.node.journals();
-        let manager = Manager {
-            herdr: &session.herdr,
-            node_id: &session.node_id,
-            binary: &self.node.config.herdr.binary,
-            holds: &self.node.holds,
-            fleet: &session.fleet,
-            provider: &session.provider,
-            // A native session is the machine's, so one shown beside a pane of a named herdr
-            // session is still created by the primary's provider and named under its id.
-            native: primary.native.as_ref(),
-            muffit: primary.muffit.as_ref(),
-            claude: primary.claude.as_ref(),
-            journals: &journals,
-            muffit_tui: self.node.config.muffit.tui_command(),
-            docker: primary.docker.as_ref(),
-            holder: &kampr_keep::view_holder(&self.device.name),
-            config: &self.node.config,
-            claude_settings: claude_settings.as_deref(),
-        };
-        match manager.run(&op).await {
-            Ok(Managed { reply, settle }) => {
-                // A session is named rather than addressed, so its name is the id; everything
-                // else herdr creates is a container this node qualifies with its own id. A Kampr
-                // session is the machine's, so it is named under the primary whatever was asked.
-                let id = match reply["session"].as_str() {
-                    Some(name) => Some(name.to_string()),
-                    None => manage::created_id(&op.op, &reply).map(|id| {
-                        let owner = match op.op.as_str() {
-                            "native.create" | "muffit.create" => &primary,
-                            _ if id.starts_with(kampr_native::PREFIX) => &primary,
-                            _ => &session,
-                        };
-                        owner.global_pane(&id)
-                    }),
-                };
-                let mut ack = json!({ "t": "managed", "op": op.op, "ok": true });
-                if let Some(id) = id {
-                    ack["id"] = json!(id);
-                }
-                if op.op == "layout.export" {
-                    ack["layout"] = reply["layout"].clone();
-                }
-                // What the op measured, which is not the same thing as whether it ran. `pane.size`
-                // claims the PTY, resizes, releases and then *checks* — and an ack that carried
-                // only `ok` said `true` about a resize herdr had already taken back (#19).
-                for (field, value) in manage::measured(&op.op, &reply) {
-                    ack[field] = value;
-                }
+        match managing::run(&self.node, &session, &self.device.name, &op).await {
+            Ok(Ran {
+                reply,
+                settle,
+                mut ack,
+            }) => {
                 self.note_match(&op, &reply);
+                if op.op == "pane.clear"
+                    && let Some(local) = op.at.as_deref().and_then(|at| session.local_pane(at))
+                {
+                    session.registry.clear_history(&local);
+                }
                 if let Some(rid) = &rid {
                     ack["rid"] = rid.clone();
                 }
@@ -2922,11 +2960,16 @@ impl Session {
         drop(task);
     }
 
-    fn docker_served(&self, op: ManageOp, raw: Value, rid: Option<Value>) {
-        let node = self.node.clone();
+    /// An op that may take longer than a keepalive will wait, so the socket is read meanwhile.
+    fn answer_later(
+        &self,
+        op: ManageOp,
+        rid: Option<Value>,
+        work: impl Future<Output = Result<Value, (ErrorCode, String)>> + Send + 'static,
+    ) {
         let wire = self.wire.clone();
         tokio::spawn(async move {
-            match crate::docker::served(&node, &op, raw).await {
+            match work.await {
                 Ok(mut ack) => {
                     match &rid {
                         Some(rid) => ack["rid"] = rid.clone(),
@@ -2938,7 +2981,9 @@ impl Session {
                     }
                     wire.send_json(&ack);
                 }
-                Err((code, message)) => refuse_on(&wire, &op.op, None, code, &message, rid.as_ref()),
+                Err((code, message)) => {
+                    refuse_on(&wire, &op.op, op.at.as_deref(), code, &message, rid.as_ref())
+                }
             }
         });
     }
@@ -2950,7 +2995,7 @@ impl Session {
     /// A structural op against a pane on another host. Unlike input this one has an answer, so
     /// the hub waits for the peer's `managed` and hands it back — with the *caller's* correlation
     /// token, never the one the hub minted for its own bookkeeping.
-    async fn manage_peer(&mut self, target: &str, op: &ManageOp, mut raw: Value, rid: Option<Value>) {
+    async fn manage_peer(&mut self, target: &str, op: &ManageOp, raw: Value, rid: Option<Value>) {
         // The same promise `hello` makes, kept for a peer that cannot: a phone growing a pane is a
         // default rather than a request, so a peer too old to grow one is a pane that is not held,
         // which is what the ack says.
@@ -2965,24 +3010,10 @@ impl Session {
             self.wire.send_json(&ack);
             return;
         }
-        if let Some(object) = raw.as_object_mut() {
-            object.remove("rid");
-        }
-        let mut reply = match self.node.peers.manage(target, raw).await {
+        let mut reply = match managing::relayed(&self.node, target, raw).await {
             Ok(reply) => reply,
-            Err(kampr_mesh::RelayError::Unknown(_)) => {
-                let message = format!("{target} is not on a node this herd serves");
-                self.refuse(
-                    &op.op,
-                    op.at.as_deref(),
-                    ErrorCode::UnknownPane,
-                    &message,
-                    rid.as_ref(),
-                );
-                return;
-            }
-            Err(e) => {
-                self.refuse(&op.op, op.at.as_deref(), e.code(), &e.to_string(), rid.as_ref());
+            Err((code, message)) => {
+                self.refuse(&op.op, op.at.as_deref(), code, &message, rid.as_ref());
                 return;
             }
         };
@@ -3221,8 +3252,9 @@ fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: 
 
 fn manage_detail(op: &ManageOp) -> Value {
     let mut detail = json!({ "op": op.op });
-    let fields: [(&str, Value); 16] = [
+    let fields: [(&str, Value); 21] = [
         ("node", json!(op.node)),
+        ("nodes", json!(op.nodes)),
         ("id", json!(op.id)),
         ("entry", json!(op.entry)),
         ("label", json!(op.label)),
@@ -3238,6 +3270,13 @@ fn manage_detail(op: &ManageOp) -> Value {
         ("path", json!(op.path)),
         ("cols", json!(op.cols)),
         ("rows", json!(op.rows)),
+        (
+            "workspace",
+            json!(op.workspace.as_ref().map(|w| w.as_deref().unwrap_or("none"))),
+        ),
+        ("beside", json!(op.beside)),
+        ("with", json!(op.with)),
+        ("force", json!(op.force)),
     ];
     for (key, value) in fields {
         if !value.is_null() {
@@ -3298,6 +3337,9 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     // A hub reads this to decide whether it may relay a reflowed watch as a view of its own
     // (`<pane>~<cols>`), which an older node would answer as an unknown pane.
     value["caps"]["reflow"] = json!(true);
+    // Read by a client and by a hub alike: without it a file goes as the one `paste` frame.
+    value["caps"]["paste.chunk"] = json!(true);
+    value["caps"]["herd.order"] = json!(true);
     if node.primary().muffit.is_some() {
         value["caps"]["muffit"] = json!(true);
     }
@@ -3349,6 +3391,7 @@ async fn herd_updates(
         }
         let current = rx.borrow_and_update().clone();
         for (id, reach) in current.reachability_changes(&last) {
+            let name = current.node(&id).map_or(id.as_str(), |n| n.name.as_str());
             let sent = match reach {
                 // The protocol's own recovery rule: a reconnect re-sends the whole herd, so a
                 // client that gave up on patches lands back on solid ground.
@@ -3358,10 +3401,10 @@ async fn herd_updates(
                     &current
                         .node(&id)
                         .and_then(|n| n.detail.clone())
-                        .unwrap_or_else(|| format!("{id} is not reachable")),
+                        .unwrap_or_else(|| format!("{name} is not reachable")),
                     &id,
                 ),
-                Reach::Offline => wire.node_error(ErrorCode::NodeOffline, &format!("{id} is offline"), &id),
+                Reach::Offline => wire.node_error(ErrorCode::NodeOffline, &format!("{name} is offline"), &id),
             };
             if !sent {
                 return;

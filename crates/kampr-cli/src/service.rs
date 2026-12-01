@@ -112,6 +112,15 @@ pub fn linger(user: &str) -> Option<bool> {
         .and_then(|out| out.split('=').nth(1).map(|v| v.trim() == "yes"))
 }
 
+/// Whether this user's keepers go when their last login does: systemd stops a user manager that does
+/// not linger, and removes the runtime directory under them.
+pub fn ends_at_logout(user: &str) -> Option<bool> {
+    match Supervisor::detect() {
+        Supervisor::Systemd => linger(user).map(|lingers| !lingers),
+        _ => Some(false),
+    }
+}
+
 pub fn username() -> String {
     std::env::var("USER")
         .ok()
@@ -526,16 +535,21 @@ fn parse_launchd(print: &str) -> State {
 /// `~/.local/bin` — where `install.sh` puts both kampr and herdr.
 pub fn manager_path() -> Option<String> {
     match Supervisor::detect() {
-        Supervisor::Systemd => run_output("systemctl", &["--user", "show-environment"])
-            .ok()?
-            .lines()
-            .find_map(|line| line.strip_prefix("PATH="))
-            .map(str::to_string),
+        Supervisor::Systemd => manager_env("PATH"),
         Supervisor::Launchd => Some(plist_path_env(
             &std::fs::read_to_string(launchd_plist_path().ok()?).ok()?,
         )),
         Supervisor::Unsupported => None,
     }
+}
+
+/// What the `systemd --user` manager gives the units it starts.
+pub fn manager_env(name: &str) -> Option<String> {
+    run_output("systemctl", &["--user", "show-environment"])
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+        .map(str::to_string)
 }
 
 /// launchd's own `PATH` for a job that sets none, which is what a plist written before it carried

@@ -43,6 +43,8 @@ class PendingSendsTest {
             "queued" to PendingSend.State.Queued,
             "refused" to PendingSend.State.Undelivered,
             "kept" to PendingSend.State.Kept,
+            "submitted" to PendingSend.State.Delivered,
+            "unconfirmed" to PendingSend.State.Sending,
             "done" to null,
             "withdrawn" to null,
             "a later build's word" to PendingSend.State.Sending,
@@ -83,6 +85,25 @@ class PendingSendsTest {
         stands("m1", "withdrawn")
         assertEquals("one", pane.draft)
         assertEquals(emptyList(), states)
+    }
+
+    // What the box took is the operator's turn until its record, and a late word about a send that
+    // did not go is not proof that it did.
+    @Test
+    fun aSubmittedMessageIsDeliveredUntilItsRecordAndARefusedOneIsNot() {
+        send("one", "m1")
+        pane.sends.unseen("m1")
+        stands("m1", "submitted")
+        assertEquals(listOf("m1" to PendingSend.State.Delivered), states)
+        stands("m1", "unconfirmed")
+        assertEquals(listOf("m1" to PendingSend.State.Delivered), states)
+        records("u1", "one")
+        assertEquals(emptyList(), states)
+        send("two", "m2")
+        stands("m2", "refused", "a question is up")
+        stands("m2", "submitted")
+        assertEquals(listOf("m2" to PendingSend.State.Undelivered), states)
+        assertEquals("a question is up", pane.sends.all.single().why)
     }
 
     // A reply to what was asked before it is recorded first.

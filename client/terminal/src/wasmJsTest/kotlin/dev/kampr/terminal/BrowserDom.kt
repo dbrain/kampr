@@ -1,5 +1,13 @@
 package dev.kampr.terminal
 
+import dev.kampr.terminal.input.PaneChord
+import dev.kampr.terminal.input.PaneClaim
+import dev.kampr.terminal.input.PaneKeyboard
+import dev.kampr.terminal.input.installInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
 internal fun inputFocused(): Boolean = js("(function(){ var s = globalThis.__kamprInput; return !!(s && document.activeElement === s.el); })()")
 
 // Karma's own browser is a headless Chromium reporting no input device at all, so a desk and a
@@ -48,12 +56,12 @@ internal fun pretendPhone() = pretendPointer(hover = "none", pointer = "coarse")
 // A hardware chord as the browser reports one, and whether the page got to keep its default. A
 // keydown the handler did not `preventDefault` is a keydown the browser is still free to act on,
 // which for `⌘T` is the whole point.
-internal fun chordKey(key: String, ctrl: Boolean, meta: Boolean, shift: Boolean): Boolean = js(
+internal fun chordKey(key: String, ctrl: Boolean, meta: Boolean, shift: Boolean, repeat: Boolean = false): Boolean = js(
     """
         (function () {
             var s = globalThis.__kamprInput;
             var e = new KeyboardEvent('keydown', {
-                key: key, ctrlKey: ctrl, metaKey: meta, shiftKey: shift,
+                key: key, ctrlKey: ctrl, metaKey: meta, shiftKey: shift, repeat: repeat,
                 bubbles: true, cancelable: true,
             });
             s.el.dispatchEvent(e);
@@ -61,3 +69,61 @@ internal fun chordKey(key: String, ctrl: Boolean, meta: Boolean, shift: Boolean)
         })()
         """,
 )
+
+internal fun composingChord(key: String) {
+    js(
+        """
+        (function () {
+            globalThis.__kamprInput.el.dispatchEvent(new KeyboardEvent('keydown', {
+                key: key, ctrlKey: true, isComposing: true, bubbles: true, cancelable: true,
+            }));
+        })()
+        """,
+    )
+}
+
+internal fun putStage(): org.w3c.dom.Element = js(
+    "(function () { var d = document.createElement('div'); d.id = 'pane-stage'; document.body.appendChild(d); return d; })()",
+)
+
+internal fun removeStage() {
+    js("(function () { var d = document.getElementById('pane-stage'); if (d) d.remove(); })()")
+}
+
+internal suspend fun pause(ms: Long) = withContext(Dispatchers.Default) { delay(ms) }
+
+internal fun typeIntoWhateverHasTheFocus(text: String) {
+    js(
+        """
+        (function () {
+            var a = document.activeElement;
+            while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+            if (!a) return;
+            if (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') {
+                a.dispatchEvent(new InputEvent('beforeinput', { data: text, inputType: 'insertText', bubbles: true, cancelable: true }));
+                a.value = a.value + text;
+                a.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true }));
+            } else {
+                a.dispatchEvent(new InputEvent('beforeinput', { data: text, inputType: 'insertText', bubbles: true, cancelable: true }));
+            }
+        })()
+        """,
+    )
+}
+
+// A pane standing to take what the page's input hears.
+internal class StandingPane {
+    val delivered = mutableListOf<String>()
+    val named = mutableListOf<String>()
+    val chords = mutableListOf<PaneChord>()
+    private val claim = PaneClaim({ true }, { delivered += it }, { named += it }, { chords += it })
+
+    init {
+        installInput()
+        PaneKeyboard.ask(claim)
+    }
+
+    fun typed(): String = delivered.joinToString("").also { delivered.clear() }
+
+    fun leave() = PaneKeyboard.release(claim)
+}

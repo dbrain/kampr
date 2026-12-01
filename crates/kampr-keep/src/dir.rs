@@ -373,6 +373,13 @@ impl SessionDir {
         Ok(self.hosts())
     }
 
+    /// Whether the keeper itself runs; its child may outlive it for as long as somebody holds the
+    /// master.
+    pub fn kept(&self) -> bool {
+        self.keeper()
+            .is_some_and(|k| still_running(k.keeper, k.keeper_start))
+    }
+
     pub fn alive(&self) -> bool {
         if self.path.join(EXIT).exists() {
             return false;

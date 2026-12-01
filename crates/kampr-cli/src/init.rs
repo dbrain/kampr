@@ -112,6 +112,7 @@ fn rewritten(old: &Config, options: &Init) -> Config {
     config.server = old.server.clone();
     config.auth.rp_id = old.auth.rp_id.clone();
     config.mesh = old.mesh.clone();
+    config.ssh = old.ssh.clone();
     config
 }
 
@@ -128,7 +129,7 @@ fn force_summary(path: &Path, old: &Config, new_identity: bool) -> String {
             old.node_id
         ));
         lines.push(format!(
-            "  keeps     bind {}, origin {origin}, trust_proxy = {}, {} extra origin(s), [mesh]",
+            "  keeps     bind {}, origin {origin}, trust_proxy = {}, {} extra origin(s), [mesh], [[ssh]]",
             old.server.bind,
             old.server.trust_proxy,
             old.server.extra_origins.len()
@@ -136,7 +137,7 @@ fn force_summary(path: &Path, old: &Config, new_identity: bool) -> String {
     } else {
         lines.push(format!(
             "  keeps     node id {}, bind {}, origin {origin}, trust_proxy = {}, {} extra \
-             origin(s), [mesh]",
+             origin(s), [mesh], [[ssh]]",
             old.node_id,
             old.server.bind,
             old.server.trust_proxy,
@@ -163,6 +164,7 @@ mod tests {
         config.auth.rp_id = "kampr.example.com".into();
         config.mesh.accept = true;
         config.herdr.binary = "/opt/herdr".into();
+        config.ssh = vec![kampr_node::config::ssh::SshHost::new("box", "dan@box")];
         config
     }
 
@@ -186,6 +188,7 @@ mod tests {
         assert_eq!(new.server.extra_origins, old.server.extra_origins);
         assert_eq!(new.auth.rp_id, old.auth.rp_id);
         assert_eq!(new.mesh.accept, old.mesh.accept);
+        assert_eq!(new.ssh, old.ssh);
         assert_eq!(
             new.herdr.binary, "herdr",
             "the tuning sections are what --force is for"

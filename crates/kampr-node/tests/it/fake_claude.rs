@@ -7,14 +7,24 @@
 // The binary is compiled to the name `claude`, because the booting classification turns on the
 // foreground process's name, and that is what herdr labels the pane with.
 
+//
+// `FAKE_CLAUDE_BOX` makes the composer one that holds what it is sent, in the way the mode names.
+
 use std::fs;
 use std::io::{Read, Write};
+use std::sync::mpsc;
 use std::time::Duration;
 
 fn main() {
     let ready = std::env::var("FAKE_CLAUDE_READY").expect("FAKE_CLAUDE_READY");
     let log = std::env::var("FAKE_CLAUDE_LOG").expect("FAKE_CLAUDE_LOG");
 
+    let boxed = std::env::var("FAKE_CLAUDE_BOX").ok();
+    if boxed.is_some() {
+        raw();
+    }
+
+    let (typed, keys) = mpsc::channel();
     std::thread::spawn(move || {
         let mut out = fs::OpenOptions::new()
             .create(true)
@@ -25,6 +35,7 @@ fn main() {
         let mut byte = [0u8; 1];
         while let Ok(1) = stdin.read(&mut byte) {
             out.write_all(&byte).expect("the input log");
+            let _ = typed.send(byte[0]);
         }
     });
 
@@ -37,10 +48,7 @@ fn main() {
         // Raw, as the real harness is at a dialog: an answer is a lone digit or an arrow with no
         // newline behind it, and a line discipline would hold either back from the log. After the
         // draw, because raw also stops `\n` returning the carriage.
-        std::process::Command::new("stty")
-            .args(["raw", "-echo"])
-            .status()
-            .expect("stty");
+        raw();
         loop {
             std::thread::sleep(Duration::from_secs(3600));
         }
@@ -56,6 +64,10 @@ fn main() {
         std::process::exit(0);
     }
 
+    if let Some(mode) = boxed {
+        hold(&mode, keys);
+    }
+
     // The composer: the marked row, the caret on it, nothing else on the screen.
     print!("\x1b[2J\x1b[H\u{276f} ");
     io_flush();
@@ -63,6 +75,80 @@ fn main() {
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
+}
+
+fn raw() {
+    std::process::Command::new("stty")
+        .args(["raw", "-echo"])
+        .status()
+        .expect("stty");
+}
+
+fn hold(mode: &str, keys: mpsc::Receiver<u8>) -> ! {
+    let mut text = String::new();
+    let mut returns = 0;
+    if mode != "blind" {
+        draw_box(&text);
+    }
+    for byte in keys {
+        returns += usize::from(byte == b'\r');
+        match (mode, byte) {
+            ("blind", _) => continue,
+            ("dialog", _) => {
+                print!("\x1b[2J\x1b[1;1HDo you want to proceed?\x1b[2;1H\u{276f} 1. Yes\x1b[3;1H  2. No");
+                io_flush();
+                continue;
+            }
+            ("deaf", b'\r') => {
+                submitted(&text);
+                continue;
+            }
+            ("stuck", b'\r') => text.push('\n'),
+            ("newline", b'\r') if returns == 1 => text.push('\n'),
+            (_, b'\r' | 3) => text.clear(),
+            (_, byte) => text.push(byte as char),
+        }
+        draw_box(&text);
+    }
+    std::process::exit(0)
+}
+
+fn draw_box(text: &str) {
+    let rule = "\u{2500}".repeat(40);
+    let mut out = format!("\x1b[2J\x1b[1;1H{rule}\x1b[2;1H\u{276f}\u{a0}");
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (at, line) in lines.iter().enumerate() {
+        out += &format!("\x1b[{};3H{line}", at + 2);
+    }
+    let (last, caret) = (lines.len() + 1, lines[lines.len() - 1].chars().count() + 3);
+    out += &format!("\x1b[{};1H{rule}\x1b[{last};{caret}H", last + 1);
+    print!("{out}");
+    io_flush();
+}
+
+/// `kampr hook`, run from inside the pane as Claude runs it.
+fn submitted(prompt: &str) {
+    let Ok(hook) = std::env::var("FAKE_CLAUDE_HOOK") else {
+        return;
+    };
+    let parts: Vec<&str> = hook.split('|').collect();
+    let mut child = std::process::Command::new(parts[0])
+        .args(["hook", "--socket", parts[1]])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("the hook");
+    let event = format!(
+        r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{}","prompt":"{prompt}"}}"#,
+        parts[2]
+    );
+    child
+        .stdin
+        .take()
+        .expect("its stdin")
+        .write_all(event.as_bytes())
+        .expect("the event");
+    child.wait().expect("the hook");
 }
 
 fn io_flush() {

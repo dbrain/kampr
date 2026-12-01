@@ -41,6 +41,7 @@ fun handoverAfter(handover: Handover, refusal: String?): Handover = if (refusal 
 // surface is repainting a terminal grid while it happens. That wait is what `Going` is for.
 suspend fun handoverOf(pane: PaneState, io: PaneIo, picked: PickedFile): Handover {
     val name = handoverName(picked)
+    if (picked.bytes.isEmpty()) return Handover.Refused("$name was not sent: that file is empty.")
     if (picked.bytes.size > MOST_BYTES_HANDED_OVER) {
         return Handover.Refused("$name is larger than the 8 MiB a node will take.")
     }

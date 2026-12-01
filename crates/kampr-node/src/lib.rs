@@ -6,6 +6,7 @@
 //! connection, because the protocol only promises id stability for the life of a socket.
 
 pub mod adopt;
+mod arrange;
 pub mod assetlinks;
 pub mod assets;
 pub mod attach;
@@ -22,6 +23,7 @@ pub mod docker;
 pub mod find;
 pub mod fs;
 pub mod git;
+mod git_worktrees;
 pub mod herd;
 mod herd_files;
 pub mod holds;
@@ -33,6 +35,7 @@ pub mod manage;
 pub mod mesh;
 pub mod muffit;
 pub mod names;
+pub mod order;
 pub mod outbox;
 pub mod paste;
 pub mod pasted;
@@ -45,9 +48,11 @@ pub mod restore;
 pub mod served;
 pub mod session;
 pub mod sessions;
+pub mod ssh;
 pub mod state;
 pub mod stream_tickets;
 pub mod structure;
+pub mod submit;
 pub mod toast;
 pub mod update;
 pub mod upload;
@@ -56,6 +61,7 @@ pub mod upload_route;
 pub mod wake;
 pub mod warm;
 pub mod wire;
+mod worktrees;
 pub mod zipped;
 
 pub use config::{Config, ConfigError};

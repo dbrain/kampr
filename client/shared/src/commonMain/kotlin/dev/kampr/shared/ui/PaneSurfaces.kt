@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.emptyFlow
 // hold must be said in the header on the control that releases it (ADR 0013).
 val LocalZoomGlyph = staticCompositionLocalOf { false }
 
+// No member has a body here: a surface is wrapped by another on every root, and one the wrapper
+// forgot drew nothing in the apps while every test of the surface itself passed.
 interface PaneSurfaces {
     @Composable
     fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier)
@@ -35,20 +37,24 @@ interface PaneSurfaces {
     @Composable
     fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier)
 
+    // The pane's live grid drawn small: a picture, with nothing in it to press, scroll or hold.
+    @Composable
+    fun Miniature(pane: PaneState, modifier: Modifier)
+
     @Composable
     fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier)
 
     // The header carries the zoom control, but only the terminal surface knows what the zoom is.
     @Composable
-    fun Zoom(pane: PaneState, modifier: Modifier) = Unit
+    fun Zoom(pane: PaneState, modifier: Modifier)
 
     // Chips in the pane actions sheet for what only the surface on screen can do. `onUsed` closes
     // the sheet, which has to be out of the way of whatever the chip starts.
     @Composable
-    fun Tools(paneId: String, onUsed: () -> Unit) = Unit
+    fun Tools(paneId: String, onUsed: () -> Unit)
 
     @Composable
-    fun Files(place: FilesPlace, nav: FilesNav, modifier: Modifier) = Unit
+    fun Files(place: FilesPlace, nav: FilesNav, modifier: Modifier)
 }
 
 // A surface is handed a PaneState, not the connection, so this is how a renderer answers back:

@@ -65,10 +65,12 @@ import dev.kampr.shared.platform.filePickAvailable
 import dev.kampr.shared.platform.pickFile
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.CommandHook
 import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalConnectionStatus
+import dev.kampr.shared.ui.LocalMosaicCell
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
@@ -173,6 +175,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         withLiveEdge(pane.turns.filter { it.isVisible() }, pane.live) + queuedTurns(pane.facets)
     }
     var query by remember { mutableStateOf("") }
+    // A mosaic's other cells are refused input, and a key is for the one in focus.
+    CommandHook("pane.find", enabled = !LocalMosaicCell.current || !io.readOnly) { search.open = true }
     DisposableEffect(search) {
         search.onScreen++
         onDispose { search.onScreen-- }
@@ -292,9 +296,10 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
 
     // Whether the keys left: a write with no socket to go down is dropped rather than queued, and
     // the pane counts it, so the count moving is the whole of the answer.
-    fun say(text: String): Boolean {
+    fun say(text: String, id: String): Boolean {
         val before = pane.undelivered
-        pane.mirror.submit(text).forEach { io.send(ClientMsg.InputText(pane.id, it)) }
+        val keys = pane.mirror.submit(text)
+        keys.forEachIndexed { at, key -> io.send(ClientMsg.InputText(pane.id, key, id = id.takeIf { at == keys.lastIndex && info.paints })) }
         return pane.undelivered == before
     }
 
@@ -341,8 +346,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
             }
         }
     }
-    for (file in pane.files.all) {
-        if (!file.inline || file.state != PendingFile.State.Sending) continue
+    for (file in pane.files.all.filter { it.inline && it.state == PendingFile.State.Sending && !it.uploading }) {
         key(file.id) {
             LaunchedEffect(Unit) {
                 val since = pane.files.waiting(file.id, clock()) ?: return@LaunchedEffect
@@ -351,6 +355,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
             }
         }
     }
+    val pasted = pane.mirror.pasted
+    LaunchedEffect(pane.id, pasted) { pane.files.keepPlaced(pasted) }
     // A stack, not a flag: `depth` says a launched conversation can launch one of its own, so
     // going in twice and coming back once has to mean something. Dropped with the pane.
     val opened = remember(pane.id) { mutableStateListOf<Block.Sub>() }
@@ -410,9 +416,21 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // list is scrolled forward for reasons that are not the reader — a control near the bottom
     // edge bringing itself into view is one — and being carried towards the end is not the same
     // as choosing to leave it.
+    //
+    // The jump to the end is a `scrollToItem`, which the list does not count as a scroll forward, so
+    // its last scroll is still the reader's old one until they go back again.
     var following by remember(pane.id) { mutableStateOf(true) }
+    var jumped by remember(pane.id) { mutableStateOf(false) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.lastScrolledBackward to listState.canScrollForward }
+        var was = 0 to 0
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { at ->
+            val wentBack = at.first < was.first || (at.first == was.first && at.second < was.second)
+            was = at
+            if (wentBack && listState.canScrollForward) jumped = false
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { (listState.lastScrolledBackward && !jumped) to listState.canScrollForward }
             .collect { (backward, below) ->
                 following = when {
                     !below -> true
@@ -725,7 +743,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                         now,
                                         attachments,
                                         onResend = {
-                                            val left = if (pane.abilities.canUnqueue) tell(send.text, send.id) else say(send.text)
+                                            val left = if (pane.abilities.canUnqueue) tell(send.text, send.id) else say(send.text, send.id)
                                             pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
                                         },
                                         onDismiss = { pane.sends.dismiss(send.id) },
@@ -797,7 +815,12 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             }
                             if (!following && rows.isNotEmpty()) {
                                 ToEnd(
-                                    { scope.launch { listState.scrollToItem(rows.lastIndex + leading + (if (plan == null) 0 else 1 + trailing), END_OF_THE_ITEM) } },
+                                    {
+                                        scope.launch {
+                                            listState.scrollToItem(rows.lastIndex + leading + (if (plan == null) 0 else 1 + trailing), END_OF_THE_ITEM)
+                                            jumped = true
+                                        }
+                                    },
                                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = with(density) { foot.toDp() } + 12.dp),
                                 )
                             }
@@ -814,6 +837,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                         .orEmpty()
                     val composerTools = toolsOf(pane)
                     val stoppable = canStop(pane) && !io.readOnly
+                    val stop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }
+                    CommandHook("agent.stop", stoppable && answer.enabled, stop)
                     Column(Modifier.fillMaxWidth()) {
                         SuggestStrip(
                             suggestions,
@@ -835,13 +860,10 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             enabled = !io.readOnly,
                             answering = answer,
                             onSend = { text ->
-                                val said = pane.files.take(text)
-                                if (pane.abilities.canUnqueue) {
-                                    val id = newSendId()
-                                    pane.sends.sent(said, pane.turns, pane.facets.queued, tell(said, id), clock(), id)
-                                } else {
-                                    pane.sends.sent(said, pane.turns, pane.facets.queued, say(said), clock())
-                                }
+                                val reply = pane.files.take(text, pane.mirror)
+                                val id = newSendId()
+                                val left = if (pane.abilities.canUnqueue) tell(reply.said, id) else say(reply.said, id)
+                                pane.sends.sent(reply.said, pane.turns, pane.facets.queued, left, clock(), id, text, reply.files)
                             },
                             // While a turn runs, a send on a source that queues is a queue, and the
                             // button says so; a source that can be steered gets the send-now beside it.
@@ -853,9 +875,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             },
                             onSendNow = if (pane.runState == "running" && pane.abilities.canSendNow && !io.readOnly) {
                                 { text ->
-                                    val said = pane.files.take(text)
+                                    val reply = pane.files.take(text, pane.mirror)
                                     val id = newSendId()
-                                    pane.sends.sent(said, pane.turns, pane.facets.queued, tell(said, id, "now"), clock(), id)
+                                    pane.sends.sent(reply.said, pane.turns, pane.facets.queued, tell(reply.said, id, "now"), clock(), id, text, reply.files)
                                 }
                             } else {
                                 null
@@ -894,7 +916,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                 sessionOpen = true
                             },
                             onUsage = { usageOpen = true },
-                            onStop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }.takeIf { stoppable },
+                            onStop = stop.takeIf { stoppable },
                             activity = {
                                 if (tall) {
                                     ActivityLine(

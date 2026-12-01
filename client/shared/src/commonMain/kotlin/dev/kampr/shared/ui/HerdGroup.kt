@@ -24,10 +24,13 @@ import dev.kampr.shared.wire.PaneInfo
 // How one machine's list is drawn on each of the three herd layouts. The sidebar's rows are the
 // compact ones and know which pane is open beside them; its controls are a pointer's.
 enum class HerdLook(val rows: Boolean, val gap: Dp, val inset: Dp, val headingTop: Dp, val headingBottom: Dp, val control: Dp) {
-    Portrait(false, 8.dp, 6.dp, 6.dp, 0.dp, LANDSCAPE_TOUCH),
-    Landscape(false, 6.dp, 8.dp, 6.dp, 0.dp, LANDSCAPE_TOUCH),
+    Portrait(false, 8.dp, 6.dp, 6.dp, 0.dp, HEADING_TOUCH),
+    Landscape(false, 6.dp, 8.dp, 6.dp, 0.dp, HEADING_TOUCH),
     Sidebar(true, 2.dp, 8.dp, 8.dp, 2.dp, POINTER_TOUCH),
 }
+
+// Four controls share a machine's line with its name on a 360 dp phone, so each is under TOUCH.
+private val HEADING_TOUCH: Dp = 40.dp
 
 typealias OnFold = (node: String, fold: Fold, open: Boolean) -> Unit
 
@@ -56,7 +59,7 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
     val tokens = Kampr.tokens
     val area = ctx.folds.area(group)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(look.gap)) {
-        ResumeAfterReboot(group.node, look)
+        ResumeAfterReboot(group.node, ctx)
         when (area) {
             Area.Terminals -> {
                 if (group.panes.isEmpty() && group.node.containers.isEmpty() && group.children.isEmpty()) {

@@ -21,6 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val CAPS_MIN_INTERVAL_MS = 10_000.0
@@ -31,6 +32,7 @@ private const val CAPS_MIN_INTERVAL_MS = 10_000.0
 // always does.
 private const val HEALTHY_SESSION_MS = 5_000.0
 private const val DEFAULT_OWNER = "screen"
+private const val CUT_OFF = "not sent, the connection to the node was lost"
 
 private const val REFUSED =
     "This node no longer recognises this device. It was removed, or the node was set up again. " +
@@ -55,9 +57,14 @@ private val ClientMsg.typing: String?
         is ClientMsg.Answer -> pane
         is ClientMsg.AnswerSubmit -> pane
         is ClientMsg.Paste -> pane
+        is ClientMsg.PasteOpen -> pane
         is ClientMsg.ConvoSay -> pane
         else -> null
     }
+
+private data class Wants(val scrollback: Boolean, val conversation: Boolean)
+
+private fun Collection<Wants>.wants(): Wants? = if (isEmpty()) null else Wants(any { it.scrollback }, any { it.conversation })
 
 class KamprConnection(
     private val scope: CoroutineScope,
@@ -73,11 +80,13 @@ class KamprConnection(
     // it was holding.
     private var outbox = Channel<ClientMsg>(Channel.UNLIMITED)
     private var live = false
+    private val pastes = PasteLane()
+    private var chunksPastes = false
 
     // A pane can be on screen twice at once — the pane screen and any number of mosaic cells —
     // and the last viewer to let go is the one that stops the stream. Watching by owner is what
     // makes "removing a cell unwatches" true without it also unwatching what is still on screen.
-    private val watched = LinkedHashMap<String, MutableSet<String>>()
+    private val watched = LinkedHashMap<String, MutableMap<String, Wants>>()
     private val reflowFor = HashMap<String, Int>()
     private var pingSeq = 0
     private val pingSentAt = HashMap<Int, Double>()
@@ -126,7 +135,9 @@ class KamprConnection(
 
     fun send(msg: ClientMsg) {
         val pane = msg.typing
-        val delivered = (live || pane == null) && outbox.trySend(msg).isSuccess
+        val going = if (live && chunksPastes && msg is ClientMsg.Paste) pastes.open(msg) else msg
+        val delivered = (live || pane == null) && outbox.trySend(going).isSuccess
+        if (going is ClientMsg.PasteOpen) store.noteUpload(going.pane, going.id, going = true)
         if (pane != null) store.noteInput(pane, delivered)
     }
 
@@ -140,10 +151,17 @@ class KamprConnection(
         scrollback: Boolean = true,
         conversation: Boolean = true,
     ) {
-        val owners = watched.getOrPut(pane) { LinkedHashSet() }
-        val first = owners.isEmpty()
-        owners += owner
-        if (first) send(ClientMsg.Watch(pane, scrollback, conversation, reflowFor[pane]))
+        val owners = watched.getOrPut(pane) { LinkedHashMap() }
+        val before = owners.values.wants()
+        owners[owner] = Wants(scrollback, conversation)
+        // A viewer that wants more than the pane is watched for re-sends its watch, which the node
+        // re-attaches (#252); one that wants no more rides on what is there.
+        if (before != owners.values.wants()) send(watchOf(pane))
+    }
+
+    private fun watchOf(pane: String): ClientMsg.Watch {
+        val wants = watched[pane]?.values?.wants() ?: Wants(scrollback = true, conversation = true)
+        return ClientMsg.Watch(pane, wants.scrollback, wants.conversation, reflowFor[pane])
     }
 
     // One grid per pane per socket, so a reflow is the pane's watch re-sent at a new width. The node
@@ -151,12 +169,12 @@ class KamprConnection(
     fun reflow(pane: String, cols: Int?) {
         if (reflowFor[pane] == cols) return
         if (cols == null) reflowFor.remove(pane) else reflowFor[pane] = cols
-        if (pane in watched) send(ClientMsg.Watch(pane, reflow = cols))
+        if (pane in watched) send(watchOf(pane))
     }
 
     fun unwatch(pane: String, owner: String = DEFAULT_OWNER) {
         val owners = watched[pane] ?: return
-        if (!owners.remove(owner) || owners.isNotEmpty()) return
+        if (owners.remove(owner) == null || owners.isNotEmpty()) return
         watched.remove(pane)
         reflowFor.remove(pane)
         store.releaseConversation(pane)
@@ -250,7 +268,7 @@ class KamprConnection(
                 capsAskedAt = 0.0
                 probeArmed = false
                 while (wake.tryReceive().isSuccess) { }
-                for (pane in watched.keys) outbox.trySend(ClientMsg.Watch(pane, reflow = reflowFor[pane]))
+                for (pane in watched.keys) outbox.trySend(watchOf(pane))
                 for (frame in incoming) {
                     heard()
                     val text = (frame as? Frame.Text)?.readText() ?: continue
@@ -261,7 +279,14 @@ class KamprConnection(
                     }
                     store.accept(msg)
                     when (msg) {
+                        is ServerMsg.PasteMore -> pastes.more(msg.rid, msg.n)
+
+                        is ServerMsg.PasteStop -> pastes.stop(msg.rid)?.let(::uploaded)
+
+                        is ServerMsg.Pasted -> msg.id?.let(pastes::answered)
+
                         is ServerMsg.Hello -> {
+                            chunksPastes = msg.caps.pasteChunk
                             capsWanted = msg.caps.manage
                             askCaps()
                         }
@@ -275,9 +300,11 @@ class KamprConnection(
                 }
             } finally {
                 live = false
+                chunksPastes = false
                 heartbeat.cancel()
                 pump.cancel()
                 discardTyping(queue)
+                abandonPastes()
                 runCatching { close() }
             }
         }
@@ -294,7 +321,25 @@ class KamprConnection(
     }
 
     private suspend fun pump(session: DefaultClientWebSocketSession, queue: Channel<ClientMsg>) {
-        for (msg in queue) session.send(Frame.Text(Wire.encode(msg)))
+        while (true) {
+            val msg = select {
+                queue.onReceive { it }
+                pastes.chunks.onReceive { it }
+            }
+            session.send(Frame.Text(Wire.encode(msg)))
+            if (msg is ClientMsg.PasteChunk) pastes.sent(msg)?.let(::uploaded)
+        }
+    }
+
+    private fun uploaded(paste: ClientMsg.Paste) = store.noteUpload(paste.pane, paste.id, going = false)
+
+    private fun abandonPastes() {
+        for (paste in pastes.abandon()) {
+            when (val id = paste.id) {
+                null -> store.noteInput(paste.pane, delivered = false)
+                else -> store.refuseFile(paste.pane, id, CUT_OFF)
+            }
+        }
     }
 
     // What was queued a frame before the socket died is as stale as what was typed after it, so

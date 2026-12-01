@@ -567,7 +567,7 @@ fn the_secret_shapes_both_clients_agree_on() {
     for (name, case) in caught {
         let words = argv(&case["args"]);
         assert_eq!(
-            kampr_fleet::secretish(&words).as_deref(),
+            kampr_core::secretish::secretish(&words).as_deref(),
             case["why"].as_str(),
             "{name} is the shape this rule exists for"
         );
@@ -576,14 +576,14 @@ fn the_secret_shapes_both_clients_agree_on() {
         // and naming a different word is not the same as missing the credential.
         let line = vec![words.join(" ")];
         assert!(
-            kampr_fleet::secretish(&line).is_some(),
+            kampr_core::secretish::secretish(&line).is_some(),
             "{name} typed as one line went unnoticed: {line:?}"
         );
     }
     for (name, case) in fixture["missed"].as_object().expect("missed cases") {
         for shape in both_ways(case) {
             assert_eq!(
-                kampr_fleet::secretish(&shape),
+                kampr_core::secretish::secretish(&shape),
                 None,
                 "{name} is a documented blind spot; if it is now caught, say so in the fixture"
             );
@@ -592,7 +592,7 @@ fn the_secret_shapes_both_clients_agree_on() {
     for (name, case) in fixture["clean"].as_object().expect("clean cases") {
         for shape in both_ways(case) {
             assert_eq!(
-                kampr_fleet::secretish(&shape),
+                kampr_core::secretish::secretish(&shape),
                 None,
                 "{name} is not a secret, and a rule that cries wolf is one nobody believes"
             );

@@ -87,7 +87,7 @@ checked in this repository, not a full audit.
 | The reply as it is written | `text_delta` | `MessageDisplay` paragraphs | Built on the hook (W11) |
 | That Claude is thinking | `system/thinking_tokens` estimates; the block's text is empty (#644) | Not probed | |
 | Each tool call and its result | `assistant`, `user` | Transcript | Built |
-| **A shell's output while it runs** | `get_task_output` after `task_started`, or the file from the first line (#647) | `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output` (#649) | The running strip names the shell and shows none of its output |
+| **A shell's output while it runs** | `get_task_output` after `task_started`, or the file from the first line (#647) | `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output` (#649) | A foreground shell streams under its call; a background one is read when it is opened (`convo/shells.rs`) |
 | **A subagent's conversation** | `parent_tool_use_id` lines, prose with `--forward-subagent-text` (#650) | `subagents/agent-<id>.jsonl`, written continuously (W2) | W2 reads the file; the strip is a list, with no way from it into the agent's output |
 | A subagent's own shell | A task with `parent_task_id` (#650) | Not probed | |
 | What is running now | `background_tasks_changed`, the whole list each time (#648) | Transcript launches and `<task-notification>` (#418) | Built (W2b) |
@@ -210,7 +210,7 @@ the alternative is waiting for the transcript:
 | `PreToolUse` | `tool_name`, `tool_input`, `tool_use_id`, and `agent_id` when a subagent made the call | The tool card the moment the call starts instead of when its record lands; the start time of a foreground shell, which is the nearest thing to a key for its output file (#649) |
 | `SubagentStart` | `agent_id`, `agent_type`, 40 ms after the `Agent` call | The subagent's transcript file name at launch. A synchronous `Agent` otherwise names no agent until it returns ([docs/12 W2](./12-harness-briefs.md)) |
 | `SubagentStop` | `agent_transcript_path`, `last_assistant_message`, `background_tasks` | The ending and the path, with no directory scan |
-| `Stop` (installed, fields unread) | `background_tasks`: each running shell's `id`, `status`, `description` | Claude's own list of what is still running when the turn ends, against the one `running.rs` folds from the transcript |
+| `Stop` (installed, read) | `background_tasks`: each running task's `id`, `type`, `status`, `description`; a `UserPromptSubmit` that is a `<task-notification>` ends one before the next `Stop` | Claude's own list of what is still running when the turn ends, against the one `running.rs` folds from the transcript |
 | `StopFailure` (installed, `error` unread) | The error kind and the sentence (#652) | The whole "something is wrong" group above |
 | `PostToolUse` (installed, used only to release a card) | `tool_response`, `duration_ms` | The result before the transcript has it |
 | `CwdChanged` | `old_cwd`, `new_cwd` | The pane's directory without procfs |

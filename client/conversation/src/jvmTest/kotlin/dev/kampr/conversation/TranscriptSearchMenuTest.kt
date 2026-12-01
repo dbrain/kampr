@@ -20,6 +20,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.MenuRow
 import dev.kampr.shared.ui.PaneSurfaces
@@ -31,7 +32,7 @@ import kotlin.test.assertTrue
 private const val MENU = "Search this conversation's transcript"
 private const val FIELD = "Search the transcript"
 
-private object Beneath : PaneSurfaces {
+private object Beneath : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

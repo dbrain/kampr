@@ -14,7 +14,10 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use std::collections::HashMap;
 
 use super::Worker;
+use super::draft::laid;
 use super::form::{Filled, Form};
+use super::pictures::Pictures;
+use crate::field::Field;
 use crate::theme::Theme;
 
 /// Tall enough for a paragraph, short enough that the transcript above it is still a transcript.
@@ -30,27 +33,12 @@ pub fn box_of(pane: &str, worker: Option<&str>) -> String {
     }
 }
 
-fn lead(worker: &Worker) -> String {
-    let head = super::clip(&worker.head, HEAD_COLUMNS);
-    match worker.running {
-        true => format!(" {head} \u{203a} "),
-        false => format!(" {head} has finished \u{203a} "),
-    }
-}
-
 fn hint(worker: &Worker) -> String {
     let head = super::clip(&worker.head, HEAD_COLUMNS);
     match worker.running {
         true => format!(" {head} · type a message for it · enter sends · esc back to the pane"),
         false => format!(" {head} has finished and takes no messages · esc back to the pane"),
     }
-}
-
-#[derive(Debug, Default, Clone)]
-struct Draft {
-    text: String,
-    /// A byte offset into `text`, always on a character boundary.
-    cursor: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,13 +68,14 @@ pub struct Answering {
 
 #[derive(Debug, Default)]
 pub struct Composer {
-    drafts: HashMap<String, Draft>,
+    drafts: HashMap<String, Field>,
     answering: HashMap<String, Answering>,
+    pub pictures: Pictures,
 }
 
 impl Composer {
     pub fn text(&self, pane: &str) -> &str {
-        self.drafts.get(pane).map(|d| d.text.as_str()).unwrap_or_default()
+        self.drafts.get(pane).map(Field::text).unwrap_or_default()
     }
 
     /// **Whether a bare keystroke still belongs to a pending prompt.** An empty box means the
@@ -125,12 +114,10 @@ impl Composer {
     /// were typed first, and `input` would have appended this draft to them anyway.
     pub fn take(&mut self, pane: &str, text: &str) {
         let draft = self.drafts.entry(pane.to_string()).or_default();
-        let after = std::mem::take(&mut draft.text);
-        draft.text = match after.is_empty() {
-            true => text.to_string(),
-            false => format!("{text} {after}"),
+        *draft = match draft.is_empty() {
+            true => Field::from(text),
+            false => Field::from(format!("{text} {}", draft.text()).as_str()),
         };
-        draft.cursor = draft.text.len();
     }
 
     pub fn replace(&mut self, pane: &str, text: &str) {
@@ -142,13 +129,33 @@ impl Composer {
 
     pub fn insert(&mut self, pane: &str, text: &str) {
         let draft = self.drafts.entry(pane.to_string()).or_default();
-        text.chars().for_each(|c| draft.insert(c));
+        draft.insert_str(text);
+    }
+
+    /// A picture's label, at the caret and apart from the words either side of it.
+    pub fn attach(&mut self, pane: &str, id: &str, name: &str) {
+        let label = self.pictures.add(pane, id, name);
+        let draft = self.drafts.entry(pane.to_string()).or_default();
+        let apart = draft.before().ends_with(|c: char| !c.is_whitespace());
+        let lead = if apart { " " } else { "" };
+        self.insert(pane, &format!("{lead}{label} "));
+    }
+
+    pub fn detach(&mut self, pane: &str, label: &str) {
+        if let Some(draft) = self.drafts.get_mut(pane)
+            && let Some(at) = draft.text().find(label)
+        {
+            let end = at + label.len();
+            let end = end + usize::from(draft.text()[end..].starts_with(' '));
+            draft.cut(at, end);
+        }
     }
 
     pub fn key(&mut self, pane: &str, key: KeyEvent) -> Typed {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let labels = self.pictures.labels(pane);
         let draft = self.drafts.entry(pane.to_string()).or_default();
         match key.code {
             // Return sends and a modifier with it writes the second line, which is what every
@@ -158,7 +165,7 @@ impl Composer {
                 Typed::Changed
             }
             KeyCode::Enter => {
-                let text = draft.text.trim_end().to_string();
+                let text = draft.text().trim_end().to_string();
                 if let Some(form) = self.answering.get_mut(pane).and_then(|a| a.form.as_mut()) {
                     return match form.take(&text) {
                         Ok(Filled::Next) => {
@@ -193,32 +200,32 @@ impl Composer {
                 Typed::Changed
             }
             KeyCode::Backspace => {
-                draft.backspace();
+                draft.backspace(&labels);
                 Typed::Changed
             }
             KeyCode::Delete => {
-                draft.delete();
+                draft.delete(&labels);
                 Typed::Changed
             }
             KeyCode::Left => {
-                draft.step(false);
+                draft.step(false, &labels);
                 Typed::Changed
             }
             KeyCode::Right => {
-                draft.step(true);
+                draft.step(true, &labels);
                 Typed::Changed
             }
             KeyCode::Home => {
-                draft.cursor = 0;
+                draft.home();
                 Typed::Changed
             }
             KeyCode::End => {
-                draft.cursor = draft.text.len();
+                draft.end();
                 Typed::Changed
             }
             // An empty box has nothing to give up, so esc is the router's — it is how a mode is
             // left, and a composer that swallowed it would strand the operator in one.
-            KeyCode::Esc if !draft.text.is_empty() || self.answering.contains_key(pane) => {
+            KeyCode::Esc if !draft.is_empty() || self.answering.contains_key(pane) => {
                 self.drafts.remove(pane);
                 self.answering.remove(pane);
                 Typed::Changed
@@ -236,110 +243,81 @@ impl Composer {
         if !writes {
             return 0;
         }
-        let inner = width.saturating_sub(2).max(1);
-        let text = self.text(pane);
-        if text.is_empty() {
+        let Some(draft) = self.drafts.get(pane).filter(|draft| !draft.is_empty()) else {
             return 1;
-        }
-        let lead = worker.map(|w| Span::raw(lead(w)).width()).unwrap_or_default();
-        let rows: usize = text
-            .split('\n')
-            .enumerate()
-            .map(|(at, line)| {
-                let lead = if at == 0 { lead } else { 0 };
-                (lead + line.chars().count()).div_ceil(inner as usize).max(1)
-            })
-            .sum();
-        (rows as u16).clamp(1, MOST_ROWS)
+        };
+        let lead = Span::raw(self.lead(pane, width, worker)).width();
+        let rows = laid(draft, true, lead, width as usize).rows.len();
+        rows.min(MOST_ROWS as usize) as u16
     }
 
+    /// Whose words these are, in front of the first row of them.
+    fn lead(&self, pane: &str, width: u16, worker: Option<&Worker>) -> String {
+        let whose = match (self.answering.get(pane), worker) {
+            (Some(Answering { form: Some(form), .. }), _) => format!("{} · esc cancels ", form.hint()),
+            (Some(a), _) => format!("{} · esc cancels ", a.label),
+            (None, Some(worker)) => {
+                let head = super::clip(&worker.head, HEAD_COLUMNS);
+                match worker.running {
+                    true => format!("{head} "),
+                    false => format!("{head} has finished "),
+                }
+            }
+            (None, None) => String::new(),
+        };
+        format!(" {}\u{203a} ", super::clip(&whose, width as usize / 2))
+    }
+
+    /// `caret` is whether the keys come here: one of several panes has them.
     pub fn render(
         &self,
         buf: &mut Buffer,
         area: Rect,
         pane: &str,
         theme: &Theme,
-        writes: bool,
+        caret: bool,
         worker: Option<&Worker>,
     ) {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let text = self.text(pane);
         let answering = self.answering.get(pane);
-        let body = match (writes, text.is_empty()) {
-            (false, _) => return,
-            (true, true) => {
-                let hint = match answering {
-                    None if let Some(worker) = worker => hint(worker),
-                    Some(Answering { form: Some(form), .. }) => {
-                        format!(" {} · enter takes it · esc cancels", form.hint())
-                    }
-                    Some(a) if a.multi => format!(
-                        " {} · type the answer · enter sends it with the ticked ones · esc cancels",
-                        a.label
-                    ),
-                    Some(a) => format!(" {} · type the answer · enter sends · esc cancels", a.label),
-                    None => " type a reply · enter sends · alt+enter for a new line".to_string(),
-                };
-                Line::from(Span::styled(hint, Style::default().fg(theme.mute).bg(theme.bar)))
-            }
-            (true, false) => Line::from(vec![
-                Span::styled(
-                    match answering {
-                        Some(Answering { form: Some(form), .. }) => {
-                            format!(" {} · esc cancels \u{203a} ", form.hint())
-                        }
-                        Some(a) => format!(" {} · esc cancels \u{203a} ", a.label),
-                        None => worker.map_or_else(|| " \u{203a} ".to_string(), lead),
-                    },
-                    Style::default()
-                        .fg(theme.accent)
-                        .bg(theme.bar)
-                        .add_modifier(Modifier::BOLD),
+        let bar = Style::default().bg(theme.bar);
+        let Some(draft) = self.drafts.get(pane).filter(|draft| !draft.is_empty()) else {
+            let hint = match answering {
+                None if let Some(worker) = worker => hint(worker),
+                Some(Answering { form: Some(form), .. }) => {
+                    format!(" {} · enter takes it · esc cancels", form.hint())
+                }
+                Some(a) if a.multi => format!(
+                    " {} · type the answer · enter sends it with the ticked ones · esc cancels",
+                    a.label
                 ),
-                Span::styled(text, Style::default().fg(theme.text).bg(theme.bar)),
-            ]),
-        };
-        Paragraph::new(body)
-            .wrap(Wrap { trim: false })
-            .style(Style::default().bg(theme.bar))
-            .render(area, buf);
-    }
-}
-
-impl Draft {
-    fn insert(&mut self, c: char) {
-        self.text.insert(self.cursor, c);
-        self.cursor += c.len_utf8();
-    }
-
-    fn backspace(&mut self) {
-        let Some(prev) = self.text[..self.cursor].chars().next_back() else {
+                Some(a) => format!(" {} · type the answer · enter sends · esc cancels", a.label),
+                None => " type a reply · enter sends · alt+enter for a new line".to_string(),
+            };
+            Paragraph::new(Line::from(Span::styled(hint, bar.fg(theme.mute))))
+                .wrap(Wrap { trim: false })
+                .style(bar)
+                .render(area, buf);
             return;
         };
-        self.cursor -= prev.len_utf8();
-        self.text.remove(self.cursor);
-    }
-
-    fn delete(&mut self) {
-        if self.cursor < self.text.len() {
-            self.text.remove(self.cursor);
-        }
-    }
-
-    fn step(&mut self, forward: bool) {
-        match forward {
-            true => {
-                if let Some(next) = self.text[self.cursor..].chars().next() {
-                    self.cursor += next.len_utf8();
-                }
+        let lead = self.lead(pane, area.width, worker);
+        let laid = laid(draft, caret, Span::raw(&lead).width(), area.width as usize);
+        let top = (laid.caret + 1).saturating_sub(area.height as usize);
+        let rows = laid.rows.into_iter().enumerate().skip(top);
+        let lines = rows.map(|(i, row)| {
+            let words = Span::styled(row, bar.fg(theme.text));
+            match i {
+                0 => Line::from(vec![
+                    Span::styled(lead.clone(), bar.fg(theme.accent).add_modifier(Modifier::BOLD)),
+                    words,
+                ]),
+                _ => Line::from(words),
             }
-            false => {
-                if let Some(prev) = self.text[..self.cursor].chars().next_back() {
-                    self.cursor -= prev.len_utf8();
-                }
-            }
-        }
+        });
+        Paragraph::new(lines.take(area.height as usize).collect::<Vec<_>>())
+            .style(bar)
+            .render(area, buf);
     }
 }

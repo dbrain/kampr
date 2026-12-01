@@ -2,7 +2,8 @@ use crate::layout::{Layouts, tab_of};
 use crate::live::{self, Live};
 use crate::procs;
 use crate::reflow::{self, Views};
-use crate::resume::{self, Resumable, Resume};
+use crate::resume::{self, CLOSED, Resumable, Resume, Taken};
+use crate::saver::{self, Kept, Saver};
 use crate::screen::Screen;
 use crate::watcher::{self, Change};
 use crate::workspaces::{WORKSPACE_PREFIX, Workspaces};
@@ -32,8 +33,6 @@ const LOST_DEPTH: usize = 64;
 /// The herdr provider's cap on listed hits, for the same reason: `total` still counts them all.
 const LISTED: usize = 32;
 const ORPHANED: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
-/// Left in a session by `close`, so its end is one somebody asked for and not one to read about.
-const CLOSED: &str = "closed";
 
 /// The node's screen-reading dialog detector, handed in because it lives above this crate.
 pub type Blocked = Arc<dyn Fn(Option<&str>, &str) -> bool + Send + Sync>;
@@ -103,18 +102,20 @@ pub struct NewSession {
 pub struct NativeProvider {
     pub(crate) inner: Arc<Inner>,
     watch: Mutex<Option<watcher::Watcher>>,
+    saver: Mutex<Option<Saver>>,
 }
 
 pub(crate) struct Inner {
     pub(crate) config: NativeConfig,
-    lives: Mutex<HashMap<String, Arc<Live>>>,
+    pub(crate) lives: Mutex<HashMap<String, Arc<Live>>>,
+    pub(crate) kept: Mutex<Kept>,
     /// Each token this node issued, by session id, from before its keeper starts: the directory
     /// watcher can adopt a session before `resume.token` can be written into it.
     tokens: Mutex<HashMap<String, kampr_core::resume::Token>>,
     holds: Mutex<HashMap<String, Hold>>,
     lease: AtomicU64,
     lost: broadcast::Sender<(String, u64)>,
-    topology: watch::Sender<u64>,
+    pub(crate) topology: watch::Sender<u64>,
     views: Views,
     pub(crate) layouts: Mutex<Layouts>,
     pub(crate) workspaces: Mutex<Workspaces>,
@@ -136,6 +137,7 @@ impl NativeProvider {
             .with_context(|| format!("creating {}", config.root.display()))?;
         let inner = Arc::new(Inner {
             lives: Mutex::new(HashMap::new()),
+            kept: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             holds: Mutex::new(HashMap::new()),
             lease: AtomicU64::new(1),
@@ -155,9 +157,14 @@ impl NativeProvider {
                 inner.changed(changes);
             }
         });
+        if let Some(resume) = &inner.config.resume {
+            resume.settle();
+        }
+        let saver = saver::spawn(&inner);
         Ok(Self {
             inner,
             watch: Mutex::new(watch),
+            saver: Mutex::new(saver),
         })
     }
 
@@ -186,9 +193,14 @@ impl NativeProvider {
     }
 
     pub fn shutdown(&self) {
-        self.inner.closing.store(true, Ordering::SeqCst);
-        // Joined outside the lives lock: a rescan the watcher is part way through takes it.
+        if self.inner.closing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // Joined outside the lives lock: a rescan the watcher is part way through takes it, and so
+        // does a save.
         drop(self.watch.lock().unwrap().take());
+        drop(self.saver.lock().unwrap().take());
+        self.inner.keep_shells(true);
         for stream in self.inner.streams.lock().unwrap().drain(..) {
             stream.abort();
         }
@@ -199,6 +211,10 @@ impl NativeProvider {
     }
 
     pub async fn create(&self, new: NewSession) -> Result<String> {
+        self.create_after(new, Vec::new()).await
+    }
+
+    async fn create_after(&self, new: NewSession, before: Vec<u8>) -> Result<String> {
         if new.argv.is_empty() {
             bail!("a native session needs a command");
         }
@@ -229,7 +245,7 @@ impl NativeProvider {
         let config = self.inner.config.clone();
         let session = tokio::task::spawn_blocking(move || {
             let launch = config.launch.unwrap_or_else(Launch::auto);
-            kampr_keep::spawn(&config.root, spec, launch, &config.keeper)
+            kampr_keep::spawn_after(&config.root, spec, launch, &config.keeper, &before)
         })
         .await??;
         if let Some(token) = token
@@ -260,53 +276,68 @@ impl NativeProvider {
         Ok(())
     }
 
-    /// What a boot left behind that a person can bring back (docs/25), which is every stored
-    /// command whose session is gone.
+    /// What a boot or a crash left behind that a person can bring back (docs/25): every stored
+    /// command, and every shell, whose session no longer stands.
     pub fn resumable(&self) -> Vec<Resumable> {
+        self.inner.keep_shells(false);
         match &self.inner.config.resume {
-            Some(resume) => resume::listed(resume, &self.session_ids()),
+            Some(resume) => resume::listed(resume, &self.standing()),
             None => Vec::new(),
         }
     }
 
-    /// Starts what `id` (from [`Self::resumable`]) names as a new session; the program reports
-    /// again from there. A record is spent once taken, whatever becomes of the run.
+    /// Starts what `id` (from [`Self::resumable`]) names as a new session; a program reports
+    /// again from there. A program's record is spent once taken, whatever becomes of the run.
     pub async fn resume(&self, id: &str) -> Result<String> {
         let resume = self.inner.config.resume.as_ref().context("resume is off")?;
-        let (label, owner) = resume::take(resume, &self.session_ids(), id)
-            .with_context(|| format!("{id} cannot be resumed"))?;
-        self.create(NewSession {
-            argv: resume::launch_argv(&owner.command),
-            cwd: owner.command.cwd,
-            label,
-            cols: 80,
-            rows: 24,
+        let taken =
+            resume::take(resume, &self.standing(), id).with_context(|| resume.refused(id, "resumed"))?;
+        let (cols, rows) = taken.size();
+        let new = NewSession {
+            argv: taken.argv(),
+            cwd: taken.cwd(),
+            label: taken.label(),
+            cols,
+            rows,
+            workspace: self.inner.workspace_again(&taken),
             ..NewSession::default()
-        })
-        .await
+        };
+        let pane = match self.create_after(new, taken.before()).await {
+            Ok(pane) => pane,
+            Err(e) => {
+                resume::give_back(resume, id, &taken);
+                return Err(e);
+            }
+        };
+        let session = id.split('/').next().unwrap_or_default();
+        self.inner.replaces(resume, session, taken, &pane);
+        Ok(pane)
     }
 
     /// Spends what `id` names without running it, the way a resume that failed is spent.
     pub fn dismiss(&self, id: &str) -> Result<()> {
         let resume = self.inner.config.resume.as_ref().context("resume is off")?;
-        resume::take(resume, &self.session_ids(), id)
+        resume::take(resume, &self.standing(), id)
             .map(drop)
-            .with_context(|| format!("{id} cannot be dismissed"))
+            .with_context(|| resume.refused(id, "dismissed"))
     }
 
-    /// `[native] resume = "auto"`: everything `resumable` lists, started now.
+    /// `[native] resume = "auto"`: what `resumable` lists and was taken by a boot or a crash,
+    /// started now. What a signal killed is only offered: running it again may be what it died of.
     pub async fn resume_all(&self) {
         for record in self.resumable() {
+            let session = record.id.split('/').next().unwrap_or_default();
+            if !resume::gone(&self.inner.config.root, session) {
+                continue;
+            }
             if let Err(e) = self.resume(&record.id).await {
                 tracing::warn!(record = %record.id, error = %format!("{e:#}"), "resuming after a restart");
             }
         }
     }
 
-    fn session_ids(&self) -> std::collections::HashSet<String> {
-        kampr_keep::list(&self.inner.config.root)
-            .map(|sessions| sessions.iter().map(|s| s.id().to_string()).collect())
-            .unwrap_or_default()
+    fn standing(&self) -> std::collections::HashSet<String> {
+        resume::standing(&self.inner.config.root)
     }
 
     /// Refuses a live session, as `fleet.forget` does: forgetting one would leave a program
@@ -420,9 +451,56 @@ impl NativeProvider {
     }
 
     pub fn rename(&self, pane: &str, label: Option<&str>) -> Result<()> {
+        self.edit_spec(pane, |spec| {
+            spec.label = label.map(str::to_string).filter(|l| !l.trim().is_empty());
+        })
+    }
+
+    /// Where the session's foreground job is now, or where it was started.
+    pub fn cwd_of(&self, pane: &str) -> Option<String> {
+        self.running_child(pane)
+            .and_then(procs::foreground)
+            .and_then(|fg| procs::cwd(fg.pid))
+            .or_else(|| self.session(pane)?.spec().ok()?.cwd)
+    }
+
+    /// Every running session in `dir` or below it, as its pane and what to call it. A headless
+    /// Claude is one, whose pane another provider lists.
+    pub fn running_in(&self, dir: &Path) -> Vec<(Option<String>, String)> {
+        let Ok(dir) = dir.canonicalize() else {
+            return Vec::new();
+        };
+        let sessions = kampr_keep::list(&self.inner.config.root).unwrap_or_default();
+        sessions
+            .iter()
+            .filter(|s| s.exit().is_none() && s.alive())
+            .filter_map(|session| {
+                let spec = session.spec().ok()?;
+                let pane = format!("{PREFIX}{}", session.id());
+                let cwd = PathBuf::from(self.cwd_of(&pane)?).canonicalize().ok()?;
+                let name = spec.label.unwrap_or_else(|| match spec.mode {
+                    Mode::Pipe => "a Claude with no terminal".to_string(),
+                    _ => pane.clone(),
+                });
+                cwd.starts_with(&dir)
+                    .then(|| ((spec.mode != Mode::Pipe).then_some(pane), name))
+            })
+            .collect()
+    }
+
+    /// The screen and the scrollback emptied but for the line the cursor is on, for every watcher
+    /// and every replay. Nothing is typed and no size is claimed.
+    pub async fn clear(&self, pane: &str) -> Result<()> {
+        let live = self.live(pane)?;
+        tokio::task::spawn_blocking(move || live.clear()).await??;
+        self.inner.bump();
+        Ok(())
+    }
+
+    pub(crate) fn edit_spec(&self, pane: &str, edit: impl FnOnce(&mut Spec)) -> Result<()> {
         let session = self.require(pane)?;
         let mut spec = session.spec()?;
-        spec.label = label.map(str::to_string).filter(|l| !l.trim().is_empty());
+        edit(&mut spec);
         let path = session.path().join("spec.json");
         let tmp = session.path().join("spec.json.tmp");
         std::fs::write(&tmp, serde_json::to_vec(&spec)?)?;
@@ -444,6 +522,14 @@ impl NativeProvider {
 
     pub fn visible(&self, pane: &str) -> Option<String> {
         Some(self.live(pane).ok()?.with_screen(visible))
+    }
+
+    /// The grid, caret and all, of a pane nobody need be watching.
+    pub fn screen(&self, pane: &str) -> Option<kampr_core::Screen> {
+        let (size, frame) = self.live(pane).ok()?.with_screen(|s| (s.size(), s.frame_full()));
+        let mut term = kampr_term::Emulator::new(size.0, size.1);
+        term.feed(&frame);
+        Some(kampr_core::Screen::of(&term))
     }
 
     pub fn session(&self, pane: &str) -> Option<SessionDir> {
@@ -518,6 +604,11 @@ impl Drop for NativeProvider {
 }
 
 impl Inner {
+    fn present(&self) -> Result<BTreeSet<String>> {
+        let sessions = kampr_keep::list(&self.config.root)?;
+        Ok(sessions.iter().map(|s| format!("{PREFIX}{}", s.id())).collect())
+    }
+
     pub(crate) fn bump(&self) {
         self.topology.send_modify(|n| *n += 1);
     }
@@ -556,6 +647,46 @@ impl Inner {
         PaneStream::supervised(rx, task)
     }
 
+    fn workspace_again(&self, taken: &Taken) -> Option<String> {
+        let Taken::Shell(shell) = taken else {
+            return None;
+        };
+        let (id, name) = shell.workspace.as_ref()?;
+        self.workspaces.lock().unwrap().again(id, name).ok()
+    }
+
+    /// `pane` is what became of `session`: it takes its place in its tab, and the lost session,
+    /// whose screen the new one starts with, goes. A program starts with nothing, so the session it
+    /// died in stays to be read.
+    fn replaces(&self, resume: &Resume, session: &str, taken: Taken, pane: &str) {
+        let (Taken::Shell(shell), Some(shells)) = (taken, resume.kept_shells()) else {
+            return;
+        };
+        let was = format!("{PREFIX}{session}");
+        shells.renamed(&was, pane);
+        if let Some(tab) = shell.tab {
+            let alive = resume::standing(&self.config.root)
+                .iter()
+                .map(|id| format!("{PREFIX}{id}"))
+                .collect();
+            let put = self
+                .layouts
+                .lock()
+                .unwrap()
+                .put_back(tab.renamed(&was, pane), &alive);
+            if let Err(e) = put {
+                tracing::warn!(pane, error = %format!("{e:#}"), "putting a session back in its tab");
+            }
+        }
+        let left = SessionDir::at(self.config.root.join(session));
+        if left.path().exists()
+            && let Err(e) = self.remove(&left)
+        {
+            tracing::warn!(session, error = %format!("{e:#}"), "cannot forget a lost session");
+        }
+        self.bump();
+    }
+
     /// Closing a session on purpose is the person saying it needs no resuming.
     fn unresume(&self, session: &str) {
         if let Some(resume) = &self.config.resume {
@@ -563,11 +694,17 @@ impl Inner {
         }
     }
 
+    /// The directory first: a save that finds it gone keeps nothing, and one before that is removed.
     fn forget(&self, session: &SessionDir) -> Result<()> {
+        let removed = self.remove(session);
+        self.unresume(session.id());
+        removed
+    }
+
+    fn remove(&self, session: &SessionDir) -> Result<()> {
         if let Some(live) = self.lives.lock().unwrap().remove(session.id()) {
             live.stop();
         }
-        self.unresume(session.id());
         self.holds
             .lock()
             .unwrap()
@@ -801,8 +938,7 @@ impl Provider for NativeProvider {
                 .filter_map(|session| inner.pane_info(session, lives.get(session.id()).map(Arc::as_ref)))
                 .collect();
             let mut layouts = inner.layouts.lock().unwrap();
-            let present = sessions.iter().map(|s| format!("{PREFIX}{}", s.id())).collect();
-            if let Err(e) = layouts.keep(&present) {
+            if let Err(e) = layouts.keep(|| inner.present()) {
                 tracing::warn!(error = %format!("{e:#}"), "cannot keep the native layouts");
             }
             let mut tiles = layouts.tiles();

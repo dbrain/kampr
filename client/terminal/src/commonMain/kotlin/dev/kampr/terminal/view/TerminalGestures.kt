@@ -28,11 +28,11 @@ import kotlin.math.abs
 // there is no button for it, the way a terminal emulator behaves.
 internal suspend fun PointerInputScope.terminalGestures(
     session: PaneSession,
-    presets: ZoomPresets,
-    paint: PaintRect,
+    presets: () -> ZoomPresets,
+    paint: () -> PaintRect,
     probe: GridProbe,
     rows: SurfaceRows,
-    toPane: PaneScroll? = null,
+    toPane: () -> PaneScroll?,
     onTap: (Offset) -> Unit,
 ) {
     val view = session.view
@@ -79,7 +79,10 @@ internal suspend fun PointerInputScope.terminalGestures(
         var travel = press.travel
         var multi = false
         var event: PointerEvent
-        toPane?.rest()
+        var last = down.position
+        val lock = AxisLock()
+        currentEvent.changes.firstOrNull { it.id == down.id }?.let { lock.take(it.position - down.position) }
+        toPane()?.rest()
         do {
             event = awaitPointerEvent()
             if (event.changes.any { it.isConsumed }) break
@@ -90,32 +93,34 @@ internal suspend fun PointerInputScope.terminalGestures(
                 val centroid = event.calculateCentroid(useCurrent = true)
                 view.pinch(centroid.x, centroid.y, pan.x, pan.y, event.calculateZoom())
             } else if (pan != Offset.Zero) {
-                val before = view.scrollY
-                view.scrollBy(pan.x, pan.y)
+                val along = lock.take(pan)
+                val left = view.scrollBy(along.x, along.y)
                 travel += abs(pan.x) + abs(pan.y)
                 // The surface underneath is spent, so the rest of the drag belongs to whatever is
                 // drawing the pane — the same hand-off the wheel makes, by distance rather than by
                 // notch. Only a harness measured to take it is ever given one; `toPane` is null
                 // everywhere else, which is every pane Kampr holds the history for itself.
-                if (toPane != null && pan.y != 0f && view.scrollY == before) {
+                val program = toPane()
+                if (program != null && left != 0f) {
                     val cell = probe.screenCellAt(pressed.first().position)
-                    toPane.refused(pan.y, probe.cellHeight, cell.col, cell.row)
+                    program.refused(left, probe.cellHeight, cell.col, cell.row)
                 }
             }
-            pressed.firstOrNull()?.let { tracker.addPosition(it.uptimeMillis, it.position) }
+            pressed.firstOrNull()?.let {
+                last = it.position
+                tracker.addPosition(it.uptimeMillis, it.position)
+            }
             event.changes.forEach { if (it.positionChanged()) it.consume() }
         } while (event.changes.any { it.pressed })
 
-        view.settle(presets, paint.contentBottom)
+        view.settle(presets(), paint().contentBottom)
         val dragged = travel > viewConfiguration.touchSlop
         when {
             !dragged && !multi -> if (!braking) onTap(down.position)
 
             !multi -> {
                 val velocity = tracker.calculateVelocity()
-                view.velocityX = velocity.x
-                view.velocityY = velocity.y
-                view.fling()
+                view.fling(last, lock.along(Offset(velocity.x, velocity.y)))
             }
         }
         session.reclaimKeyboard()

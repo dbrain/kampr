@@ -132,6 +132,8 @@ pub enum ConvoUpdate {
         id: String,
         at: u64,
         text: String,
+        /// The text is the beginning of what the node serves, and replaces what is held.
+        start: bool,
         ended: Option<TaskEnd>,
     },
     State(String),
@@ -184,6 +186,7 @@ pub fn decode(t: &str, message: &Value) -> Option<(String, ConvoUpdate)> {
             id: text(message, "id")?,
             at: message["at"].as_u64().unwrap_or_default(),
             text: text(message, "text").unwrap_or_default(),
+            start: message["start"].as_bool().unwrap_or_default(),
             ended: field(message, "ended"),
         },
         "convo.state" => ConvoUpdate::State(text(message, "state")?),

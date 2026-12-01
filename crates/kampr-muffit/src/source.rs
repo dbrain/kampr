@@ -185,7 +185,13 @@ fn update_of(update: follow::Update) -> Update {
         follow::Update::SubTurns { id, turns } => Update::SubTurns { id, turns },
         follow::Update::State(state) => Update::State(state),
         follow::Update::Tasks(tasks) => Update::Tasks(tasks),
-        follow::Update::TaskOutput { id, at, text, ended } => Update::TaskOutput { id, at, text, ended },
+        follow::Update::TaskOutput { id, at, text, ended } => Update::TaskOutput {
+            id,
+            at,
+            text,
+            start: false,
+            ended,
+        },
         follow::Update::Trouble(trouble) => Update::Trouble(trouble),
         follow::Update::Session(facts) => Update::Session(facts),
         follow::Update::Controls(controls) => Update::Controls(controls),
@@ -193,6 +199,7 @@ fn update_of(update: follow::Update) -> Update {
         follow::Update::Context(context) => Update::Context(context),
         follow::Update::Cost(cost) => Update::Cost(cost),
         follow::Update::Live(live) => Update::Live(live),
+        follow::Update::Standing => Update::Standing,
         follow::Update::Acted { action, ok, text } => Update::Acted { action, ok, text },
         follow::Update::Said {
             sub,
@@ -337,7 +344,7 @@ mod tests {
             cursor: None,
             more: false,
         };
-        let cases: [(follow::Update, Update); 21] = [
+        let cases: [(follow::Update, Update); 22] = [
             (follow::Update::Page(page.clone()), Update::Page(page.clone())),
             (
                 follow::Update::Turns(page.turns.clone()),
@@ -426,10 +433,12 @@ mod tests {
                     id: "call_7".into(),
                     at: 3,
                     text: "a line".into(),
+                    start: false,
                     ended: None,
                 },
             ),
             (follow::Update::Trouble(None), Update::Trouble(None)),
+            (follow::Update::Standing, Update::Standing),
             (
                 follow::Update::Session(SessionFacts {
                     id: "s1".into(),

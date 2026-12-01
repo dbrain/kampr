@@ -175,6 +175,7 @@ struct View<'a> {
     host_alt: bool,
     shown: Option<Cropped>,
     answers_from: u64,
+    cleared: Option<u64>,
 }
 
 impl<'a> View<'a> {
@@ -192,6 +193,7 @@ impl<'a> View<'a> {
             host_alt: false,
             shown: None,
             answers_from,
+            cleared: replay::cleared_at(session.path()),
         })
     }
 
@@ -263,6 +265,7 @@ impl<'a> View<'a> {
                         return Ok(None);
                     }
                     self.reader.wait(IDLE)?;
+                    self.follow_clear(&mut buf)?;
                     self.reconcile()?;
                 }
             }
@@ -343,6 +346,30 @@ impl<'a> View<'a> {
         self.screen = resumed.screen;
         self.reader = resumed.reader;
         Ok(())
+    }
+
+    /// The node's clear is in no byte of the log, so it is taken up from the checkpoint it left, and
+    /// the bytes since are fed again without being answered or passed on a second time.
+    fn follow_clear(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        let cleared = replay::cleared_at(self.session.path());
+        let upto = self.reader.offset();
+        if cleared <= self.cleared || cleared.is_some_and(|at| at > upto) {
+            return Ok(());
+        }
+        self.cleared = cleared;
+        self.resume()?;
+        while self.reader.offset() < upto {
+            let left = usize::try_from(upto - self.reader.offset()).unwrap_or(buf.len());
+            let most = left.min(buf.len());
+            match self.reader.read(&mut buf[..most])? {
+                Replay::Data(n) => drop(self.screen.feed(&buf[..n])),
+                Replay::Resize(to) => self.screen.resize(to.cols, to.rows),
+                Replay::Truncated { .. } => self.resume()?,
+                Replay::CaughtUp => break,
+            }
+        }
+        self.out.write_all(b"\x1b[3J")?;
+        self.repaint()
     }
 
     fn reconcile(&mut self) -> io::Result<()> {

@@ -26,7 +26,7 @@ pub enum FanOutError {
 /// can be asked of: a peer being served from memory with its link down. Those are not queued
 /// either, because a command that runs when a host comes back hours later is a command nobody is
 /// watching.
-pub fn fan_out(command: &str, herd: &Herd) -> Result<Vec<Value>, FanOutError> {
+pub fn fan_out(command: &str, cwd: Option<&str>, herd: &Herd) -> Result<Vec<Value>, FanOutError> {
     let line = command.trim();
     if line.is_empty() {
         return Err(FanOutError::Empty);
@@ -35,12 +35,16 @@ pub fn fan_out(command: &str, herd: &Herd) -> Result<Vec<Value>, FanOutError> {
     let cohort = ulid::Ulid::generate().to_string();
     let ops: Vec<Value> = targets(herd)
         .map(|node| {
-            json!({
+            let mut op = json!({
                 "op": "fleet.run",
                 "node": node.id,
                 "cohort": cohort,
                 "command": line,
-            })
+            });
+            if let Some(cwd) = cwd {
+                op["cwd"] = json!(cwd);
+            }
+            op
         })
         .collect();
     if ops.is_empty() {
@@ -50,7 +54,9 @@ pub fn fan_out(command: &str, herd: &Herd) -> Result<Vec<Value>, FanOutError> {
 }
 
 pub fn targets(herd: &Herd) -> impl Iterator<Item = &NodeEntry> {
-    herd.nodes.iter().filter(|node| node.is_reachable())
+    herd.ordered_nodes()
+        .into_iter()
+        .filter(|node| node.is_reachable())
 }
 
 /// The one thing checked before a line reaches five machines: that its quotes close.
@@ -201,9 +207,12 @@ mod tests {
 
     #[test]
     fn one_command_becomes_one_op_per_online_node_sharing_a_cohort() {
-        let ops = fan_out("pacman -Syu", &herd(&[("a", true), ("b", true)])).expect("ops");
+        let ops = fan_out("pacman -Syu", None, &herd(&[("a", true), ("b", true)])).expect("ops");
         assert_eq!(ops.len(), 2);
         assert_eq!(ops[0]["command"], json!("pacman -Syu"));
+        assert!(ops[0].get("cwd").is_none());
+        let there = fan_out("ls", Some("/srv"), &herd(&[("a", true)])).expect("ops");
+        assert_eq!(there[0]["cwd"], "/srv");
         assert_eq!(ops[0]["cohort"], ops[1]["cohort"], "one run, one cohort");
         assert_ne!(ops[0]["node"], ops[1]["node"]);
     }
@@ -213,7 +222,7 @@ mod tests {
         // The correction: `online` is herdr's health, and a fleet run does not need herdr. A
         // machine sitting right there was being skipped for a reason that had nothing to do with
         // whether it could run the command.
-        let ops = fan_out("uptime", &reachability(&[("a", false, Some(true))])).expect("ops");
+        let ops = fan_out("uptime", None, &reachability(&[("a", false, Some(true))])).expect("ops");
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0]["node"], "a");
     }
@@ -222,20 +231,20 @@ mod tests {
     fn an_older_node_that_does_not_say_falls_back_to_online() {
         // Additive: a node from before the field behaves exactly as it did.
         assert_eq!(
-            fan_out("uptime", &reachability(&[("a", true, None)]))
+            fan_out("uptime", None, &reachability(&[("a", true, None)]))
                 .expect("ops")
                 .len(),
             1
         );
         assert_eq!(
-            fan_out("uptime", &reachability(&[("a", false, None)])),
+            fan_out("uptime", None, &reachability(&[("a", false, None)])),
             Err(FanOutError::NowhereToRun)
         );
     }
 
     #[test]
     fn an_unreachable_node_is_skipped_rather_than_queued() {
-        let ops = fan_out("uptime", &herd(&[("a", true), ("b", false)])).expect("ops");
+        let ops = fan_out("uptime", None, &herd(&[("a", true), ("b", false)])).expect("ops");
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0]["node"], "a");
     }
@@ -243,21 +252,24 @@ mod tests {
     #[test]
     fn a_herd_with_nobody_home_is_an_error_and_not_an_empty_success() {
         assert_eq!(
-            fan_out("uptime", &reachability(&[("a", false, Some(false))])),
+            fan_out("uptime", None, &reachability(&[("a", false, Some(false))])),
             Err(FanOutError::NowhereToRun)
         );
     }
 
     #[test]
     fn nothing_to_run_is_refused() {
-        assert_eq!(fan_out("   ", &herd(&[("a", true)])), Err(FanOutError::Empty));
+        assert_eq!(
+            fan_out("   ", None, &herd(&[("a", true)])),
+            Err(FanOutError::Empty)
+        );
     }
 
     /// The operator's line reaches the node as they typed it, and nothing here splits it. That is
     /// the whole change: a pipeline is a pipeline.
     #[test]
     fn a_pipeline_reaches_the_node_as_one_line_rather_than_as_words() {
-        let ops = fan_out(r#"find . -name "*.rs" | wc -l"#, &herd(&[("a", true)])).expect("ops");
+        let ops = fan_out(r#"find . -name "*.rs" | wc -l"#, None, &herd(&[("a", true)])).expect("ops");
         assert_eq!(ops[0]["command"], json!(r#"find . -name "*.rs" | wc -l"#));
         assert!(
             ops[0].get("args").is_none(),
@@ -268,7 +280,7 @@ mod tests {
     #[test]
     fn an_unclosed_quote_is_refused_rather_than_fanned_out() {
         assert!(matches!(
-            fan_out(r#"echo "oops"#, &herd(&[("a", true)])),
+            fan_out(r#"echo "oops"#, None, &herd(&[("a", true)])),
             Err(FanOutError::Unbalanced(_))
         ));
     }

@@ -1,10 +1,13 @@
 mod act;
+mod board;
 mod chrome;
 mod copy;
 mod declared;
 mod docker;
 mod headless;
+mod hidden;
 mod host;
+mod strip;
 mod tiles;
 mod worker;
 
@@ -44,6 +47,10 @@ pub struct Options {
     /// untouched, which is as close as a cell-grid client gets to running the node's keymap —
     /// herdr's config is not on the wire and #296 measured that a client cannot read it back.
     pub prefix: KeyEvent,
+    /// Opens the switcher with no prefix, in front of the pane. `alt+g` because a shell's line
+    /// editor needs every easy `ctrl` chord (the web's `ctrl+k` is kill-line); `None` leaves it to
+    /// the pane.
+    pub goto: Option<KeyEvent>,
     /// Whether rung 2 of the fit ladder may write `CSI 8;rows;cols t` at all.
     pub resize: bool,
     /// Whether a pane this client is looking at is held at this terminal's own size for as long as
@@ -61,6 +68,7 @@ impl Default for Options {
         Self {
             theme: crate::theme::PHOSPHOR,
             prefix: crate::keymap::HERDR_PREFIX,
+            goto: Some(crate::keymap::GOTO),
             resize: true,
             match_view: true,
             toast: crate::alert::Delivery::Terminal,
@@ -72,7 +80,8 @@ impl Default for Options {
 impl Options {
     /// `KAMPR_TUI_SKIN=1` paints the pane's own 16 slots with kampr's Phosphor terminal skin
     /// instead of passing them through as ordinary SGR; `KAMPR_TUI_RESIZE=0` turns rung 2 of the
-    /// fit ladder off; `KAMPR_TUI_PREFIX=ctrl+a` moves the prefix off `ctrl+b`.
+    /// fit ladder off; `KAMPR_TUI_PREFIX=ctrl+a` moves the prefix off `ctrl+b`;
+    /// `KAMPR_TUI_GOTO=ctrl+k` moves the switcher's own chord and `off` gives it to the pane.
     pub fn from_env() -> Self {
         let on = |name: &str, default: bool| {
             std::env::var(name)
@@ -84,8 +93,13 @@ impl Options {
             theme: crate::theme::PHOSPHOR.skinned(on("KAMPR_TUI_SKIN", false)),
             prefix: std::env::var("KAMPR_TUI_PREFIX")
                 .ok()
-                .and_then(|name| prefix_named(&name))
+                .and_then(|name| chord_named(&name))
                 .unwrap_or(crate::keymap::HERDR_PREFIX),
+            goto: match std::env::var("KAMPR_TUI_GOTO").as_deref() {
+                Ok("off") => None,
+                Ok(name) => Some(chord_named(name).unwrap_or(crate::keymap::GOTO)),
+                Err(_) => Some(crate::keymap::GOTO),
+            },
             resize: on("KAMPR_TUI_RESIZE", true),
             match_view: on("KAMPR_TUI_MATCH", true),
             toast: alerts.delivery,
@@ -94,7 +108,22 @@ impl Options {
     }
 }
 
-fn prefix_named(name: &str) -> Option<KeyEvent> {
+impl Options {
+    /// `tui.toml`'s keys under what this process was told: an environment variable is the nearer.
+    fn keys(&self, file: Option<&toml::Value>) -> crate::keys::Keymap {
+        use crate::keys::Chord;
+        let mut keys = crate::keys::Keymap::configured(file);
+        if self.prefix != crate::keymap::HERDR_PREFIX {
+            keys.prefix = Chord::of(self.prefix);
+        }
+        if self.goto != Some(crate::keymap::GOTO) {
+            keys.goto = self.goto.map(Chord::of);
+        }
+        keys
+    }
+}
+
+fn chord_named(name: &str) -> Option<KeyEvent> {
     let (modifier, rest) = name.split_once('+')?;
     let mut chars = rest.chars();
     let ch = chars.next().filter(|_| chars.next().is_none())?;
@@ -125,11 +154,17 @@ pub enum Screen {
 /// A pane, and the grid a window is asking to hold it at.
 pub(super) type Claim = (String, u16, u16);
 
-/// A `manage` ack and, when the op was a match claim, the claim it answers. Nothing else on the
-/// ack says so: `id` names what an op created and a resize creates nothing.
+/// Whose op an ack answers. Nothing on the ack says so: `id` names what an op created and a resize
+/// creates nothing.
+pub(super) enum Asker {
+    Operator,
+    Claim(Claim),
+    Release,
+}
+
 pub(super) struct Acked {
     pub ack: Managed,
-    pub claim: Option<Claim>,
+    pub asker: Asker,
     /// The node an op was about, where its ack does not name one: `native.resumable`'s.
     pub about: Option<String>,
 }
@@ -153,9 +188,11 @@ pub struct App {
     pub declared: crate::convo::Declared,
     sheet: Option<crate::convo::Sheet>,
     new_claude: Option<crate::headless::NewClaude>,
-    /// What each node kept to resume after a reboot, and the nodes asked on this socket.
+    new_muffit: Option<crate::muffit::NewMuffit>,
+    /// What each node kept to resume after a reboot, and the nodes asked on this socket with the lost
+    /// sessions each had then.
     resumes: HashMap<String, Vec<crate::resume::Record>>,
-    asked_resumes: HashSet<String>,
+    asked_resumes: HashMap<String, HashSet<String>>,
     pub layout: Layout,
     focus: Option<String>,
     last: Option<String>,
@@ -169,6 +206,7 @@ pub struct App {
     /// is the whole cost of a frame and an allocation per frame in the draw path is a
     /// regression however much cleaner it reads.
     rings: HashMap<String, Vec<Vec<kampr_term::Cell>>>,
+    hidden: hidden::Hidden,
     views: HashMap<String, View>,
     sidebar_open: bool,
     prefs: crate::prefs::Prefs,
@@ -186,6 +224,7 @@ pub struct App {
     sidebar_top: usize,
     pick: usize,
     screen: Screen,
+    board: board::Board,
     zoomed: bool,
     /// Kampr's own mosaic, when the operator has assembled one: independent `observe` streams
     /// that may come from different sessions on different hosts. Empty means the focused pane's
@@ -240,7 +279,9 @@ pub struct App {
     help_top: usize,
     detail: Option<crate::docker::Detail>,
     host: Option<crate::host::HostMenu>,
-    opening: Option<String>,
+    /// The machine just moved, which the navigator stays on when the herd comes back reordered.
+    moving: Option<String>,
+    opening: Option<(String, std::time::Instant)>,
     quit: bool,
 }
 
@@ -250,7 +291,7 @@ impl App {
         Self {
             client,
             options,
-            router: Router::with_prefix(options.prefix),
+            router: Router::with(options.keys(None)),
             manage: Manage::new(),
             find: crate::find::Find::default(),
             switcher: crate::switcher::Switcher::default(),
@@ -265,8 +306,9 @@ impl App {
             declared: crate::convo::Declared::default(),
             sheet: None,
             new_claude: None,
+            new_muffit: None,
             resumes: HashMap::new(),
-            asked_resumes: HashSet::new(),
+            asked_resumes: HashMap::new(),
             layout: Layout::default(),
             focus: None,
             last: None,
@@ -274,6 +316,7 @@ impl App {
             scrolls: HashMap::new(),
             totals: HashMap::new(),
             rings: HashMap::new(),
+            hidden: hidden::Hidden::default(),
             views: HashMap::new(),
             sidebar_open: true,
             prefs: crate::prefs::Prefs::default(),
@@ -285,6 +328,7 @@ impl App {
             sidebar_top: 0,
             pick: 1,
             screen: Screen::Panes,
+            board: board::Board::default(),
             zoomed: false,
             pinned: Vec::new(),
             tiling: crate::mosaic::Tiling::default(),
@@ -310,6 +354,7 @@ impl App {
             help_top: 0,
             detail: None,
             host: None,
+            moving: None,
             opening: None,
             quit: false,
         }
@@ -329,6 +374,20 @@ impl App {
 
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
+        self.router = Router::with(self.options.keys(self.prefs.keys.as_ref()));
+        self.convo.launch_keys = self.router.keys.keys("open-launched");
+        self.convo.swap_keys = self.router.keys.swapping();
+        let unread = self.prefs.problems.iter().map(|why| format!("tui.toml · {why}"));
+        let keys = &self.router.keys.problems;
+        let keys = keys.iter().map(|why| format!("tui.toml [keys] · {why}"));
+        let problems: Vec<String> = unread.chain(keys).collect();
+        if let Some(first) = problems.first() {
+            let more = match problems.len() {
+                1 => String::new(),
+                n => format!(" · {} more in the help", n - 1),
+            };
+            self.note(format!("{first}{more}"));
+        }
         if let Some(mine) = self.prefs.toast {
             self.alerts.adopt(mine);
         }
@@ -439,6 +498,19 @@ impl App {
     /// one key, then the triage order so the rest of an empty query is the queue; then every
     /// container, whose pick opens its panel.
     pub(super) fn switch_items(&self) -> Vec<crate::switcher::Item> {
+        if self.switcher.commanding() {
+            return self
+                .router
+                .keys
+                .commands()
+                .map(|(bind, name, keys)| crate::switcher::Item {
+                    to: crate::switcher::Pick::Run(bind),
+                    name: name.replace('-', " "),
+                    place: keys,
+                    mark: crate::switcher::Mark::Command,
+                })
+                .collect();
+        }
         let recent = self.recent();
         let state = self.client.state();
         let herd = &state.herd;
@@ -463,7 +535,7 @@ impl App {
                 name: sidebar::row_name(p, false),
                 place: {
                     let node = herd.node(&p.node_id).map(|n| n.name.as_str()).unwrap_or("");
-                    match p.workspace.as_deref() {
+                    match p.workspace.as_deref().or(p.cwd.as_deref().map(sidebar::short)) {
                         Some(space) => format!("{space} · {node}"),
                         None => node.to_string(),
                     }
@@ -471,7 +543,7 @@ impl App {
                 mark: crate::switcher::Mark::Agent(p.agent_status),
             })
             .collect();
-        for node in herd.nodes.iter().filter(|n| n.is_serving()) {
+        for node in herd.ordered_nodes().into_iter().filter(|n| n.is_serving()) {
             for c in &node.containers {
                 let compose: Vec<&str> = [c.project.as_deref(), c.service.as_deref()]
                     .into_iter()
@@ -547,6 +619,8 @@ impl App {
                 self.follow_workers();
             }
             Event::Herd => {
+                self.hidden.counted(&self.client.state().herd.panes);
+                self.follow_moved();
                 self.refocus();
                 self.sync_watches();
                 self.watch_alerts();
@@ -559,8 +633,6 @@ impl App {
                 }
             }
             Event::Connected(_) => {
-                let node = self.client.state().node_name().to_string();
-                self.note(format!("connected to {node}"));
                 self.client.request_caps();
             }
             Event::Disconnected { reason } => {
@@ -581,6 +653,7 @@ impl App {
                 self.absorb_declared(event);
                 self.settle_answers();
                 self.unanswered(None);
+                self.pictures_lost(None);
             }
             // Not a second greeting: only the write affordances move, and they are gated on the
             // live role rather than on the one the greeting carried. A modal collecting an op a
@@ -591,6 +664,7 @@ impl App {
                 }
                 self.note(format!("this device is now {}", role.as_str()));
             }
+            Event::Error(failure) if self.beside_the_point(failure) || self.refuses_follow(failure) => {}
             Event::Error(failure) => {
                 self.note(failure.message.clone());
                 self.manage.observe(event);
@@ -598,6 +672,7 @@ impl App {
                     (failure.pane.as_deref(), failure.code.as_str())
                 {
                     self.unanswered(Some(pane));
+                    self.pictures_lost(Some(pane));
                 }
             }
             Event::Found {
@@ -614,6 +689,7 @@ impl App {
                     self.show_match(pane, from_bottom);
                 }
             }
+            Event::Pasted(answer) => self.picture_answered(answer),
             Event::Managed(_) | Event::Caps(_) => self.manage.observe(event),
             Event::Scrollback { pane, .. } => self.absorb_ring(pane),
             Event::ConvoFound {
@@ -735,9 +811,20 @@ impl App {
                 self.switcher.close();
                 self.go_to(to);
             }
-            Click::Dismiss => self.switcher.close(),
+            Click::Dismiss => {
+                self.switcher.close();
+                self.manage.close();
+            }
+            Click::Choose(i) => {
+                let went = self.manage.choose(i);
+                self.manage_went(went);
+            }
             Click::Pair => self.open_pairing(),
             Click::OpenHerd => self.open(Screen::Herd),
+            Click::Drawer => self.toggle_sidebar(),
+            Click::Swap => self.toggle_view(),
+            Click::Kept(id) => self.run_kept(&id),
+            Click::New => self.begin_manage(crate::keymap::Action::NewWorkspace),
             Click::Answer { pane, key, id } => self.press(&pane, &key, id),
             Click::Submit { pane, id } => self.submit(&pane, id.as_deref()),
             Click::Hooks { pane, act } => self.hooks(&pane, act),
@@ -746,6 +833,15 @@ impl App {
                 let modes = self.client.state().herd.pane(&pane).and_then(|e| e.modes);
                 if crate::mouse::hears_reports(modes) {
                     self.client.typed(&pane, &text);
+                }
+            }
+            Click::ArmedWheel { pane, up, cell, text } => {
+                let modes = self.client.state().herd.pane(&pane).and_then(|e| e.modes);
+                match crate::mouse::hears_reports(modes) {
+                    true => {
+                        self.client.typed(&pane, &text);
+                    }
+                    false => self.wheel(Some(pane), up, Some(cell)),
                 }
             }
             Click::Wheel { pane, up, cell } => self.wheel(pane, up, cell),
@@ -798,6 +894,9 @@ impl App {
             && self.convo.wheel(&pane, up, WHEEL as usize)
         {
             self.teardown();
+            if let Some(more) = up.then(|| self.convo.wheel_past(&pane)).flatten() {
+                self.load(&pane, more);
+            }
             return;
         }
         // Nothing above the viewport for kampr to move into: the program has the alternate screen
@@ -810,7 +909,8 @@ impl App {
             let agent = entry.and_then(|e| e.agent.as_deref());
             let cmd = entry.and_then(|e| e.cmd.as_deref());
             let modes = entry.and_then(|e| e.modes);
-            cell.filter(|_| !ringed || crate::mouse::beats_the_ring(agent, cmd, modes))
+            let hidden = entry.is_some_and(|e| self.hidden.behind(e, std::time::Instant::now()));
+            cell.filter(|_| !ringed || crate::mouse::beats_the_ring(agent, cmd, modes, hidden))
                 .and_then(|cell| crate::mouse::handoff(agent, cmd, modes, up, cell, WHEEL))
         };
         if let Some(text) = sent
@@ -829,9 +929,30 @@ impl App {
         };
     }
 
+    pub(super) fn load(&mut self, pane: &str, more: crate::convo::More) {
+        match more {
+            crate::convo::More::Pane(before) => self.client.convo_load(pane, Some(&before)),
+            crate::convo::More::Launched { id, before } => self.client.convo_sub(pane, &id, Some(&before)),
+        };
+    }
+
     /// Clamped by the draw, which is the only place that knows how tall the panel came out.
     pub(super) fn scroll_help(&mut self, by: i32) {
         self.help_top = self.help_top.saturating_add_signed(by as isize);
+    }
+
+    /// A machine's herdr going is news only over one of its own panes.
+    fn beside_the_point(&self, failure: &kampr_client::Failure) -> bool {
+        let Some(node) = failure.node.as_deref() else {
+            return false;
+        };
+        let state = self.client.state();
+        let on_it = self
+            .focus
+            .as_deref()
+            .and_then(|pane| state.herd.pane(pane))
+            .is_some_and(|pane| pane.node_id == node && pane.provider.is_none());
+        failure.code == "herdr_unavailable" && failure.pane.is_none() && !on_it
     }
 
     /// The first sidebar row on screen: the operator's own scroll, clamped to the list and then to
@@ -848,6 +969,7 @@ impl App {
     }
 
     fn open(&mut self, screen: Screen) {
+        self.shut_drawer();
         if self.screen == screen {
             return;
         }
@@ -927,12 +1049,28 @@ impl App {
     /// **The terminal is what a terminal client opens on.** This used to open an agent pane on its
     /// conversation, which is what a phone wants and not what somebody who typed `kampr` into a
     /// shell does: a client that answers a terminal with a transcript is a worse herdr. The
-    /// conversation is one keystroke away — `prefix shift+v` — and the choice sticks per pane.
+    /// conversation is one keystroke away — `alt+v` — and the choice sticks per pane.
     pub fn view(&self, pane: &str) -> View {
         if !self.has_terminal(pane) {
             return View::Conversation;
         }
+        // Its keys would go to a reply box nobody can see.
+        if !self.converses(pane) {
+            return View::Terminal;
+        }
         self.views.get(pane).copied().unwrap_or(View::Terminal)
+    }
+
+    /// The **adapter** half, not the transcript half: a `claude` that opened a minute ago has no
+    /// file on disk yet and is exactly the session somebody is about to talk to.
+    pub(super) fn converses(&self, pane: &str) -> bool {
+        self.convo.has(pane)
+            || self
+                .client
+                .state()
+                .herd
+                .pane(pane)
+                .is_some_and(|entry| entry.converses)
     }
 
     pub fn has_terminal(&self, pane: &str) -> bool {
@@ -1086,6 +1224,7 @@ impl App {
         let caps = self.client.state().caps();
         for pane in want.difference(&self.watching) {
             self.client.watch(pane, caps.scrollback, caps.conversation);
+            self.hidden.opened(pane, std::time::Instant::now());
         }
         for pane in self.watching.difference(&want) {
             self.client.unwatch(pane);
@@ -1150,18 +1289,6 @@ impl App {
         // that treated that gap as "not holding anything" would climb the ladder inside it.
         let ask = self.options.resize && self.matching.is_none() && self.asking.is_none();
         let rung = fit::climb(display, need, chrome, ask);
-        // **Said when it happens, not for ever after.** The ladder climbs once per pane geometry
-        // and terminal size, and its report is a long sentence about why a pane is being cropped —
-        // as a standing tenant of the borrowed row that put it on screen permanently for any pane
-        // wider than the window. The pan window says the same thing in eight characters and is the
-        // one that stays.
-        //
-        // Rung 1 is not news. It is the ordinary case, it says nothing the operator cannot see, and
-        // announcing it would mean every launch on a wide terminal opens with a sentence about
-        // ladders — noise on the one row this client just spent four rows buying back.
-        if rung != fit::Rung::Fits {
-            self.note(rung.report());
-        }
         self.rung = Some(rung);
     }
 }

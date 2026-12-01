@@ -124,7 +124,13 @@ class TerminalViewState {
     var flings by mutableIntStateOf(0)
         private set
 
-    fun fling() {
+    var flungFrom = Offset.Zero
+        private set
+
+    fun fling(from: Offset, velocity: Offset) {
+        flungFrom = from
+        velocityX = velocity.x
+        velocityY = velocity.y
         flings++
     }
 
@@ -265,12 +271,19 @@ class TerminalViewState {
     // Both axes take the delta with the same sign: the surface goes where the finger goes. The
     // vertical one was subtracted, which made dragging down mean "newer" on a surface whose
     // horizontal drag already meant "the sheet moves with me".
-    fun scrollBy(dx: Float, dy: Float) {
+    //
+    // Answers with the part of `dy` the surface had no room for, which belongs to whatever is
+    // drawing the pane.
+    fun scrollBy(dx: Float, dy: Float): Float {
         scrolled = true
         if (dx != 0f) pannedAway = true
         panX = (panX + dx).coerceIn(minPanX, 0f)
-        scrollY = clampScroll(scrollY + dy)
+        val wanted = scrollY + dy
+        val reached = clampScroll(wanted)
+        val spent = reached == scrollY
+        scrollY = reached
         following = atLiveEdge
+        return if (spent) dy else (wanted - reached).coerceIn(min(dy, 0f), max(dy, 0f))
     }
 
     // The two ends of the surface a hand is allowed between. `contentFloor` is clamped under

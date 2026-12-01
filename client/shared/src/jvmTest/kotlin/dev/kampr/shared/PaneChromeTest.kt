@@ -24,6 +24,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.on
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneSurfaces
@@ -50,7 +51,7 @@ private val INFO = PaneInfo(
 
 private const val ZOOM_PROBE = "Zoom probe"
 
-private class ChromeProbe : PaneSurfaces {
+private class ChromeProbe : PaneSurfaces by FallbackSurfaces {
     var chrome: Dp? = null
 
     @Composable

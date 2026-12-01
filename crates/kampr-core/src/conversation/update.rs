@@ -41,6 +41,8 @@ pub enum Update {
         id: String,
         at: u64,
         text: String,
+        /// `text` replaces what was sent of this task before, rather than following it.
+        start: bool,
         ended: Option<TaskEnd>,
     },
     State(RunState),
@@ -73,6 +75,9 @@ pub enum Update {
         state: InputState,
         text: Option<String>,
     },
+    /// A conversation just opened has said everything standing: what it has not said stands at
+    /// nothing, and a client may hold something older.
+    Standing,
     Notice(Notice),
     Missing(String),
     Failed(String),
@@ -91,6 +96,10 @@ pub enum InputState {
     Withdrawn,
     /// Too late to take back: it has been read, or will be.
     Kept,
+    /// The box it was typed into took it, which is not yet a turn.
+    Submitted,
+    /// Its Enter went and nothing read afterwards says what became of it.
+    Unconfirmed,
 }
 
 /// The message being written: its text so far, and its tool calls as their arguments arrive.
@@ -185,8 +194,10 @@ mod tests {
                 id: "t".into(),
                 at: 0,
                 text: "out".into(),
+                start: true,
                 ended: None,
             },
+            Update::Standing,
             Update::State(RunState::Running),
             Update::Trouble(None),
             Update::Session(SessionFacts {

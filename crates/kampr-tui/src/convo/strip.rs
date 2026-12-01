@@ -2,7 +2,7 @@ use kampr_client::Pending;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::{HookChoice, clip};
+use super::{HookChoice, clip, keyed};
 use crate::theme::Theme;
 
 /// The strip, and where each option's key chip landed so a click can answer it.
@@ -49,7 +49,14 @@ pub(super) fn hooking(
     };
     let wide = |label: &str| (" alt+x ".len() + label.chars().count() + 3) as u16;
     let room = width.saturating_sub(said.chars().count() as u16);
-    let whole = offer.iter().map(|c| wide(&c.label)).sum::<u16>() <= room;
+    let fits = |text: fn(&HookChoice) -> &str| offer.iter().map(|c| wide(text(c))).sum::<u16>() <= room;
+    let whole = fits(|c| &c.label);
+    // The chips share one `alt+` once even the short ones do not fit beside each other.
+    let (said, held) = match whole || fits(|c| &c.short) {
+        true => (said, " alt+"),
+        false if state == "stale" => (" stale hooks · alt+ ", " "),
+        false => (" hooks · alt+ ", " "),
+    };
     let mut spans = vec![Span::styled(
         said.to_string(),
         Style::default().fg(theme.on_accent).bg(theme.working),
@@ -65,7 +72,7 @@ pub(super) fn hooking(
             true => &choice.label,
             false => &choice.short,
         };
-        let key = format!(" alt+{} ", choice.key);
+        let key = format!("{held}{} ", choice.key);
         let label = format!(" {label}  ");
         let chip = (key.chars().count() + label.chars().count()) as u16;
         if x + chip > width {
@@ -90,7 +97,7 @@ pub(super) fn hooking(
 
 /// The context, where there is one, stands between the question and its keys; [`Strip::chip_row`]
 /// carries out which line the chips landed on.
-pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16) -> Strip {
+pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<&str>) -> Strip {
     let Some(question) = pending.question.as_deref() else {
         return Strip::default();
     };
@@ -160,11 +167,11 @@ pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16) -> Strip {
         // A hook that offers nothing is a form Claude draws itself, an MCP server's elicitation,
         // and only the terminal can fill it in.
         let said = match pending.source.as_str() {
-            "hook" => "answer at the terminal · prefix shift+v",
-            _ => "no keys were offered",
+            "hook" => keyed("answer at the terminal", swap),
+            _ => "no keys were offered".to_string(),
         };
         spans.push(Span::styled(
-            said.to_string(),
+            said,
             Style::default().fg(theme.dim).bg(theme.blocked_bg),
         ));
     }
@@ -246,7 +253,7 @@ mod prompt_tests {
     }
 
     fn said(pending: &Pending) -> Vec<String> {
-        prompt(pending, &crate::theme::PHOSPHOR, 120)
+        prompt(pending, &crate::theme::PHOSPHOR, 120, None)
             .lines
             .iter()
             .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -267,6 +274,7 @@ mod prompt_tests {
             },
             &crate::theme::PHOSPHOR,
             120,
+            None,
         );
         assert_eq!(strip.lines.len(), 2, "the strip grew a row");
         assert!(
@@ -292,12 +300,20 @@ mod prompt_tests {
         assert!(lines[1].contains("☑ unit"), "{lines:?}");
         assert!(lines[1].contains("☐ integration"), "{lines:?}");
         assert!(lines[1].contains(" enter  Submit"), "{lines:?}");
-        assert!(prompt(&pending, &crate::theme::PHOSPHOR, 120).submit.is_some());
+        assert!(
+            prompt(&pending, &crate::theme::PHOSPHOR, 120, None)
+                .submit
+                .is_some()
+        );
 
         pending.options[0].chosen = false;
         let lines = said(&pending);
         assert!(!lines[1].contains("Submit"), "{lines:?}");
-        assert!(prompt(&pending, &crate::theme::PHOSPHOR, 120).submit.is_none());
+        assert!(
+            prompt(&pending, &crate::theme::PHOSPHOR, 120, None)
+                .submit
+                .is_none()
+        );
     }
 
     /// And a single-answer question is untouched: no boxes, no warning, because a press there

@@ -94,6 +94,10 @@ data class Caps(
     // arrives. Absent means this client searches the turns it holds and says that is what it did.
     @SerialName("convo.find") val convoFind: Boolean = false,
     @SerialName("pane.grow") val paneGrow: Boolean = false,
+    @SerialName("herd.order") val herdOrder: Boolean = false,
+
+    // Absent, a file goes as the one `paste` frame and everything else waits behind it.
+    @SerialName("paste.chunk") val pasteChunk: Boolean = false,
     val muffit: Boolean = false,
 )
 
@@ -150,6 +154,12 @@ data class NodeInfo(
     val claude: Boolean? = null,
     // Whether this node answers `native.resumable` (docs/25). Null is a node too old to.
     val resume: Boolean? = null,
+    // Where the hub's operator put this machine among the others.
+    val order: Int? = null,
+    // The manage ops since 0.1.165 this node takes, by name. Empty is a node too old to.
+    val ops: List<String> = emptyList(),
+    // How `parent` reaches this node when it is not one of its containers: `ssh`.
+    val via: String? = null,
 ) {
     val herdrOn: Boolean get() = herdr != false
 
@@ -159,6 +169,10 @@ data class NodeInfo(
     // refused a cold local host on any node too old to send `reachable`, which is the machine
     // #324/#325 exist for.
     val isReachable: Boolean get() = reachable ?: (kind == "local" || online)
+
+    // `detail` where it is news: a machine that answers has only its herdr's absence to report
+    // there, and herdr is the optional extra.
+    val trouble: String? get() = detail.takeUnless { isReachable }
 
     val isServing: Boolean get() = isReachable && (online || native == true || muffit == true)
 
@@ -936,6 +950,7 @@ sealed interface ServerMsg {
         val resumable: List<StoredConversation>? = null,
         // `native.resumable`'s, under the same key: commands a boot left (docs/25).
         val resumeRecords: List<ResumeRecord>? = null,
+        val worktrees: List<Worktree>? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).
@@ -974,6 +989,11 @@ sealed interface ServerMsg {
 
     data class Pong(val n: Int) : ServerMsg
 
+    // How many more chunks of a `PasteOpen` the node will take, and that it wants no more of it.
+    data class PasteMore(val rid: Int, val n: Int) : ServerMsg
+
+    data class PasteStop(val rid: Int) : ServerMsg
+
     // --- The conversation seam's frames (docs/21 Phase 2a). All additive: a node that never
     // sends them leaves a client exactly where it was, and a client that ignores them (this one
     // before this build) keeps working against a node that does.
@@ -995,6 +1015,8 @@ sealed interface ServerMsg {
         val id: String,
         val at: Long,
         val text: String,
+        // The text is the beginning of what the node serves, and replaces what is held.
+        val start: Boolean = false,
         val ended: TaskEnd? = null,
     ) : ServerMsg
 
@@ -1146,6 +1168,18 @@ sealed interface ClientMsg {
         val typed: Boolean = true,
         val id: String? = null,
     ) : ClientMsg
+
+    // A `Paste` of `size` base64 characters, sent a chunk at a time as the node asks for it.
+    data class PasteOpen(
+        val rid: Int,
+        val pane: String,
+        val size: Int,
+        val name: String? = null,
+        val typed: Boolean = true,
+        val id: String? = null,
+    ) : ClientMsg
+
+    data class PasteChunk(val rid: Int, val b64: String) : ClientMsg
 
     data class SetPrefs(val pane: String, val prefs: Map<String, String>) : ClientMsg
 

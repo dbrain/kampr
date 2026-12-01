@@ -20,6 +20,7 @@ import dev.kampr.shared.ui.AppScaffold
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.AuthSurface
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.NoMosaic
 import dev.kampr.shared.ui.PaneSurfaces
@@ -55,7 +56,7 @@ private val TABS = listOf("Kampr tab", "Fleet tab", "Settings tab")
 
 // What the pane's key row is told it owes at the bottom of the window, which is the gesture handle
 // when nothing of the app's own is under it and nothing when something is.
-private class OwedSurfaces : PaneSurfaces {
+private class OwedSurfaces : PaneSurfaces by FallbackSurfaces {
     var owed: Dp = Dp.Unspecified
 
     @Composable

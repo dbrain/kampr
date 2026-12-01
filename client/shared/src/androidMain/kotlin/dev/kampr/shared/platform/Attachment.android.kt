@@ -2,15 +2,27 @@ package dev.kampr.shared.platform
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import dev.kampr.shared.net.DownloadSink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
+
+actual fun decodeSampled(bytes: ByteArray, px: Int): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = (maxOf(bounds.outWidth, bounds.outHeight) / px).coerceAtLeast(1).takeHighestOneBit()
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}.getOrNull()
 
 actual fun saveToDevice(name: String, mime: String?, bytes: ByteArray): String? {
     val target = Landing.open(name, mime) ?: return null

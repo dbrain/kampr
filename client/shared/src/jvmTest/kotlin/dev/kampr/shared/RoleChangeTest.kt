@@ -29,6 +29,7 @@ import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.theme.typography
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.ManageIo
 import dev.kampr.shared.ui.ManageLayer
@@ -78,7 +79,7 @@ private val INFO = PaneInfo(
     hasConversation = true,
 )
 
-private class Surfaces : PaneSurfaces {
+private class Surfaces : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 

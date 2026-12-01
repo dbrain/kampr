@@ -29,7 +29,7 @@ kampr-watch = { path = "../kampr-watch" }
 mime_guess.workspace = true
 rust-embed.workspace = true
 reqwest.workspace = true
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "fs"] }
 rustls.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -38,6 +38,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true

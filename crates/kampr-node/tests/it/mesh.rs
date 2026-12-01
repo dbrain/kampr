@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
+mod order;
 mod reflow;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -1447,6 +1448,30 @@ async fn a_relayed_pane_a_client_never_stopped_watching_is_watched_again_when_it
     hub.stop();
 }
 
+/// A person knows a machine by its name and has never seen its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_going_offline_is_named_rather_than_numbered() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let pane = "01JNAMED/w1:p1";
+    let mut peer = Scripted::join(&hub, &peer_home, "01JNAMED", "laptop").await;
+    peer.advertise(&[("01JNAMED", "laptop")], &[pane]).await;
+    mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+
+    let mut viewer = hub.connect().await;
+    until(&mut viewer, "hello", 10).await;
+    drop(peer);
+    let mut told = until(&mut viewer, "error", 20).await;
+    while told["code"] != "node_offline" {
+        told = until(&mut viewer, "error", 20).await;
+    }
+    assert_eq!(told["node"], "01JNAMED", "{told}");
+    assert_eq!(told["message"], "laptop is offline", "{told}");
+
+    hub.stop();
+}
+
 /// Style ids are minted append-only by one encoder per link, so a batch that starts past the end
 /// of the table this hub holds is not a gap — there is no honest way to make one — and the number
 /// is unbounded, so resizing to it is an allocation a forty-byte message can ask for.
@@ -2554,10 +2579,11 @@ async fn a_hub_carries_a_file_id_to_its_peer_only_for_a_device_that_may_type() {
 
 /// A paste is written by the peer that owns the pane, and its answer is the only thing that tells
 /// the composer the path, or that a file it put in the pane landed, so the hub has to carry both
-/// the ask and the answer, quiet or typed.
+/// the ask and the answer, quiet or typed. This peer takes only the single frame, which is what a
+/// paste that reached the hub in chunks leaves it as.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_crosses_to_the_peer_and_its_answer_comes_back() {
-    for typed in [false, true] {
+    for (typed, chunked) in [(false, false), (true, false), (false, true), (true, true)] {
         let hub_home = Home::new();
         let hub = Running::hub(&hub_home, "front").await;
         let peer_home = Home::new();
@@ -2569,11 +2595,39 @@ async fn a_paste_crosses_to_the_peer_and_its_answer_comes_back() {
         let mut client = hub.connect().await;
         until(&mut client, "hello", 10).await;
         watch_relayed(&mut client, &mut peer, pane).await;
-        send(
-            &mut client,
-            json!({ "t": "paste", "pane": pane, "b64": "dA==", "name": "a", "typed": typed, "id": "c1" }),
-        )
-        .await;
+        match chunked {
+            false => {
+                send(
+                    &mut client,
+                    json!({ "t": "paste", "pane": pane, "b64": "dA==", "name": "a", "typed": typed, "id": "c1" }),
+                )
+                .await;
+            }
+            true => {
+                send(
+                    &mut client,
+                    json!({
+                        "t": "paste.open", "rid": 1, "pane": pane, "size": 4, "name": "a", "typed": typed,
+                        "id": "c1",
+                    }),
+                )
+                .await;
+                until(&mut client, "paste.more", 10).await;
+                send(
+                    &mut client,
+                    json!({ "t": "input", "pane": pane, "text": "after", "typed": true }),
+                )
+                .await;
+                send(
+                    &mut client,
+                    json!({ "t": "paste.chunk", "rid": 1, "b64": "dA==" }),
+                )
+                .await;
+                if !typed {
+                    assert_eq!(peer.next_but_ping().await["t"], "input");
+                }
+            }
+        }
 
         let asked = peer.next_but_ping().await;
         assert_eq!(asked["t"], "paste", "{asked}");
@@ -2583,6 +2637,13 @@ async fn a_paste_crosses_to_the_peer_and_its_answer_comes_back() {
             "the hub changed whether to type: {asked}"
         );
         assert_eq!(asked["id"], "c1", "{asked}");
+        if typed && chunked {
+            let after = peer.next_but_ping().await;
+            assert_eq!(
+                after["text"], "after",
+                "what was typed after it went first: {after}"
+            );
+        }
         peer.say(json!({
             "t": "pasted", "pane": pane, "id": "c1", "path": "/peer/pastes/a-1.txt",
             "text": "/peer/pastes/a-1.txt ",
@@ -3045,6 +3106,52 @@ async fn a_peer_with_no_herdr_serves_its_native_sessions_through_the_hub() {
             .is_some_and(|p| p.cols == Some(100) && p.rows == 30)
     })
     .await;
+
+    assert!(
+        hub.node
+            .herd()
+            .node(&peer_node_id)
+            .is_some_and(|n| n.ops.iter().any(|op| op == "native.move")),
+        "the hub does not say what its peer takes"
+    );
+    send(
+        &mut client,
+        json!({ "t": "manage", "op": "pane.split", "at": pane, "direction": "right" }),
+    )
+    .await;
+    let beside = until(&mut client, "managed", 25).await["id"]
+        .as_str()
+        .expect("a split")
+        .to_string();
+    herd_becomes(&hub.node, 30, |herd| {
+        herd.pane(&beside).is_some_and(|p| p.tile.is_some())
+    })
+    .await;
+    for op in [
+        json!({ "t": "manage", "op": "native.swap", "at": pane, "with": beside }),
+        json!({ "t": "manage", "op": "native.move", "at": pane }),
+        json!({ "t": "manage", "op": "pane.clear", "at": pane }),
+        json!({ "t": "manage", "op": "native.close", "at": beside }),
+    ] {
+        send(&mut client, op.clone()).await;
+        let ack = until(&mut client, "managed", 25).await;
+        assert_eq!(ack["ok"], true, "{op}: {ack}");
+    }
+    herd_becomes(&hub.node, 30, |herd| {
+        herd.pane(&pane).is_some_and(|p| p.tile.is_none())
+    })
+    .await;
+    send(
+        &mut client,
+        json!({ "t": "manage", "op": "worktree.list", "node": peer_node_id,
+                "cwd": env!("CARGO_MANIFEST_DIR") }),
+    )
+    .await;
+    let trees = until(&mut client, "managed", 25).await;
+    assert!(
+        trees["worktrees"].as_array().is_some_and(|t| !t.is_empty()),
+        "{trees}"
+    );
 
     send(
         &mut client,

@@ -22,6 +22,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.theme.LocalTokens
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneSurfaces
@@ -45,7 +46,7 @@ private val INFO = PaneInfo(
     hasConversation = true,
 )
 
-private object KeyRowProbe : PaneSurfaces {
+private object KeyRowProbe : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

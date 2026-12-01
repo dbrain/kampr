@@ -76,6 +76,14 @@ class HandingAFileToAPaneTest {
     }
 
     @Test
+    fun anEmptyFileIsRefusedWithoutBeingSent() = runBlocking {
+        val (_, pane) = storedPane()
+        val io = Node()
+        assertEquals(Handover.Refused("empty.txt was not sent: that file is empty."), handoverOf(pane, io, PickedFile("empty.txt", "text/plain", ByteArray(0))))
+        assertTrue(io.sent.isEmpty(), "the node was asked to write nothing")
+    }
+
+    @Test
     fun aRefusalFromTheNodeReplacesTheSentLine() {
         assertEquals(
             Handover.Refused("that is larger than this node will take"),

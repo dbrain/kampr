@@ -160,6 +160,47 @@ codex and muffit (the second phase) are not.
   session's own token, so it can only be that session's own output.
 - Not built: `kampr new` from the CLI gives no token (only the node's `native.create` and a resume do).
 
+## A shell that registered nothing
+
+Built 2026-12-01, and off unless a machine sets `[native] resume_shells = true`: a list that is not
+bringing programs back is rarely wanted. With it, a session that ends with its keeper, whatever it was
+running, is offered in the same group under the same verbs, as `<session id>/shell`.
+
+- **Off.** Nothing is saved, `native.resumable` and `kampr attach --restored` offer no shell, and
+  `native.resume` of one is refused by the setting's name. What an earlier run kept is deleted when the
+  node starts. `resume = "off"` is off for shells too, and root saves nothing and deletes nothing.
+  Every path to the files is `Resume::kept_shells`. What counts as lost, and letting go of a dead
+  keeper's terminal, do not depend on it.
+
+- **What is kept.** `<state dir>/resume/shells/<session>.json` (0600 in 0700, written whole and renamed):
+  the foreground job's directory, label, workspace (id and name), the tree of the tab it was split in,
+  its size, and the last screen under up to 500 rows of scrollback, at most 256 KiB, as rendered rows:
+  text, SGR and `OSC 8` links, never the program's bytes. Under a full-screen program that is the primary
+  screen and then what the program drew. A command that is not a shell is kept as the login shell.
+- **When.** The node (`kampr-native/src/saver.rs`), not the keeper: two seconds after the herd next
+  changes, every ten while output goes on, and at a clean stop. An idle session wakes nothing. Nothing is
+  kept under `resume = "off"`, for root, for a container's shell, a headless Claude or a fleet run.
+- **Lost or over** (`resume/standing.rs`). Lost is a session whose directory a boot took, whose keeper and
+  child are gone with no `exit.json` (the keeper's recorded start time tells a reused pid), that a
+  restarted keeper could not take up, or whose program was killed by a signal. A session somebody closed,
+  or whose program exited with any status, is over: its file goes. One that exited while no node ran,
+  before a reboot, cannot be told from one the reboot took, and is offered.
+- **A dead keeper is noticed.** The node holds a copy of the master of any session typed into, which
+  alone keeps a crashed keeper's shell on a terminal nobody reads. It waits four seconds for systemd's
+  restart and then lets go, so the shell hangs up and the session reads as lost.
+- **Coming back.** The new session's log starts with the kept rows and a dim `── ended 1 Dec 2026 14:03 ──`
+  (`last seen` when no node saw the end), so the node, `kampr attach` and a hosting pane show it alike. No
+  mode, title, colour, region or query is in it. It rejoins its workspace by name and its split by tree,
+  whichever of the tab returns first, unless somebody has since put that tab together otherwise. The
+  lost session's pane goes, its screen being in the new one. A resumed *program* starts with an empty
+  screen, so the session it died in stays, not offered again, until it is forgotten.
+- **`auto` runs only what a boot or a dead keeper took** (`standing::gone`). A program a signal killed
+  is offered and never run unasked: running it may be what killed it.
+- **Going.** A dismissal, a close or a `native.forget` deletes the file. What no session stands behind is
+  kept 30 days, the newest 64.
+- A session with a program offered is not offered as a shell as well, and spending its last program
+  deletes the shell.
+
 ## Decisions taken
 
 - **`[native] resume` defaults to `ask`**, not `auto`: a boot is when the operator is not looking.
@@ -172,9 +213,13 @@ Under the default `ask`, a record is run from the herd's **Resume after reboot**
 The herd's **Resume after reboot** group is built (2026-11-27): each node that keeps sessions is
 asked `native.resumable` on connect and when it rejoins the herd; each record shows its program,
 `cwd` and its command escaped for display (`displayArgv`: shell quoting, and `$'…'` escapes for
-control, format and bidi characters), with **Resume** (`native.resume`, opening the new pane on the
-ack) and **Dismiss** (`native.resume.dismiss`, which spends the record unrun). The TUI's host menu lists the same
-records and sends both. Both clients ask only a node whose herd entry sets `resume`: 0.1.153 keeps
+control, format and bidi characters) in one row, with **Resume** (`native.resume`, opening the new pane on the
+ack) and **Dismiss** (`native.resume.dismiss`, which spends the record unrun). A row that had to cut its
+command opens on the first press of Resume and runs from the button under the whole of it; three rows are
+shown until asked for more, and the group folds, per device. **Dismiss all** is asked twice, and there is
+no resume-all. The TUI's host menu lists the same
+records and sends both: `enter` runs a command only once it has been drawn whole, `X` twice dismisses
+all, `r` folds. Both clients ask only a node whose herd entry sets `resume`: 0.1.153 keeps
 sessions and refuses `native.resumable`, which would be an error and an audit entry on every connect.
 
 Still open: the second phase above.

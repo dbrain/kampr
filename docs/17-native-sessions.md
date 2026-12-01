@@ -338,8 +338,8 @@ phone. Restarting or upgrading herdr detaches every hosted session and kills non
 `native.desk` op splits a herdr pane and runs `kampr attach` in it again. A session started
 from the phone can live its whole life with no host at all, as fleet runs already do.
 
-The host's + in the herd starts one of these, on the desk wherever the machine has one: in a
-workspace of its own, since splitting the desk's focused pane would reshape somebody's layout. A
+The host's + in the herd starts one of these, off the desk and in no workspace: the desk is asked
+for, from the New sheet or `native.desk`. A
 session closed on purpose, or whose program exits 0, is forgotten once it ends; a failure stays,
 with its exit status, until it is forgotten.
 
@@ -357,6 +357,18 @@ with its exit status, until it is forgotten.
   on them, and go to Kampr unless they name something of herdr's or say `provider: "herdr"`
   (docs/04). Herdr's named sessions are answered by workspaces: a group of sessions on one machine,
   not another node. `pane.zoom` and `focus` stay herdr's, being about what its desk shows.
+- A session is in a workspace only because somebody named one or it was split from one that is.
+  `worktree.create/open` start a loose session labelled for the branch, and `agent.start` is split
+  beside its `at` only with a `direction`.
+- `native.move` and `native.swap` rewrite `layouts.json` and the session's `spec.workspace`, as
+  `rename` rewrites its label. A group is renamed when the session it is named for leaves it, since
+  that name is the tab the session then has to itself.
+- `worktree.list` and `worktree.remove` are git's, on the sessions' side and for a herdr worktree
+  nothing is open on.
+- `pane.clear` changes the node's screen rather than the stream: the keeper's log is not touched. The
+  cleared screen is checkpointed at the offset it was cleared at, the checkpoints before it are
+  removed, and the `cleared` file names that offset, which is how a running `kampr attach` takes it
+  up. A keeper of any age does, but an attach older than this keeps what it painted.
 - `kampr new [--desk] -- <cmd>`, `kampr attach <id>`, `kampr ls`.
 - `kampr doctor` gains a `keep` line: sessions kept, units healthy, fd store populated, and any
   keeper still running a binary that has since been replaced (a `USR1` the node has not yet sent).
@@ -436,7 +448,9 @@ question this section used to ask has an answer, and the compat layer survives a
      node may type the attach into again, and a session with no saved layout to restore into
      (#582) is *detached* until `native.desk`;
    - `completion_seq` (0.9.2, #584) says a turn finished even after focus has cleared `done`, so the
-     desk's unread marker and Kampr's are no longer the same fragile bit;
+     desk's unread marker and Kampr's need not be the same fragile bit. Not used: it is set for a
+     turn that finished while focused too, so it would mark unread, and push, every turn watched at
+     the desk, and docs/16 has the desk's own look clear `done` everywhere on purpose;
    - `kampr attach` must go raw with `TCSANOW`. `TCSAFLUSH` discards what was typed while it
      started (#580).
 6. **Renaming the attach process with `PR_SET_NAME` would work and is rejected** (#581). herdr
@@ -513,7 +527,9 @@ provider `ARCHITECTURE.md` §9 parks, with a different keeper.
 - **A keeper crash loses the program's exit status** and the `state` reads (#590), and at most one
   read's bytes. A crash is a bug, so this is the price of a bug rather than of an upgrade.
 - **Logs live in RAM.** tmpfs counts against memory, so segments are capped per session, and a
-  reboot ends the sessions and their logs together.
+  reboot ends the sessions and their logs together. Under `[native] resume_shells` the node keeps each
+  one's directory, place and last screen on disk, and offers it as a shell afterwards
+  ([docs/25](./25-program-resume.md)).
 - **The desk experience stays herdr's.** Layouts, keybindings, plugins and agent manifests are not
   rebuilt. A hosted session borrows all of them; an unhosted one has none.
 - **Two kinds of pane for a while.** Found herdr panes keep every ADR and workaround they have.

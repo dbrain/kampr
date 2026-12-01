@@ -48,19 +48,23 @@ impl Alarm {
         let _ = (&self.bell).write(&[0]);
     }
 
-    /// True when `exit`'s process has ended.
-    pub fn wait(&self, until: Option<Instant>, exit: Option<&Exit>) -> io::Result<bool> {
+    /// Which of `exits`' processes have ended.
+    pub fn wait(&self, until: Option<Instant>, exits: [Option<&Exit>; 2]) -> io::Result<[bool; 2]> {
         *self.sleep.lock().unwrap() = Sleep::Until(until);
         let timeout = until
             .map(|at| Timespec::try_from(at.saturating_duration_since(Instant::now())))
             .transpose()
             .map_err(io::Error::other)?;
         let mut fds = vec![PollFd::new(&self.ear, PollFlags::IN)];
-        if let Some(exit) = exit {
-            fds.push(PollFd::new(exit, PollFlags::IN));
-        }
+        fds.extend(
+            exits
+                .iter()
+                .flatten()
+                .map(|exit| PollFd::new(*exit, PollFlags::IN)),
+        );
         let polled = poll(&mut fds, timeout.as_ref());
-        let ended = fds.get(1).is_some_and(|fd| !fd.revents().is_empty());
+        let mut readable = fds[1..].iter().map(|fd| !fd.revents().is_empty());
+        let ended = exits.map(|exit| exit.is_some() && readable.next().unwrap_or(false));
         *self.sleep.lock().unwrap() = Sleep::Awake;
         let mut drain = [0u8; 64];
         while (&self.ear).read(&mut drain).is_ok_and(|n| n > 0) {}

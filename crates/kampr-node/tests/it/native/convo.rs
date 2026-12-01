@@ -26,8 +26,9 @@ start=$(cut -d' ' -f22 /proc/$$/stat 2>/dev/null || LC_ALL=C TZ=UTC ps -o lstart
 project="$home/.claude/projects/$(printf %s "$cwd" | tr / -)"
 mkdir -p "$project" "$home/.claude/sessions"
 now=$(date -u +%Y-%m-%dT%H:%M:%S.999Z)
-printf '{"type":"user","uuid":"%s-1","cwd":"%s","timestamp":"%s","message":{"role":"user","content":"hello"}}\n' "$id" "$cwd" "$now" > "$project/$id.jsonl"
-printf '{"type":"assistant","uuid":"%s-2","cwd":"%s","timestamp":"%s","message":{"content":[{"type":"text","text":"FIRST TURN"}]}}\n' "$id" "$cwd" "$now" >> "$project/$id.jsonl"
+printf '{"type":"user","uuid":"%s-1","cwd":"%s","timestamp":"%s","message":{"role":"user","content":"hello"}}\n' "$id" "$cwd" "$now" > "$project/$id.part"
+printf '{"type":"assistant","uuid":"%s-2","cwd":"%s","timestamp":"%s","message":{"content":[{"type":"text","text":"FIRST TURN"}]}}\n' "$id" "$cwd" "$now" >> "$project/$id.part"
+mv "$project/$id.part" "$project/$id.jsonl"
 if [ "$marker" = yes ]; then
   printf '{"pid":%s,"sessionId":"%s","cwd":"%s","procStart":"%s","version":"2.1.239","kind":"interactive","entrypoint":"cli","status":"idle"}' $$ "$id" "$cwd" "$start" > "$home/.claude/sessions/$$.json"
 fi

@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.IntSize
+import dev.kampr.shared.platform.decodeSampled
 
 sealed interface Thumbnail {
     data object Idle : Thumbnail
@@ -17,7 +18,9 @@ sealed interface Thumbnail {
 // this size, which is what lets a gallery keep every tile it has drawn.
 internal const val THUMBNAIL_PX = 384
 
-internal fun ImageBitmap.within(px: Int): ImageBitmap {
+internal fun decodeThumbnail(bytes: ByteArray, px: Int = THUMBNAIL_PX): ImageBitmap? = decodeSampled(bytes, px)?.within(px)
+
+private fun ImageBitmap.within(px: Int): ImageBitmap {
     val longest = maxOf(width, height)
     if (longest <= px) return this
     val size = IntSize(

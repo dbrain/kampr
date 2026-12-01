@@ -191,6 +191,7 @@ object Wire {
                 resumeRecords = obj["resumable"]
                     ?.takeIf { obj.str("op") == ManageOp.NativeResumable.OP }
                     ?.let { obj.decodeList<ResumeRecord>("resumable") },
+                worktrees = obj["worktrees"]?.let { obj.decodeList<Worktree>("worktrees") },
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)
@@ -226,6 +227,10 @@ object Wire {
 
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 
+            "paste.more" -> ServerMsg.PasteMore(obj.int("rid") ?: return null, obj.int("n") ?: 0)
+
+            "paste.stop" -> ServerMsg.PasteStop(obj.int("rid") ?: return null)
+
             // --- The conversation seam's frames. A node that predates them never sends them, and
             // a `t` this build does not know decodes to null: the additive rule in both directions.
 
@@ -249,6 +254,7 @@ object Wire {
                 id = obj.str("id") ?: return null,
                 at = obj.long("at") ?: 0,
                 text = obj.str("text").orEmpty(),
+                start = obj.bool("start") ?: false,
                 ended = obj.decode<TaskEnd>("ended"),
             )
 
@@ -452,6 +458,22 @@ object Wire {
             msg.name?.let { put("name", it) }
             if (!msg.typed) put("typed", false)
             msg.id?.let { put("id", it) }
+        }
+
+        is ClientMsg.PasteOpen -> buildJsonObject {
+            put("t", "paste.open")
+            put("rid", msg.rid)
+            put("pane", msg.pane)
+            put("size", msg.size)
+            msg.name?.let { put("name", it) }
+            if (!msg.typed) put("typed", false)
+            msg.id?.let { put("id", it) }
+        }
+
+        is ClientMsg.PasteChunk -> buildJsonObject {
+            put("t", "paste.chunk")
+            put("rid", msg.rid)
+            put("b64", msg.b64)
         }
 
         is ClientMsg.SetPrefs -> buildJsonObject {

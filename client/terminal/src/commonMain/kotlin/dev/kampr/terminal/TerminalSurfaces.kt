@@ -7,8 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.ui.FallbackSurfaces
-import dev.kampr.shared.ui.FilesNav
-import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.MenuRow
@@ -17,17 +15,21 @@ import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.terminal.guard.SubmitGuard
 import dev.kampr.terminal.input.InputSink
 import dev.kampr.terminal.input.PaneKeyRow
+import dev.kampr.terminal.view.TerminalMiniature
 import dev.kampr.terminal.view.TerminalView
 import dev.kampr.terminal.view.ZoomButton
 import dev.kampr.terminal.view.zoomLabel
 
-class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces) : PaneSurfaces {
+class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces) : PaneSurfaces by conversation {
     private val sessions = PaneSessions()
 
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) {
         TerminalView(pane, sessions[pane.id], LocalPaneIo.current, modifier)
     }
+
+    @Composable
+    override fun Miniature(pane: PaneState, modifier: Modifier) = TerminalMiniature(pane, modifier)
 
     @Composable
     override fun Zoom(pane: PaneState, modifier: Modifier) {
@@ -54,16 +56,6 @@ class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces
         )
         MenuRow("Review row by row", { ask(PaneTool.Review) }, KamprIcons.tool, label = "Review this pane row by row")
         if (session.attachable) MenuRow("Attach a file", { ask(PaneTool.Attach) }, KamprIcons.link, label = "Attach a file for this pane")
-    }
-
-    @Composable
-    override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) {
-        conversation.Conversation(pane, info, modifier)
-    }
-
-    @Composable
-    override fun Files(place: FilesPlace, nav: FilesNav, modifier: Modifier) {
-        conversation.Files(place, nav, modifier)
     }
 
     @Composable

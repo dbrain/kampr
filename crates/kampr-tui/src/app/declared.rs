@@ -1,5 +1,5 @@
 use super::App;
-use crate::convo::{Held, Sheet, SheetDo, SheetKind, SheetTook};
+use crate::convo::{Held, Part, Sheet, SheetDo, SheetKind, SheetTook};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{ConvoUpdate, Event};
 use kampr_core::conversation::InputAbility;
@@ -35,6 +35,15 @@ impl App {
             }
             self.note(said);
         }
+        // A follow lives as long as one opening of the conversation.
+        if let Event::ConvoUpdate {
+            pane,
+            update: ConvoUpdate::Abilities(_),
+        } = event
+            && let Some(task) = self.reading_output(pane)
+        {
+            self.client.convo_follow(pane, &task, 0);
+        }
         if let Event::ConvoUpdate {
             pane,
             update: ConvoUpdate::Said { sub, id, ok, text },
@@ -52,10 +61,29 @@ impl App {
         }
     }
 
+    fn reading_output(&self, pane: &str) -> Option<String> {
+        let sheet = self.sheet.as_ref().filter(|s| s.pane == pane)?;
+        sheet.reading().map(str::to_string)
+    }
+
+    pub(super) fn refuses_follow(&mut self, failure: &kampr_client::Failure) -> bool {
+        let Some(pane) = failure.pane.as_deref() else {
+            return false;
+        };
+        self.reading_output(pane)
+            .is_some_and(|task| self.declared.refuse_follow(pane, &task, &failure.code))
+    }
+
     /// A taken-back message's words come to the box only once the source says it has let it go, so
     /// they are never both sent and waiting to be sent again.
     fn input_stands(&mut self, pane: &str, id: &str, state: &str, why: Option<&str>) {
         if state == "queued" {
+            return;
+        }
+        if self.declared.entered(id) {
+            if let Some(why) = why.filter(|_| state == "refused") {
+                self.note(why);
+            }
             return;
         }
         let Some(words) = self.declared.settled(pane, id) else {
@@ -87,9 +115,12 @@ impl App {
                 }
                 'n' if own && writes && held.running() && held.can(InputAbility::SendNow) => {
                     let text = self.composer.text(pane).trim().to_string();
-                    if !text.is_empty() {
+                    if !text.is_empty()
+                        && let Some(pieces) = self.carried(pane, &text)
+                    {
+                        let whole: String = pieces.iter().map(Part::text).collect();
                         self.composer.replace(pane, "");
-                        self.say(pane, &text, Some("now"));
+                        self.say(pane, &text, &whole, Some("now"));
                     }
                     return true;
                 }
@@ -124,21 +155,39 @@ impl App {
         false
     }
 
+    pub(super) fn attaches(&self, pane: &str) -> bool {
+        self.held(pane).attaches()
+    }
+
     /// A reply to a source that works a queue: one `input` with its own id, queued behind a running
     /// turn where the source takes that. `false` leaves the reply to the terminal's path.
-    pub(super) fn say_queued(&mut self, pane: &str, text: &str) -> bool {
+    pub(super) fn say_queued(&mut self, pane: &str, text: &str, whole: &str) -> bool {
         let held = self.held(pane);
         if !held.queues() {
             return false;
         }
         let when = (held.running() && held.can(InputAbility::QueueNext)).then_some("next");
-        self.say(pane, text, when);
+        self.say(pane, text, whole, when);
         true
     }
 
-    fn say(&mut self, pane: &str, text: &str, when: Option<&str>) {
+    /// The Enter of a reply typed into a terminal, under the message's own id, which its node answers
+    /// with what the box did. A pane with no terminal reads an id as a whole message's.
+    pub(super) fn enter(&mut self, pane: &str) -> bool {
+        if !self.has_terminal(pane) {
+            return self.client.input(pane, "\r");
+        }
         let id = mint();
-        if !self.client.say(pane, text, &id, when) {
+        let sent = self.client.say(pane, "\r", &id, None);
+        self.declared.enter(id);
+        sent
+    }
+
+    /// `whole` goes; `text`, with each picture as its label, is what a message taken back becomes.
+    fn say(&mut self, pane: &str, text: &str, whole: &str, when: Option<&str>) {
+        let id = mint();
+        if !self.client.say(pane, whole, &id, when) {
+            self.composer.take(pane, text);
             self.note("not delivered — the socket is down");
             return;
         }

@@ -100,8 +100,11 @@ pub enum Action {
     ToggleOrder,
     /// herdr's `goto`: type a few letters of any pane on any node and go there.
     Switcher,
+    /// The same box over the commands themselves. `prefix+:` is unbound in #289's table.
+    Commands,
     /// A code for another device, from the herd this client is signed in to.
     PairDevice,
+    /// The navigator's cursor to the nth machine.
     SwitchWorkspace(u8),
     /// Kampr's own mosaic: put the pane the navigator is on beside the one already on screen.
     /// It may come from a different session on a different host, which is the whole reason this
@@ -118,6 +121,10 @@ pub enum Action {
     /// The list under the navigator's host: terminals, containers or background sessions.
     CycleArea(i8),
     HostMenu,
+    QuickSession,
+    MakeOnHost,
+    /// The navigator's machine among the others, for every client of the hub.
+    MoveMachine(i8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,155 +136,15 @@ pub enum Bind {
     Leave,
 }
 
-fn ch(key: KeyEvent) -> Option<char> {
-    match key.code {
-        KeyCode::Char(c) => Some(c),
-        _ => None,
-    }
-}
-
-fn shifted(key: KeyEvent, want: char) -> bool {
-    ch(key).is_some_and(|c| {
-        c == want.to_ascii_uppercase() || (c == want && key.modifiers.contains(KeyModifiers::SHIFT))
-    })
-}
-
-fn plain(key: KeyEvent, want: char) -> bool {
-    ch(key) == Some(want) && !key.modifiers.contains(KeyModifiers::CONTROL)
-}
-
 /// herdr's own prefix, and this client's default. It is a value rather than a constant because
 /// the escape hatch moves it: a prefix kampr does not claim is a prefix the pane's own program
 /// gets, which is as close as a cell-grid client can come to "take the node's keymap instead".
 pub const HERDR_PREFIX: KeyEvent = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
 
-pub fn same(key: KeyEvent, prefix: KeyEvent) -> bool {
-    key.code == prefix.code && key.modifiers == prefix.modifiers
-}
+pub const GOTO: KeyEvent = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT);
 
-/// #289's table, verbatim, plus the handful of binds herdr ships **unbound** that Kampr needs
-/// for panning, the view swap and the mouse toggle. `prefix+space` is `last_pane`, which is the
-/// operator's own config rather than the shipped default (#289).
-pub fn prefix(key: KeyEvent) -> Option<Bind> {
-    use Action::*;
-    if key.code == KeyCode::Esc {
-        return Some(Bind::Leave);
-    }
-    if key.code == KeyCode::Tab {
-        return Some(Bind::Do(CyclePaneNext));
-    }
-    if key.code == KeyCode::BackTab {
-        return Some(Bind::Do(CyclePanePrevious));
-    }
-    match key.code {
-        KeyCode::Left => return Some(Bind::Do(Pan(Dir::Left))),
-        KeyCode::Right => return Some(Bind::Do(Pan(Dir::Right))),
-        KeyCode::Up => return Some(Bind::Do(Pan(Dir::Up))),
-        KeyCode::Down => return Some(Bind::Do(Pan(Dir::Down))),
-        KeyCode::Home => return Some(Bind::Do(PanEdge(Dir::Left))),
-        KeyCode::End => return Some(Bind::Do(PanEdge(Dir::Right))),
-        KeyCode::PageUp => return Some(Bind::Do(Scroll(Dir::Up))),
-        KeyCode::PageDown => return Some(Bind::Do(Scroll(Dir::Down))),
-        _ => {}
-    }
-    if let Some(c) = ch(key)
-        && let Some(n) = c.to_digit(10)
-        && (1..=9).contains(&n)
-        && !key.modifiers.contains(KeyModifiers::SHIFT)
-    {
-        return Some(Bind::Do(SwitchTab(n as u8)));
-    }
-    let bind = if shifted(key, 'r') {
-        Bind::Do(ReloadConfig)
-    } else if shifted(key, 'n') {
-        Bind::Do(NewWorkspace)
-    } else if shifted(key, 'g') {
-        Bind::Do(NewWorktree)
-    } else if shifted(key, 'w') {
-        Bind::Do(RenameWorkspace)
-    } else if shifted(key, 'd') {
-        Bind::Do(CloseWorkspace)
-    } else if shifted(key, 't') {
-        Bind::Do(RenameTab)
-    } else if shifted(key, 'x') {
-        Bind::Do(CloseTab)
-    } else if shifted(key, 'p') {
-        Bind::Do(RenamePane)
-    } else if shifted(key, 'h') {
-        Bind::Do(HerdView)
-    } else if shifted(key, 'f') {
-        Bind::Do(FleetView)
-    } else if shifted(key, 'e') {
-        Bind::Do(FleetRun)
-    } else if shifted(key, 'c') {
-        Bind::Do(TakeDeskLine)
-    } else if shifted(key, 'o') {
-        Bind::Do(OpenLaunched)
-    } else if shifted(key, 'v') {
-        Bind::Do(ToggleView)
-    } else if shifted(key, 'a') {
-        Bind::Do(PairDevice)
-    } else if plain(key, '?') {
-        Bind::Do(Keybinds)
-    } else if plain(key, 's') {
-        Bind::Do(Settings)
-    } else if plain(key, 'q') {
-        Bind::Do(Detach)
-    } else if plain(key, 'o') {
-        Bind::Do(OpenNotificationTarget)
-    } else if plain(key, 'w') {
-        Bind::Enter(Mode::Navigate)
-    } else if plain(key, 'g') {
-        Bind::Do(Switcher)
-    } else if plain(key, 'c') {
-        Bind::Do(NewTab)
-    } else if plain(key, ',') {
-        Bind::Do(RenameTab)
-    } else if plain(key, 'p') {
-        Bind::Do(PreviousTab)
-    } else if plain(key, 'n') {
-        Bind::Do(NextTab)
-    } else if plain(key, 'v') {
-        Bind::Do(SplitVertical)
-    } else if plain(key, '-') {
-        Bind::Do(SplitHorizontal)
-    } else if plain(key, 'x') {
-        Bind::Do(ClosePane)
-    } else if plain(key, 'e') {
-        Bind::Do(EditScrollback)
-    } else if plain(key, '[') {
-        Bind::Enter(Mode::Copy)
-    } else if plain(key, 'y') {
-        Bind::Do(Copy)
-    } else if plain(key, '/') {
-        Bind::Do(SearchForward)
-    } else if plain(key, 'z') {
-        Bind::Do(ZoomPane)
-    } else if plain(key, 'r') {
-        Bind::Enter(Mode::Resize)
-    } else if plain(key, 'b') {
-        Bind::Do(ToggleSidebar)
-    } else if plain(key, 'm') {
-        Bind::Do(ToggleMouse)
-    } else if shifted(key, 'm') {
-        Bind::Do(ClearMosaic)
-    } else if plain(key, ' ') {
-        Bind::Do(LastPane)
-    } else if plain(key, '0') {
-        Bind::Do(PanReset)
-    } else if plain(key, 'h') {
-        Bind::Do(FocusPane(Dir::Left))
-    } else if plain(key, 'j') {
-        Bind::Do(FocusPane(Dir::Down))
-    } else if plain(key, 'k') {
-        Bind::Do(FocusPane(Dir::Up))
-    } else if plain(key, 'l') {
-        Bind::Do(FocusPane(Dir::Right))
-    } else {
-        return None;
-    };
-    Some(bind)
-}
+/// Terminal ⇄ conversation with no prefix.
+pub const SWAP: KeyEvent = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT);
 
 /// #290's footer is the whole grammar: `h/j/k/l w/b/e { } move - / ? search - n/N repeat -
 /// v/space select - y/enter copy - q/esc exit`. The rest are vi's, which herdr's footer does not
@@ -354,51 +221,12 @@ pub fn resize(key: KeyEvent) -> Option<Bind> {
     Some(bind)
 }
 
-/// #289's navigate mode: the second keymap that wins while `prefix+w`/`prefix+g` is open, and
-/// takes no prefix.
-pub fn navigate(key: KeyEvent) -> Option<Bind> {
-    use Action::*;
-    if let Some(c) = ch(key)
-        && let Some(n) = c.to_digit(10)
-        && (1..=9).contains(&n)
-    {
-        return Some(Bind::Do(SwitchWorkspace(n as u8)));
-    }
-    let bind = match key.code {
-        KeyCode::Esc => Bind::Leave,
-        KeyCode::Enter => Bind::Do(OpenWorkspace),
-        KeyCode::Tab => Bind::Do(CyclePaneNext),
-        KeyCode::BackTab => Bind::Do(CyclePanePrevious),
-        KeyCode::Up => Bind::Do(Move(Dir::Up)),
-        KeyCode::Down => Bind::Do(Move(Dir::Down)),
-        KeyCode::Left => Bind::Do(Move(Dir::Left)),
-        KeyCode::Right => Bind::Do(Move(Dir::Right)),
-        KeyCode::Char('q') => Bind::Leave,
-        KeyCode::Char('o') => Bind::Do(ToggleOrder),
-        KeyCode::Char(' ') => Bind::Do(PinPane),
-        KeyCode::Char('s') => Bind::Do(Docker(crate::docker::Op::Shell)),
-        KeyCode::Char('r') => Bind::Do(Docker(crate::docker::Op::Restart)),
-        KeyCode::Char('x') => Bind::Do(Docker(crate::docker::Op::Power)),
-        KeyCode::Char('a') => Bind::Do(Docker(crate::docker::Op::Adopt)),
-        KeyCode::Char(']') => Bind::Do(CycleArea(1)),
-        KeyCode::Char('[') => Bind::Do(CycleArea(-1)),
-        KeyCode::Char('.') | KeyCode::Char('m') => Bind::Do(HostMenu),
-        KeyCode::Char('h') => Bind::Do(Move(Dir::Left)),
-        KeyCode::Char('j') => Bind::Do(Move(Dir::Down)),
-        KeyCode::Char('k') => Bind::Do(Move(Dir::Up)),
-        KeyCode::Char('l') => Bind::Do(Move(Dir::Right)),
-        _ => return None,
-    };
-    Some(bind)
-}
-
+/// The keymaps that are fixed; the prefix and navigate modes are [`crate::keys::Keymap`]'s.
 pub fn lookup(mode: Mode, key: KeyEvent) -> Option<Bind> {
     match mode {
-        Mode::Pane => None,
-        Mode::Prefix => prefix(key),
+        Mode::Pane | Mode::Prefix | Mode::Navigate => None,
         Mode::Copy => copy(key),
         Mode::Resize => resize(key),
-        Mode::Navigate => navigate(key),
         Mode::Results => results(key),
     }
 }
@@ -417,23 +245,15 @@ pub fn results(key: KeyEvent) -> Option<Bind> {
     Some(bind)
 }
 
-/// The footers herdr draws, word for word (#290), so the strip under a Kampr pane says what the
+/// The footers herdr draws for the keymaps `[keys]` does not reach, word for word (#290), so the strip under a Kampr pane says what the
 /// strip under a herdr pane says — copy mode's with the vi motions herdr's does not list added.
 pub fn footer(mode: Mode) -> Option<&'static str> {
     match mode {
-        Mode::Pane => None,
-        Mode::Prefix => Some(
-            "PREFIX  esc cancel · ctrl+b send prefix · g go to · w sidebar · shift+h herd · shift+f fleet · ? help",
-        ),
+        Mode::Pane | Mode::Prefix | Mode::Navigate => None,
         Mode::Copy => Some(
             "COPY  h/j/k/l w/b/e { } 0 ^ $ g G ^u ^d move · / ? search · n/N repeat · v/space V select · y/enter copy · q/esc exit",
         ),
-        Mode::Resize => Some(
-            "RESIZE  h/l width · j/k height · space tiled/side by side/stacked · esc done · this screen's boxes, never the pane",
-        ),
-        Mode::Navigate => Some(
-            "NAVIGATE the sidebar  esc back · up/down row · enter open · [ ] host's list · . host menu · space beside · o order · s/r/x/a container · tab cycle · 1-9 workspace",
-        ),
+        Mode::Resize => Some("RESIZE  h/l width · j/k height · space arrange · esc done"),
         // None: this mode's own row is the result line, which says both what was found and which
         // keys step it. A footer over the top of that would cover the answer with the question.
         Mode::Results => None,

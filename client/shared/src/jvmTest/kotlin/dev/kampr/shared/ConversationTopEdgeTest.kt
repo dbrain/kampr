@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -31,7 +32,7 @@ private val TALKING = PaneInfo(
     hasConversation = true,
 )
 
-private class TopOwed : PaneSurfaces {
+private class TopOwed : PaneSurfaces by FallbackSurfaces {
     var top: Dp? = null
 
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

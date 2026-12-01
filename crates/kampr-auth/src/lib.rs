@@ -13,6 +13,7 @@ pub mod book;
 pub mod files;
 pub mod identity;
 pub mod mesh;
+mod order;
 pub mod passkey;
 pub mod push;
 pub mod ratelimit;

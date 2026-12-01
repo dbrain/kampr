@@ -99,10 +99,12 @@ impl Machine {
             .unwrap_or_default()
             .to_string();
         let at = total.saturating_sub(text.len() as u64);
+        // The answer is the last 8 KiB each time (#647), most of it sent before.
         self.say(Update::TaskOutput {
             id,
             at,
             text,
+            start: true,
             ended: None,
         });
     }

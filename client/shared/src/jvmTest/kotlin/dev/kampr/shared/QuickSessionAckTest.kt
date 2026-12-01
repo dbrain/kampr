@@ -9,6 +9,7 @@ import dev.kampr.shared.ui.Screen
 import dev.kampr.shared.ui.quickSessionOp
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.SplitDirection
 import dev.kampr.shared.wire.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,9 +39,7 @@ private const val OLD_MADE =
     """{"t":"herd","nodes":[{"id":"01JHUB","name":"comingclean","kind":"local","online":true}],""" +
         """"panes":[{"id":"01JHUB/w7:p1","node_id":"01JHUB","workspace_id":"01JHUB/w7","updated_at":"7"}]}"""
 
-// The + beside a machine starts a Kampr session, shown on the machine's desk when it has one: the
-// operator, on 0.1.119, *"lets default to kampr sessions (+ next to host) ... default kampr attached
-// for all sessions unless that breaks functionality"*.
+// The + beside a machine starts a Kampr session, and never a herdr workspace to show it in.
 //
 // It has no sheet in front of it, and a sheet is what has always done the two
 // things that happen after a create: open what was made, and say when the node refused. Both of
@@ -62,12 +61,12 @@ class QuickSessionAckTest {
     // A node from before 0.1.119 keeps no sessions and says nothing about it, so its + is the
     // workspace it always made: a herd is upgraded a host at a time.
     @Test
-    fun aHostsPlusAsksForAKamprSessionOnTheDeskOnlyWhereThereIsOne() {
+    fun aHostsPlusAsksForAKamprSessionAndNothingOfHerdrs() {
         val desk = NodeInfo(id = "01JHUB", name = "comingclean", kind = "local", online = true, native = true)
         val bare = NodeInfo(id = "01JBARE", name = "nodesk", kind = "peer", online = false, reachable = true, native = true)
         val old = NodeInfo(id = "01JOLD", name = "older", kind = "peer", online = true)
-        assertEquals(ManageOp.NativeCreate("01JHUB", desk = true), quickSessionOp(desk))
-        assertEquals(ManageOp.NativeCreate("01JBARE", desk = false), quickSessionOp(bare))
+        assertEquals(ManageOp.NativeCreate("01JHUB"), quickSessionOp(desk))
+        assertEquals(ManageOp.NativeCreate("01JBARE"), quickSessionOp(bare))
         assertEquals(ManageOp.WorkspaceCreate("01JOLD"), quickSessionOp(old))
     }
 
@@ -100,21 +99,23 @@ class QuickSessionAckTest {
         }
     }
 
-    // The desk is the extra, and herdr not answering must not cost the operator the session: the
-    // press is asked again without it, and only that answer is the press's.
     @Test
-    fun aDeskThatCannotBeReachedIsDroppedRatherThanTheSession() {
+    fun aSecondPressBeforeTheFirstIsAnsweredIsRefusedAndOneAfterIsNot() {
         val (state, store, scope) = app()
+        val presses = listOf<() -> Unit>({ AppManage(state).quickSession("01JHUB") }, { state.splitPane("01JHUB/n:s1", SplitDirection.Right, false) }, { state.clearPane("01JHUB/n:s1") })
         try {
             AppManage(state).quickSession("01JHUB")
-            store.take(
-                """{"t":"managed","op":"native.create","ok":false,""" +
-                    """"code":"herdr_unavailable","message":"herdr would not start"}""",
-            )
-            assertNull(store.failure.value, "a desk herdr could not give was announced as the press failing")
+            assertNull(store.failure.value)
+            for (press in presses) {
+                press()
+                assertNotNull(store.failure.value, "a second create went out behind the first")
+                store.dismissFailure()
+            }
             store.take("""{"t":"managed","op":"native.create","ok":true,"id":"01JHUB/n:s1"}""")
             store.take(MADE)
-            assertEquals("01JHUB/n:s1", (state.screen as Screen.Pane).paneId)
+            assertEquals("01JHUB/n:s1", (state.screen as Screen.Pane).paneId, "the first is still the one waited on")
+            AppManage(state).quickSession("01JHUB")
+            assertNull(store.failure.value, "answered, it may be asked again")
         } finally {
             scope.cancel()
         }
@@ -127,10 +128,6 @@ class QuickSessionAckTest {
         val (state, store, scope) = app()
         try {
             AppManage(state).quickSession("01JHUB")
-            store.take(
-                """{"t":"managed","op":"native.create","ok":false,""" +
-                    """"code":"herdr_unavailable","message":"herdr would not start"}""",
-            )
             store.take(
                 """{"t":"managed","op":"native.create","ok":false,"id":null,""" +
                     """"code":"bad_request","message":"the keeper would not start"}""",

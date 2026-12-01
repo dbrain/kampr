@@ -34,6 +34,7 @@ import dev.kampr.conversation.highlight
 import dev.kampr.conversation.rememberConversationPalette
 import dev.kampr.conversation.sizeWords
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.QuietAction
@@ -82,15 +83,20 @@ private class Highlights(private val lang: String?, private val palette: Convers
 }
 
 @Composable
+internal fun rememberDigitWidth(style: TextStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(measurer, style, density) { with(density) { measurer.measure("0", style).size.width.toDp() } }
+}
+
+@Composable
 fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val palette = rememberConversationPalette()
-    val style = tokens.type.caption.copy(fontFamily = tokens.fonts.mono, color = palette.plain)
+    val style = tokens.code(tokens.type.caption).copy(color = palette.plain)
     val highlights = remember(stream, lang, palette) { Highlights(lang, palette) }
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val glyph = remember(style, density) { with(density) { measurer.measure("0", style).size.width.toDp() } }
+    val glyph = rememberDigitWidth(style)
     val list = rememberLazyListState()
 
     val lines = stream.version.let { stream.lines.lines }

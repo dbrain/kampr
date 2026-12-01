@@ -195,6 +195,8 @@ fn supervise(
         node_id: record.node_id.clone(),
         node_name: record.name.clone(),
         key: ledger.key(&record.name),
+        reach: child::Reach::Here,
+        reinstated: format!("release {} and adopt it again to let it back", record.name),
     };
     let ready = Arc::new(Ready {
         client,

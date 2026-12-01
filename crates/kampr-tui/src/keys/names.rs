@@ -1,0 +1,122 @@
+use crate::docker::Op;
+use crate::keymap::{Action, Bind, Dir, Mode};
+
+/// What a bind is called in `[keys]`, in the help's own rows and in the command box. Stable: a name
+/// somebody has written down is never reused for something else.
+pub fn bind_name(bind: Bind) -> String {
+    match bind {
+        Bind::Do(action) => action_name(action),
+        Bind::Leave => "leave".into(),
+        Bind::Enter(mode) => match mode {
+            Mode::Navigate => "navigate-mode",
+            Mode::Copy => "copy-mode",
+            Mode::Resize => "resize-mode",
+            Mode::Pane => "pane-mode",
+            Mode::Prefix => "prefix-mode",
+            Mode::Results => "results-mode",
+        }
+        .into(),
+    }
+}
+
+pub fn action_name(action: Action) -> String {
+    use Action::*;
+    let fixed = match action {
+        SwitchTab(n) => return format!("switch-tab-{n}"),
+        SwitchWorkspace(n) => return format!("switch-machine-{n}"),
+        FocusPane(dir) => return format!("focus-{}", side(dir)),
+        Pan(dir) => return format!("pan-{}", side(dir)),
+        Scroll(dir) => return format!("scroll-{}", side(dir)),
+        Move(dir) => return format!("move-{}", side(dir)),
+        PanEdge(Dir::Left) => "pan-start",
+        PanEdge(Dir::Right) => "pan-end",
+        PanEdge(Dir::Up) => "pan-top",
+        PanEdge(Dir::Down) => "pan-bottom",
+        Docker(Op::Shell) => "container-shell",
+        Docker(Op::Restart) => "container-restart",
+        Docker(Op::Power) => "container-power",
+        Docker(Op::Kill) => "container-kill",
+        Docker(Op::Remove) => "container-remove",
+        Docker(Op::Adopt) => "container-adopt",
+        CycleArea(by) if by < 0 => "previous-list",
+        CycleArea(_) => "next-list",
+        MoveMachine(by) if by < 0 => "machine-up",
+        MoveMachine(_) => "machine-down",
+        Keybinds => "help",
+        Settings => "settings",
+        Detach => "detach",
+        ReloadConfig => "reload-config",
+        OpenNotificationTarget => "open-link",
+        NewWorkspace => "new-workspace",
+        NewWorktree => "new-worktree",
+        RenameWorkspace => "rename-workspace",
+        CloseWorkspace => "close-workspace",
+        NewTab => "new-tab",
+        RenameTab => "rename-tab",
+        PreviousTab => "previous-tab",
+        NextTab => "next-tab",
+        CloseTab => "close-tab",
+        SplitVertical => "split-right",
+        SplitHorizontal => "split-down",
+        ClosePane => "close-pane",
+        RenamePane => "rename-pane",
+        EditScrollback => "edit-scrollback",
+        ZoomPane => "zoom-pane",
+        ToggleSidebar => "toggle-sidebar",
+        HerdView => "herd",
+        FleetView => "fleet",
+        TakeDeskLine => "take-desk-line",
+        OpenLaunched => "open-launched",
+        FleetRun => "fleet-run",
+        CyclePaneNext => "next-pane",
+        CyclePanePrevious => "previous-pane",
+        LastPane => "last-pane",
+        ToggleView => "toggle-view",
+        ToggleMouse => "toggle-mouse",
+        PanReset => "pan-reset",
+        WordNext => "word-next",
+        WordBack => "word-back",
+        WordEnd => "word-end",
+        ParagraphNext => "paragraph-next",
+        ParagraphBack => "paragraph-back",
+        LineStart => "line-start",
+        FirstNonBlank => "first-non-blank",
+        LineEnd => "line-end",
+        HistoryTop => "history-top",
+        HistoryBottom => "history-bottom",
+        HalfPageUp => "half-page-up",
+        HalfPageDown => "half-page-down",
+        SearchForward => "search",
+        SearchBack => "search-back",
+        RepeatSearch => "repeat-search",
+        RepeatSearchBack => "repeat-search-back",
+        Select => "select",
+        SelectLine => "select-line",
+        Copy => "copy",
+        OpenWorkspace => "open",
+        ToggleOrder => "toggle-order",
+        Switcher => "go-to",
+        Commands => "commands",
+        PairDevice => "pair-device",
+        PinPane => "pin-pane",
+        ClearMosaic => "clear-mosaic",
+        Wider => "wider",
+        Narrower => "narrower",
+        Taller => "taller",
+        Shorter => "shorter",
+        Arrange => "arrange",
+        HostMenu => "host-menu",
+        QuickSession => "new-session",
+        MakeOnHost => "make-on-host",
+    };
+    fixed.into()
+}
+
+fn side(dir: Dir) -> &'static str {
+    match dir {
+        Dir::Left => "left",
+        Dir::Down => "down",
+        Dir::Up => "up",
+        Dir::Right => "right",
+    }
+}

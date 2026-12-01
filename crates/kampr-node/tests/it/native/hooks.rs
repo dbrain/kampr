@@ -4,7 +4,7 @@
 use super::*;
 use tokio::time::Instant;
 
-const SESSION: &str = "abababab-abab-4bab-8bab-abababababab";
+pub(super) const SESSION: &str = "abababab-abab-4bab-8bab-abababababab";
 
 /// A `claude` that publishes its marker and transcript, and runs `kampr hook` for every event
 /// the test drops into its box — so each event reaches the node from a process inside the pane,
@@ -59,28 +59,28 @@ done
     path
 }
 
-struct Hooked {
-    h: Harness,
-    client: Client,
-    pane: String,
+pub(super) struct Hooked {
+    pub(super) h: Harness,
+    pub(super) client: Client,
+    pub(super) pane: String,
     inbox: PathBuf,
     cwd: String,
     fired: usize,
     painted: std::sync::atomic::AtomicUsize,
 }
 
-struct Ran {
+pub(super) struct Ran {
     out: String,
     err: String,
     code: String,
 }
 
 impl Hooked {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         Self::then(None).await
     }
 
-    async fn then(after: Option<fn(&Path) -> PathBuf>) -> Self {
+    pub(super) async fn then(after: Option<fn(&Path) -> PathBuf>) -> Self {
         let h = Harness::start().await;
         let after = after.map(|write| write(&h.work()));
         let mut client = h.client().await;
@@ -105,7 +105,7 @@ impl Hooked {
         (pane, inbox)
     }
 
-    async fn watch(&mut self, conversation: bool) {
+    pub(super) async fn watch(&mut self, conversation: bool) {
         self.client
             .send(json!({ "t": "watch", "pane": self.pane, "conversation": conversation }))
             .await;
@@ -114,31 +114,24 @@ impl Hooked {
         }
     }
 
-    fn fire(&mut self, event: Value) -> String {
+    pub(super) fn fire(&mut self, event: Value) -> String {
         let inbox = self.inbox.clone();
         self.fire_in(&inbox, event)
     }
 
-    fn fire_in(&mut self, inbox: &Path, event: Value) -> String {
-        let mut event = event;
-        event["session_id"] = json!(SESSION);
-        event["cwd"] = json!(self.cwd);
-        event["transcript_path"] = json!("/dev/null");
+    pub(super) fn fire_in(&mut self, inbox: &Path, event: Value) -> String {
         self.fired += 1;
         let name = format!("e{:03}", self.fired);
-        std::fs::create_dir_all(inbox).unwrap();
-        let staged = inbox.join(format!("{name}.staged"));
-        std::fs::write(&staged, event.to_string()).unwrap();
-        std::fs::rename(&staged, inbox.join(format!("{name}.json"))).unwrap();
+        fire_at(inbox, &name, &self.cwd, event);
         name
     }
 
-    async fn ran(&mut self, name: &str) -> Ran {
+    pub(super) async fn ran(&mut self, name: &str) -> Ran {
         let inbox = self.inbox.clone();
         self.ran_in(&inbox, name).await
     }
 
-    async fn ran_in(&mut self, inbox: &Path, name: &str) -> Ran {
+    pub(super) async fn ran_in(&mut self, inbox: &Path, name: &str) -> Ran {
         let code = inbox.join(format!("{name}.code"));
         self.client
             .until(&format!("{name} to exit"), |_| {
@@ -177,7 +170,7 @@ impl Hooked {
         self.drop_in(&format!("{n:04}.paint"), text);
     }
 
-    fn drop_in(&self, name: &str, text: &str) {
+    pub(super) fn drop_in(&self, name: &str, text: &str) {
         let staged = self.inbox.join(format!("{name}.staged"));
         std::fs::write(&staged, text).unwrap();
         std::fs::rename(&staged, self.inbox.join(name)).unwrap();
@@ -238,7 +231,7 @@ impl Hooked {
         );
     }
 
-    async fn settle(&mut self, quiet: Duration) {
+    pub(super) async fn settle(&mut self, quiet: Duration) {
         let until = Instant::now() + quiet;
         while let left = until.saturating_duration_since(Instant::now())
             && !left.is_zero()
@@ -255,23 +248,37 @@ impl Hooked {
         self.client.reply("claude.hooks").await
     }
 
-    fn home(&self) -> PathBuf {
+    pub(super) fn home(&self) -> PathBuf {
         self.h.home.as_ref().unwrap().path().to_path_buf()
     }
+}
+
+pub(super) fn fire_at(inbox: &Path, name: &str, cwd: &str, event: Value) {
+    let mut event = event;
+    event["session_id"] = json!(SESSION);
+    event["cwd"] = json!(cwd);
+    event["transcript_path"] = json!("/dev/null");
+    std::fs::create_dir_all(inbox).unwrap();
+    let staged = inbox.join(format!("{name}.staged"));
+    std::fs::write(&staged, event.to_string()).unwrap();
+    std::fs::rename(&staged, inbox.join(format!("{name}.json"))).unwrap();
+}
+
+pub(super) fn claude_args(home: &Path, work: &Path, inbox: &Path) -> [String; 6] {
+    [
+        hooked_claude(work).display().to_string(),
+        home.display().to_string(),
+        SESSION.to_string(),
+        kampr_testkit::kampr().display().to_string(),
+        socket(home).display().to_string(),
+        inbox.display().to_string(),
+    ]
 }
 
 async fn open_pane(h: &Harness, client: &mut Client, inbox: &Path, after: Option<&Path>) -> String {
     let home = h.home.as_ref().unwrap().path().to_path_buf();
     let work = h.work();
-    let claude = hooked_claude(&work);
-    let args = [
-        claude.display().to_string(),
-        home.display().to_string(),
-        SESSION.to_string(),
-        kampr_testkit::kampr().display().to_string(),
-        socket(&home).display().to_string(),
-        inbox.display().to_string(),
-    ];
+    let args = claude_args(&home, &work, inbox);
     // Through `env`, so the node does not see a `claude` of its own launching and pass it the
     // hooks in `--settings`: what these panes are offered is the settings files' alone.
     let argv: Vec<String> = match after {
@@ -2415,8 +2422,12 @@ fn session_dir(c: &Hooked) -> PathBuf {
 
 /// The harness's own task directory for this session: the running user's tmp, never beside the
 /// transcript (#649, #673).
-fn task_dir(c: &Hooked) -> PathBuf {
-    let cwd = std::fs::canonicalize(c.h.work()).unwrap();
+pub(super) fn task_dir(c: &Hooked) -> PathBuf {
+    tasks_under(&c.h.work())
+}
+
+pub(super) fn tasks_under(work: &Path) -> PathBuf {
+    let cwd = std::fs::canonicalize(work).unwrap();
     std::env::temp_dir()
         .join(format!("claude-{}", unsafe { libc::getuid() }))
         .join(cwd.to_string_lossy().replace('/', "-"))
@@ -2592,6 +2603,9 @@ async fn a_shell_named_by_stops_background_tasks_keeps_its_own_id() {
     c.ran(&pre).await;
     let out = tasks.join("b1.output");
     std::fs::write(&out, "from b1\n").unwrap();
+    c.client
+        .send(json!({ "t": "convo.follow", "pane": c.pane, "id": "b1", "from": 0 }))
+        .await;
 
     c.client
         .until("the background shell under its own id", |c| {

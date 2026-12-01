@@ -214,7 +214,7 @@ to `sudo pacman -Syu` exits non-zero everywhere and is a perfectly good command.
 is bounded by holding five, by deduplicating, and by every entry being deletable.
 
 A command line can carry a credential, and the automatic half of the book declines the shapes it can
-recognise (`kampr_fleet::secretish`). **That is a blast-radius reduction and not a filter** — a
+recognise (`kampr_core::secretish`). **That is a blast-radius reduction and not a filter** — a
 positional secret is invisible to it, and the blind spots are enumerated and tested in
 `crates/kampr-node/tests/fixtures/secretish.json`, which the Compose client reads too so its warning
 cannot drift from the node's behaviour. An explicit save is allowed, with that warning; deleting is
@@ -237,8 +237,9 @@ on. A waiting host shows its question inline with the choices the
 prompt declared, so the commonest reply is one tap.
 
 **In the terminal client:** `prefix` then `shift+e` asks for a command and runs it everywhere;
-`prefix` then `shift+f` opens the board. It does not read the book yet — the frame is additive and
-a client that has never heard of it is left exactly where it was. Over the wire, see "Fleet runs" in
+`prefix` then `shift+f` opens the board: the runs, then Saved and the last five. `enter` opens a run or
+runs a remembered command again, `x` stops a live run, forgets a finished one or drops a remembered
+command, `s` keeps one and `n` runs a new one. Over the wire, see "Fleet runs" in
 [`04-wire-protocol.md`](./04-wire-protocol.md).
 
 ## The shell, and the three things it was not allowed to break

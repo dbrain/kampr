@@ -19,8 +19,7 @@ actual suspend fun pickFile(): PickedFile? = withContext(Dispatchers.IO) {
         val chooser = JFileChooser()
         if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@runCatching null
         val file: File = chooser.selectedFile ?: return@runCatching null
-        val bytes = file.readBytes().takeIf { it.isNotEmpty() } ?: return@runCatching null
-        PickedFile(file.name, URLConnection.guessContentTypeFromName(file.name), bytes)
+        PickedFile(file.name, URLConnection.guessContentTypeFromName(file.name), file.readBytes())
     }.getOrNull()
 }
 
@@ -44,7 +43,7 @@ private class FileSource(file: File) : UploadSource {
 
 // AWT has no paste event: a desktop's clipboard can only be read when something asks, and nothing
 // here is told that a paste happened. The chooser above is the whole of the desktop's answer.
-actual suspend fun pastedFile(): PickedFile? = null
+internal actual fun watchPastes() = Unit
 
 @Composable
 actual fun Modifier.acceptsPastedFiles(): Modifier = this

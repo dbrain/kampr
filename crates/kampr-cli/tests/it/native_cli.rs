@@ -341,6 +341,36 @@ fn a_second_attach_takes_the_size_and_the_first_mirrors_it_under_a_banner() {
     assert!(session.alive());
 }
 
+/// The node clears a session in no byte the log holds, so a desk that had painted what went hears of
+/// it some other way, and what the program drew since is drawn once.
+#[test]
+fn an_attach_clears_with_the_session_and_one_started_later_never_shows_what_went() {
+    let root = Root::new();
+    let session = root.new_detached(ECHO);
+    let term = Term::open(&root, &["attach", session.id()], 80, 24);
+    term.shows("prior-output");
+    term.type_line("before");
+    term.shows("got before");
+
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let node = runtime.block_on(async {
+        let config = kampr_native::NativeConfig::new(Some(root.0.path().into()), None).expect("a config");
+        let node = kampr_native::NativeProvider::new(config).expect("a provider");
+        node.clear(&format!("n:{}", session.id())).await.expect("cleared");
+        node
+    });
+    let gone = until(|| !term.screen().contains("got before") && !term.screen().contains("prior-output"));
+    assert!(gone, "{}", term.screen());
+    term.type_line("after");
+    term.shows("got after");
+    assert_eq!(term.screen().matches("got after").count(), 1, "{}", term.screen());
+    drop(node);
+
+    let later = Term::open(&root, &["attach", session.id()], 80, 24);
+    later.shows("got after");
+    assert!(!later.raw().contains("prior-output"), "{}", later.raw());
+}
+
 #[test]
 fn ls_lists_and_attach_resolves_prefixes_and_reports_an_ended_session() {
     let root = Root::new();
@@ -469,7 +499,8 @@ fn a_restored_attach_to_a_lost_session_replaces_the_argv_herdr_stored_for_its_pa
 
     let mut term = Term::open(&root, &["attach", "--restored", "01dead"], 100, 30);
     term.shows("ended with the machine");
-    term.type_line("echo shell-is-up");
+    // Quoted so the tty's echo of the line is not the shell's answer to it.
+    term.type_line("echo shell-is''-up");
     term.shows("shell-is-up");
     assert_eq!(methods(&seen), ["pane.report_agent", "pane.release_agent"]);
     let (report, release) = {
@@ -681,4 +712,51 @@ fn a_restored_attach_offers_the_command_the_lost_session_registered() {
         no.exists(),
         "a declined record is offered again at the next restore"
     );
+}
+
+#[test]
+fn a_restored_attach_offers_the_shell_the_machine_lost_under_what_it_showed() {
+    let state = tempfile::tempdir().expect("a state dir");
+    let shells = state.path().join("resume/shells");
+    std::fs::create_dir_all(&shells).unwrap();
+    let file = shells.join("01deadshell.json");
+    let shell = serde_json::json!({
+        "label": "work", "cwd": "/tmp", "argv": ["sh"], "workspace": null, "tab": null,
+        "cols": 80, "rows": 24, "seen": 1_796_000_000, "ended": 1_796_000_000,
+        "text": "said-before\r\n",
+    });
+    std::fs::write(&file, shell.to_string()).unwrap();
+    let root = Root::new().with_env("KAMPR_STATE_DIR", state.path().display().to_string());
+
+    let term = Term::open(&root, &["attach", "--restored", "01deadshell"], 100, 30);
+    term.shows("ended with the machine");
+    assert!(
+        !term.raw().contains("Resume it?"),
+        "offered without resume_shells: {}",
+        term.raw()
+    );
+    let mut config = kampr_node::Config::bootstrap("cli");
+    config.muffit.enabled = Some(false);
+    config.native.root = root.0.path().display().to_string();
+    config.native.resume_shells = true;
+    config.save(root.1.path()).expect("a config");
+
+    let term = Term::open(&root, &["attach", "--restored", "01deadshell"], 100, 30);
+    term.shows("Resume it?");
+    term.type_line("n");
+    term.shows("ended with the machine");
+    assert!(
+        file.exists(),
+        "a declined shell is offered again at the next restore"
+    );
+
+    let term = Term::open(&root, &["attach", "--restored", "01deadshell"], 100, 30);
+    term.shows("resumed as a shell under");
+    term.type_line("y");
+    term.shows("said-before");
+    term.shows("── ended ");
+    term.type_line("pwd; echo HERE-$((40+2))");
+    term.shows("HERE-42");
+    assert!(!file.exists(), "a shell survived its resume");
+    assert_eq!(root.sessions().len(), 1);
 }

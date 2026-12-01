@@ -1,5 +1,6 @@
 use crate::caps::SessionEntry;
 use crate::hooks::launch;
+use kampr_core::deadline;
 use kampr_core::wire::ErrorCode;
 use kampr_herdr::Herdr;
 use kampr_native::{NativeProvider, NewSession};
@@ -91,9 +92,19 @@ pub struct ManageOp {
     /// `muffit.create` in a Kampr session running muffit's TUI rather than with no terminal.
     #[serde(default)]
     pub terminal: Option<bool>,
-    /// The workspace a new Kampr session joins, by id or by name; a new name makes one.
+    /// The workspace a Kampr session joins, by id or by name; a new name makes one. `native.move`
+    /// takes a `null`, which leaves the one it is in, so a null is told from an absence.
+    #[serde(default, deserialize_with = "present")]
+    pub workspace: Option<Option<String>>,
+    /// `native.move`: the session to stand beside.
     #[serde(default)]
-    pub workspace: Option<String>,
+    pub beside: Option<String>,
+    /// `native.swap`: the session to trade places with.
+    #[serde(default)]
+    pub with: Option<String>,
+    /// `worktree.remove` after a `worktree_dirty` refusal: lose what it counted.
+    #[serde(default)]
+    pub force: Option<bool>,
     /// `herdr` or `native`, for a structure op that would otherwise go where its `at` points, or
     /// to Kampr when it points nowhere.
     #[serde(default)]
@@ -101,9 +112,25 @@ pub struct ManageOp {
     /// A container, by id or name, for the `docker.*` ops.
     #[serde(default)]
     pub id: Option<String>,
+    /// `herd.order`'s machines, first to last.
+    #[serde(default)]
+    pub nodes: Option<Vec<String>>,
     /// A Claude hand-over the operator confirmed after a `busy` refusal: stop what it named.
     #[serde(default)]
     pub interrupt: Option<bool>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(from).map(Some)
+}
+
+impl ManageOp {
+    pub(crate) fn named_workspace(&self) -> Option<&str> {
+        self.workspace
+            .as_ref()?
+            .as_deref()
+            .filter(|w| !w.trim().is_empty())
+    }
 }
 
 const MUFFIT_LISTED: Duration = Duration::from_secs(3);
@@ -206,6 +233,20 @@ fn fleet_geometry(op: &ManageOp) -> Result<kampr_fleet::Geometry, ManageError> {
     })
 }
 
+/// [`kampr_core::wire::NodeEntry::ops`], sorted.
+pub fn offered(native: bool) -> Vec<String> {
+    let kampr: &[&str] = if native {
+        &["native.move", "native.swap"]
+    } else {
+        &[]
+    };
+    kampr
+        .iter()
+        .chain(&["pane.clear", "worktree.list", "worktree.remove"])
+        .map(|op| op.to_string())
+        .collect()
+}
+
 fn is_native_op(op: &str) -> bool {
     op.starts_with("native.")
 }
@@ -266,6 +307,8 @@ pub enum ManageError {
     GroupCloseRequired(String),
     #[error("{0}")]
     Busy(String),
+    #[error("{0}")]
+    WorktreeDirty(String),
 }
 
 impl ManageError {
@@ -277,6 +320,7 @@ impl ManageError {
             Self::Herdr(_) => ErrorCode::HerdrUnavailable,
             Self::GroupCloseRequired(_) => ErrorCode::WorkspaceGroupCloseRequired,
             Self::Busy(_) => ErrorCode::Busy,
+            Self::WorktreeDirty(_) => ErrorCode::WorktreeDirty,
         }
     }
 }
@@ -404,7 +448,7 @@ impl Manager<'_> {
                 settle: None,
             }),
             "workspace.create" | "tab.create" | "agent.start" | "worktree.create" | "worktree.open"
-            | "layout.export" | "layout.apply"
+            | "worktree.list" | "worktree.remove" | "layout.export" | "layout.apply"
                 if op.provider.as_deref() == Some("native") =>
             {
                 Err(ManageError::BadRequest(
@@ -609,12 +653,8 @@ impl Manager<'_> {
                     label: op.label.clone(),
                     cols,
                     rows,
-                    workspace: match op.workspace.as_deref().filter(|w| !w.trim().is_empty()) {
-                        Some(wanted) => Some(
-                            native
-                                .resolve_workspace(wanted)
-                                .map_err(|e| ManageError::BadRequest(format!("{e:#}")))?,
-                        ),
+                    workspace: match op.named_workspace() {
+                        Some(wanted) => Some(self.workspace_named(native, wanted)?),
                         None => None,
                     },
                     ..NewSession::default()
@@ -644,6 +684,16 @@ impl Manager<'_> {
             "rename" => native.rename(&pane, op.label.as_deref()).map_err(failed)?,
             "pane.size" => return self.size_native(op, &pane, native).await,
             "pane.split" => return self.split_native(op, &pane, native).await,
+            "pane.clear" => {
+                if let kampr_journal::process::Harness::Running(_) = native.agent_harness(&pane) {
+                    return Err(ManageError::BadRequest(
+                        "an agent is drawing this session; clear it with the agent's own command".into(),
+                    ));
+                }
+                native.clear(&pane).await.map_err(failed)?;
+            }
+            "native.move" => return self.move_native(op, &pane, native),
+            "native.swap" => return self.swap_native(op, &pane, native),
             "native.desk" => {
                 let desk = self.show_on_desk(native, &pane, Place::Beside(None), op).await?;
                 return Ok(json!({ "pane_id": pane, "desk": desk }));
@@ -1029,6 +1079,16 @@ impl Manager<'_> {
                 )
                 .await
             }
+            "worktree.list" => self.herdr_worktree_list(op).await,
+            "worktree.remove" => self.herdr_worktree_remove(op).await,
+            // Nothing is typed and no PTY is claimed; under a full-screen program herdr answers ok
+            // and changes nothing (#717).
+            "pane.clear" => {
+                let Target::Pane(pane) = self.target(op)? else {
+                    return Err(ManageError::BadRequest("pane.clear needs a pane".into()));
+                };
+                self.call("pane.clear", json!({ "pane_id": pane })).await
+            }
             "worktree.open" => {
                 self.call(
                     "worktree.open",
@@ -1342,8 +1402,10 @@ impl Manager<'_> {
         }
     }
 
-    async fn call(&self, method: &str, params: Value) -> Result<Value, ManageError> {
-        self.herdr
+    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value, ManageError> {
+        let slow = deadline::slow(method).then(|| self.herdr.clone().with_timeout(deadline::SLOW));
+        slow.as_ref()
+            .unwrap_or(self.herdr)
             .call::<Value>(method, params)
             .await
             .map_err(|e| ManageError::Herdr(e.to_string()))
@@ -1546,7 +1608,16 @@ fn layout_root(layout: Option<&Value>) -> Result<Value, ManageError> {
 fn resumable(records: &[kampr_native::Resumable]) -> Value {
     records
         .iter()
-        .map(|r| json!({ "id": r.id, "label": r.label, "argv": r.command.argv, "cwd": r.command.cwd }))
+        .map(|r| {
+            let mut record =
+                json!({ "id": r.id, "label": r.label, "argv": r.command.argv, "cwd": r.command.cwd });
+            if let Some(lost) = &r.shell {
+                record["shell"] = json!(true);
+                record["ended"] = json!(lost.ended);
+                record["workspace"] = json!(lost.workspace);
+            }
+            record
+        })
         .collect()
 }
 
@@ -1600,6 +1671,7 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
     let fields: &[&'static str] = match op {
         "pane.size" => SIZE,
         "native.resumable" | "claude.resumable" => &["resumable"],
+        "worktree.list" => &["worktrees"],
         _ => &[],
     };
     fields

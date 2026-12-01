@@ -16,10 +16,7 @@ import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.wire.NodeInfo
 import kotlin.test.Test
 
-// The screen a rarely-visited host opens on: the node answers, its herdr does not, and there are
-// no panes to draw. It used to say "This node is up and has nothing running on it", which is true
-// of the node and false about the machine — the operator is looking at a herd with nothing in it
-// and no word anywhere about why, or that the + in the bar is what fixes it.
+// The screen a host with no panes opens on, whatever its herdr is doing.
 private val COLD = NodeInfo(id = "01JCOLD", name = "coldbox", kind = "local", online = false)
 private val LIVE = NodeInfo(id = "01JLIVE", name = "comingclean", kind = "local", online = true)
 
@@ -28,7 +25,7 @@ class HerdColdHostTest {
     private fun herdOf(vararg nodes: NodeInfo) = Herd(nodes = nodes.toList(), panes = emptyList())
 
     @Test
-    fun anEmptyHerdWhoseHerdrIsStoppedSaysSoAndSaysWhatStartsIt() = runComposeUiTest {
+    fun anEmptyHerdWhoseHerdrIsStoppedSaysNothingIsRunning() = runComposeUiTest {
         setContent {
             Themed {
                 Box(Modifier.size(420.dp, 900.dp)) {
@@ -36,8 +33,7 @@ class HerdColdHostTest {
                 }
             }
         }
-        onNodeWithContentDescription("herdr is not running on coldbox", substring = true).assertExists()
-        onNodeWithContentDescription("New", substring = true).assertExists()
+        onNodeWithContentDescription("nothing running on this machine", substring = true).assertExists()
     }
 
     @Test

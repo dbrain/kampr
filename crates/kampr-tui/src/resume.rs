@@ -1,6 +1,11 @@
-//! A program to resume after a reboot (docs/25), as `native.resumable` lists it.
+//! A program or a shell to resume after a reboot (docs/25), as `native.resumable` lists it.
 
+use ratatui::text::Span;
 use serde::Deserialize;
+use std::ops::Range;
+
+/// How many rows a list of them takes before it is cut short.
+pub const ROWS: usize = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -9,6 +14,10 @@ pub struct Record {
     pub label: Option<String>,
     pub argv: Vec<String>,
     pub cwd: Option<String>,
+    /// A shell brought back under what it last showed, rather than a command somebody registered.
+    pub shell: bool,
+    pub ended: Option<i64>,
+    pub workspace: Option<String>,
 }
 
 impl Record {
@@ -26,17 +35,73 @@ impl Record {
         self.argv.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" ")
     }
 
-    pub fn line(&self) -> String {
-        let mut parts = vec![self.program().to_string()];
-        parts.extend(self.label.clone());
-        parts.extend(
-            self.cwd
-                .as_deref()
-                .map(|c| kampr_core::naming::home_relative(c).into_owned()),
-        );
-        parts.push(self.command());
+    pub fn line(&self, now: i64) -> String {
+        let cwd = self
+            .cwd
+            .as_deref()
+            .map(|c| visible(&kampr_core::naming::home_relative(c)));
+        let mut parts = Vec::new();
+        if self.shell {
+            parts.push(self.label.clone().unwrap_or_else(|| self.program().to_string()));
+            parts.extend(self.workspace.clone());
+            parts.extend(cwd);
+            parts.push(match self.ended {
+                Some(at) => format!("shell, ended {}", crate::sidebar::ago(at, now)),
+                None => "shell".into(),
+            });
+        } else {
+            parts.push(self.program().to_string());
+            parts.extend(self.label.clone());
+            parts.extend(cwd);
+            parts.push(self.command());
+        }
         parts.join(" · ")
     }
+
+    /// All there is to read before it is run, nothing cut, in lines of `width`.
+    pub fn whole(&self, width: usize) -> Vec<String> {
+        let mut said = Vec::new();
+        if !self.shell {
+            said.push(self.command());
+        }
+        said.extend(self.cwd.as_ref().map(|cwd| format!("in {}", visible(cwd))));
+        said.iter().flat_map(|text| folded(text, width)).collect()
+    }
+}
+
+/// The rows of `n` drawn while `at` is picked.
+pub fn window(n: usize, at: usize) -> Range<usize> {
+    let from = at.saturating_sub(ROWS - 1).min(n.saturating_sub(ROWS));
+    from..(from + ROWS).min(n)
+}
+
+fn folded(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut used = 0;
+    for c in text.chars() {
+        let w = cells(c);
+        if used + w > width.max(8) {
+            lines.push(String::new());
+            used = 0;
+        }
+        lines.last_mut().expect("one").push(c);
+        used += w;
+    }
+    lines
+}
+
+fn cells(c: char) -> usize {
+    Span::raw(c.encode_utf8(&mut [0; 4]) as &str).width()
+}
+
+/// What draws in no cell, a bidi override among them, is spelled out.
+fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| match c.is_control() || cells(c) == 0 {
+            true => c.escape_default().to_string(),
+            false => c.to_string(),
+        })
+        .collect()
 }
 
 fn quoted(arg: &str) -> String {
@@ -47,14 +112,7 @@ fn quoted(arg: &str) -> String {
     match plain {
         true => arg.to_string(),
         false => {
-            let escaped: String = arg
-                .chars()
-                .map(|c| match c {
-                    '\'' => "'\\''".to_string(),
-                    c if c.is_control() => c.escape_default().to_string(),
-                    c => c.to_string(),
-                })
-                .collect();
+            let escaped = visible(&arg.replace('\'', "'\\''"));
             format!("'{escaped}'")
         }
     }

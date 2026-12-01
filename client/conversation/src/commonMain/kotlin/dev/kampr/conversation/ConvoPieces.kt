@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.KamprTokens
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.BottomSheet
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.IconGlyph
@@ -244,8 +246,8 @@ fun taskState(task: Task, ended: Boolean, nowMillis: Double): String {
 }
 
 // The output of a watched task, on its own sheet: the lines the follow has brought, newest at
-// the foot, and the end once it arrives. The follow is asked for when the sheet opens, which is
-// also what a re-open re-asks for — the node owns the from-line and the sheet owns the reading.
+// the foot, and the end once it arrives. The follow is asked for when the sheet opens and again
+// each time the node opens the conversation, which is what a follow ends with.
 @Composable
 fun TaskOutputSheet(
     pane: PaneState,
@@ -265,11 +267,13 @@ fun TaskOutputSheet(
             taskState(task, pane.taskOutput[task.id]?.ended != null, now),
             null,
             onDismiss,
-            titleStyle = tokens.type.meta.copy(fontFamily = tokens.fonts.mono, fontSize = tokens.type.paneTitle.fontSize),
+            titleStyle = tokens.code(tokens.type.meta).copy(fontSize = tokens.type.paneTitle.fontSize),
         )
-        LaunchedEffect(task.id) {
+        LaunchedEffect(task.id, pane.openings) {
+            pane.follow(task.id)
             io.send(ClientMsg.ConvoFollow(pane.id, task.id, 0))
         }
+        DisposableEffect(task.id) { onDispose { pane.unfollow(task.id) } }
         val out = pane.taskOutput[task.id]
         val lines = out?.lines.orEmpty()
         val ended = out?.ended
@@ -289,11 +293,15 @@ fun TaskOutputSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            if (lines.isEmpty()) {
-                item { KText("waiting for output", tokens.type.meta, tokens.color.mute) }
+            val absent = when {
+                lines.isNotEmpty() -> "earlier output is not shown".takeIf { out?.cut == true }
+                out?.refused == true -> "its output could not be opened"
+                ended == null -> "waiting for output"
+                else -> "no output".takeIf { ended.summary == null }
             }
+            absent?.let { item { KText(it, tokens.type.meta, tokens.color.mute) } }
             items(lines, key = { at -> "line:$at" }) { line ->
-                KText(line, tokens.type.meta.copy(lineHeight = tokens.type.meta.fontSize * 1.45f), tokens.color.text, maxLines = 8)
+                KText(line, tokens.code(tokens.type.meta).copy(lineHeight = tokens.type.meta.fontSize * 1.45f), tokens.color.text, maxLines = 8)
             }
             ended?.let {
                 item {

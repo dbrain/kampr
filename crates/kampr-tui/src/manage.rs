@@ -8,10 +8,12 @@
 //! before it does it**: a pane's size changing under somebody attached at the desk is announced
 //! nowhere, which is what #298 measured with a cropped line and no error at either end.
 
+use crate::field::Field;
 use crate::keymap::Action;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use kampr_client::{Caps, Event, Herd, Managed, NodeCaps, Role};
+use kampr_client::{BookEntry, Caps, Event, Herd, Managed, NodeCaps, Role};
+use kampr_core::deadline;
 use kampr_core::wire::{NodeEntry, PaneEntry};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -24,6 +26,9 @@ use std::time::{Duration, Instant};
 /// How long the strip under the panes keeps saying what an op did. The same five-second-ish
 /// window the status line's own notes use, stretched because a refusal is worth reading twice.
 const NOTICE: Duration = Duration::from_secs(8);
+
+/// How long an op is waited on before it may be asked again.
+const ANSWERED: Duration = Duration::from_secs(15);
 const WIDTH: u16 = 74;
 
 /// What one bind opened. `op` is the body of a `manage` message — `{"op": "...", "at": "..."}` —
@@ -40,7 +45,15 @@ pub enum Progress {
     Idle,
     Consumed,
     Send(Value),
+    /// A form of its own collects what this makes.
+    Make(Making, String),
     Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Making {
+    Claude,
+    Muffit,
 }
 
 /// What a right-click was over. herdr's own context menus are shaped by the thing under the
@@ -86,6 +99,7 @@ enum Next {
     Confirm { lines: Vec<String>, op: Value },
     Ask(Ask),
     Pick { title: String, rows: Vec<Row> },
+    Make(Making, String),
 }
 
 #[derive(Debug, Clone)]
@@ -99,8 +113,8 @@ struct Ask {
 
 #[derive(Debug, Clone)]
 enum Stage {
-    Pick { rows: Vec<Row>, at: usize },
-    Ask { ask: Ask, buf: String },
+    Pick { rows: Vec<Row>, at: usize, top: usize },
+    Ask { ask: Ask, buf: Field },
     Confirm { lines: Vec<String>, op: Value },
 }
 
@@ -131,6 +145,8 @@ pub struct Matched {
 #[derive(Debug, Default)]
 pub struct Manage {
     open: Option<Modal>,
+    /// There was no room to draw it, and what nobody can see takes no key but esc.
+    unseen: bool,
     matched: Matched,
     /// What the node said it can be *asked to make*, as opposed to what it can do. The kinds and
     /// the sessions both come from here rather than from a list compiled into this client.
@@ -204,6 +220,11 @@ impl Manage {
             Target::Pane => {
                 let mut rows = claude_rows(herd, entry);
                 rows.extend(pane_rows(entry, self.matched));
+                rows.extend(kept_rows(herd, entry).into_iter().map(|row| Row {
+                    key: row.key.filter(|k| *k != 'h'),
+                    ..row
+                }));
+                rows.extend(arranging(herd, entry));
                 rows
             }
             Target::Tab => tab_rows(entry),
@@ -239,6 +260,10 @@ impl Manage {
                 Progress::Cancelled
             }
             Taken::Next(Next::Send(op)) => self.fire(op),
+            Taken::Next(Next::Make(making, node)) => {
+                self.open = None;
+                Progress::Make(making, node)
+            }
             Taken::Next(next) => {
                 let title = match &next {
                     Next::Pick { title, .. } => title.clone(),
@@ -250,6 +275,12 @@ impl Manage {
                 });
                 Progress::Consumed
             }
+        }
+    }
+
+    pub fn paste(&mut self, line: &str) {
+        if let Some(Stage::Ask { buf, .. }) = self.open.as_mut().map(|modal| &mut modal.stage) {
+            buf.insert_str(line);
         }
     }
 
@@ -273,20 +304,35 @@ impl Manage {
                 format!("{head}  up/down choose · a key jumps · enter do it · esc cancel")
             }
             Stage::Ask { .. } => {
-                format!("{head}  type it · enter send · backspace erase · esc cancel")
+                format!("{head}  type it · enter send · esc cancel")
             }
             Stage::Confirm { .. } => format!("{head}  enter do it · n / esc leave it alone"),
         })
     }
 
-    pub fn render(&self, buf: &mut Buffer, area: Rect, theme: &Theme) {
-        if area.width < 8 || area.height < 3 {
-            return;
+    /// The box it drew and the row each choice is on, for the pointer.
+    pub fn render(&mut self, buf: &mut Buffer, area: Rect, theme: &Theme) -> Option<(Rect, Vec<Rect>)> {
+        self.unseen = area.width < 8 || area.height < 3;
+        if self.unseen {
+            return None;
         }
-        match &self.open {
-            Some(modal) => self.popup(modal, buf, area, theme),
-            None => self.strip(buf, area, theme),
+        self.open.as_mut().map(|modal| popup(modal, buf, area, theme))
+    }
+
+    /// A click on a choice is that choice taken: the `i`th of those drawn.
+    pub fn choose(&mut self, i: usize) -> Progress {
+        let Some(Modal {
+            stage: Stage::Pick { rows, at, top },
+            ..
+        }) = self.open.as_mut()
+        else {
+            return Progress::Idle;
+        };
+        if *top + i >= rows.len() {
+            return Progress::Consumed;
         }
+        *at = *top + i;
+        self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
     }
 
     /// Every `managed` ack nothing was awaiting, and every `error` frame. **`ok` on the ack, not
@@ -327,10 +373,27 @@ impl Manage {
                     });
                     return;
                 }
+                if failure.code == WORKTREE_DIRTY {
+                    self.ask_to_lose(&op, &why);
+                    return;
+                }
                 self.note(format!("{name} was refused · {why}"));
             }
             _ => {}
         }
+    }
+
+    /// A worktree with something in it to lose is asked about again, in the node's own count.
+    fn ask_to_lose(&mut self, op: &Value, why: &str) {
+        let mut op = op.clone();
+        op["force"] = json!(true);
+        self.stage(
+            "remove worktree",
+            Next::Confirm {
+                lines: vec![why.to_string(), "Remove it and lose them?".into()],
+                op,
+            },
+        );
     }
 
     fn plan(&self, action: Action, herd: &Herd, entry: Option<&PaneEntry>) -> Option<Next> {
@@ -358,9 +421,12 @@ impl Manage {
             CloseWorkspace => workspace.map(|at| close(at, "workspace")),
             SplitVertical => entry.map(|at| split(at, "right")),
             SplitHorizontal => entry.map(|at| split(at, "down")),
-            ClosePane => pane.map(|at| close(at, "pane")),
+            ClosePane => entry.map(|e| match crate::kind::muffit(e) {
+                true => close(&e.id, "muffit session"),
+                false => close(&e.id, "pane"),
+            }),
             RenamePane => pane.map(|at| rename(at, "pane", entry.and_then(|e| e.label.clone()), Empty::Null)),
-            NewWorktree => self.worktrees(herd),
+            NewWorktree => self.worktrees(herd, entry),
             FleetRun => Some(self.fleet_run(herd)),
             _ => None,
         }
@@ -385,6 +451,90 @@ impl Manage {
         })
     }
 
+    fn stage(&mut self, title: &str, next: Next) {
+        self.open = Some(Modal {
+            title: title.into(),
+            stage: stage_of(next),
+        });
+    }
+
+    pub fn run_kept(&mut self, entry: &BookEntry, herd: &Herd) {
+        let mut op = json!({ "op": "fleet.run", "command": entry.command() });
+        if let Some(cwd) = &entry.cwd {
+            op["cwd"] = json!(cwd);
+        }
+        let lines = vec![
+            format!(
+                "Run it on all {} nodes?",
+                kampr_client::fleet::targets(herd).count()
+            ),
+            match &entry.cwd {
+                Some(cwd) => format!("{} · in {cwd}", entry.command()),
+                None => entry.command(),
+            },
+        ];
+        self.stage("fleet run", Next::Confirm { lines, op });
+    }
+
+    pub fn stop_run(&mut self, at: &str, command: &str, node: &str) {
+        self.stage(
+            "stop",
+            Next::Confirm {
+                lines: vec![format!("Stop it on {node}?"), command.to_string()],
+                op: json!({ "op": "fleet.stop", "at": at }),
+            },
+        );
+    }
+
+    pub fn drop_kept(&mut self, entry: &BookEntry) {
+        self.stage(
+            "forget",
+            Next::Confirm {
+                lines: vec!["Forget this command?".into(), entry.command()],
+                op: json!({ "op": "fleet.drop", "entry": entry.id }),
+            },
+        );
+    }
+
+    /// By entry where it is already in the book, so it cannot end up in both lists.
+    pub fn keep(&mut self, entry: &BookEntry) {
+        self.ask_label(
+            &entry.command(),
+            match entry.label {
+                Some(_) => "What is it called now?",
+                None => "Keep it under which name?",
+            },
+            json!({ "op": "fleet.save", "entry": entry.id }),
+        );
+    }
+
+    pub fn keep_line(&mut self, command: &str) {
+        self.ask_label(
+            command,
+            "Keep it under which name?",
+            json!({ "op": "fleet.save", "args": [command] }),
+        );
+    }
+
+    fn ask_label(&mut self, command: &str, prompt: &str, op: Value) {
+        let hint = match kampr_core::secretish::secretish(&[command.to_string()]) {
+            Some(word) => format!(
+                "{command} — this looks like it carries a secret ({word}), and keeping it writes it down on the node"
+            ),
+            None => format!("{command} — enter with nothing typed keeps it unnamed"),
+        };
+        self.stage(
+            "keep",
+            Next::Ask(Ask {
+                prompt: prompt.into(),
+                hint,
+                op,
+                field: "label",
+                empty: Empty::Omit,
+            }),
+        );
+    }
+
     /// Everything the wire carries, in one list, because the keymap has eleven binds and the
     /// node accepts fourteen ops. The rows a node has not answered for are absent.
     ///
@@ -392,7 +542,9 @@ impl Manage {
     /// where a node offers both, and every op one makes names herdr, because a node sends an op
     /// with no target to Kampr.
     fn menu(&self, herd: &Herd, entry: Option<&PaneEntry>) -> Next {
-        let mut rows = native(herd, entry);
+        let mut rows: Vec<Row> = shell(herd, entry).into_iter().collect();
+        rows.extend(native(herd, entry));
+        rows.extend(makings(herd));
         // Keyless here: this menu's letters are already spoken for, and arrows reach them.
         rows.extend(
             entry
@@ -401,7 +553,7 @@ impl Manage {
                 .map(|row| Row { key: None, ..row }),
         );
         let kampr = kampr_nodes(herd);
-        rows.extend(self.kampr_rows(&kampr, entry));
+        rows.extend(self.kampr_rows(herd, &kampr, entry));
         if let Some(at) = entry {
             rows.push(Row {
                 key: Some('s'),
@@ -426,7 +578,42 @@ impl Manage {
                 },
             });
         }
-        let extra = |c: char| match kampr.is_empty() {
+        rows.extend(self.herdr_rows(herd, entry));
+        if let Some(row) = self.layouts(entry) {
+            rows.push(row);
+        }
+        if let Some(at) = entry.filter(|e| of_herdr(e)).map(|e| e.id.as_str()) {
+            rows.push(Row {
+                key: Some('f'),
+                label: "focus".into(),
+                note: "put this pane in front at the desk".into(),
+                next: Next::Send(json!({ "op": "focus", "at": at })),
+            });
+            rows.push(Row {
+                key: Some('z'),
+                label: "zoom".into(),
+                note: "give this pane the tab, at the desk".into(),
+                next: zoom(at),
+            });
+        }
+        if let Some(at) = entry.map(|e| e.id.as_str()) {
+            rows.push(Row {
+                key: Some('r'),
+                label: "size".into(),
+                note: "give this pane a real width, if it was born tiny".into(),
+                next: size_menu(at, self.matched),
+            });
+        }
+        rows.extend(entry.into_iter().flat_map(|e| arranging(herd, e)));
+        Next::Pick {
+            title: "manage".into(),
+            rows,
+        }
+    }
+
+    fn herdr_rows(&self, herd: &Herd, entry: Option<&PaneEntry>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let extra = |c: char| match kampr_nodes(herd).is_empty() {
             true => c,
             false => c.to_ascii_uppercase(),
         };
@@ -469,7 +656,7 @@ impl Manage {
             row.key = Some(extra('a'));
             rows.push(row);
         }
-        if let Some(next) = self.worktrees(herd) {
+        if let Some(next) = self.worktrees(herd, entry) {
             rows.push(Row {
                 key: Some(extra('g')),
                 label: "herdr worktree".into(),
@@ -480,40 +667,52 @@ impl Manage {
         if let Some(row) = self.sessions(herd) {
             rows.push(row);
         }
-        if let Some(row) = self.layouts(entry) {
-            rows.push(row);
+        rows
+    }
+
+    /// Everything `node` can make, and nothing that acts on a pane: what its heading's `…` opens.
+    /// `focused` is only where a worktree's repository is found, and only on that machine.
+    pub fn make_on(
+        &mut self,
+        node: &str,
+        herd: &Herd,
+        focused: Option<&str>,
+        caps: &Caps,
+        role: Role,
+    ) -> bool {
+        if !caps.manage || !role.writes() {
+            return false;
         }
-        if let Some(at) = entry.filter(|e| of_herdr(e)).map(|e| e.id.as_str()) {
-            rows.push(Row {
-                key: Some('f'),
-                label: "focus".into(),
-                note: "put this pane in front at the desk".into(),
-                next: Next::Send(json!({ "op": "focus", "at": at })),
-            });
-            rows.push(Row {
-                key: Some('z'),
-                label: "zoom".into(),
-                note: "give this pane the tab, at the desk".into(),
-                next: zoom(at),
-            });
+        let Some(machine) = herd.node(node) else {
+            return false;
+        };
+        let here = Herd {
+            nodes: vec![machine.clone()],
+            panes: herd.panes.iter().filter(|p| p.node_id == node).cloned().collect(),
+            ..herd.clone()
+        };
+        let entry = focused.and_then(|id| here.pane(id));
+        let mut rows: Vec<Row> = shell(&here, entry).into_iter().collect();
+        rows.extend(native(&here, None));
+        rows.extend(makings(&here));
+        rows.extend(self.kampr_rows(&here, &kampr_nodes(&here), entry));
+        rows.extend(self.herdr_rows(&here, entry));
+        if rows.is_empty() {
+            return false;
         }
-        if let Some(at) = entry.map(|e| e.id.as_str()) {
-            rows.push(Row {
-                key: Some('r'),
-                label: "size".into(),
-                note: "give this pane a real width, if it was born tiny".into(),
-                next: size_menu(at, self.matched),
-            });
-        }
-        Next::Pick {
-            title: "manage".into(),
-            rows,
-        }
+        self.stage(
+            &format!("new on {}", machine.name),
+            Next::Pick {
+                title: String::new(),
+                rows,
+            },
+        );
+        true
     }
 
     /// Workspaces, tabs, agents and worktrees as Kampr sessions. An op here names no provider: the
     /// node sends one with no target, or a Kampr target, to Kampr.
-    fn kampr_rows(&self, nodes: &[&NodeEntry], entry: Option<&PaneEntry>) -> Vec<Row> {
+    fn kampr_rows(&self, herd: &Herd, nodes: &[&NodeEntry], entry: Option<&PaneEntry>) -> Vec<Row> {
         let mut rows = Vec::new();
         if nodes.is_empty() {
             return rows;
@@ -560,40 +759,53 @@ impl Manage {
                 (None, Some(cwd)) => create["cwd"] = json!(cwd),
                 (None, None) => {}
             }
+            let list = (takes(herd, node, "worktree.list")
+                && (create["at"].is_string() || create["cwd"].is_string()))
+            .then(|| {
+                let mut list = create.clone();
+                list["op"] = json!("worktree.list");
+                listing(list)
+            });
             Next::Pick {
                 title: "worktree".into(),
-                rows: vec![
-                    Row {
-                        key: Some('c'),
-                        label: "create".into(),
-                        note: "a new branch, and a workspace on it".into(),
-                        next: Next::Ask(Ask {
-                            prompt: format!("Which branch is the worktree on {node} for?"),
-                            hint: "made from the repository this pane is in".into(),
-                            op: create,
-                            field: "branch",
-                            empty: Empty::Refuse,
-                        }),
-                    },
-                    Row {
-                        key: Some('o'),
-                        label: "open".into(),
-                        note: "a worktree that is already on disk".into(),
-                        next: Next::Ask(Ask {
-                            prompt: format!("Which path on {node}?"),
-                            hint: "the worktree's own directory, not the repository's".into(),
-                            op: json!({ "op": "worktree.open", "node": node }),
-                            field: "path",
-                            empty: Empty::Refuse,
-                        }),
-                    },
-                ],
+                rows: list
+                    .into_iter()
+                    .chain([
+                        Row {
+                            key: Some('c'),
+                            label: "create".into(),
+                            note: "a new branch, and a session in it".into(),
+                            next: Next::Ask(Ask {
+                                prompt: format!("Which branch is the worktree on {node} for?"),
+                                hint: "made from the repository this pane is in".into(),
+                                op: create,
+                                field: "branch",
+                                empty: Empty::Refuse,
+                            }),
+                        },
+                        Row {
+                            key: Some('o'),
+                            label: "open".into(),
+                            note: "a worktree that is already on disk".into(),
+                            next: Next::Ask(Ask {
+                                prompt: format!("Which path on {node}?"),
+                                hint: "the worktree's own directory, not the repository's".into(),
+                                op: json!({ "op": "worktree.open", "node": node }),
+                                field: "path",
+                                empty: Empty::Refuse,
+                            }),
+                        },
+                    ])
+                    .collect(),
             }
         };
         rows.push(Row {
             key: Some('g'),
             label: "worktree".into(),
-            note: "a git worktree, made or opened, as a Kampr workspace".into(),
+            note: match nodes.iter().any(|n| takes(herd, &n.id, "worktree.remove")) {
+                true => "a git worktree, made, opened or removed".into(),
+                false => "a git worktree, made or opened".into(),
+            },
             next: match &home {
                 Some(node) => worktree(node),
                 None => on_a_node(nodes, "worktree on", worktree),
@@ -602,14 +814,13 @@ impl Manage {
         rows
     }
 
-    /// The harnesses the node can run as a Kampr session. Beside a Kampr session they split it,
-    /// as herdr's start in the pane they are given; anywhere else they stand alone.
+    /// The harnesses the node can run as a Kampr session, where the focused one is.
     fn kampr_agents(&self, nodes: &[&NodeEntry], kept: Option<&PaneEntry>) -> Option<Row> {
         let node = self.caps.node.as_str();
         if self.caps.native_agents.is_empty() || !nodes.iter().any(|n| n.id == node) {
             return None;
         }
-        let at = kept.filter(|e| e.node_id == node).map(|e| e.id.clone());
+        let kept = kept.filter(|e| e.node_id == node);
         let rows = self
             .caps
             .native_agents
@@ -617,8 +828,18 @@ impl Manage {
             .enumerate()
             .map(|(i, kind)| {
                 let mut op = json!({ "op": "agent.start", "node": node, "kind": kind, "args": [] });
-                if let Some(at) = &at {
-                    op["at"] = json!(at);
+                // Where rather than the session: a node up to 0.1.165 splits whatever `at` names, and
+                // reads a workspace with its node on as the name of a new one.
+                if let Some(kept) = kept {
+                    let workspace = kept.workspace_id.as_deref().and_then(|id| id.split_once('/'));
+                    for (field, value) in [
+                        ("cwd", kept.cwd.as_deref()),
+                        ("workspace", workspace.map(|(_, id)| id)),
+                    ] {
+                        if let Some(value) = value {
+                            op[field] = json!(value);
+                        }
+                    }
                 }
                 Row {
                     key: digit(i),
@@ -631,8 +852,8 @@ impl Manage {
         Some(Row {
             key: Some('a'),
             label: "agent".into(),
-            note: match at {
-                Some(_) => "a harness, as a Kampr session beside this one".into(),
+            note: match kept {
+                Some(_) => "a harness, as a Kampr session in this one's directory".into(),
                 None => "a harness, as a Kampr session".into(),
             },
             next: Next::Pick {
@@ -803,48 +1024,87 @@ impl Manage {
         })
     }
 
-    fn worktrees(&self, herd: &Herd) -> Option<Next> {
+    fn list_worktrees(&mut self, asked: &Value, found: Option<&Value>) {
+        let trees: Vec<Tree> = found
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let repo = trees.iter().find(|t| t.main).map(|t| t.path.as_str());
+        let rows: Vec<Row> = trees
+            .iter()
+            .enumerate()
+            .map(|(i, tree)| Row {
+                key: digit(i),
+                label: tree.name(),
+                note: tree.note(),
+                next: tree.choices(asked, repo),
+            })
+            .collect();
+        match rows.is_empty() {
+            true => self.note("worktree.list · none here".into()),
+            false => self.stage(
+                "worktrees",
+                Next::Pick {
+                    title: String::new(),
+                    rows,
+                },
+            ),
+        }
+    }
+
+    fn worktrees(&self, herd: &Herd, entry: Option<&PaneEntry>) -> Option<Next> {
         let nodes = reachable(herd);
         if nodes.is_empty() {
             return None;
         }
+        let listed = entry.filter(|e| of_herdr(e) && takes(herd, &e.node_id, "worktree.list"));
         Some(on_a_node(&nodes, "worktree on", |node| Next::Pick {
             title: "worktree".into(),
-            rows: vec![
-                Row {
-                    key: Some('c'),
-                    label: "create".into(),
-                    note: "a new branch and a workspace on it".into(),
-                    next: Next::Ask(Ask {
-                        prompt: format!("Which branch is the worktree on {node} for?"),
-                        hint: "herdr branches it off the repository's default base".into(),
-                        op: json!({ "op": "worktree.create", "node": node, "provider": "herdr" }),
-                        field: "branch",
-                        empty: Empty::Refuse,
-                    }),
-                },
-                Row {
-                    key: Some('o'),
-                    label: "open".into(),
-                    note: "a worktree that is already on disk".into(),
-                    next: Next::Ask(Ask {
-                        prompt: format!("Which path on {node}?"),
-                        hint: "the worktree's own directory, not the repository's".into(),
-                        op: json!({ "op": "worktree.open", "node": node, "provider": "herdr" }),
-                        field: "path",
-                        empty: Empty::Refuse,
-                    }),
-                },
-            ],
+            rows: listed
+                .filter(|e| e.node_id == node)
+                .map(|e| {
+                    listing(json!({ "op": "worktree.list", "node": node, "at": e.id, "provider": "herdr" }))
+                })
+                .into_iter()
+                .chain([
+                    Row {
+                        key: Some('c'),
+                        label: "create".into(),
+                        note: "a new branch and a workspace on it".into(),
+                        next: Next::Ask(Ask {
+                            prompt: format!("Which branch is the worktree on {node} for?"),
+                            hint: "herdr branches it off the repository's default base".into(),
+                            op: json!({ "op": "worktree.create", "node": node, "provider": "herdr" }),
+                            field: "branch",
+                            empty: Empty::Refuse,
+                        }),
+                    },
+                    Row {
+                        key: Some('o'),
+                        label: "open".into(),
+                        note: "a worktree that is already on disk".into(),
+                        next: Next::Ask(Ask {
+                            prompt: format!("Which path on {node}?"),
+                            hint: "the worktree's own directory, not the repository's".into(),
+                            op: json!({ "op": "worktree.open", "node": node, "provider": "herdr" }),
+                            field: "path",
+                            empty: Empty::Refuse,
+                        }),
+                    },
+                ])
+                .collect(),
         }))
     }
 
     fn take(&mut self, key: KeyEvent) -> Taken {
+        if self.unseen {
+            return Taken::Stay;
+        }
         let Some(modal) = self.open.as_mut() else {
             return Taken::Stay;
         };
         match &mut modal.stage {
-            Stage::Pick { rows, at } => {
+            Stage::Pick { rows, at, .. } => {
                 if rows.is_empty() {
                     return Taken::Cancel;
                 }
@@ -871,16 +1131,8 @@ impl Manage {
                 }
             }
             Stage::Ask { ask, buf } => match key.code {
-                KeyCode::Backspace => {
-                    buf.pop();
-                    Taken::Stay
-                }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    buf.push(c);
-                    Taken::Stay
-                }
                 KeyCode::Enter => {
-                    let text = buf.trim().to_string();
+                    let text = buf.text().trim().to_string();
                     let mut op = ask.op.clone();
                     match (text.is_empty(), ask.empty) {
                         (true, Empty::Refuse) => return Taken::Stay,
@@ -890,7 +1142,10 @@ impl Manage {
                     }
                     Taken::Next(Next::Send(op))
                 }
-                _ => Taken::Stay,
+                _ => {
+                    buf.key(key);
+                    Taken::Stay
+                }
             },
             Stage::Confirm { op, .. } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => Taken::Next(Next::Send(op.clone())),
@@ -912,8 +1167,17 @@ impl Manage {
         Progress::Send(op)
     }
 
-    pub fn sent(&mut self, op: Value) {
+    /// False while the same op is still unanswered, as it is when its key is held down.
+    pub fn sent(&mut self, op: Value) -> bool {
+        if self
+            .inflight
+            .as_ref()
+            .is_some_and(|(out, at)| *out == op && at.elapsed() < waited(out, ANSWERED))
+        {
+            return false;
+        }
         self.fire(op);
+        true
     }
 
     /// An op this client refused before it ever reached a node, said the same way a node's own
@@ -924,12 +1188,22 @@ impl Manage {
     }
 
     fn ack(&mut self, ack: &Managed) {
-        if self
+        let asked = self
             .inflight
-            .as_ref()
-            .is_some_and(|(op, _)| op["op"] == ack.op.as_str())
-        {
-            self.inflight = None;
+            .take_if(|(op, _)| op["op"] == ack.op.as_str())
+            .map(|(op, _)| op);
+        if let Some(op) = &asked {
+            match (ack.ok, ack.code.as_deref()) {
+                (false, Some(WORKTREE_DIRTY)) => {
+                    self.ask_to_lose(op, ack.message.as_deref().unwrap_or_default());
+                    return;
+                }
+                (true, _) if ack.op == "worktree.list" => {
+                    self.list_worktrees(op, ack.worktrees.as_ref());
+                    return;
+                }
+                _ => {}
+            }
         }
         if HANDOVERS.contains(&ack.op.as_str()) {
             match (ack.ok, ack.code.as_deref()) {
@@ -952,6 +1226,10 @@ impl Manage {
             self.note(format!("{} was refused · {why}", ack.op));
             return;
         }
+        // The pane at its new size is the answer.
+        if ack.op == "pane.size" {
+            return;
+        }
         if ack.op == "layout.export" {
             match &ack.layout {
                 Some(layout) => {
@@ -970,8 +1248,7 @@ impl Manage {
                 self.session_settled(name, ack.op.as_str());
                 format!("{} · the session {name} — it joins the herd as a node", ack.op)
             }
-            (false, Some(id)) => format!("{} · {id} — the herd patch brings it here", ack.op),
-            (_, None) => format!("{} · done", ack.op),
+            _ => format!("{} · done", ack.op),
         };
         self.note(told);
     }
@@ -1015,7 +1292,7 @@ impl Manage {
     /// **Both halves, when both are true.** An op that is still outstanding is a fact about now,
     /// and letting the last outcome stand in front of it is how a client comes to look settled
     /// while it is still waiting on something.
-    fn notice(&self) -> Option<String> {
+    pub fn notice(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some((text, at)) = &self.outcome
             && at.elapsed() < NOTICE
@@ -1023,62 +1300,62 @@ impl Manage {
             parts.push(text.clone());
         }
         if let Some((op, at)) = &self.inflight
-            && at.elapsed() < NOTICE
+            && at.elapsed() < waited(op, NOTICE)
         {
             let name = op["op"].as_str().unwrap_or_default();
-            parts.push(format!(
-                "{name} sent · waiting for the node — nothing moves here until the herd patch does"
-            ));
+            parts.push(match deadline::slow(name) {
+                true => format!("{name} · still going"),
+                false => format!("{name} sent"),
+            });
         }
         match parts.is_empty() {
             true => None,
             false => Some(parts.join(" · ")),
         }
     }
+}
 
-    fn strip(&self, buf: &mut Buffer, area: Rect, t: &Theme) {
-        let Some(text) = self.notice() else {
-            return;
-        };
-        let row = Rect {
-            x: area.x,
-            y: area.y + area.height - 1,
-            width: area.width,
+fn popup(modal: &mut Modal, buf: &mut Buffer, area: Rect, t: &Theme) -> (Rect, Vec<Rect>) {
+    let width = WIDTH.min(area.width);
+    let mut lines = body(modal, width.saturating_sub(4) as usize, t);
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    let room = height.saturating_sub(2) as usize;
+    let mut foot = String::new();
+    let mut choices = Vec::new();
+    if let Stage::Pick { rows, at, top } = &mut modal.stage {
+        *top = (*top).min(*at).max((*at + 1).saturating_sub(room));
+        lines = lines.into_iter().skip(*top).take(room).collect();
+        if rows.len() > room {
+            foot = format!(" {} of {} ", *at + 1, rows.len());
+        }
+        choices.extend((0..lines.len() as u16).map(|i| Rect {
+            x: rect.x + 1,
+            y: rect.y + 1 + i,
+            width: rect.width.saturating_sub(2),
             height: 1,
-        };
-        Clear.render(row, buf);
-        Paragraph::new(Line::from(Span::styled(
-            format!(" manage · {text}"),
-            Style::default().fg(t.accent).bg(t.accent_soft),
-        )))
-        .style(Style::default().bg(t.accent_soft))
-        .render(row, buf);
+        }));
     }
-
-    fn popup(&self, modal: &Modal, buf: &mut Buffer, area: Rect, t: &Theme) {
-        let width = WIDTH.min(area.width);
-        let lines = body(modal, width.saturating_sub(4) as usize, t);
-        let height = (lines.len() as u16 + 2).min(area.height);
-        let rect = Rect {
-            x: area.x + (area.width - width) / 2,
-            y: area.y + (area.height.saturating_sub(height)) / 2,
-            width,
-            height,
-        };
-        Clear.render(rect, buf);
-        Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(t.accent))
-                    .title(Span::styled(
-                        format!(" {} ", modal.title),
-                        Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                    )),
-            )
-            .style(Style::default().bg(t.surface))
-            .render(rect, buf);
-    }
+    Clear.render(rect, buf);
+    Paragraph::new(lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(t.accent))
+                .title(Span::styled(
+                    format!(" {} ", modal.title),
+                    Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
+                ))
+                .title_bottom(Span::styled(foot, Style::default().fg(t.mute))),
+        )
+        .style(Style::default().bg(t.surface))
+        .render(rect, buf);
+    (rect, choices)
 }
 
 /// The sizes `pane.size` offers, and the only place in Kampr that reshapes a pane.
@@ -1158,6 +1435,14 @@ pub const MATCH_MIN_ROWS: u16 = 24;
 /// which sends nothing and is `prefix m`. A pane that has it armed never opens this menu at all.
 fn pane_rows(entry: &PaneEntry, matched: Matched) -> Vec<Row> {
     let at = entry.id.as_str();
+    if crate::kind::muffit(entry) {
+        return vec![Row {
+            key: Some('c'),
+            label: "close".into(),
+            note: "stop this muffit session".into(),
+            next: close(at, "muffit session"),
+        }];
+    }
     let herdr = of_herdr(entry);
     let rows = vec![
         Row {
@@ -1208,6 +1493,224 @@ fn pane_rows(entry: &PaneEntry, matched: Matched) -> Vec<Row> {
         .filter(|r| herdr || !matches!(r.label.as_str(), "focus" | "zoom"))
         .collect();
     rows.extend(programs(entry));
+    rows
+}
+
+const WORKTREE_DIRTY: &str = "worktree_dirty";
+
+/// How long an unanswered op is treated as under way: git works on a checkout far longer than
+/// `usual`.
+fn waited(op: &Value, usual: Duration) -> Duration {
+    match deadline::slow(op["op"].as_str().unwrap_or_default()) {
+        true => deadline::SLOW + usual,
+        false => usual,
+    }
+}
+
+/// Whether a node takes an op that older ones have never heard of.
+fn takes(herd: &Herd, node: &str, op: &str) -> bool {
+    herd.node(node).is_some_and(|n| n.ops.iter().any(|o| o == op))
+}
+
+fn listing(op: Value) -> Row {
+    Row {
+        key: Some('l'),
+        label: "list".into(),
+        note: "this repository's worktrees, to open or remove".into(),
+        next: Next::Send(op),
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+struct Tree {
+    path: String,
+    branch: Option<String>,
+    main: bool,
+    dirty: bool,
+    open: Option<String>,
+    /// Its directory has been deleted and git still lists it.
+    gone: bool,
+    /// Commits made in it that no branch or tag has.
+    commits: usize,
+    /// What git ignores in it, in the node's words.
+    ignored: Option<String>,
+}
+
+impl Tree {
+    fn loose(&self) -> Option<String> {
+        match self.commits {
+            0 => None,
+            1 => Some("1 commit on no branch".into()),
+            n => Some(format!("{n} commits on no branch")),
+        }
+    }
+
+    fn name(&self) -> String {
+        self.branch
+            .clone()
+            .unwrap_or_else(|| crate::sidebar::short(&self.path).to_string())
+    }
+
+    fn note(&self) -> String {
+        let loose = self.loose();
+        [
+            Some(self.path.as_str()),
+            self.main.then_some("the repository itself"),
+            self.gone.then_some("its directory is already gone"),
+            self.dirty.then_some("changed"),
+            loose.as_deref(),
+            self.open.as_ref().map(|_| "open"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+
+    /// `repo` is the main worktree, where git is asked about one that is gone.
+    fn choices(&self, asked: &Value, repo: Option<&str>) -> Next {
+        let op = |name: &str| {
+            let mut op = json!({ "op": name, "node": asked["node"], "path": self.path });
+            if asked["provider"].is_string() {
+                op["provider"] = asked["provider"].clone();
+            }
+            op
+        };
+        let mut rows = Vec::new();
+        if !self.gone {
+            rows.push(Row {
+                key: Some('o'),
+                label: "open".into(),
+                note: format!("a session in {}", self.path),
+                next: Next::Send(op("worktree.open")),
+            });
+        }
+        if !self.main && self.open.is_none() {
+            let mut remove = op("worktree.remove");
+            if let Some(repo) = repo {
+                remove["cwd"] = json!(repo);
+            }
+            let note = match self.gone {
+                true => "take it off git's list; the branch stays",
+                false => "delete the directory; the branch stays",
+            };
+            let mut lines = vec![format!("Remove the worktree at {}?", self.path)];
+            if self.gone {
+                lines.push("Its directory is already gone; git's record of it goes too.".into());
+            }
+            if let Some(ignored) = &self.ignored {
+                lines.push(format!("Also deletes ignored files: {ignored}"));
+            }
+            if self.branch.is_some() {
+                lines.push("Its branch stays.".into());
+            }
+            rows.push(Row {
+                key: Some('d'),
+                label: "remove".into(),
+                note: note.into(),
+                next: Next::Confirm { lines, op: remove },
+            });
+        }
+        Next::Pick {
+            title: self.name(),
+            rows,
+        }
+    }
+}
+
+/// Where a Kampr session stands among the others on its machine, and its screen emptied.
+fn arranging(herd: &Herd, entry: &PaneEntry) -> Vec<Row> {
+    let at = entry.id.as_str();
+    let can = |op: &str| takes(herd, &entry.node_id, op);
+    let row = |label: &str, note: &str, next: Next| Row {
+        key: None,
+        label: label.into(),
+        note: note.into(),
+        next,
+    };
+    let mut rows = Vec::new();
+    if can("pane.clear") && crate::kind::has_terminal(entry) {
+        rows.push(row(
+            "clear",
+            "empty its screen and scrollback, keeping the prompt",
+            Next::Send(json!({ "op": "pane.clear", "at": at })),
+        ));
+    }
+    if entry.provider.as_deref() != Some("native") {
+        return rows;
+    }
+    let others: Vec<&PaneEntry> = herd
+        .panes
+        .iter()
+        .filter(|p| {
+            p.id != at
+                && p.node_id == entry.node_id
+                && p.provider.as_deref() == Some("native")
+                && p.exited.is_none()
+        })
+        .collect();
+    let pick = |title: &str, panes: Vec<&PaneEntry>, op: &dyn Fn(&str) -> Value| Next::Pick {
+        title: title.into(),
+        rows: panes
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Row {
+                key: digit(i),
+                label: crate::sidebar::name(p),
+                note: p.cwd.clone().unwrap_or_default(),
+                next: Next::Send(op(&p.id)),
+            })
+            .collect(),
+    };
+    let beside: Vec<&PaneEntry> = others
+        .iter()
+        .copied()
+        .filter(|p| p.tab_id.is_none() || p.tab_id != entry.tab_id)
+        .collect();
+    let split: Vec<&PaneEntry> = others
+        .iter()
+        .copied()
+        .filter(|p| p.tab_id.is_some() && p.tab_id == entry.tab_id)
+        .collect();
+    if can("native.move") && !beside.is_empty() {
+        for (label, direction) in [("move right of", "right"), ("move below", "down")] {
+            rows.push(row(
+                label,
+                "split it with another session",
+                pick(
+                    label,
+                    beside.clone(),
+                    &|id| json!({ "op": "native.move", "at": at, "beside": id, "direction": direction }),
+                ),
+            ));
+        }
+    }
+    if can("native.swap") && !split.is_empty() {
+        rows.push(row(
+            "swap with",
+            "trade places with a session in this split",
+            pick(
+                "swap with",
+                split.clone(),
+                &|id| json!({ "op": "native.swap", "at": at, "with": id }),
+            ),
+        ));
+    }
+    if can("native.move") && !split.is_empty() {
+        rows.push(row(
+            "unsplit",
+            "take it out of its split",
+            Next::Send(json!({ "op": "native.move", "at": at })),
+        ));
+    }
+    if can("native.move") && entry.workspace_id.is_some() {
+        rows.push(row(
+            "leave",
+            "take it out of its workspace",
+            Next::Send(json!({ "op": "native.move", "at": at, "workspace": null })),
+        ));
+    }
     rows
 }
 
@@ -1353,23 +1856,24 @@ fn zoom(at: &str) -> Next {
 
 fn stage_of(next: Next) -> Stage {
     match next {
-        Next::Pick { rows, .. } => Stage::Pick { rows, at: 0 },
+        Next::Pick { rows, .. } => Stage::Pick { rows, at: 0, top: 0 },
         // The buffer starts **empty** rather than seeded with the current name, because an empty
         // answer means something here: it clears a pane's label, and there is no other way back.
         Next::Ask(ask) => Stage::Ask {
             ask,
-            buf: String::new(),
+            buf: Field::default(),
         },
         Next::Confirm { lines, op } => Stage::Confirm { lines, op },
         // Both callers take `Send` before they reach this: an op with nothing left to collect is
         // fired rather than staged.
         Next::Send(op) => unreachable!("a bare send never becomes a stage: {op}"),
+        Next::Make(making, _) => unreachable!("{making:?} has a form of its own"),
     }
 }
 
 fn body<'a>(modal: &Modal, width: usize, t: &Theme) -> Vec<Line<'a>> {
     match &modal.stage {
-        Stage::Pick { rows, at } => rows
+        Stage::Pick { rows, at, .. } => rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
@@ -1409,7 +1913,7 @@ fn body<'a>(modal: &Modal, width: usize, t: &Theme) -> Vec<Line<'a>> {
                 Style::default().fg(t.text),
             ))];
             lines.push(Line::from(Span::styled(
-                format!(" \u{276f} {buf}\u{2588}"),
+                format!(" \u{276f} {}", buf.marked('▏')),
                 Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
             )));
             for line in wrap(&ask.hint, width) {
@@ -1475,15 +1979,15 @@ fn digit(i: usize) -> Option<char> {
 /// An offline **peer** is not: `online` false there can equally mean the mesh link is down, and
 /// nothing in the herd tells the two apart.
 fn reachable(herd: &Herd) -> Vec<&NodeEntry> {
-    herd.nodes
-        .iter()
+    herd.ordered_nodes()
+        .into_iter()
         .filter(|n| herdr_on(n) && (n.online || n.kind == "local"))
         .collect()
 }
 
 fn kampr_nodes(herd: &Herd) -> Vec<&NodeEntry> {
-    herd.nodes
-        .iter()
+    herd.ordered_nodes()
+        .into_iter()
         .filter(|n| n.is_reachable() && n.native == Some(true))
         .collect()
 }
@@ -1494,6 +1998,29 @@ pub(crate) fn herdr_on(node: &NodeEntry) -> bool {
 
 fn of_herdr(entry: &PaneEntry) -> bool {
     entry.provider.is_none()
+}
+
+/// The session a machine's `+` makes: the login shell, with nothing decided.
+pub fn quick(node: &NodeEntry) -> Value {
+    match node.native {
+        Some(true) => json!({ "op": "native.create", "node": node.id }),
+        _ => json!({ "op": "workspace.create", "node": node.id }),
+    }
+}
+
+/// The focused pane's machine, or the one this client connects through.
+fn shell(herd: &Herd, entry: Option<&PaneEntry>) -> Option<Row> {
+    let node = entry
+        .and_then(|e| herd.node(&e.node_id))
+        .or_else(|| herd.nodes.iter().find(|n| n.kind == "local"))
+        .or_else(|| herd.ordered_nodes().first().copied())
+        .filter(|n| n.is_reachable() && (n.native == Some(true) || herdr_on(n)))?;
+    Some(Row {
+        key: Some('+'),
+        label: "shell".into(),
+        note: format!("a shell on {}, now", node.name),
+        next: Next::Send(quick(node)),
+    })
 }
 
 fn native(herd: &Herd, entry: Option<&PaneEntry>) -> Vec<Row> {
@@ -1515,9 +2042,16 @@ fn native(herd: &Herd, entry: Option<&PaneEntry>) -> Vec<Row> {
             }),
         });
     }
-    let Some(entry) = entry.filter(|e| e.provider.as_deref() == Some("native")) else {
+    rows.extend(entry.into_iter().flat_map(|e| kept_rows(herd, e)));
+    rows
+}
+
+/// What a session Kampr keeps offers beside the ops every pane has.
+fn kept_rows(herd: &Herd, entry: &PaneEntry) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if entry.provider.as_deref() != Some("native") {
         return rows;
-    };
+    }
     if entry.exited.is_some() {
         rows.push(Row {
             key: Some('x'),
@@ -1535,6 +2069,45 @@ fn native(herd: &Herd, entry: Option<&PaneEntry>) -> Vec<Row> {
         });
     }
     rows
+}
+
+/// A conversation with no terminal of its own in front of it.
+fn makings(herd: &Herd) -> Vec<Row> {
+    let row = |key, label: &str, note: &str, making, nodes: Vec<&NodeEntry>| {
+        (!nodes.is_empty()).then(|| Row {
+            key: Some(key),
+            label: label.into(),
+            note: note.into(),
+            next: on_a_node(&nodes, "on which machine", |node| {
+                Next::Make(making, node.to_string())
+            }),
+        })
+    };
+    let nodes = |serves: fn(&NodeEntry) -> Option<bool>| {
+        herd.ordered_nodes()
+            .into_iter()
+            .filter(|n| n.is_reachable() && serves(n) == Some(true))
+            .collect::<Vec<_>>()
+    };
+    [
+        row(
+            'c',
+            "claude",
+            "Claude without a terminal",
+            Making::Claude,
+            nodes(|n| n.claude),
+        ),
+        row(
+            'u',
+            "muffit",
+            "a muffit session",
+            Making::Muffit,
+            nodes(|n| n.muffit),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn on_a_node(nodes: &[&NodeEntry], what: &str, then: impl Fn(&str) -> Next) -> Next {
@@ -1585,7 +2158,10 @@ fn close(at: &str, kind: &str) -> Next {
     Next::Confirm {
         lines: vec![
             format!("Close this {kind}?"),
-            format!("{at} — the shells in it end, and so does whatever they are running."),
+            match kind {
+                "muffit session" => "It stops, and whatever it is running stops with it.".into(),
+                _ => format!("{at} — the shells in it end, and so does whatever they are running."),
+            },
         ],
         op: json!({ "op": "close", "at": at }),
     }
@@ -1639,6 +2215,22 @@ fn title_of(action: Action) -> String {
 mod tests {
     use super::*;
     use kampr_core::provider::PaneInfo;
+
+    #[test]
+    fn a_worktree_op_is_shown_under_way_and_not_sent_twice_until_it_is_answered() {
+        for (op, under_way) in [("worktree.remove", true), ("pane.close", false)] {
+            let op = json!({ "op": op });
+            let Some(then) = Instant::now().checked_sub(Duration::from_secs(60)) else {
+                return;
+            };
+            let mut manage = Manage {
+                inflight: Some((op.clone(), then)),
+                ..Manage::default()
+            };
+            assert_eq!(manage.notice().is_some(), under_way, "{op}");
+            assert_eq!(manage.sent(op.clone()), !under_way, "{op}");
+        }
+    }
 
     /// Focus and zoom are herdr's desk; a session Kampr keeps has neither, and the node refuses
     /// both on one.

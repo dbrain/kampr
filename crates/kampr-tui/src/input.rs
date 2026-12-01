@@ -1,4 +1,5 @@
 use crate::keymap::{self, Action, Bind, Mode};
+use crate::keys::{Chord, Keymap};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,26 +25,33 @@ pub enum Outcome {
 #[derive(Debug, Clone)]
 pub struct Router {
     stack: Vec<Mode>,
-    prefix: KeyEvent,
+    pub keys: Keymap,
 }
 
 impl Default for Router {
     fn default() -> Self {
-        Self::with_prefix(keymap::HERDR_PREFIX)
+        Self::with(Keymap::default())
     }
 }
 
 impl Router {
-    pub fn with_prefix(prefix: KeyEvent) -> Self {
+    pub fn with(keys: Keymap) -> Self {
         Self {
             stack: vec![Mode::Pane],
-            prefix,
+            keys,
         }
     }
 
-    pub fn prefix(&self) -> KeyEvent {
-        self.prefix
+    pub fn with_prefix(prefix: KeyEvent) -> Self {
+        let mut keys = Keymap::default();
+        keys.prefix = Chord::of(prefix);
+        Self::with(keys)
     }
+
+    pub fn prefixes(&self, key: KeyEvent) -> bool {
+        self.keys.is(Some(self.keys.prefix), key)
+    }
+
     pub fn mode(&self) -> Mode {
         *self.stack.last().unwrap_or(&Mode::Pane)
     }
@@ -55,8 +63,8 @@ impl Router {
         )
     }
 
-    pub fn footer(&self) -> Option<&'static str> {
-        keymap::footer(self.mode())
+    pub fn footer(&self) -> Option<String> {
+        self.keys.footer(self.mode())
     }
 
     pub fn enter(&mut self, mode: Mode) {
@@ -75,7 +83,7 @@ impl Router {
         }
         match self.mode() {
             Mode::Pane => {
-                if keymap::same(key, self.prefix) {
+                if self.prefixes(key) {
                     self.enter(Mode::Prefix);
                     return Outcome::Redrew;
                 }
@@ -85,16 +93,16 @@ impl Router {
                 self.leave();
                 // `cat -v` printed `^B` once for `ctrl+b ctrl+b`, so the second prefix is
                 // delivered as a byte and is never looked up as a binding (#290).
-                if keymap::same(key, self.prefix) {
+                if self.prefixes(key) {
                     return to_pane(key, Outcome::Nothing);
                 }
-                match keymap::prefix(key) {
+                match self.keys.bind(Mode::Prefix, key) {
                     Some(bind) => self.apply(bind),
                     // Anything that is not a binding after the prefix goes to the pane.
                     None => to_pane(key, Outcome::Redrew),
                 }
             }
-            modal => match keymap::lookup(modal, key) {
+            modal => match self.modal_bind(modal, key) {
                 Some(bind) => self.apply(bind),
                 // A modal keymap swallows the keyboard; an unbound key is not the pane's.
                 None => Outcome::Nothing,
@@ -102,7 +110,14 @@ impl Router {
         }
     }
 
-    fn apply(&mut self, bind: Bind) -> Outcome {
+    fn modal_bind(&self, mode: Mode, key: KeyEvent) -> Option<Bind> {
+        match mode {
+            Mode::Navigate => self.keys.bind(mode, key),
+            fixed => keymap::lookup(fixed, key),
+        }
+    }
+
+    pub fn apply(&mut self, bind: Bind) -> Outcome {
         match bind {
             Bind::Do(action) => Outcome::Do(action),
             Bind::Enter(mode) => {

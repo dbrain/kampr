@@ -1,24 +1,27 @@
 package dev.kampr.terminal
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
+import dev.kampr.terminal.view.ZOOM_PER_CLICK
 import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private class ClaudeIo : PaneIo {
-    val typed = mutableListOf<String>()
+private class ClaudeIo(private val now: () -> Long) : PaneIo {
+    var claude = ClaudeWheel()
     override fun send(msg: ClientMsg) {
-        if (msg is ClientMsg.InputText) typed += msg.text
+        if (msg is ClientMsg.InputText) claude.write(now(), msg.text)
     }
     override fun prefs(paneId: String) = PanePrefs()
     override fun info(paneId: String) = PaneInfo(paneId, "node", agent = "claude", cmd = "claude", cols = 94, rows = 60)
@@ -58,20 +61,64 @@ class BrowserWheelTest {
         assertEquals(rows * cell, session.view.scrollY - before, 0.01f, "one notch at a ${cell}px cell")
     }
 
-    @Test
-    fun aNotchOverAClaudePaneAsksItForAsManyRowsAsTheConversationWouldMove() = runComposeUiTest {
-        val io = ClaudeIo()
-        val session = PaneSession(BROWSER_PANE)
+    private class OverClaude(val io: ClaudeIo, val session: PaneSession)
+
+    private fun ComposeUiTest.overClaude(): OverClaude {
+        val io = ClaudeIo { mainClock.currentTime }
+        val session = PaneSession(BROWSER_PANE, TestClock { mainClock.currentTime })
         browserTerminal(writtenPane(rows = 60, caretRow = 59), session, DESK, io)
-        val rows = conversationRows(session.grid.cellHeight)
-        assertTrue(rows > 3, "the notch has to be worth more than one report, or nothing is tested: $rows")
         while (session.view.scrollY < session.view.maxScroll) notchIntoHistory()
-        io.typed.clear()
+        mainClock.advanceTimeBy(1_000)
+        io.claude = ClaudeWheel()
+        return OverClaude(io, session)
+    }
+
+    // Rows and not reports: Claude ramps reports that land together (#567), so a report a row moved
+    // it further than the conversation.
+    @Test
+    fun aNotchOverAClaudePaneMovesItAsManyRowsAsTheConversationWouldMove() = runComposeUiTest {
+        val over = overClaude()
+        val rows = conversationRows(over.session.grid.cellHeight)
+        assertTrue(rows > 3, "the notch has to be worth more than one report, or nothing is tested: $rows")
 
         notchIntoHistory()
-        assertTrue(
-            io.typed.size in rows..rows + 1,
-            "one report per row of the conversation's travel, $rows and the fraction carried: ${io.typed}",
-        )
+        mainClock.advanceTimeBy(1_000)
+        val moved = over.io.claude.rows
+        assertTrue(moved in rows..rows + 1, "$rows rows of the conversation's travel and the fraction carried moved Claude $moved")
+    }
+
+    // A trackpad in Chrome: a few pixels an event, an event a frame.
+    @Test
+    fun aTrackpadOverAClaudePaneMovesItAsFarAsTheFingersTravelled() = runComposeUiTest {
+        val over = overClaude()
+        val perEvent = 24f
+        onRoot().performMouseInput { repeat(60) { scroll(-perEvent) } }
+        mainClock.advanceTimeBy(1_000)
+        val rows = floor(60 * perEvent * density.density / over.session.grid.cellHeight).toInt()
+        assertTrue(over.io.claude.rows in rows - 1..rows + 1, "$rows rows of travel moved Claude ${over.io.claude.rows}")
+    }
+
+    @Test
+    fun aPinchZoomsByHowFarTheFingersSpreadAndANotchByAStep() = runComposeUiTest {
+        val session = PaneSession(BROWSER_PANE)
+        browserTerminal(shellPane(rows = 60, caretRow = 20), session, DESK)
+        fun zoomedBy(events: Int, delta: Float): Float {
+            val before = session.view.zoom
+            repeat(events) {
+                onRoot().performMultiModalInput {
+                    key { keyDown(Key.CtrlLeft) }
+                    mouse {
+                        moveTo(Offset(width / 2f, height / 2f))
+                        scroll(delta)
+                    }
+                    key { keyUp(Key.CtrlLeft) }
+                }
+                frames(1)
+            }
+            return session.view.zoom / before
+        }
+        assertEquals(1.22f, zoomedBy(events = 10, delta = -2f), 0.02f, "a spread of e^0.2")
+        assertEquals(0.82f, zoomedBy(events = 10, delta = 2f), 0.02f, "and the same back")
+        assertEquals(ZOOM_PER_CLICK, zoomedBy(events = 1, delta = -CHROME_NOTCH), 0.001f, "a mouse's notch is a step")
     }
 }

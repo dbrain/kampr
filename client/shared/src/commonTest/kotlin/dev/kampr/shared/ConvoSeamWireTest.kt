@@ -1,5 +1,6 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.wire.Abilities
 import dev.kampr.shared.wire.Action
 import dev.kampr.shared.wire.ArgSpec
@@ -161,6 +162,61 @@ class ConvoSeamWireTest {
             """{"t":"convo.task","pane":"p","id":"s1","at":13,"text":"","ended":{"ok":true,"summary":"done in 3s"}}""",
         ) as ServerMsg.ConvoTask
         assertEquals(TaskEnd(true, "done in 3s"), done.ended)
+    }
+
+    @Test
+    fun aTasksOutputIsJoinedAcrossFramesAndReplacedByAStart() {
+        val store = KamprStore()
+        fun frame(body: String) = store.accept(Wire.decode("""{"t":"convo.task","pane":"p","id":"s1",$body}""")!!)
+        val out = { store.pane("p").taskOutput.getValue("s1") }
+        frame(""""at":0,"start":true,"text":"one\ntw"""")
+        frame(""""at":6,"text":"o\r\n\nthree\n"""")
+        assertEquals(listOf("one", "two", "", "three"), out().lines.toList())
+        assertFalse(out().cut)
+        frame(""""at":900,"start":true,"text":"tail\n"""")
+        frame(""""at":905,"text":"more\n","ended":{"ok":true}""")
+        assertEquals(listOf("tail", "more"), out().lines.toList())
+        assertTrue(out().cut, "what is before the tail is not said to be missing")
+        assertEquals(TaskEnd(true), out().ended)
+        frame(""""at":0,"start":true,"text":""""")
+        assertEquals(0, out().lines.size)
+        assertNull(out().ended)
+    }
+
+    // An older node never says that a list it did not see change is empty.
+    @Test
+    fun aLostSocketTakesTheTasksWithItAndTheNodeSaysThemAgain() {
+        val store = KamprStore()
+        val tasks = """{"t":"convo.tasks","pane":"p","tasks":[{"id":"b1","kind":"shell","backgrounded":true,"state":"running"}]}"""
+        store.accept(Wire.decode(tasks)!!)
+        assertEquals(1, store.pane("p").tasks.size)
+        store.markStale()
+        assertEquals(0, store.pane("p").tasks.size)
+        store.accept(Wire.decode(tasks)!!)
+        assertEquals("b1", store.pane("p").tasks.single().id)
+    }
+
+    @Test
+    fun aRefusedFollowIsTheSheetsAndNotTheApps() {
+        val refusal = ServerMsg.Failure("not_found", "no conversation open for this pane", "p")
+        val store = KamprStore()
+        val pane = store.pane("p")
+        pane.follow("b1")
+        store.accept(refusal)
+        assertTrue(pane.taskOutput.getValue("b1").refused)
+        assertNull(store.failure.value)
+        assertNull(pane.refusal)
+        store.accept(ServerMsg.ConvoTask("p", "b1", 0, "one\n", start = true))
+        assertFalse(pane.taskOutput.getValue("b1").refused, "the answer came after all")
+        store.accept(refusal)
+        assertEquals(refusal, store.failure.value, "a follow that was answered owns no error")
+
+        val closed = KamprStore()
+        closed.pane("p").follow("b1")
+        closed.pane("p").unfollow("b1")
+        closed.accept(refusal)
+        assertEquals(refusal, closed.failure.value)
+        assertNull(closed.pane("p").taskOutput["b1"])
     }
 
     @Test

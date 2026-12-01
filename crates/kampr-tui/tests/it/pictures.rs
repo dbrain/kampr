@@ -73,6 +73,30 @@ async fn ctrl_v_sends_the_clipboards_picture_and_is_the_panes_own_key_when_there
     );
     assert_eq!(dropped[0]["name"], "my shot");
 
+    let other = dir.path().join("other.png");
+    std::fs::write(&other, PNG).expect("another");
+    for drop in [
+        format!("'{}' '{}'", shot.display(), other.display()),
+        format!(
+            "{} {}",
+            shot.display().to_string().replace(' ', "\\ "),
+            other.display()
+        ),
+        format!("\"{}\"\n\"{}\"", shot.display(), other.display()),
+    ] {
+        app.paste(&drop);
+        let names: Vec<Value> = sent(&conn.heard().await, "paste")
+            .iter()
+            .map(|f| f["name"].clone())
+            .collect();
+        assert_eq!(names, ["my shot", "other"], "{drop}");
+    }
+    app.paste(&format!("{} is the one", other.display()));
+    assert!(
+        sent(&conn.heard().await, "paste").is_empty(),
+        "a path among words is words"
+    );
+
     app.paste("just some words.png and more");
     let heard = conn.heard().await;
     assert!(sent(&heard, "paste").is_empty());

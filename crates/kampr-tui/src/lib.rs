@@ -11,22 +11,27 @@ pub mod app;
 pub mod convo;
 pub mod copy;
 pub mod docker;
-pub mod find;
+pub mod field;
+mod find;
 pub mod headless;
 pub mod host;
 pub mod image;
 pub mod input;
 pub mod invite;
 pub mod keymap;
+pub mod keys;
 pub mod kind;
 pub mod manage;
 pub mod mosaic;
 pub mod mouse;
+pub mod muffit;
 pub mod pairing;
 pub mod picture;
+pub mod popup;
 pub mod prefs;
 pub mod program;
 pub mod render;
+mod replace;
 pub mod resume;
 pub mod route;
 pub mod sidebar;
@@ -37,7 +42,7 @@ use app::{App, Options};
 use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEventKind};
 use futures_util::StreamExt;
 use kampr_client::{Client, Resolved, Session};
-use render::fit::{Chrome, Tty};
+use render::fit::{Chrome, Display, Tty};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -210,11 +215,6 @@ async fn drive(
         crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
         restore.arm_mouse();
     }
-    app.note(format!(
-        "{} · images {:?}",
-        tty.named().unwrap_or("this terminal"),
-        app.images.protocol()
-    ));
     let mut events = client.events();
     let mut keys = EventStream::new();
     let mut tick = tokio::time::interval(TICK);
@@ -258,21 +258,21 @@ async fn drive(
     }
 }
 
-fn fit(app: &mut App, tty: &mut Tty) {
+pub fn fit(app: &mut App, display: &mut dyn Display) {
     let Some(pane) = app.focused().map(str::to_string) else {
         app.match_view(None, 0, 0);
         return;
     };
-    let Some(body) = app.layout.pane(&pane).map(|placed| placed.rect) else {
+    let Some(body) = app.layout.pane(&pane).map(|placed| placed.inner) else {
         return;
     };
-    let Ok((cols, rows)) = crossterm::terminal::size() else {
+    let Some((cols, rows)) = display.cells() else {
         return;
     };
-    // The pane's own box, inside kampr's borders. `chrome` is the rest of the terminal, which is
+    // The pane's own box, inside its border when it has one (#375). `chrome` is the rest of the terminal, which is
     // what a resize *request* has to ask for on top of the pane; the same two numbers the other
     // way round are what the pane would have to be for this window to show all of it.
-    let (grid_cols, grid_rows) = (body.width.saturating_sub(2), body.height.saturating_sub(2));
+    let (grid_cols, grid_rows) = (body.width, body.height);
     let chrome = Chrome {
         cols: cols.saturating_sub(grid_cols),
         rows: rows.saturating_sub(grid_rows),
@@ -284,7 +284,7 @@ fn fit(app: &mut App, tty: &mut Tty) {
     let Some(need) = app.need(&pane) else {
         return;
     };
-    app.fit(tty, need, chrome);
+    app.fit(display, need, chrome);
 }
 
 /// The clipboard, over OSC 52, so a copy works the same way through an ssh session as it does at
@@ -337,35 +337,65 @@ static SECTIONS: &[Section] = &[
         manage: false,
         rows: &[
             (
-                "prefix g",
+                "{direct-go-to}, or {go-to}",
                 "go to any pane, or a container's panel: type a few letters, enter · empty is the last visited · 1-9 / alt+1-9 · click",
             ),
-            ("prefix w", "walk the sidebar — up/down, enter opens, esc leaves"),
             (
-                "in the sidebar: [ / ]",
+                "{commands}",
+                "every command by name, with its keys · > in the box above too",
+            ),
+            (
+                "{navigate-mode}",
+                "walk the sidebar — up/down, enter opens, esc leaves",
+            ),
+            (
+                "in the sidebar: {previous-list/next-list}",
                 "a host's list: ›_ terminals · ▣ containers · ◉ background · click a tab too",
             ),
             (
-                "in the sidebar: . or m",
-                "a host's menu: its reach and ping, New… · enter or a click on the host too",
+                "in the sidebar: {new-session/make-on-host}",
+                "a shell on that machine now / everything it can make · its + and … too",
+            ),
+            (
+                "in the sidebar: {host-menu}",
+                "a host's menu: its reach and ping, a new session · enter or a click on the host too",
             ),
             ("enter on +N stopped", "show or hide a host's stopped containers"),
-            ("click grouped/priority", "the sidebar's order; o in the sidebar"),
             (
-                "prefix shift+h",
-                "the herd: every node, every pane, blocked first",
+                "click grouped/priority",
+                "the sidebar's order; {toggle-order} in the sidebar",
             ),
-            ("prefix shift+f", "the fleet board: every run, needs-you first"),
-            ("prefix shift+e", "run one command on every online node"),
-            ("prefix b", "show or hide the sidebar"),
-            ("prefix tab", "cycle the panes on screen"),
-            ("prefix space", "back to the last pane"),
-            ("prefix h/j/k/l", "focus the pane on that side"),
-            ("prefix p / n", "previous / next tab"),
-            ("prefix 1..9", "switch to a tab by number"),
-            ("prefix q", "detach"),
             (
-                "prefix shift+a",
+                "in the sidebar: {machine-up/machine-down}",
+                "move a machine up or down, for every client of this hub",
+            ),
+            ("{herd}", "the herd: every node, every pane, blocked first"),
+            ("{fleet}", "the fleet board: every run, needs-you first"),
+            ("{fleet-run}", "run one command on every online node"),
+            ("in either list", "up/down, enter opens, esc goes back"),
+            (
+                "on the fleet board",
+                "n run · x stop, forget or drop · s keep a command · enter on a kept one runs it",
+            ),
+            (
+                "in a host's menu",
+                "c Claude without a terminal · u a muffit session, where it has them",
+            ),
+            (
+                "{toggle-sidebar}",
+                "show or hide the sidebar · ≡ on the top row; it fills a narrow screen",
+            ),
+            ("{next-pane/previous-pane}", "cycle the panes on screen"),
+            ("{last-pane}", "back to the last pane"),
+            (
+                "{focus-left/focus-down/focus-up/focus-right}",
+                "focus the pane on that side",
+            ),
+            ("{previous-tab/next-tab}", "previous / next tab"),
+            ("{switch-tab}", "switch to a tab by number"),
+            ("{detach}", "detach"),
+            (
+                "{pair-device}",
                 "a code to pair another device with the herd you are in",
             ),
             (
@@ -378,18 +408,21 @@ static SECTIONS: &[Section] = &[
         title: "reading a pane",
         manage: false,
         rows: &[
-            ("prefix up/down", "scroll back through the ring"),
-            ("prefix pgup/pgdn", "scroll a screen at a time"),
-            ("prefix left/right", "pan a grid wider than the window"),
-            ("prefix home/end", "pan to the row's edges"),
-            ("prefix 0", "reset the pan and the scroll"),
-            ("prefix y", "copy what a drag or copy mode selected"),
-            ("prefix /", "search this pane's scrollback"),
-            ("prefix z", "zoom this pane to fill the mosaic"),
-            ("prefix shift+v", "terminal ⇄ conversation"),
+            ("{pan-up/pan-down}", "scroll back through the ring"),
+            ("{scroll-up/scroll-down}", "scroll a screen at a time"),
+            ("{pan-left/pan-right}", "pan a grid wider than the window"),
+            ("{pan-start/pan-end}", "pan to the row's edges"),
+            ("{pan-reset}", "reset the pan and the scroll"),
+            ("{copy}", "copy what a drag or copy mode selected"),
+            ("{search}", "search this pane's scrollback"),
+            ("{zoom-pane}", "zoom this pane to fill the mosaic"),
+            (
+                "{direct-toggle-view}, or {toggle-view}",
+                "terminal ⇄ conversation, for an agent's pane · click it on the top row",
+            ),
             (
                 "ctrl+v",
-                "send the clipboard's picture to the pane's agent; dropping a picture file does too",
+                "send the clipboard's picture to the pane's agent; dropping picture files does too · a reply box holds them",
             ),
             (
                 "wheel",
@@ -398,7 +431,7 @@ static SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        title: "the conversation — prefix shift+v opens one",
+        title: "the conversation — {direct-toggle-view} opens one",
         manage: false,
         rows: &[
             ("type", "writes in the reply box; nothing reaches the agent yet"),
@@ -407,12 +440,15 @@ static SECTIONS: &[Section] = &[
             ("esc", "leaves a launched conversation, or clears the box"),
             ("up/down pgup/pgdn", "move the transcript, not the pane's ring"),
             (
-                "prefix shift+o",
+                "{open-launched}",
                 "read the conversation this agent launched — newest first",
             ),
-            ("prefix y", "copy the code block you are looking at"),
-            ("prefix /", "search this transcript · n/N step · esc done"),
-            ("prefix shift+c", "take the line left at the pane's own keyboard"),
+            ("{copy}", "copy the code block you are looking at"),
+            ("{search}", "search this transcript · n/N step · esc done"),
+            (
+                "{take-desk-line}",
+                "take the line left at the pane's own keyboard",
+            ),
             (
                 "1..9 on an empty box",
                 "answers the question a blocked agent is asking; an answer marked … opens the box for its words",
@@ -427,9 +463,12 @@ static SECTIONS: &[Section] = &[
         title: "two panes at once — any node, any host",
         manage: false,
         rows: &[
-            ("in the sidebar: space", "put that pane beside this one"),
-            ("prefix shift+m", "drop the mosaic back to this tab"),
-            ("prefix r", "resize mode — this screen's boxes, never the pane"),
+            ("in the sidebar: {pin-pane}", "put that pane beside this one"),
+            ("{clear-mosaic}", "drop the mosaic back to this tab"),
+            (
+                "{resize-mode}",
+                "resize mode — this screen's boxes, never the pane",
+            ),
             (
                 "drag a border",
                 "resize the boxes either side; the sidebar's edge too",
@@ -440,30 +479,30 @@ static SECTIONS: &[Section] = &[
         title: "copying, and links",
         manage: false,
         rows: &[
-            ("prefix [", "copy mode: a cursor, scrollback included"),
+            ("{copy-mode}", "copy mode: a cursor, scrollback included"),
             ("v / V, then y", "select characters / lines, and copy"),
             ("drag", "select; the copy is the logical text, not the grid"),
-            ("prefix o", "open the link a click offered"),
-            ("prefix m", "let this pane have the mouse (off by default)"),
+            ("{open-link}", "open the link a click offered"),
+            ("{toggle-mouse}", "let this pane have the mouse (off by default)"),
         ],
     },
     Section {
         title: "changing the herd",
         manage: true,
         rows: &[
-            ("prefix c", "new tab"),
-            ("prefix , / shift+t", "rename tab"),
+            ("{new-tab}", "new tab"),
+            ("{rename-tab}", "rename tab"),
             (
-                "prefix v / -",
+                "{split-right/split-down}",
                 "split right / down — a kampr session starts another beside it",
             ),
-            ("prefix x", "close pane"),
-            ("prefix shift+p", "rename pane"),
-            ("prefix shift+x", "close tab"),
-            ("prefix shift+n", "new workspace"),
-            ("prefix shift+g", "new worktree"),
-            ("prefix shift+w", "rename workspace"),
-            ("prefix shift+d", "close workspace"),
+            ("{close-pane}", "close pane"),
+            ("{rename-pane}", "rename pane"),
+            ("{close-tab}", "close tab"),
+            ("{new-workspace}", "new workspace"),
+            ("{new-worktree}", "new worktree"),
+            ("{rename-workspace}", "rename workspace"),
+            ("{close-workspace}", "close workspace"),
         ],
     },
     Section {
@@ -480,11 +519,11 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "sidebar",
-                "up/down row · enter open · [ ] host's list · . host menu · space beside · o order · 1-9 workspace",
+                "{move-up/move-down} row · {open} open · {previous-list/next-list} host's list · {host-menu} host menu · {pin-pane} beside · {toggle-order} order · {switch-machine} machine · esc leaves",
             ),
             (
                 "on a container",
-                "enter its panel · s shell in (or click its +) · r restart · x stop/start · a adopt/release",
+                "{open} its panel · {container-shell} shell in (or click its +) · {container-restart} restart · {container-power} stop/start · {container-adopt} adopt/release",
             ),
             (
                 "container panel",
@@ -518,4 +557,5 @@ static SECTIONS: &[Section] = &[
 ];
 
 /// The two facts every row above assumes, said once.
-pub const HELP_HEAD: &str = "the prefix is ctrl+b · ctrl+b ctrl+b sends a literal one";
+pub const HELP_HEAD: &str =
+    "the prefix is {prefix} · {prefix} {prefix} sends a literal one · [keys] in tui.toml moves any of these";

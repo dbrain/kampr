@@ -9,6 +9,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -96,7 +97,7 @@ private val HISTORY = listOf(
     "",
 )
 
-private class ArtboardSurfaces(private val session: PaneSession) : PaneSurfaces {
+private class ArtboardSurfaces(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = TerminalView(pane, session, ArtboardIo, modifier)
 

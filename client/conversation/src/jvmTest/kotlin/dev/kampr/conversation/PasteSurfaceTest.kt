@@ -28,6 +28,7 @@ import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.PLACED_ANSWER_WAIT_MS
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.PendingFile
 import dev.kampr.shared.platform.PickedFile
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
@@ -102,7 +103,7 @@ private fun ComposeUiTest.send(words: String? = null) {
 }
 
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.replyText(): String = onNodeWithContentDescription("Reply to claude").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+private fun ComposeUiTest.replyText(): String = onNodeWithContentDescription("Reply to claude").fetchSemanticsNode().config[SemanticsProperties.InputText].text
 
 // `alpha gamma` typed into a Claude pane's mirrored box, the caret put after `alpha `, a picture
 // attached there, and the pane's line come back holding its token.
@@ -201,10 +202,10 @@ class PasteSurfaceTest {
         val io = Node()
         setContent { Screen(desk, io) }
         placed(desk, io)
-        absent("Open shot.png")
         absent("Sending shot.png")
 
         send()
+        absent("Open shot.png")
         assertEquals(listOf("alpha gamma", "\u001b[D".repeat(5), "\r"), io.typed)
     }
 
@@ -233,6 +234,42 @@ class PasteSurfaceTest {
         }
         absent("Sending shot.png")
         onNodeWithContentDescription("Send this reply to claude").assertIsEnabled()
+    }
+
+    // Chunked, a file is as long on its way as its link makes it, and only then is there an answer to
+    // wait for. One given up on is still the file the late answer is about.
+    @Test
+    fun aPlacedFileIsWaitedOnFromItsLastChunkAndItsLateAnswerIsHeard() = runComposeUiTest {
+        val desk = Desk()
+        val io = Node()
+        setContent { Screen(desk, io) }
+        fun hear(text: String) {
+            runOnIdle { desk.store.accept(ServerMsg.ConvoComposer(PANE_ID, text, "\u0003", text.length, PICTURE_KEYS)) }
+            waitForIdle()
+        }
+        fun pass(ms: Long) = repeat((ms / 1_000).toInt()) {
+            mainClock.advanceTimeBy(1_000)
+            waitForIdle()
+        }
+        hear("")
+        onNodeWithContentDescription("Reply to claude").performTextInput("alpha")
+        waitForIdle()
+        hear("alpha")
+        runOnIdle { attach(desk.pane, io, PICKED, live = true) }
+        val id = desk.pane.files.all.single().id
+        runOnIdle { desk.store.noteUpload(PANE_ID, id, going = true) }
+        pass(3 * PLACED_ANSWER_WAIT_MS)
+        onNodeWithContentDescription("Sending shot.png").assertExists()
+        runOnIdle { desk.store.noteUpload(PANE_ID, id, going = false) }
+        pass(PLACED_ANSWER_WAIT_MS - 2_000)
+        onNodeWithContentDescription("Sending shot.png").assertExists()
+        pass(PLACED_ANSWER_WAIT_MS)
+        absent("Sending shot.png")
+
+        val text = "\u001b[200~$PATH\u001b[201~"
+        runOnIdle { desk.store.accept(ServerMsg.Pasted(PANE_ID, id, path = PATH, text = text)) }
+        waitForIdle()
+        assertIs<PendingFile.State.Placed>(desk.pane.files.all.single().state)
     }
 
     // The harness takes the token whole with one key, so the reply box does too.
@@ -385,6 +422,18 @@ class PasteSurfaceTest {
         waitForIdle()
         assertTrue(io.sent.isEmpty(), "the bytes went anyway")
         onNodeWithText("dump.bin: larger than the 8 MiB a node will take").assertExists()
+    }
+
+    @Test
+    fun anEmptyFileIsRefusedWithoutBeingSent() = runComposeUiTest {
+        val desk = Desk()
+        val io = Node()
+        setContent { Screen(desk, io) }
+
+        runOnIdle { attach(desk.pane, io, PickedFile("empty.txt", "text/plain", ByteArray(0))) }
+        waitForIdle()
+        assertTrue(io.sent.isEmpty(), "the node was asked to write nothing")
+        onNodeWithText("empty.txt: that file is empty").assertExists()
     }
 
     // Dropped rather than queued for the reason a keystroke is, and a chip still saying "sending"

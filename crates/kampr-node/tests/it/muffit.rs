@@ -20,7 +20,7 @@ mod refused;
 mod roles;
 mod sources;
 mod unattached;
-mod warnings;
+pub(crate) mod warnings;
 
 use fake::{Daemon, Fake, TOKEN, finished, session, text};
 

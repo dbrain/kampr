@@ -59,6 +59,10 @@ impl Root {
     }
 
     fn provider(&self, mode: ResumeMode) -> NativeProvider {
+        self.provider_as(mode, false)
+    }
+
+    fn provider_as(&self, mode: ResumeMode, shells: bool) -> NativeProvider {
         let mut config = NativeConfig::new(
             Some(self.sessions.path().to_path_buf()),
             Some(kampr_testkit::keeper()),
@@ -67,6 +71,7 @@ impl Root {
         config.launch = Some(Launch::Detached);
         config.resume = Some(Resume {
             mode,
+            shells,
             dir: self.store(),
         });
         NativeProvider::new(config).expect("a provider")
@@ -413,6 +418,133 @@ async fn after_a_boot_ask_lists_a_record_and_a_resume_runs_each_element_as_data(
     );
 }
 
+// The keeper alone dies, so the session's directory is still there for the next node to read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crashed_keepers_programs_are_offered_and_their_session_stays_to_be_read_until_it_is_forgotten() {
+    for shells in [false, true] {
+        a_crashed_keepers_programs(shells).await;
+    }
+}
+
+async fn a_crashed_keepers_programs(shells: bool) {
+    let root = Root::new();
+    let first = root.provider_as(ResumeMode::Ask, shells);
+    let pane = session(&first, &[("ARGV", &sleeping())]).await;
+    until("the record", || {
+        Some(root.owners(&pane)).filter(|o| !o.is_empty())
+    })
+    .await;
+    let dir = kampr_keep::SessionDir::at(root.sessions.path().join(pane.strip_prefix(PREFIX).unwrap()));
+    drop(first);
+    unsafe { libc::kill(dir.keeper().unwrap().keeper as i32, libc::SIGKILL) };
+    until("the session to be lost", || (!dir.alive()).then_some(())).await;
+
+    let mut record = root.record(&pane).unwrap();
+    let mut other = record["owners"][0].clone();
+    other["pid"] = 1.into();
+    record["owners"].as_array_mut().unwrap().push(other);
+    let file = root.store().join(format!("{}.json", dir.id()));
+    std::fs::write(&file, record.to_string()).unwrap();
+
+    let after = root.provider_as(ResumeMode::Ask, shells);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let listed = after.resumable();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.iter().all(|r| r.shell.is_none()), "{listed:?}");
+    for n in 0..2 {
+        after.resume(&listed[n].id).await.expect("resumed");
+        assert_eq!(after.resumable(), listed[n + 1..]);
+        let panes = after.list_panes().await.unwrap();
+        let lost = panes.iter().find(|p| p.pane_id == pane).expect("what it printed");
+        assert!(
+            lost.native.as_ref().unwrap().exited.is_some(),
+            "listed as running"
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(
+        after.resumable().is_empty(),
+        "offered again: {:?}",
+        after.resumable()
+    );
+    drop(after);
+    let after = root.provider_as(ResumeMode::Ask, shells);
+    assert!(
+        after.resumable().is_empty(),
+        "offered again: {:?}",
+        after.resumable()
+    );
+    after.forget(&pane).expect("forgotten");
+    assert!(!dir.path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_resumed_before_its_crash_was_listed_is_not_offered_again_as_a_shell() {
+    let root = Root::new();
+    let provider = root.provider_as(ResumeMode::Ask, true);
+    let pane = session(&provider, &[("ARGV", &sleeping())]).await;
+    let owners = until("the record", || {
+        Some(root.owners(&pane)).filter(|o| !o.is_empty())
+    })
+    .await;
+    let dir = kampr_keep::SessionDir::at(root.sessions.path().join(pane.strip_prefix(PREFIX).unwrap()));
+    let kept = root.store().join(format!("shells/{}.json", dir.id()));
+    until("its screen", || kept.exists().then_some(())).await;
+    unsafe { libc::kill(dir.keeper().unwrap().keeper as i32, libc::SIGKILL) };
+    until("the session to be lost", || (!dir.alive()).then_some(())).await;
+    let id = format!("{}/{}", dir.id(), owners[0]["pid"]);
+    provider.resume(&id).await.expect("resumed");
+    for _ in 0..2 {
+        assert!(provider.resumable().is_empty(), "{:?}", provider.resumable());
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    assert!(!kept.exists(), "the screen of a spent session was put back");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_runs_again_what_died_with_its_keeper_and_only_offers_what_a_signal_killed() {
+    for (shells, crash) in [(false, false), (true, false), (false, true), (true, true)] {
+        let root = Root::new();
+        let first = root.provider_as(ResumeMode::Auto, shells);
+        let pane = match shells {
+            false => session(&first, &[("ARGV", &sleeping())]).await,
+            true => first
+                .create(NewSession {
+                    argv: ["sh", "-i"].map(str::to_string).to_vec(),
+                    cols: 80,
+                    rows: 24,
+                    ..NewSession::default()
+                })
+                .await
+                .expect("a shell"),
+        };
+        let dir = kampr_keep::SessionDir::at(root.sessions.path().join(pane.strip_prefix(PREFIX).unwrap()));
+        let kept = match shells {
+            false => root.store().join(format!("{}.json", dir.id())),
+            true => root.store().join(format!("shells/{}.json", dir.id())),
+        };
+        until("the record", || kept.exists().then_some(())).await;
+        drop(first);
+        let keeper = dir.keeper().unwrap();
+        let pid = if crash { keeper.keeper } else { keeper.child };
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        until("the end", || dir.ending()).await;
+
+        let after = root.provider_as(ResumeMode::Auto, shells);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(after.resumable().len(), 1, "shells {shells} crash {crash}");
+        after.resume_all().await;
+        let others = after.list_panes().await.unwrap();
+        let started = others.iter().filter(|p| p.pane_id != pane).count();
+        assert_eq!(started, usize::from(crash), "shells {shells} crash {crash}");
+        assert_eq!(
+            after.resumable().len(),
+            usize::from(!crash),
+            "shells {shells} crash {crash}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn auto_starts_what_ask_would_list() {
     let root = Root::new();
@@ -498,6 +630,7 @@ async fn a_live_session_whose_spec_was_swept_is_not_resumed_a_second_time() {
     assert!(after.resumable().is_empty(), "{:?}", after.resumable());
     let resume = Resume {
         mode: ResumeMode::Auto,
+        shells: false,
         dir: root.store(),
     };
     assert!(kampr_native::resume_offered(&resume, root.sessions.path(), id).is_empty());

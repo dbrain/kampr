@@ -17,10 +17,12 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kampr.conversation.Composer
-import dev.kampr.shared.platform.pastedFile
+import dev.kampr.shared.platform.PastedFiles
+import dev.kampr.shared.platform.PickedFile
 import dev.kampr.shared.theme.KamprTheme
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertArrayEquals
@@ -60,8 +62,10 @@ class PastingAFileTest {
         val expected = app.contentResolver.openInputStream(picture)!!.use { it.readBytes() }
         putThePictureOnTheClipboard()
         var sent: String? = null
+        val pasted = CompletableDeferred<PickedFile>()
         setContent {
             KamprTheme(SoftTheme, TypeScale.Phone) {
+                PastedFiles(enabled = true) { pasted.complete(it) }
                 Box(Modifier.fillMaxSize()) {
                     Composer("claude", enabled = true, onSend = { sent = it })
                 }
@@ -70,7 +74,7 @@ class PastingAFileTest {
         onNodeWithContentDescription(REPLY).performSemanticsAction(SemanticsActions.PasteText)
         waitForIdle()
 
-        val arrived = runBlocking { withTimeoutOrNull(10_000) { pastedFile() } }
+        val arrived = runBlocking { withTimeoutOrNull(10_000) { pasted.await() } }
         assertNotNull("the paste never reached the receiver", arrived)
         assertArrayEquals("the bytes are not the bytes on the clipboard", expected, arrived!!.bytes)
         // **Measured, and it costs nothing.** `ContentResolver.getType` answers null for an

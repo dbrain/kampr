@@ -2,12 +2,13 @@ package dev.kampr.shared.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.CancellationException
+import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import org.w3c.dom.events.Event
 import kotlin.io.encoding.Base64
 import kotlin.js.JsString
 import kotlin.js.Promise
@@ -55,75 +56,72 @@ private fun jsPick(): Promise<JsString?> = js(
 // as an entry in `files` with one. `navigator.clipboard.read()` can reach the first, behind a
 // permission prompt Firefox and Safari refuse outright, and cannot reach the second at all.
 //
-// The listener is installed once for the life of the page and is deliberately **not** removed with
-// the composable that reads from it. A listener added and removed as panes come and go is a
-// listener that is absent for the paste that arrives while a view is being switched; what is
-// scoped to the composable is the *waiter*, so an unread file simply sits in the queue.
+// The listeners are installed once for the life of the page and take nothing of their own: each
+// asks `pasteTarget` as the event happens, so a pane that came or went is never what one remembers.
 //
-// A file dropped on the page is the same hand-over by a different gesture and joins the same
-// queue. `dragover` has to be refused its default for a drop to fire at all, and a drop that is
-// let through is the browser navigating away from Kampr to show the file — so both are taken
-// whenever the drag carries files, wherever on the page it lands.
+// A file dropped on the page is the same hand-over by a different gesture. `dragover` has to be
+// refused its default for a drop to fire at all, and a drop that is let through is the browser
+// navigating away from Kampr to show the file — so both are taken whenever the drag carries files,
+// wherever on the page it lands and whether or not anything there takes one.
 //
-// It is a capture-phase listener so that it sees the event before Compose's own, and it calls
-// `preventDefault` **only** when it took files — a file copied in a file manager also puts its
+// They are capture-phase listeners so that they see the event before Compose's own, and a paste
+// loses its default **only** when it carried files — a file copied in a file manager also puts its
 // name on the clipboard as text, and pasting that name into the reply box is not what the operator
 // asked for. Nothing here stops propagation: a clipboard carrying both is still Compose's to read.
-//
-// No state crosses between `js()` bodies except through the page, because each one compiles to a
-// standalone function with no closure of its own.
-private fun jsNextPaste(): Promise<JsString?> = js(
+private var watching = false
+
+internal actual fun watchPastes() {
+    if (watching) return
+    watching = true
+    window.addEventListener("paste", { event ->
+        if (carriesFiles(event)) pasteTarget()?.let { take -> takeFiles(event, take) }
+    }, true)
+    window.addEventListener("dragover", { event ->
+        if (carriesFiles(event)) refuseDefault(event, if (pasteTarget() == null) "none" else "copy")
+    }, true)
+    window.addEventListener("drop", { event ->
+        if (carriesFiles(event)) {
+            event.preventDefault()
+            pasteTarget()?.let { take -> takeFiles(event, take) }
+        }
+    }, true)
+}
+
+private fun takeFiles(event: Event, take: (PickedFile) -> Unit) {
+    if (readFiles(event) { answer -> pickedFrom(answer)?.let(take) }) event.preventDefault()
+}
+
+private fun carriesFiles(event: Event): Boolean = js(
     """
     (function () {
-      var box = window.__kamprPaste;
-      if (!box) {
-        box = window.__kamprPaste = { ready: [], waiting: [] };
-        var deliver = function (value) {
-          var waiter = box.waiting.shift();
-          if (waiter) waiter(value); else box.ready.push(value);
-        };
-        var take = function (event, data) {
-          if (!data) return;
-          var files = [];
-          for (var i = 0; i < data.items.length; i++) {
-            var item = data.items[i];
-            if (item.kind !== 'file') continue;
-            var file = item.getAsFile();
-            if (file) files.push(file);
-          }
-          if (!files.length) return;
-          event.preventDefault();
-          files.forEach(function (file) {
-            var reader = new FileReader();
-            reader.onerror = function () {};
-            reader.onload = function () {
-              var bytes = new Uint8Array(reader.result), s = '';
-              for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-              deliver(JSON.stringify({ name: file.name, mime: file.type, b64: btoa(s) }));
-            };
-            reader.readAsArrayBuffer(file);
-          });
-        };
-        var carriesFiles = function (event) {
-          var types = event.dataTransfer && event.dataTransfer.types;
-          return !!types && Array.prototype.indexOf.call(types, 'Files') >= 0;
-        };
-        window.addEventListener('paste', function (event) { take(event, event.clipboardData); }, true);
-        window.addEventListener('dragover', function (event) {
-          if (!carriesFiles(event)) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-        }, true);
-        window.addEventListener('drop', function (event) {
-          if (!carriesFiles(event)) return;
-          event.preventDefault();
-          take(event, event.dataTransfer);
-        }, true);
+      var data = event.clipboardData || event.dataTransfer;
+      return !!data && Array.prototype.indexOf.call(data.types, 'Files') >= 0;
+    })()
+    """,
+)
+
+private fun refuseDefault(event: Event, effect: String) {
+    js("(function () { event.preventDefault(); event.dataTransfer.dropEffect = effect; })()")
+}
+
+private fun readFiles(event: Event, done: (String) -> Unit): Boolean = js(
+    """
+    (function () {
+      var items = (event.clipboardData || event.dataTransfer).items, files = [];
+      for (var i = 0; i < items.length; i++) {
+        var file = items[i].kind === 'file' ? items[i].getAsFile() : null;
+        if (file) files.push(file);
       }
-      return new Promise(function (resolve) {
-        if (box.ready.length) resolve(box.ready.shift());
-        else box.waiting.push(resolve);
+      files.forEach(function (file) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          var bytes = new Uint8Array(reader.result), s = '';
+          for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+          done(JSON.stringify({ name: file.name, mime: file.type, b64: btoa(s) }));
+        };
+        reader.readAsArrayBuffer(file);
       });
+      return files.length > 0;
     })()
     """,
 )
@@ -131,27 +129,13 @@ private fun jsNextPaste(): Promise<JsString?> = js(
 private fun pickedFrom(answer: String): PickedFile? {
     val obj = runCatching { Json.parseToJsonElement(answer) as? JsonObject }.getOrNull() ?: return null
     fun field(key: String) = (obj[key] as? JsonPrimitive)?.contentOrNull
-    val bytes = runCatching { Base64.decode(field("b64").orEmpty()) }.getOrNull() ?: return null
-    return bytes.takeIf { it.isNotEmpty() }?.let {
-        PickedFile(field("name")?.takeIf(String::isNotBlank), field("mime")?.takeIf(String::isNotBlank), it)
-    }
+    val bytes = field("b64")?.let { runCatching { Base64.decode(it) }.getOrNull() } ?: return null
+    return PickedFile(field("name")?.takeIf(String::isNotBlank), field("mime")?.takeIf(String::isNotBlank), bytes)
 }
 
 actual suspend fun pickFile(): PickedFile? {
     val answer = runCatching { jsPick().await<JsString?>() }.getOrNull()?.toString() ?: return null
     return pickedFrom(answer)
-}
-
-// A file the browser could not read is dropped rather than delivered, so the loop here is for the
-// one that is malformed after all of that — it goes back to waiting rather than reporting the end
-// of the clipboard, because one unreadable paste must not be the last one this pane will take.
-actual suspend fun pastedFile(): PickedFile? {
-    while (true) {
-        val answer = runCatching { jsNextPaste().await<JsString?>() }
-            .getOrElse { if (it is CancellationException) throw it else return null }
-            ?: return null
-        pickedFrom(answer.toString())?.let { return it }
-    }
 }
 
 // The window listener above already sees every paste on the page, wherever the focus is, so there

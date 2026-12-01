@@ -26,6 +26,8 @@ const LOOK: Duration = Duration::from_millis(50);
 /// takes the terminal back.
 const CHASE_STEP: Duration = Duration::from_millis(10);
 const CHASE_FOR: Duration = Duration::from_secs(1);
+/// A keeper systemd restarts is back within one second and takes the terminal up again.
+const RETAKEN: Duration = Duration::from_secs(4);
 const CLAIMED: Duration = Duration::from_secs(2);
 /// Claude's and codex's spinners repaint several times a second, so a working harness never goes
 /// this long without output; a prompt that is only blinking its cursor writes nothing at all.
@@ -71,6 +73,7 @@ struct State {
     title: String,
     alternate: bool,
     history: History,
+    clears: u64,
     /// Taken from the journal record that sized `screen`, not from `size.json`: the keeper
     /// renames that into place after the record, and a listing read between the two (a kqueue
     /// watch wakes on its `.tmp`) would pair the new size with the old holder.
@@ -97,6 +100,13 @@ impl History {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reading {
+    offset: u64,
+    clears: u64,
+    size: (u16, u16),
+}
+
 #[derive(Default)]
 struct Activity {
     input: Option<Instant>,
@@ -111,6 +121,8 @@ struct Activity {
     job: Option<(u32, Option<String>)>,
     look: Option<Instant>,
     chase: Option<(u32, Instant)>,
+    /// When to look whether the keeper that died has a successor.
+    orphan: Option<Instant>,
     /// When a screen change no published status has followed yet is published anyway: whoever
     /// reads more than the status word off the screen (a dialog, #42) is told of it only then.
     settle: Option<Instant>,
@@ -145,6 +157,7 @@ impl Live {
                 title: String::new(),
                 alternate: false,
                 history: History::default(),
+                clears: 0,
                 holder,
             }),
             resized: Condvar::new(),
@@ -209,6 +222,20 @@ impl Live {
         f(&self.state.lock().unwrap().screen)
     }
 
+    /// Tells one screen of this session from a later one; `None` before the log has been read.
+    pub fn reading(&self) -> Option<Reading> {
+        let state = self.state.lock().unwrap();
+        state.replayed.then(|| Reading {
+            offset: state.offset,
+            clears: state.clears,
+            size: state.screen.size(),
+        })
+    }
+
+    pub fn still(&self) -> String {
+        self.state.lock().unwrap().screen.still()
+    }
+
     pub fn with_held_screen<T>(&self, f: impl FnOnce(&Screen, &str) -> T) -> T {
         let state = self.state.lock().unwrap();
         f(&state.screen, &state.holder)
@@ -238,6 +265,48 @@ impl Live {
         drop(state);
         self.resized.notify_all();
         self.activity.lock().unwrap().resized = Some(Instant::now());
+    }
+
+    /// Kept past a restart by a checkpoint at the offset it was made at, which is where a replay
+    /// starts; the checkpoints of what it erased go with it. Waited for, since half a sequence
+    /// cannot be carried in one.
+    pub fn clear(&self) -> anyhow::Result<()> {
+        let deadline = Instant::now() + CLAIMED;
+        loop {
+            let mut state = self.state.lock().unwrap();
+            if state.screen.alternate_screen() {
+                anyhow::bail!("a full-screen program is drawing this session; it has no scrollback to clear");
+            }
+            let sized = kampr_keep::size_at(self.dir.path(), state.offset)
+                .is_ok_and(|s| (s.cols, s.rows) == state.screen.size());
+            if state.replayed && sized && state.screen.checkpoint().is_some() {
+                return self.cleared(&mut state);
+            }
+            drop(state);
+            if Instant::now() >= deadline {
+                anyhow::bail!("the program is part way through writing to its screen; try again");
+            }
+            std::thread::sleep(CHASE_STEP);
+        }
+    }
+
+    fn cleared(&self, state: &mut State) -> anyhow::Result<()> {
+        state.screen.clear();
+        state.clears += 1;
+        let bytes = state
+            .screen
+            .checkpoint()
+            .ok_or_else(|| anyhow::anyhow!("the cleared screen cannot be kept"))?;
+        replay::write_cleared(self.dir.path(), state.offset, &bytes)?;
+        state.saved = Some(state.offset);
+        let (cols, rows) = state.screen.size();
+        let _ = self.events.send(PaneEvent::Reset { cols, rows });
+        if let Some(bytes) = state.screen.frame_diff() {
+            let _ = self.events.send(PaneEvent::Bytes { full: true, bytes });
+        }
+        self.history_moved(state);
+        self.pulses.screen.bump();
+        Ok(())
     }
 
     fn history_moved(&self, state: &mut State) {
@@ -423,21 +492,33 @@ impl Live {
     fn clock(self: Arc<Self>) {
         let mut watched = None;
         let mut exit = None;
+        let mut keeper = None;
         while !self.stop.load(Ordering::Relaxed) {
             let (until, job) = self.schedule();
             if job != watched {
                 watched = job;
                 exit = job.and_then(|pid| kampr_watch::Exit::open(pid).ok().flatten());
             }
-            match self.alarm.wait(until, exit.as_ref()) {
-                Ok(true) => {
-                    exit = None;
+            if keeper.is_none() && self.dir.kept() {
+                keeper = self
+                    .dir
+                    .keeper()
+                    .and_then(|k| kampr_watch::Exit::open(k.keeper).ok().flatten());
+            }
+            match self.alarm.wait(until, [exit.as_ref(), keeper.as_ref()]) {
+                Ok([job, kept]) => {
                     let now = Instant::now();
-                    let mut activity = self.activity.lock().unwrap();
-                    activity.chase = watched.map(|pid| (pid, now + CHASE_FOR));
-                    activity.look = Some(now);
+                    if job {
+                        exit = None;
+                        let mut activity = self.activity.lock().unwrap();
+                        activity.chase = watched.map(|pid| (pid, now + CHASE_FOR));
+                        activity.look = Some(now);
+                    }
+                    if kept {
+                        keeper = None;
+                        self.activity.lock().unwrap().orphan = Some(now + RETAKEN);
+                    }
                 }
-                Ok(false) => {}
                 Err(e) => {
                     tracing::debug!(session = %self.dir.id(), error = %e, "waiting on a native session's clock");
                     std::thread::sleep(RETRY);
@@ -454,6 +535,7 @@ impl Live {
             if look {
                 self.follow_job();
             }
+            self.let_go_of_an_orphan();
             self.tick();
             let settled = {
                 let mut activity = self.activity.lock().unwrap();
@@ -469,6 +551,27 @@ impl Live {
         }
     }
 
+    /// With its keeper gone for good nothing reads what the program writes, and the master this
+    /// node typed through is all that keeps its terminal from hanging up.
+    fn let_go_of_an_orphan(&self) {
+        {
+            let mut activity = self.activity.lock().unwrap();
+            if !activity.orphan.is_some_and(|at| at <= Instant::now()) {
+                return;
+            }
+            activity.orphan = None;
+        }
+        if self.dir.kept() {
+            return;
+        }
+        *self.master.lock().unwrap() = None;
+        let deadline = Instant::now() + CHASE_FOR;
+        while self.dir.alive() && Instant::now() < deadline && !self.stop.load(Ordering::Relaxed) {
+            std::thread::sleep(CHASE_STEP);
+        }
+        self.publish();
+    }
+
     fn schedule(&self) -> (Option<Instant>, Option<u32>) {
         let now = Instant::now();
         let activity = self.activity.lock().unwrap();
@@ -480,6 +583,7 @@ impl Live {
             .into_iter()
             .chain(activity.look)
             .chain(activity.settle)
+            .chain(activity.orphan)
             .min();
         let job = activity
             .job

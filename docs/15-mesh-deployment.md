@@ -68,7 +68,7 @@ accept = true
 
 Those comments are yours, not the tool's: re-running `kampr init` rewrites `config.toml` through
 the TOML serialiser and every comment in it goes. The *values* survive — `--force` carries the
-identity, the bind, the origin, `trust_proxy`, `extra_origins` and `[mesh]` forward and prints what
+identity, the bind, the origin, `trust_proxy`, `extra_origins`, `[mesh]` and `[[ssh]]` forward and prints what
 it keeps — but the annotations do not.
 
 Then `kampr service install`, which writes the user unit **and** turns on lingering for your user.
@@ -262,6 +262,62 @@ receives the child as it receives any node its peers relay, `parent` and all. Th
 adopts a Docker container ([docs/19](./19-docker.md)); the machinery is
 `kampr_node::child`, and it does not know what the command is.
 
+### A machine reached over ssh
+
+A machine with no way to dial a hub, or one nobody wants a service on, can be run from a node that
+can ssh to it:
+
+```console
+$ kampr ssh add dan@workshop
+asking dan@workshop …
+added workshop (dan@workshop), which runs kampr 0.1.166
+```
+
+It needs kampr on that machine (install it there first; nothing is copied) and a login that asks
+nothing: a key that works without your shell's ssh agent, and a host key already accepted by the user
+the node runs as. A node run as a service does not have the agent your shell has, so a key only the
+agent holds works for you and not for it; `kampr ssh add` and `kampr doctor` say so where they can
+tell (under systemd, run from a shell with an agent). A login that does not
+have `~/.local/bin` on its `PATH` needs `--path '~/.local/bin/kampr'`. The entry is config, and a
+running node takes a change to it within seconds:
+
+```toml
+[[ssh]]
+name = "workshop"          # what the herd calls it
+target = "dan@workshop"    # as after `ssh`: user@host, or a Host from ~/.ssh/config
+# path = "~/.local/bin/kampr"
+# program = "/usr/bin/ssh"
+```
+
+`kampr ssh list` prints the entries, `kampr ssh remove workshop` drops one (nothing on the machine
+changes, and its sessions stay), and `kampr doctor` asks every machine. The machine appears as a
+child of the node that runs it, marked `over ssh`, and is reached through any hub above that node.
+
+The node runs your own `ssh` with your own `~/.ssh/config`, less what an unattended link must not
+have: it is in batch mode, with no terminal, no forwards (your agent's among them) and no shared
+connection. The command it runs is `kampr hosted`, which greets on a line of its own on stdout; only
+then is the child's identity written to its stdin, as one line, because ssh carries no environment and an argv is public. After that it is
+the link of the section above. ssh's keepalives end a dead link in 45 seconds, and it is tried again
+with backoff, up to 30 seconds, which only a link that stood for ten seconds starts again. A refusal
+only a person can lift (the login, the host key, no kampr, a kampr too old, a node already there) is tried every five minutes instead, so the far side's
+fail2ban does not ban the hub. A changed entry is tried at once. The reason is what the machine's
+row says.
+
+**One node per machine.** If the machine's own `kampr serve` is running, `kampr hosted` refuses and
+says to `mesh join` that node instead; if it starts later, the hosted one makes way within five
+seconds. It knows that node by the default config (or `KAMPR_CONFIG_DIR`) and the address it binds,
+so a service run from another config directory is not seen. The hosted node keeps its own identity,
+key and device store under `hosted/` in the machine's config and state directories and writes nothing
+to the machine's own, but it does take the machine's own settings (its herdr, its session root, its
+`[claude]` limits), with one change: `[native] resume = "auto"` is `"ask"` there, since every
+reconnect is a node start. It listens on the hook socket the machine's own node would, so Claude's
+installed hooks reach whichever of the two is running. A second hub, or a second entry for the same
+machine, is refused. The same hub coming back ends a child left behind by a link that froze and takes its place.
+
+**Sessions outlive the link.** They belong to their keepers, and the next `kampr hosted` finds them.
+On a systemd machine that also needs lingering, or the user manager and the session directory go with
+the last login: `kampr ssh add` and `kampr doctor` say so, with the `loginctl enable-linger` to run.
+
 ---
 
 ## 4. Cutting a node off
@@ -277,6 +333,10 @@ A key, a fingerprint and a node id name exactly one node. A **name** does not ha
 the name it enrols under, so two can answer to `laptop` — and rather than cut off whichever the
 table reached first, `revoke` prints both and cuts off neither. Name one by its fingerprint when it
 does.
+
+A machine run over ssh, or an adopted container, stays revoked and its row says so: `kampr ssh remove`
+and `kampr ssh add`, or release and adopt, lets it back with a new key. `forget` is not a way to cut
+one off: with no row left to say it was revoked, the node that runs it enrols it again.
 
 From the other side, a peer can cut the hub off too: the hub holds a device row on each peer
 (`mesh:…`, visible in that peer's device list), and revoking it refuses the hub even though its key

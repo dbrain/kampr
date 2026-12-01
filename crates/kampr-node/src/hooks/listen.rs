@@ -1,8 +1,9 @@
 use super::Hooks;
 use rustix::event::{PollFd, PollFlags, Timespec};
+use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -13,6 +14,8 @@ use tokio::sync::oneshot;
 const MOST: u64 = 4 << 20;
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
 const LOOK: Duration = Duration::from_millis(250);
+/// How often a node looks for the one holding its socket to have gone.
+const HELD: Duration = Duration::from_secs(1);
 const NOW: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 0,
@@ -21,12 +24,12 @@ const NOW: Timespec = Timespec {
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if std::os::unix::net::UnixStream::connect(path).is_ok() {
         return Err(std::io::Error::new(
-            std::io::ErrorKind::AddrInUse,
+            ErrorKind::AddrInUse,
             "another node is answering on this socket",
         ));
     }
     match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     let listener = UnixListener::bind(path)?;
@@ -52,12 +55,28 @@ fn sweep(dir: &Path, idle: Duration) {
         };
         let refused = || {
             std::os::unix::net::UnixStream::connect(entry.path())
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+                .is_err_and(|e| e.kind() == ErrorKind::ConnectionRefused)
         };
         if named && old() && refused() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// A machine's own node and the one run over ssh hand this socket to each other, and the one taking
+/// over starts while the other still answers.
+pub async fn serve_once_free(hooks: Weak<Hooks>, path: PathBuf) {
+    while hooks.strong_count() > 0 {
+        match bind(&path) {
+            Ok(listener) => return serve(hooks, listener).await,
+            Err(e) if e.kind() == ErrorKind::AddrInUse => tokio::time::sleep(HELD).await,
+            Err(e) => return unserved(&path, &e),
+        }
+    }
+}
+
+pub fn unserved(path: &Path, e: &std::io::Error) {
+    tracing::warn!(socket = %path.display(), error = %e, "Claude's hooks are not served");
 }
 
 pub async fn serve(hooks: Weak<Hooks>, listener: UnixListener) {

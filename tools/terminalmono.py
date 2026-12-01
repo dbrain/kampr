@@ -3,10 +3,10 @@
 
     pip install fonttools
     python3 tools/terminalmono.py --verify      # rebuild in memory, diff against what ships
-    python3 tools/terminalmono.py --write       # rebuild the four faces in place
+    python3 tools/terminalmono.py --write       # rebuild the four faces in place, then Hack's four
     python3 tools/terminalmono.py --gaps        # regenerate GlyphGaps.kt from the shipped faces
 
-The face is JetBrains Mono NL 2.304 with the symbols it does not carry added, because a browser
+The default face is JetBrains Mono NL 2.304 with the symbols it does not carry added, because a browser
 has no system font behind Skia and a FontFamily of loaded fonts resolves to exactly one typeface:
 a codepoint the face lacks is tofu and nothing else can supply it (#66, #270).
 
@@ -38,6 +38,11 @@ That donor is **vendored** in `tools/donors/`, unlike the four above: no distrib
 monochrome Noto Emoji — `noto-fonts-emoji` is the CBDT colour face, which has no outline to cut —
 and the file here is `ofl/notoemoji/NotoEmoji[wght].ttf` from google/fonts instantiated at
 `wght=400`. OFL 1.1, licence beside it.
+
+**The second face is Hack 3.003** (MIT, with the Bitstream Vera licence its outlines descend from;
+`tools/donors/Hack-LICENSE.txt`), and it has to be as complete as the first or picking it is a
+report of tofu. It carries its own lattice, blocks and powerline, so what it takes from the default
+face is everything else, scaled by the ratio of the two advances (1233/600).
 """
 
 import argparse
@@ -50,6 +55,7 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
 ADVANCE = 600
 INK_WIDTH = 560
@@ -66,6 +72,15 @@ FACES = [
 ]
 
 BASE = "/usr/share/fonts/TTF/JetBrainsMonoNL-{}.ttf"
+
+HACK = "/usr/share/fonts/TTF/Hack-{}.ttf"
+
+# Box drawing, blocks and powerline join across cells, so a face that borrowed one of them at
+# another face's proportions would draw a broken frame.
+LATTICE = [*range(0x2500, 0x25A0), *range(0xE0A0, 0xE0A4), *range(0xE0B0, 0xE0B4)]
+
+# Both describe the file they were cut for: a signature over it, and the hinter's own control data.
+STALE_TABLES = ("DSIG", "TTFA")
 
 EMOJI = ROOT / "tools/donors/NotoEmoji-Regular.ttf"
 
@@ -156,17 +171,8 @@ def add(font, codepoint, name):
 
 def build(face, base_style, donors, extra_aliases, extra_cut_ins):
     font = TTFont(BASE.format(base_style))
-    glyf, hmtx = font["glyf"], font["hmtx"]
-    glyf.glyphs  # force the table to decompile before the glyph order moves under it
+    alias(font, extra_aliases)
     cmap = font.getBestCmap()
-    order = list(font.getGlyphOrder())
-
-    for codepoint, source in extra_aliases.items():
-        if codepoint in cmap:
-            continue
-        if source not in cmap:
-            raise SystemExit(f"U+{codepoint:04X}: alias source U+{source:04X} is not in the base face")
-        add(font, codepoint, cmap[source])
 
     fresh = {}
     for codepoint in extra_cut_ins:
@@ -175,20 +181,83 @@ def build(face, base_style, donors, extra_aliases, extra_cut_ins):
         donor = next((d for d in donors if codepoint in d.getBestCmap()), None)
         if donor is None:
             raise SystemExit(f"U+{codepoint:04X}: no donor carries it")
+        fresh[codepoint] = (outline(donor, codepoint), ADVANCE)
+
+    graft(font, fresh)
+    return font
+
+
+def alias(font, aliases):
+    cmap = font.getBestCmap()
+    for codepoint, source in aliases.items():
+        if codepoint in cmap:
+            continue
+        if source not in cmap:
+            raise SystemExit(f"U+{codepoint:04X}: alias source U+{source:04X} is not in the base face")
+        add(font, codepoint, cmap[source])
+
+
+def graft(font, fresh):
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    glyf.glyphs  # force the table to decompile before the glyph order moves under it
+    order = list(font.getGlyphOrder())
+    taken = set(order)
+    named = {}
+    for codepoint in fresh:
         name = f"uni{codepoint:04X}"
-        while name in order or name in fresh:
+        while name in taken:
             name += ".cutin"
-        fresh[name] = (codepoint, outline(donor, codepoint))
+        taken.add(name)
+        named[codepoint] = name
 
-    if fresh:
-        font.setGlyphOrder(order + list(fresh))
-        font["maxp"].numGlyphs = len(order) + len(fresh)
-        for name, (codepoint, glyph) in fresh.items():
-            glyf.glyphs[name] = glyph
-            glyph.recalcBounds(glyf)
-            hmtx.metrics[name] = (ADVANCE, glyph.xMin if glyph.numberOfContours else 0)
-            add(font, codepoint, name)
+    font.setGlyphOrder(order + list(named.values()))
+    font["maxp"].numGlyphs = len(order) + len(named)
+    for codepoint, name in named.items():
+        glyph, advance = fresh[codepoint]
+        glyf.glyphs[name] = glyph
+        glyph.recalcBounds(glyf)
+        hmtx.metrics[name] = (advance, glyph.xMin if glyph.numberOfContours else 0)
+        add(font, codepoint, name)
 
+
+def reach_astral(font):
+    """Hack's cmap stops at the BMP, and half of what it is given is emoji."""
+    tables = font["cmap"].tables
+    if any(table.format == 12 for table in tables):
+        return
+    for platform, encoding in ((0, 4), (3, 10)):
+        wide = CmapSubtable.newSubtable(12)
+        wide.platformID, wide.platEncID, wide.language = platform, encoding, 0
+        wide.cmap = dict(font.getBestCmap())
+        tables.append(wide)
+
+
+def build_hack(face, style, default):
+    font = TTFont(HACK.format(style))
+    for table in STALE_TABLES:
+        if table in font:
+            del font[table]
+    reach_astral(font)
+    own = font.getBestCmap()
+    alias(font, {codepoint: source for codepoint, source in ALIAS.items() if source in own})
+
+    cmap, default_map = font.getBestCmap(), default.getBestCmap()
+    broken = [c for c in LATTICE if c in default_map and c not in cmap]
+    if broken:
+        raise SystemExit(f"hack {face}: the lattice lacks " + ", ".join(f"U+{c:04X}" for c in broken))
+
+    cell = font["hmtx"].metrics[cmap[ord("0")]][0]
+    scale = cell / ADVANCE
+    glyphs, source = default.getGlyphSet(), default["hmtx"].metrics
+    fresh = {}
+    for codepoint in sorted(set(default_map) - set(cmap)):
+        name = default_map[codepoint]
+        flat = DecomposingRecordingPen(glyphs)
+        glyphs[name].draw(flat)
+        pen = TTGlyphPen(None)
+        flat.replay(TransformPen(pen, (scale, 0, 0, scale, 0, 0)))
+        fresh[codepoint] = (pen.glyph(), cell if source[name][0] else 0)
+    graft(font, fresh)
     return font
 
 
@@ -221,7 +290,21 @@ def verify():
         for codepoint, a, b in moved[:6]:
             print(f"    U+{codepoint:04X} rebuilt={a} shipped={b}")
         bad += len(missing) + len(moved)
+        bad += verify_hack(face, style, shipped)
     return bad
+
+
+def verify_hack(face, style, default):
+    shipped, rebuilt = TTFont(OUT / f"terminalhack_{face}.ttf"), build_hack(face, style, default)
+    ours, theirs = shipped.getBestCmap(), rebuilt.getBestCmap()
+    a_set, b_set = shipped.getGlyphSet(), rebuilt.getGlyphSet()
+    moved = [
+        c for c in set(ours) & set(theirs)
+        if ink_bounds(a_set, ours[c]) != ink_bounds(b_set, theirs[c])
+    ]
+    missing = set(ours) ^ set(theirs)
+    print(f"hack {face:12s} codepoints {len(ours):4d}  unsourced {len(missing):3d}  outline mismatch {len(moved):3d}")
+    return len(missing) + len(moved)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -380,6 +463,22 @@ def write():
         path = OUT / f"terminalmono_{face}.ttf"
         font.save(path)
         print(f"{face:12s} {len(cmap):5d} codepoints -> {path.relative_to(ROOT)}")
+        write_hack(face, style, font)
+
+
+def write_hack(face, style, default):
+    font = build_hack(face, style, default)
+    cmap, built = font.getBestCmap(), widths(font)
+    cell = built[ord("0")]
+    absent = set(default.getBestCmap()) - set(cmap)
+    if absent:
+        raise SystemExit(f"hack {face}: {len(absent)} codepoints of the default face are missing")
+    wide = [c for c, advance in built.items() if advance not in (0, cell)]
+    if wide:
+        raise SystemExit(f"hack {face}: U+{wide[0]:04X} has advance {built[wide[0]]}, not {cell}")
+    path = OUT / f"terminalhack_{face}.ttf"
+    font.save(path)
+    print(f"hack {face:12s} {len(cmap):5d} codepoints -> {path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

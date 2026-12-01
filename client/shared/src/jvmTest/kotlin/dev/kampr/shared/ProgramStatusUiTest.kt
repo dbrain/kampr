@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.LocalTokens
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.PaneCard
 import dev.kampr.shared.ui.PaneRow
@@ -35,7 +36,7 @@ import kotlin.test.assertTrue
 
 private const val PANE = "01JNODE/n:01ja"
 
-private object Bare : PaneSurfaces {
+private object Bare : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

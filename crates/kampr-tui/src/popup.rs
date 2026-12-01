@@ -1,0 +1,72 @@
+//! The box a host's menu and its New forms are drawn in.
+
+use crate::field::Field;
+use crate::theme::Theme;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+
+const WIDTH: u16 = 72;
+
+pub fn field(label: &str, text: &Field, on: bool, t: &Theme) -> Line<'static> {
+    labelled(
+        label,
+        match on {
+            true => text.marked('▏'),
+            false => text.text().to_string(),
+        },
+        t,
+    )
+}
+
+pub fn labelled(label: &str, text: String, t: &Theme) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!(" {label:<13} "), Style::default().fg(t.accent)),
+        Span::styled(text, Style::default().fg(t.text)),
+    ])
+}
+
+/// The cells there are for lines in a box drawn over `area`.
+pub fn inside(area: Rect) -> (usize, usize) {
+    (
+        area.width.min(WIDTH).saturating_sub(2).into(),
+        area.height.saturating_sub(2).into(),
+    )
+}
+
+/// Scrolled to show line `at`, the one being written or chosen.
+pub fn draw(
+    title: &str,
+    keys: &str,
+    mut lines: Vec<Line<'static>>,
+    at: usize,
+    area: Rect,
+    buf: &mut Buffer,
+    t: &Theme,
+) {
+    let width = area.width.min(WIDTH);
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 3,
+        width,
+        height,
+    };
+    let top = (at + 1).saturating_sub(height.saturating_sub(2) as usize);
+    Clear.render(rect, buf);
+    Paragraph::new(lines.split_off(top.min(lines.len())))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(t.accent))
+                .title(Span::styled(
+                    format!(" {title} "),
+                    Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
+                ))
+                .title_bottom(Span::styled(keys.to_string(), Style::default().fg(t.mute))),
+        )
+        .style(Style::default().bg(t.surface))
+        .render(rect, buf);
+}

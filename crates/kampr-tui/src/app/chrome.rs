@@ -10,7 +10,6 @@ use crate::keymap::Mode;
 use crate::render::fit::{self, Pan, Placement};
 use crate::render::grid::{self, Grid, Highlight};
 use crate::sidebar::{self, Sidebar};
-use crate::theme::Theme;
 use kampr_client::PendingOption;
 use kampr_core::wire::PaneEntry;
 use kampr_term::Cell;
@@ -57,16 +56,28 @@ pub struct Chips {
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub sidebar: Rect,
+    /// No room for the sidebar beside a pane, so it opens over one.
+    pub narrow: bool,
+    /// The strip's button for a sidebar that is not beside the pane.
+    pub drawer: Option<Rect>,
+    /// The strip's terminal/conversation switch.
+    pub swap: Option<Rect>,
     /// Every sidebar line in the order it was drawn, and the pane it opens when it opens one.
     pub rows: Vec<(Option<String>, Rect)>,
     pub order: Option<Rect>,
     pub pair: Option<Rect>,
     /// The `prefix g` box while it is up, and the row each of its panes is on.
     pub switcher: Option<(Rect, Vec<(Rect, crate::switcher::Pick)>)>,
+    /// The manage menu while it is up, and the row each of its choices is on.
+    pub menu: Option<(Rect, Vec<Rect>)>,
     pub tabs: Vec<(String, Rect)>,
+    /// The strip's `+`, which opens the New menu.
+    pub add: Option<Rect>,
     pub panes: Vec<Placed>,
     /// The herd view's pane rows — the triage screen a desk cannot draw.
     pub herd: Vec<(String, Rect)>,
+    /// The fleet board's remembered commands.
+    pub kept: Vec<(String, Rect)>,
     pub chips: Vec<Chips>,
     pub hooks: Vec<(String, crate::convo::HookChoice, Rect)>,
     /// An attachment's marker: pane, id, and the row it was drawn on.
@@ -86,7 +97,7 @@ impl Layout {
     }
 }
 
-fn rows_of(area: Rect, from: usize, count: usize) -> Vec<Rect> {
+pub(super) fn rows_of(area: Rect, from: usize, count: usize) -> Vec<Rect> {
     (0..count.min(area.height as usize))
         .map(|i| Rect {
             x: area.x,
@@ -105,52 +116,21 @@ impl App {
         self.tick_docker();
         let area = frame.area();
         let t = self.options.theme;
-        let mut layout = Layout::default();
-        let body = if self.sidebar_open && area.width > sidebar::WIDTH * 2 {
-            let width = self.sidebar_width().min(area.width / 2);
+        self.layout.narrow = area.width < sidebar::BESIDE;
+        let mut layout = Layout {
+            narrow: self.layout.narrow,
+            ..Layout::default()
+        };
+        let body = if self.sidebar_open && !layout.narrow {
+            let width = self.sidebar_width(area.width);
             let [left, right] =
                 Split::horizontal([Constraint::Length(width), Constraint::Min(10)]).areas(area);
-            layout.sidebar = left;
             layout.edge = Some(Rect {
                 x: left.right().saturating_sub(1),
                 width: left.width.min(1),
                 ..left
             });
-            let rows = self.rows();
-            let selected = matches!(self.router.mode(), Mode::Navigate).then_some(self.pick);
-            let top = self.sidebar_view(rows.len(), left.height as usize, selected);
-            Sidebar {
-                rows: &rows,
-                theme: &t,
-                selected,
-                focused: self.focused(),
-                top,
-            }
-            .render(left, frame.buffer_mut());
-            for (row, rect) in
-                rows.iter()
-                    .skip(top)
-                    .take(left.height as usize)
-                    .zip(rows_of(left, 0, left.height as usize))
-            {
-                match row {
-                    sidebar::Row::Header(_) => {
-                        let at = sidebar::switch(rect.width);
-                        layout.order = Some(Rect {
-                            x: rect.x + at.start,
-                            width: at.end - at.start,
-                            ..rect
-                        });
-                    }
-                    sidebar::Row::Pair(_) => layout.pair = Some(rect),
-                    _ => {}
-                }
-                layout.hits.extend(row.spots(rect));
-                if let Some(hit) = row.hit() {
-                    layout.hits.push((hit, rect));
-                }
-                layout.rows.push((row.pane().map(str::to_string), rect));
-            }
+            self.draw_sidebar(frame, left, &mut layout);
             right
         } else {
             area
@@ -168,12 +148,14 @@ impl App {
         };
         layout.status = borrowed;
         layout.footer = borrowed;
-        self.draw_strip(frame, strip, &mut layout);
         match self.screen {
+            _ if self.drawer() => self.draw_sidebar(frame, panes, &mut layout),
             Screen::Panes => self.draw_panes(frame, panes, &mut layout),
             Screen::Herd => self.draw_herd(frame, panes, &mut layout),
             Screen::Fleet => self.draw_fleet(frame, panes, &mut layout),
         }
+        // After the panes: drawing one is what finishes a drag or finds a link, and says so.
+        self.draw_strip(frame, strip, &mut layout);
         self.draw_borrowed(frame, self.copy_dodge(borrowed, panes));
         let modal = Rect {
             height: panes.height.saturating_sub(1),
@@ -182,11 +164,11 @@ impl App {
         self.draw_docker(modal, frame.buffer_mut());
         self.draw_host(modal, frame.buffer_mut());
         self.draw_sheet(modal, frame.buffer_mut());
-        self.draw_new_claude(modal, frame.buffer_mut());
+        self.draw_new(modal, frame.buffer_mut());
         if self.keybinds {
             self.draw_keybinds(frame, area);
         }
-        self.manage.render(frame.buffer_mut(), panes, &t);
+        layout.menu = self.manage.render(frame.buffer_mut(), panes, &t);
         // Under the manage strip in the draw order, so a modal that is up covers it rather than
         // the other way round: the modal has the keyboard, and a line under it that looks live
         // would be a control the operator cannot reach.
@@ -209,98 +191,38 @@ impl App {
         self.layout = layout;
     }
 
-    fn draw_strip(&self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
-        let t = self.options.theme;
-        let here = self
-            .focus
-            .as_ref()
-            .and_then(|f| self.client.state().herd.pane(f).and_then(|p| p.tab_id.clone()));
-        let mut spans = Vec::new();
-        let mut x = area.x;
-        for (id, name) in self.tabs() {
-            let on = Some(id.as_str()) == here.as_deref();
-            let text = match on {
-                true => format!(" ❰ {name} ❱ "),
-                false => format!("  {name}  "),
-            };
-            let width = text.chars().count() as u16;
-            layout.tabs.push((
-                id,
-                Rect {
-                    x,
-                    y: area.y,
-                    width,
-                    height: 1,
-                },
-            ));
-            x = x.saturating_add(width);
-            spans.push(Span::styled(
-                text,
-                match on {
-                    true => Style::default()
-                        .fg(t.on_accent)
-                        .bg(t.accent)
-                        .add_modifier(Modifier::BOLD),
-                    false => Style::default().fg(t.dim).bg(t.bar),
-                },
-            ));
-            spans.push(Span::styled("│", Style::default().fg(t.line).bg(t.bar)));
+    fn draw_sidebar(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
+        layout.sidebar = area;
+        let rows = self.rows();
+        let height = area.height as usize;
+        let selected = matches!(self.router.mode(), Mode::Navigate).then_some(self.pick);
+        let top = self.sidebar_view(rows.len(), height, selected);
+        Sidebar {
+            rows: &rows,
+            theme: &self.options.theme,
+            selected,
+            focused: self.focused(),
+            top,
         }
-        // A write affordance a read-only device cannot use is absent, not disabled.
-        if self.writes() && self.client.state().caps().manage {
-            spans.push(Span::styled(" + ", Style::default().fg(t.mute).bg(t.bar)));
-            x = x.saturating_add(3);
-        }
-        // **Which machine am I typing into.** herdr never has to answer it — a herdr TUI attaches
-        // to exactly one server (ADR 0002) — and kampr always does, so the strip's empty right
-        // half carries the host and the pane's directory. It costs no row: the strip is already
-        // spent, and the pane below it keeps every line down to the last (#373).
-        //
-        // It leads with the pane's own name because a lone pane is flush and has no border title
-        // to carry it — a `pane.rename` would otherwise land nowhere the operator can see.
-        // The pane's own name, with whatever OSC 7501 says of it, outlasts the host and directory
-        // when the strip is too narrow for all of it: a failure is the half worth keeping.
-        let here: Vec<String> = self
-            .focus
-            .as_ref()
-            .and_then(|pane| {
-                let state = self.client.state();
-                let entry = state.herd.pane(pane)?;
-                let mut parts = vec![label(entry)];
-                if let Some(node) = state.herd.node(&entry.node_id) {
-                    parts.push(node.name.clone());
+        .render(area, frame.buffer_mut());
+        for (row, rect) in rows.iter().skip(top).take(height).zip(rows_of(area, 0, height)) {
+            match row {
+                sidebar::Row::Header(_) => {
+                    let at = sidebar::switch(rect.width);
+                    layout.order = Some(Rect {
+                        x: rect.x + at.start,
+                        width: at.end - at.start,
+                        ..rect
+                    });
                 }
-                if let Some(cwd) = entry.cwd.as_deref() {
-                    parts.push(kampr_core::naming::home_relative(cwd).into_owned());
-                }
-                Some(vec![
-                    format!("{} ", parts.join(" \u{b7} ")),
-                    format!("{} ", label(entry)),
-                ])
-            })
-            .unwrap_or_default();
-        Paragraph::new(Line::from(spans))
-            .style(Style::default().bg(t.bar))
-            .render(area, frame.buffer_mut());
-        // Right-aligned, and only where it does not reach the tabs: a truncated hostname is worse
-        // than none, and the tabs are the half that is navigable.
-        if let Some(here) = here
-            .into_iter()
-            .find(|here| area.width > x.saturating_add(here.chars().count() as u16))
-        {
-            let width = here.chars().count() as u16;
-            Paragraph::new(Line::from(Span::styled(
-                here,
-                Style::default().fg(t.mute).bg(t.bar),
-            )))
-            .render(
-                Rect {
-                    x: area.x + area.width - width,
-                    width,
-                    ..area
-                },
-                frame.buffer_mut(),
-            );
+                sidebar::Row::Pair(_) => layout.pair = Some(rect),
+                _ => {}
+            }
+            layout.hits.extend(row.spots(rect));
+            if let Some(hit) = row.hit() {
+                layout.hits.push((hit, rect));
+            }
+            layout.rows.push((row.pane().map(str::to_string), rect));
         }
     }
 
@@ -447,16 +369,7 @@ impl App {
             layout.panes.push(placed);
             return None;
         }
-        // The **adapter** half, not the transcript half: a `claude` that opened a minute ago has
-        // no file on disk yet and is exactly the session somebody is about to talk to. A pane with
-        // no adapter at all has nothing to fall back to and keeps its terminal.
-        let converses = self
-            .client
-            .state()
-            .herd
-            .pane(pane)
-            .is_some_and(|entry| entry.converses);
-        if self.view(pane) == View::Conversation && (converses || self.convo.has(pane)) {
+        if self.view(pane) == View::Conversation && self.converses(pane) {
             let role = self.client.state().role;
             // **The row the chrome borrows is not the box's to take.** A terminal can lose a line
             // of scrollback to a footer for a moment and nothing is hurt; an input affordance
@@ -481,7 +394,11 @@ impl App {
                 .height(&typing, surface.width, role.writes(), worker.as_ref());
             let rows = wanted.min(surface.height.saturating_sub(1));
             let draft = worker.is_none().then(|| self.composer.text(pane));
-            let declared = self.declared.lines(pane, draft, surface.width, &t);
+            let declared = {
+                let swap = self.router.keys.swapping();
+                self.declared
+                    .lines(pane, draft, surface.width, swap.as_deref(), &t)
+            };
             let told = (declared.len() as u16).min(surface.height.saturating_sub(rows + 1));
             let above = Rect {
                 height: surface.height - rows - told,
@@ -508,7 +425,7 @@ impl App {
                 box_at,
                 &typing,
                 &t,
-                role.writes(),
+                Some(pane) == self.focus.as_deref(),
                 worker.as_ref(),
             );
             if let Some(pending) = self.convo.pending(pane) {
@@ -575,6 +492,9 @@ impl App {
             });
         let state = self.client.state();
         let held = state.pane(pane)?;
+        frame
+            .buffer_mut()
+            .set_style(inner, Style::default().bg(t.ground()));
         if placement.history.height > 0 {
             Grid {
                 rows: &ring[placement.skip_history as usize..],
@@ -631,184 +551,25 @@ impl App {
         caret
     }
 
-    /// The fleet board: one block per fan-out, its hosts under it, needs-you first.
-    ///
-    /// Rendered from the cohort model rather than from the pane list, so the ordering and the
-    /// tallies are the client's one implementation of them and this is only their shape.
-    fn draw_fleet(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
-        let t = self.options.theme;
-        let rows: Vec<(Option<String>, Line)> = {
-            let state = self.client.state();
-            let cohorts = state.herd.cohorts();
-            if cohorts.is_empty() {
-                vec![(
-                    None,
-                    Line::from(Span::styled(
-                        "  no fleet runs — prefix then shift+e runs one command on every online node",
-                        Style::default().fg(t.mute),
-                    )),
-                )]
-            } else {
-                let mut rows = Vec::new();
-                for cohort in cohorts {
-                    rows.push((None, cohort_header(&cohort, &t)));
-                    for pane in &cohort.panes {
-                        let node = state
-                            .herd
-                            .node(&pane.node_id)
-                            .map(|n| n.name.clone())
-                            .unwrap_or_default();
-                        rows.push((Some(pane.id.clone()), fleet_line(pane, &node, &t)));
-                        if let Some(question) = pane.fleet.as_ref().and_then(|f| f.question.as_ref()) {
-                            let others = kampr_client::fleet::matching(&state.herd, &pane.id)
-                                .map(|m| m.others.len())
-                                .unwrap_or(0);
-                            rows.push((Some(pane.id.clone()), question_line(question, others, &t)));
-                        }
-                    }
-                    rows.push((None, Line::from("")));
-                }
-                rows
-            }
-        };
-        layout.herd = rows
-            .iter()
-            .zip(rows_of(area, 0, rows.len()))
-            .filter_map(|((pane, _), rect)| pane.clone().map(|id| (id, rect)))
-            .collect();
-        Paragraph::new(rows.into_iter().map(|(_, line)| line).collect::<Vec<_>>())
-            .render(area, frame.buffer_mut());
-    }
-
-    fn draw_herd(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
-        let t = self.options.theme;
-        let rows: Vec<(Option<String>, Line)> = {
-            let state = self.client.state();
-            let mut rows = Vec::new();
-            for pane in sidebar::triage(&state.herd) {
-                if pane.agent_status != kampr_core::provider::AgentStatus::Blocked {
-                    break;
-                }
-                rows.push((Some(pane.id.clone()), herd_line(pane, &state.herd, &t, true)));
-            }
-            for group in state.herd.groups() {
-                rows.push((
-                    None,
-                    Line::from(Span::styled(
-                        format!(" {} ", group.node.name),
-                        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
-                    )),
-                ));
-                for line in self.resume_lines(&group.node.id) {
-                    rows.push((
-                        None,
-                        Line::from(Span::styled(line, Style::default().fg(t.working))),
-                    ));
-                }
-                for pane in group.panes {
-                    rows.push((Some(pane.id.clone()), herd_line(pane, &state.herd, &t, false)));
-                }
-            }
-            rows
-        };
-        layout.herd = rows
-            .iter()
-            .zip(rows_of(area, 0, rows.len()))
-            .filter_map(|((pane, _), rect)| pane.clone().map(|id| (id, rect)))
-            .collect();
-        Paragraph::new(rows.into_iter().map(|(_, line)| line).collect::<Vec<_>>())
-            .style(Style::default().bg(t.bg).fg(t.text))
-            .render(area, frame.buffer_mut());
-    }
-
-    /// The row the pane lends back. **Silent unless there is something to say** — herdr's own
-    /// habit (#374), and the reason the pane below it reaches the last line of the screen.
-    ///
-    /// A mode wins it outright, because a keymap that has taken the keyboard is the one thing the
-    /// operator cannot discover by looking. Everything else here is a departure from steady state:
-    /// a scroll off the live rows, a pan, company, a socket that is down, a device that cannot
-    /// type. The facts that are *always* true of a pane — its name, its directory, its size — are
-    /// on the border's title where there is a border, and nowhere when a lone pane is flush.
+    /// The row the pane lends back, and only to a keymap that has taken the keyboard: herdr's own
+    /// habit (#374), and the one thing the operator cannot discover by looking. Everything else
+    /// this client has to say is on the strip, where it covers nothing.
     fn draw_borrowed(&self, frame: &mut Frame, area: Rect) {
         if area.height == 0 {
             return;
         }
+        let Some(text) = self.manage.footer().or_else(|| self.router.footer()) else {
+            return;
+        };
         let t = self.options.theme;
-        let fresh =
-            (!self.note.is_empty() && self.noted.elapsed() < super::NOTE_LIFETIME).then(|| self.note.clone());
-        // An open panel's own instructions take the row outright; so do a mode's binds, **unless a
-        // note is fresh**. `prefix [ y` raises "copied 5 characters" *inside* copy mode, and a
-        // footer that always won would swallow the answer to the key just pressed. Nothing else
-        // takes it outright — a note is joined to whatever is standing rather than replacing it,
-        // because "sent" arriving must not be the reason the operator stops seeing `disconnected`.
-        if let Some(text) = self.manage.footer().or_else(|| match fresh.is_some() {
-            true => None,
-            false => self.router.footer().map(str::to_string),
-        }) {
-            Paragraph::new(Line::from(Span::styled(
-                format!(" {text}"),
-                Style::default()
-                    .fg(t.on_accent)
-                    .bg(t.accent)
-                    .add_modifier(Modifier::BOLD),
-            )))
-            .style(Style::default().bg(t.accent))
-            .render(area, frame.buffer_mut());
-            return;
-        }
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(pane) = &self.focus {
-            let state = self.client.state();
-            if let Some(watchers) = state.herd.pane(pane).and_then(|e| e.watchers).filter(|w| *w > 1) {
-                parts.push(format!("{watchers} watching"));
-            }
-            if let Some(held) = state.pane(pane) {
-                let (cols, _) = held.geometry();
-                let pan = self.pans.get(pane).copied().unwrap_or_default();
-                // Never derive the window from the rect: the border it does or does not have is
-                // the difference, and the placement is the only thing that knows (#68, #84, #230).
-                let shown = self
-                    .layout
-                    .pane(pane)
-                    .and_then(|placed| placed.placement)
-                    .map(|placement| placement.grid.width)
-                    .unwrap_or(cols);
-                if shown < cols {
-                    parts.push(format!(
-                        "\u{21f1} {}\u{2013}{}/{cols}",
-                        pan.col + 1,
-                        (pan.col + shown).min(cols)
-                    ));
-                }
-                match self.scrolls.get(pane).copied().unwrap_or_default() {
-                    0 => {}
-                    up => parts.push(format!("\u{2191} {up} back")),
-                }
-            }
-            if let Some(footer) = self.mouse.footer(pane) {
-                parts.push(footer);
-            }
-        }
-        if let Some(url) = &self.offered {
-            parts.push(format!("link {url} \u{b7} ^b o opens it"));
-        }
-        if !self.client.state().connected {
-            parts.push("disconnected".into());
-        }
-        if !self.writes() {
-            parts.push("readonly".into());
-        }
-        if let Some(note) = fresh {
-            parts.push(note);
-        }
-        if parts.is_empty() {
-            return;
-        }
         Paragraph::new(Line::from(Span::styled(
-            format!(" {}", parts.join(" \u{b7} ")),
-            Style::default().fg(t.dim).bg(t.bar),
+            format!(" {text}"),
+            Style::default()
+                .fg(t.on_accent)
+                .bg(t.accent)
+                .add_modifier(Modifier::BOLD),
         )))
-        .style(Style::default().bg(t.bar))
+        .style(Style::default().bg(t.accent))
         .render(area, frame.buffer_mut());
     }
 
@@ -818,13 +579,14 @@ impl App {
     fn draw_keybinds(&mut self, frame: &mut Frame, area: Rect) {
         let t = self.options.theme;
         let manage = self.writes() && self.client.state().caps().manage;
+        let keys = &self.router.keys;
         let mut lines: Vec<Line> = Vec::new();
         for section in crate::help(manage) {
             if !lines.is_empty() {
                 lines.push(Line::default());
             }
             lines.push(Line::from(Span::styled(
-                format!(" {} ", section.title),
+                format!(" {} ", keys.fill(section.title)),
                 Style::default()
                     .fg(t.on_accent)
                     .bg(t.accent)
@@ -832,10 +594,34 @@ impl App {
             )));
             for (bind, what) in section.rows {
                 lines.push(Line::from(vec![
-                    Span::styled(format!(" {bind:<28}"), Style::default().fg(t.accent)),
-                    Span::styled((*what).to_string(), Style::default().fg(t.text)),
+                    Span::styled(format!(" {:<28}", keys.fill(bind)), Style::default().fg(t.accent)),
+                    Span::styled(keys.fill(what), Style::default().fg(t.text)),
                 ]));
             }
+        }
+        for (title, problems) in [
+            (
+                " tui.toml holds what could not be read, and it is left as it is ",
+                &self.prefs.problems,
+            ),
+            (
+                " [keys] in tui.toml asked for what could not be done ",
+                &keys.problems,
+            ),
+        ] {
+            if problems.is_empty() {
+                continue;
+            }
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                title,
+                Style::default().fg(t.on_accent).bg(t.blocked),
+            )));
+            lines.extend(
+                problems.iter().map(|problem| {
+                    Line::from(Span::styled(format!(" {problem}"), Style::default().fg(t.text)))
+                }),
+            );
         }
         // Wide enough for the longest row this table holds — a 28-column bind beside a
         // 57-column description — and capped at the terminal, which then clips rather than wraps.
@@ -851,7 +637,7 @@ impl App {
             (false, false) => " esc closes ",
         };
         let shown: Vec<Line> = std::iter::once(Line::from(Span::styled(
-            format!(" {}", crate::HELP_HEAD),
+            format!(" {}", keys.fill(crate::HELP_HEAD)),
             Style::default().fg(t.mute),
         )))
         .chain(lines.into_iter().skip(top).take(body))
@@ -879,130 +665,10 @@ impl App {
     }
 }
 
-fn label(entry: &PaneEntry) -> String {
+pub(super) fn label(entry: &PaneEntry) -> String {
     let name = sidebar::name(entry);
     match crate::program::note(entry) {
         Some(note) => format!("{name} · {note}"),
         None => name,
     }
-}
-
-/// `pacman -Syu · 2 need you · 1 running · 1 done · 1 failed`
-fn cohort_header<'a>(cohort: &kampr_client::herd::Cohort<'_>, t: &Theme) -> Line<'a> {
-    let mut spans = vec![Span::styled(
-        format!(" {} ", cohort.command),
-        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
-    )];
-    let mut tally = |n: usize, word: &str, colour| {
-        if n > 0 {
-            spans.push(Span::styled(format!(" {n} {word}"), Style::default().fg(colour)));
-        }
-    };
-    tally(cohort.waiting(), "need you", t.blocked);
-    tally(cohort.running(), "running", t.working);
-    tally(cohort.quiet(), "quiet", t.idle);
-    tally(cohort.failed(), "failed", t.blocked);
-    tally(cohort.succeeded(), "done", t.done);
-    Line::from(spans)
-}
-
-/// One host's row. The right-hand column is the **answer to "how did it go"**, and for a run that
-/// died it says so rather than showing a plausible code (probe #337 gets the real one).
-fn fleet_line<'a>(pane: &PaneEntry, node: &str, t: &Theme) -> Line<'a> {
-    let Some(fleet) = &pane.fleet else {
-        return Line::from("");
-    };
-    let (glyph, word, colour) = match fleet.state.as_str() {
-        "waiting" => ("●", "needs you".to_string(), t.blocked),
-        "running" => ("◐", "running".to_string(), t.working),
-        "quiet" => (
-            "◌",
-            match fleet.quiet_seconds {
-                Some(s) => format!("quiet {s}s"),
-                None => "quiet".to_string(),
-            },
-            t.idle,
-        ),
-        "exited" => match (fleet.exit_code, fleet.signal) {
-            (Some(0), None) => ("✓", "done".to_string(), t.done),
-            (_, Some(sig)) => ("✗", format!("killed · signal {sig}"), t.blocked),
-            (Some(code), None) => ("✗", format!("failed · exit {code}"), t.blocked),
-            (None, None) => ("✗", "ended · no status".to_string(), t.blocked),
-        },
-        other => ("·", other.to_string(), t.mute),
-    };
-    let detail = match (fleet.blind, pane.detail.as_deref()) {
-        (true, _) => "state unreadable — run it under sudo".to_string(),
-        (false, Some(d)) => d.to_string(),
-        (false, None) => String::new(),
-    };
-    Line::from(vec![
-        Span::styled(format!("  {glyph} "), Style::default().fg(colour)),
-        Span::styled(format!("{node:<14}"), Style::default().fg(t.text)),
-        Span::styled(format!("{word:<22}"), Style::default().fg(colour)),
-        Span::styled(detail, Style::default().fg(t.mute)),
-    ])
-}
-
-/// The question itself, under the host that is asking, with the choices it declared.
-///
-/// A `Free` or `Secret` question has no choices and gets none drawn — the operator opens the pane
-/// and types. That is the fallback rung and it is deliberately the plain one.
-/// The question itself, under the host that is asking, with the choices it declared.
-///
-/// A `Free`, `Secret` or `Screen` question has no choices and gets none drawn — the operator opens
-/// the pane and types. That is the fallback rung and it is deliberately the plain one.
-fn question_line<'a>(question: &kampr_core::question::Question, others: usize, t: &Theme) -> Line<'a> {
-    let said = if question.secret() {
-        "(asking for a password)"
-    } else if question.owns_the_screen() {
-        "(this one has taken the whole screen)"
-    } else {
-        &question.prompt
-    };
-    let mut spans = vec![Span::styled(format!("      {said}"), Style::default().fg(t.text))];
-    for option in question.options() {
-        spans.push(Span::styled(
-            format!("  [{}]", option.label),
-            Style::default().fg(t.accent),
-        ));
-    }
-    // Weaker evidence than the kernel's, and it says so rather than passing for a measurement
-    // (probe #341).
-    if question.inferred {
-        spans.push(Span::styled(
-            "  (looks like it is asking)",
-            Style::default().fg(t.mute),
-        ));
-    }
-    if others > 0 {
-        spans.push(Span::styled(
-            format!("  · {others} more asking the same"),
-            Style::default().fg(t.mute),
-        ));
-    }
-    Line::from(spans)
-}
-
-fn herd_line<'a>(pane: &PaneEntry, herd: &kampr_client::Herd, t: &Theme, flag: bool) -> Line<'a> {
-    let node = herd
-        .node(&pane.node_id)
-        .map(|n| n.name.clone())
-        .unwrap_or_default();
-    let mark = if flag { "⚑ " } else { "  " };
-    Line::from(vec![
-        Span::styled(
-            format!("{mark}{:<14}", node),
-            Style::default().fg(t.status(pane.agent_status)),
-        ),
-        Span::styled(
-            format!("{:<20}", pane.workspace.clone().unwrap_or_default()),
-            Style::default().fg(t.text),
-        ),
-        Span::styled(
-            format!("{:<10}", pane.agent.clone().unwrap_or_else(|| "shell".into())),
-            Style::default().fg(t.dim),
-        ),
-        Span::styled(pane.id.clone(), Style::default().fg(t.mute)),
-    ])
 }

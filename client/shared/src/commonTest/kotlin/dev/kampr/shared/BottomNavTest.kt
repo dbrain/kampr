@@ -20,6 +20,7 @@ private val EVERY_SCREEN = listOf(
     Screen.Devices,
     Screen.Appearance,
     Screen.Notifications,
+    Screen.Keyboard,
 )
 
 class BottomNavTest {
@@ -36,7 +37,7 @@ class BottomNavTest {
     @Test
     fun everyScreenSitsUnderATab() {
         assertEquals(
-            listOf(Tab.Herd, Tab.Herd, Tab.Herd, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings),
+            listOf(Tab.Herd, Tab.Herd, Tab.Herd, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings),
             EVERY_SCREEN.map(::tabFor),
         )
     }
@@ -68,7 +69,7 @@ class BottomNavTest {
     @Test
     fun everyOtherScreenKeepsItsTabs() {
         for (breakpoint in listOf(Breakpoint.Portrait, Breakpoint.Landscape)) {
-            for (screen in listOf(Screen.Herd, Screen.Setup, Screen.Devices, Screen.Appearance, Screen.Notifications)) {
+            for (screen in listOf(Screen.Herd, Screen.Setup, Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard)) {
                 assertTrue(bottomChrome(breakpoint, screen), "$breakpoint: $screen has no tab bar")
             }
         }

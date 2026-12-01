@@ -229,3 +229,41 @@ async fn a_peer_too_old_to_reflow_is_watched_as_the_pane_and_said_to_be_unsuppor
 
     hub.stop();
 }
+
+/// A reply's Enter names the pane, and so does what came of it, while the phone that sent it is
+/// watching a view.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_became_of_an_enter_reaches_a_phone_watching_a_view_through_the_hub() {
+    use std::os::unix::fs::PermissionsExt;
+    let mesh = NativeMesh::start().await;
+    let dir = tempfile::tempdir().expect("a directory for the agent");
+    let agent = dir.path().join("codex");
+    std::fs::write(&agent, "#!/bin/sh\nwhile :; do sleep 1; done\n").unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut phone = mesh.hub.client().await;
+    phone
+        .send(json!({
+            "t": "manage", "op": "native.create", "node": mesh.peer_node_id,
+            "args": [agent.display().to_string()],
+        }))
+        .await;
+    let id = phone.reply("managed").await["id"]
+        .as_str()
+        .expect("a pane id")
+        .to_string();
+    phone.pane(&id, |p| p["agent"] == "codex").await;
+    for watch in [reflowed(&id, 40), json!({ "t": "watch", "pane": id })] {
+        phone.resets.clear();
+        phone.send(watch).await;
+        reset_where(&mut phone, &id, |_| true).await;
+        phone
+            .send(json!({ "t": "input", "pane": id, "text": "\r", "id": "m1" }))
+            .await;
+        assert_eq!(
+            phone.reply("convo.input").await,
+            json!({ "t": "convo.input", "pane": id, "id": "m1", "state": "unconfirmed" })
+        );
+        phone.send(json!({ "t": "unwatch", "pane": id })).await;
+    }
+    mesh.stop();
+}

@@ -191,6 +191,7 @@ impl Machine {
             self.say_asks();
         }
         self.tell(Update::State(self.st.run));
+        self.tell(Update::Standing);
     }
 
     /// The reads that cost no turn and that the pane's bars follow.

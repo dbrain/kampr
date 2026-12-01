@@ -70,7 +70,7 @@ crate, and the one thing that moves is the operator's own window.
 
 Clicks on Kampr's own chrome — tabs, sidebar rows, the herd view, a prompt's option chips — are
 client-side and unconditional. Clicks *into* a pane are sent only for a pane the operator has
-explicitly armed, remembered per pane in `prefs`, and stated in the status line whenever it is on.
+explicitly armed, remembered per pane in `prefs`, and stated on the top strip whenever it is on.
 A pane running a recognised program may be **offered** the toggle; it is never flipped for them.
 
 **The graphical client answers this differently, and the difference is a measurement.** It has no

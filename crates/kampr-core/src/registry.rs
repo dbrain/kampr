@@ -305,6 +305,21 @@ fn paced(bytes: usize) -> Duration {
     Duration::from_micros(bytes as u64 * 1_000_000 / REPLY_BYTES_PER_SEC)
 }
 
+/// A pane's turn, and how many writes have been made in it.
+#[derive(Clone, Default)]
+struct Lane {
+    turn: Arc<tokio::sync::Mutex<Turn>>,
+    writes: Arc<AtomicU64>,
+}
+
+fn is_enter(input: &Input) -> bool {
+    match input {
+        Input::Bytes(bytes) => bytes == b"\r",
+        Input::Keys(keys) => keys.len() == 1 && keys[0] == "Enter",
+        Input::Paste(_) => false,
+    }
+}
+
 /// How a write left [`PaneRegistry::send`]: written, or waiting on its own while it keeps the
 /// pane's turn, an Enter out [`SUBMIT_GAP`] or a reply's words behind its last ones.
 pub enum Written {
@@ -320,7 +335,7 @@ pub struct PaneRegistry {
     panes: Mutex<HashMap<String, Weak<PaneEntry>>>,
     /// Each pane's turn to be written to, taken in the order writes arrive from every socket, and
     /// when the pane last took something other than an Enter and may take more.
-    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Turn>>>>,
+    turns: Mutex<HashMap<String, Lane>>,
     opening: tokio::sync::Mutex<()>,
     /// A revision, not a count: it only ever goes up, and a reader wants the edge.
     watcher_changes: Arc<tokio::sync::watch::Sender<u64>>,
@@ -363,32 +378,53 @@ impl PaneRegistry {
     /// has to wait goes on waiting by itself, so the caller is free for other panes, and the
     /// next write to this pane queues behind it.
     pub async fn send(self: &Arc<Self>, pane_id: &str, input: Input, source: Source) -> Written {
-        let turn = self
-            .turns
+        self.send_when(pane_id, input, source, |_| true).await
+    }
+
+    /// [`Self::send`], for a write that has to be right when its turn comes: `go` is asked then,
+    /// with how many writes the pane has had, and one it refuses is not made.
+    pub async fn send_when(
+        self: &Arc<Self>,
+        pane_id: &str,
+        input: Input,
+        source: Source,
+        go: impl FnOnce(u64) -> bool + Send + 'static,
+    ) -> Written {
+        let lane = self.lane(pane_id);
+        let mut turn = lane.turn.clone().lock_owned().await;
+        let registry = self.clone();
+        let pane = pane_id.to_string();
+        let submit = is_enter(&input);
+        let due = turn.due(submit);
+        let write = async move {
+            if let Some(due) = due {
+                tokio::time::sleep_until(due).await;
+            }
+            if !go(lane.writes.load(Ordering::Relaxed)) {
+                return Ok(());
+            }
+            turn.took(&input, submit, source);
+            lane.writes.fetch_add(1, Ordering::Relaxed);
+            registry.provider.write_pane(&pane, input).await
+        };
+        match due {
+            Some(_) => Written::Held(tokio::spawn(write)),
+            None => Written::Done(write.await),
+        }
+    }
+
+    /// How many writes the pane has had, which says whether anything followed one of them.
+    pub fn writes(&self, pane_id: &str) -> u64 {
+        self.lane(pane_id).writes.load(Ordering::Relaxed)
+    }
+
+    fn lane(&self, pane_id: &str) -> Lane {
+        self.turns
             .lock()
             .unwrap()
             .entry(pane_id.to_string())
             .or_default()
-            .clone();
-        let mut turn = turn.lock_owned().await;
-        let submit = match &input {
-            Input::Bytes(bytes) => bytes == b"\r",
-            Input::Keys(keys) => keys.len() == 1 && keys[0] == "Enter",
-            Input::Paste(_) => false,
-        };
-        let Some(due) = turn.due(submit) else {
-            turn.took(&input, submit, source);
-            return Written::Done(self.provider.write_pane(pane_id, input).await);
-        };
-        let registry = self.clone();
-        let pane = pane_id.to_string();
-        Written::Held(tokio::spawn(async move {
-            tokio::time::sleep_until(due).await;
-            turn.took(&input, submit, source);
-            let written = registry.provider.write_pane(&pane, input).await;
-            drop(turn);
-            written
-        }))
+            .clone()
     }
 
     /// The ring as it stands, rendered.
@@ -447,6 +483,23 @@ impl PaneRegistry {
         self.scrollback(pane_id).await
     }
 
+    /// Drops what is held of `pane_id`, at every width it is viewed at: a read that comes back with
+    /// no history says nothing about the rows held (#244), so a clear has to be told.
+    pub fn clear_history(&self, pane_id: &str) {
+        let open: Vec<_> = self
+            .panes
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(std::sync::Weak::upgrade)
+            .filter(|entry| crate::provider::split_view(&entry.pane_id).0 == pane_id)
+            .collect();
+        for entry in open {
+            entry.history.lock().unwrap().cleared();
+            entry.history_rev.send_modify(|r| *r += 1);
+        }
+    }
+
     /// Bumps when a watched pane's history document moves, so a client can be sent it when there
     /// is something to send rather than on a timer of its own. `None` for a pane nobody is
     /// watching: there is no accumulator behind one and so nothing to be told about.
@@ -477,14 +530,7 @@ impl PaneRegistry {
         if !state.ready {
             return None;
         }
-        let (col, row, _) = state.term.cursor();
-        let grid = state.term.grid();
-        let caret = Caret { col, row };
-        Some(Screen {
-            rows: (0..grid.rows()).map(|r| grid.row_text(r)).collect(),
-            caret,
-            frame: frame(grid, caret),
-        })
+        Some(Screen::of(&state.term))
     }
 
     pub fn history_status(&self, pane_id: &str) -> Option<HistoryStatus> {
@@ -729,6 +775,19 @@ pub struct Screen {
     pub frame: Frame,
 }
 
+impl Screen {
+    pub fn of(term: &Emulator) -> Self {
+        let (col, row, _) = term.cursor();
+        let grid = term.grid();
+        let caret = Caret { col, row };
+        Self {
+            rows: (0..grid.rows()).map(|r| grid.row_text(r)).collect(),
+            caret,
+            frame: frame(grid, caret),
+        }
+    }
+}
+
 fn cursor_of(state: &PaneState) -> Cursor {
     let (col, row, visible) = state.term.cursor();
     Cursor { col, row, visible }
@@ -875,7 +934,11 @@ async fn accumulate_history(
         if let Some(history) = &mut announced {
             history.seen();
         }
-        let outcome = provider.read_scrollback(&pane_id).await;
+        let clears = ring.lock().unwrap().clears();
+        let outcome = match provider.read_scrollback(&pane_id).await {
+            Ok(Some(_)) if ring.lock().unwrap().clears() != clears => continue,
+            read => read,
+        };
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(previous);
         previous = now;

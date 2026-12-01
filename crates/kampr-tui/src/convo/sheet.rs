@@ -1,8 +1,9 @@
 //! The session and tasks sheets (docs/27): what a source lists, as rows a keyboard can work.
 
 use super::declared::{Held, task_name};
+use crate::field::Field;
 use crate::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::convo::Control;
 use kampr_client::convo::word;
 use kampr_core::conversation::{Steer, Stream};
@@ -63,7 +64,7 @@ enum Then {
 enum Stage {
     List,
     Choose { control: usize, at: usize },
-    Line { prompt: String, buf: String, then: Then },
+    Line { prompt: String, buf: Field, then: Then },
     Confirm { sentence: String, then: Do },
     Output(String),
 }
@@ -84,6 +85,14 @@ impl Sheet {
             at: 0,
             stage: Stage::List,
             acted: None,
+        }
+    }
+
+    /// The task whose output is on screen.
+    pub fn reading(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Output(id) => Some(id),
+            _ => None,
         }
     }
 
@@ -155,16 +164,11 @@ impl Sheet {
                 then,
             } => match key.code {
                 KeyCode::Esc => (Stage::List, Took::Stay),
-                KeyCode::Backspace => {
-                    buf.pop();
-                    (Stage::Line { prompt, buf, then }, Took::Stay)
-                }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    buf.push(c);
-                    (Stage::Line { prompt, buf, then }, Took::Stay)
-                }
                 KeyCode::Enter => line_done(prompt, buf, then, held),
-                _ => (Stage::Line { prompt, buf, then }, Took::Stay),
+                _ => {
+                    buf.key(key);
+                    (Stage::Line { prompt, buf, then }, Took::Stay)
+                }
             },
             Stage::Confirm { sentence, then } => match key.code {
                 KeyCode::Enter | KeyCode::Char('y') => (Stage::List, Took::Do(then)),
@@ -229,7 +233,7 @@ impl Sheet {
                     _ => (
                         Stage::Line {
                             prompt: c.label.clone(),
-                            buf: shown(c.value.as_ref()),
+                            buf: Field::from(shown(c.value.as_ref()).as_str()),
                             then: Then::Set(i),
                         },
                         Took::Stay,
@@ -241,7 +245,7 @@ impl Sheet {
                 true => (
                     Stage::Line {
                         prompt: steer.clone(),
-                        buf: String::new(),
+                        buf: Field::default(),
                         then: Then::Steer(steer),
                     },
                     Took::Stay,
@@ -280,18 +284,17 @@ impl Sheet {
         }
         match &self.stage {
             Stage::Output(id) => {
-                let out = held.output.get(id);
-                let shown: Vec<&String> = out
-                    .map(|o| o.lines.iter().rev().take(20).collect())
-                    .unwrap_or_default();
-                if shown.is_empty() {
-                    lines.push(Line::from(Span::styled("waiting for output", dim)));
+                let out = held.output.get(id).cloned().unwrap_or_default();
+                if let Some(note) = out.note() {
+                    lines.push(Line::from(Span::styled(note, dim)));
                 }
-                lines.extend(shown.into_iter().rev().map(|l| Line::from(l.clone())));
-                if let Some(end) = out.and_then(|o| o.ended.as_ref()) {
+                let first = out.lines.len().saturating_sub(20);
+                lines.extend(out.lines[first..].iter().map(|l| Line::from(l.clone())));
+                if let Some(end) = &out.ended {
                     let word = if end.ok { "ended" } else { "failed" };
+                    let why = end.summary.as_ref().map(|s| format!(": {s}")).unwrap_or_default();
                     lines.push(Line::from(Span::styled(
-                        format!("{word}: {}", end.summary.clone().unwrap_or_default()),
+                        format!("{word}{why}"),
                         Style::default().fg(if end.ok { t.done } else { t.blocked }),
                     )));
                 }
@@ -337,7 +340,7 @@ impl Sheet {
                         lines.push(Line::default());
                         lines.push(Line::from(vec![
                             Span::styled(format!("{prompt}: "), Style::default().fg(t.accent)),
-                            Span::styled(format!("{buf}▏"), Style::default().fg(t.text)),
+                            Span::styled(buf.marked('▏'), Style::default().fg(t.text)),
                         ]));
                     }
                     Stage::Confirm { sentence, .. } => {
@@ -458,7 +461,7 @@ fn next_arg(action: usize, index: usize, args: Map<String, Value>, held: &Held) 
             (
                 Stage::Line {
                     prompt,
-                    buf: String::new(),
+                    buf: Field::default(),
                     then: Then::Arg { action, index, args },
                 },
                 Took::Stay,
@@ -474,8 +477,8 @@ fn next_arg(action: usize, index: usize, args: Map<String, Value>, held: &Held) 
     }
 }
 
-fn line_done(prompt: String, buf: String, then: Then, held: &Held) -> (Stage, Took) {
-    let text = buf.trim().to_string();
+fn line_done(prompt: String, buf: Field, then: Then, held: &Held) -> (Stage, Took) {
+    let text = buf.text().trim().to_string();
     match then {
         Then::Set(i) => {
             let c = &held.controls[i];

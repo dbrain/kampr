@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.edge
 
@@ -34,7 +35,7 @@ internal fun PendingContext(context: String) {
         Box(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 10.dp, vertical = 8.dp)) {
             KText(
                 context,
-                tokens.type.caption.copy(fontFamily = tokens.fonts.mono),
+                tokens.code(tokens.type.caption),
                 tokens.color.text,
                 maxLines = Int.MAX_VALUE,
             )

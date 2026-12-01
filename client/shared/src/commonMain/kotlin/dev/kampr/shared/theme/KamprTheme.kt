@@ -51,11 +51,13 @@ fun KamprTheme(
     spec: ThemeSpec,
     scale: TypeScale,
     ground: Ground? = null,
+    terminalFont: TerminalFont = LocalTerminalFont.current,
+    codeFont: CodeFont = LocalCodeFont.current,
     content: @Composable () -> Unit,
 ) {
     val resolved = ground ?: LocalGround.current ?: groundOf(ThemeMode.System)
     val grounded = remember(spec, resolved) { spec.on(resolved) }
-    val fonts = resolveFonts(grounded)
+    val fonts = resolveFonts(grounded, terminalFont, codeFont)
     if (fonts == null) {
         Box(Modifier.fillMaxSize().background(grounded.palette.bg))
         return
@@ -65,6 +67,8 @@ fun KamprTheme(
     CompositionLocalProvider(
         LocalTokens provides tokens,
         LocalGround provides resolved,
+        LocalTerminalFont provides terminalFont,
+        LocalCodeFont provides codeFont,
         content = content,
     )
 }

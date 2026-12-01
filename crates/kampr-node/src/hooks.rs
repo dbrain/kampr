@@ -13,6 +13,7 @@ pub use card::plan_text;
 use card::{Card, Pressed};
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::{HooksScope, HooksState, PendingSource, ServerMsg};
+use kampr_journal::claude::notified;
 use route::{Proc, Routed};
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
@@ -86,12 +87,14 @@ pub struct Sub {
     pub ended: Option<SystemTime>,
 }
 
-/// One of the shells a `Stop`'s `background_tasks` lists.
+/// One of the tasks a `Stop`'s `background_tasks` lists: a shell, or what its `kind` says.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Bg {
     pub id: String,
-    pub status: String,
+    pub kind: String,
     pub description: Option<String>,
+    /// How it ended, once it has: a `Stop` lists what is running or about to be.
+    pub over: Option<bool>,
 }
 
 const GONE: &str = "that question has already been answered";
@@ -146,7 +149,11 @@ impl Hooks {
             match listen::bind(&hooks.socket) {
                 Ok(listener) => tasks.push(tokio::spawn(listen::serve(Arc::downgrade(&hooks), listener))),
                 Err(e) => {
-                    warn!(socket = %hooks.socket.display(), error = %e, "Claude's hooks are not served")
+                    listen::unserved(&hooks.socket, &e);
+                    if e.kind() == std::io::ErrorKind::AddrInUse {
+                        let (hooks, socket) = (Arc::downgrade(&hooks), hooks.socket.clone());
+                        tasks.push(tokio::spawn(listen::serve_once_free(hooks, socket)));
+                    }
                 }
             }
         }
@@ -214,9 +221,11 @@ impl Hooks {
     }
 
     /// What this pane's hooks have said about its running turn. A pane the hooks never spoke
-    /// for answers nothing at all.
+    /// for answers nothing at all, and neither does one whose Claude has gone: a `SessionEnd` is
+    /// not fired by a process that was killed.
     pub fn facts(&self, pane: &str) -> Option<Facts> {
-        self.state.lock().unwrap().facts.get(pane).cloned()
+        let facts = self.state.lock().unwrap().facts.get(pane).cloned()?;
+        self.hooked(pane).then_some(facts)
     }
 
     pub fn answer(
@@ -524,13 +533,34 @@ impl Hooks {
             .filter_map(|t| {
                 Some(Bg {
                     id: t["id"].as_str()?.to_string(),
-                    status: t["status"].as_str().unwrap_or_default().to_string(),
+                    kind: match t["type"].as_str() {
+                        Some("subagent") => "agent".into(),
+                        kind => kind.unwrap_or("shell").into(),
+                    },
                     description: t["description"].as_str().map(str::to_string),
+                    over: t["status"].as_str().and_then(notified::ended_well),
                 })
             })
             .collect();
         let mut state = self.state.lock().unwrap();
         state.facts.entry(pane.to_string()).or_default().bg = list;
+        drop(state);
+        self.bump();
+    }
+
+    fn notified(&self, pane: &str, prompt: &str) {
+        let over = notified::over(prompt);
+        let mut state = self.state.lock().unwrap();
+        let Some(facts) = state.facts.get_mut(pane).filter(|_| !over.is_empty()) else {
+            return;
+        };
+        for (id, ok) in over {
+            facts
+                .bg
+                .iter_mut()
+                .filter(|bg| bg.id == id)
+                .for_each(|bg| bg.over = Some(ok));
+        }
         drop(state);
         self.bump();
     }
@@ -547,7 +577,10 @@ impl Hooks {
     }
 
     fn forget(&self, pane: &str) {
-        self.state.lock().unwrap().facts.remove(pane);
+        let had = self.state.lock().unwrap().facts.remove(pane).is_some();
+        if had {
+            self.bump();
+        }
     }
 
     fn display(&self, pane: &str, event: &Value) {
@@ -617,6 +650,7 @@ impl Hooks {
                 self.quiet(&pane);
                 self.forget_turn(&pane);
                 if let Some(prompt) = event["prompt"].as_str() {
+                    self.notified(&pane, prompt);
                     let _ = self.heard.send((pane, prompt.to_string()));
                 }
             }
@@ -680,7 +714,10 @@ impl Hooks {
                 .routes
                 .insert(session.to_string(), (pane.clone(), claude.clone()));
         }
-        state.hooked.insert(pane.clone(), claude);
+        let before = state.hooked.insert(pane.clone(), claude.clone());
+        if before.is_some_and(|before| before != claude && !before.alive()) {
+            state.facts.remove(&pane);
+        }
         Some(pane)
     }
 }
@@ -778,6 +815,7 @@ async fn follow_herd(hooks: std::sync::Weak<Hooks>, mut herd: watch::Receiver<Ar
         for pane in &gone {
             state.live.remove(pane);
             state.decided.remove(pane);
+            state.facts.remove(pane);
             state.hooked.remove(pane);
             state.routes.retain(|_, (routed, _)| routed != pane);
         }

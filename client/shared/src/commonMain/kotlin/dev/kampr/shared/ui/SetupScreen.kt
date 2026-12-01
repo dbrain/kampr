@@ -35,6 +35,7 @@ import dev.kampr.shared.net.PairingScanSurface
 import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.pairingFrom
 import dev.kampr.shared.net.pairingScanAvailable
+import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.util.joinLink
 import dev.kampr.shared.wire.NodeInfo
@@ -141,6 +142,7 @@ fun SetupScreen(
     onDevices: () -> Unit,
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
+    onKeyboard: () -> Unit = {},
     confirmRisky: Boolean = false,
     onConfirmRisky: ((Boolean) -> Unit)? = null,
     onPasskeys: (() -> Unit)? = null,
@@ -187,7 +189,7 @@ fun SetupScreen(
                         }
                         Column(Modifier.width(column)) {
                             MachinesBlock(nodes)
-                            DeviceBlock(status, security, onDevices, onAppearance, onNotifications, confirmRisky, onConfirmRisky)
+                            DeviceBlock(status, security, onDevices, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                         }
                     }
                 } else {
@@ -199,7 +201,7 @@ fun SetupScreen(
                     )
                     LadderBlock(security, onPasskeys, onInstall)
                     MachinesBlock(nodes)
-                    DeviceBlock(status, security, onDevices, onAppearance, onNotifications, confirmRisky, onConfirmRisky)
+                    DeviceBlock(status, security, onDevices, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                 }
                 Box(Modifier.size(18.dp))
             }
@@ -426,6 +428,7 @@ private fun DeviceBlock(
     onDevices: () -> Unit,
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
+    onKeyboard: () -> Unit,
     confirmRisky: Boolean,
     onConfirmRisky: ((Boolean) -> Unit)?,
 ) {
@@ -450,7 +453,7 @@ private fun DeviceBlock(
                 IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
             }
         }
-        Surface(Modifier.fillMaxWidth().touchable().action("Appearance — themes and ground", onAppearance)) {
+        Surface(Modifier.fillMaxWidth().touchable().action("Appearance — themes, ground and terminal font", onAppearance)) {
             Row(
                 Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -459,9 +462,25 @@ private fun DeviceBlock(
                 Badge(34.dp, 17.dp, KamprIcons.gear, tokens.color.dim)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     KText("Appearance", tokens.type.bodyStrong, tokens.color.text)
-                    KText("Four skins, light or dark ground", tokens.type.captionSmall, tokens.color.dim)
+                    KText("Four skins, light or dark ground, terminal font", tokens.type.captionSmall, tokens.color.dim)
                 }
                 IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
+            }
+        }
+        if (LocalHardKeyboard.current) {
+            Surface(Modifier.fillMaxWidth().touchable().action("Keyboard — commands and their keys", onKeyboard)) {
+                Row(
+                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Badge(34.dp, 17.dp, KamprIcons.pencil, tokens.color.dim)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        KText("Keyboard", tokens.type.bodyStrong, tokens.color.text)
+                        KText("Every command, and the key it is on", tokens.type.captionSmall, tokens.color.dim)
+                    }
+                    IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
+                }
             }
         }
         // Hidden where it cannot work, rather than present and failing at the last step: push

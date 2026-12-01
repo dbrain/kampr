@@ -230,6 +230,142 @@ async fn the_client_offers_compression_and_still_reads_a_node_that_declines_it()
     assert!(matches!(next(&mut events).await, Event::Connected(_)));
 }
 
+const PASTED: &str = "01JNODE/w1:p1";
+
+async fn greeted(chunks: bool) -> (Fake, Client, Conn, tokio::sync::broadcast::Receiver<Event>) {
+    let mut fake = Fake::start().await;
+    let client = fake.client();
+    let mut events = client.events();
+    let conn = fake.accept().await;
+    conn.send(json!({
+        "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "scripted",
+        "build": "0.1.29", "role": "full", "caps": { "paste.chunk": chunks }
+    }));
+    until(&mut events, |e| matches!(e, Event::Connected(_)).then_some(())).await;
+    (fake, client, conn, events)
+}
+
+/// A file goes up only as the node asks for it, so a keystroke waits behind the chunks in flight
+/// and never the file; a node that does not say it takes chunks is sent the one frame.
+#[tokio::test]
+async fn a_file_goes_up_in_the_chunks_the_node_asks_for() {
+    use base64::Engine;
+    let bytes: Vec<u8> = (0..60_000u32).map(|n| (n % 251) as u8).collect();
+    let whole = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    for (chunks, quiet) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (_fake, client, mut conn, _events) = greeted(chunks).await;
+        assert!(match quiet {
+            true => client.hand_over(PASTED, &bytes, "shot", "c1"),
+            false => client.paste(PASTED, &bytes, "shot"),
+        });
+        let first = conn.recv().await;
+        assert_eq!(first.get("typed").cloned().unwrap_or(json!(true)), json!(!quiet));
+        assert_eq!(first["id"], if quiet { json!("c1") } else { Value::Null });
+        if !chunks {
+            assert_eq!((&first["t"], &first["b64"]), (&json!("paste"), &json!(whole)));
+            continue;
+        }
+        assert_eq!(
+            (&first["t"], &first["size"]),
+            (&json!("paste.open"), &json!(whole.len()))
+        );
+        client.typed(PASTED, "ahead");
+        assert_eq!(
+            conn.recv().await["t"],
+            "input",
+            "a chunk went before it was asked for"
+        );
+        let mut sent = String::new();
+        while sent.len() < whole.len() {
+            conn.send(json!({ "t": "paste.more", "rid": first["rid"], "n": 1 }));
+            let chunk = conn.recv().await;
+            assert_eq!(chunk["t"], "paste.chunk", "{chunk}");
+            sent += chunk["b64"].as_str().unwrap();
+        }
+        assert_eq!(sent, whole);
+        conn.send(json!({ "t": "paste.more", "rid": first["rid"], "n": 1 }));
+        client.typed(PASTED, "after");
+        assert_eq!(conn.recv().await["t"], "input");
+    }
+}
+
+#[tokio::test]
+async fn a_file_the_node_refuses_or_the_socket_dies_under_goes_no_further() {
+    let bytes = vec![7u8; 60_000];
+    let (_fake, client, mut conn, _events) = greeted(true).await;
+    client.paste(PASTED, &bytes, "shot");
+    let rid = conn.recv().await["rid"].clone();
+    conn.send(json!({ "t": "paste.stop", "rid": rid }));
+    conn.send(json!({ "t": "paste.more", "rid": rid, "n": 2 }));
+    client.ping(1);
+    assert_eq!(
+        conn.recv().await["t"],
+        "ping",
+        "a refused file went on being sent"
+    );
+
+    let (mut fake, client, mut conn, mut events) = greeted(true).await;
+    client.paste(PASTED, &bytes, "typed");
+    client.hand_over(PASTED, &bytes, "held", "c1");
+    for _ in 0..2 {
+        assert_eq!(conn.recv().await["t"], "paste.open");
+    }
+    conn.close();
+    let (mut typed, mut held) = (false, false);
+    while !(typed && held) {
+        match next(&mut events).await {
+            Event::Error(failure) => {
+                assert_eq!(failure.pane.as_deref(), Some(PASTED));
+                typed = true;
+            }
+            Event::Pasted(answer) => {
+                assert_eq!(answer.id.as_deref(), Some("c1"));
+                assert!(answer.refused.is_some());
+                held = true;
+            }
+            _ => {}
+        }
+    }
+    let mut again = fake.accept().await;
+    again.greet(json!([]), json!([]));
+    again.send(json!({ "t": "paste.more", "rid": 1, "n": 4 }));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), again.from_client.recv())
+            .await
+            .is_err(),
+        "a dead socket's file went up the next one"
+    );
+}
+
+/// The last chunk leaving is not the node having the file, and the tile waits for that.
+#[tokio::test]
+async fn a_file_that_went_up_whole_is_lost_with_its_socket_unless_the_node_answered() {
+    for answered in [false, true] {
+        let (_fake, client, mut conn, mut events) = greeted(true).await;
+        client.hand_over(PASTED, &[7u8; 300], "held", "c1");
+        let rid = conn.recv().await["rid"].clone();
+        conn.send(json!({ "t": "paste.more", "rid": rid, "n": 4 }));
+        assert_eq!(conn.recv().await["t"], "paste.chunk");
+        if answered {
+            conn.send(json!({ "t": "pasted", "pane": PASTED, "id": "c1", "path": "/p/a", "text": "/p/a " }));
+        }
+        client.ping(1);
+        assert_eq!(conn.recv().await["t"], "ping");
+        if answered {
+            while !matches!(next(&mut events).await, Event::Pasted(_)) {}
+        }
+        conn.close();
+        while !matches!(next(&mut events).await, Event::Disconnected { .. }) {}
+        let mut refused = false;
+        while let Ok(event) = tokio::time::timeout(Duration::from_millis(200), events.recv()).await {
+            if let Ok(Event::Pasted(answer)) = event {
+                refused = answer.refused.is_some() && answer.id.as_deref() == Some("c1");
+            }
+        }
+        assert_eq!(refused, !answered, "answered: {answered}");
+    }
+}
+
 #[tokio::test]
 async fn an_unknown_t_is_ignored_rather_than_an_error() {
     let mut fake = Fake::start().await;
@@ -491,6 +627,31 @@ fn text(state: &kampr_client::State, id: &str) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// git can take longer over a checkout than any other op takes to answer, and giving up on it would
+/// report a removal that goes on to happen as one that did not.
+#[tokio::test]
+async fn a_worktree_op_is_waited_on_past_the_usual_deadline() {
+    for (op, waited) in [
+        ("tab.create", false),
+        ("worktree.list", true),
+        ("worktree.create", true),
+        ("worktree.open", true),
+        ("worktree.remove", true),
+    ] {
+        let mut fake = Fake::start().await;
+        let client = fake.client();
+        let mut events = client.events();
+        let mut conn = fake.accept().await;
+        conn.greet(json!([node("01JNODE", "scripted")]), json!([]));
+        until(&mut events, |e| matches!(e, Event::Connected(_)).then_some(())).await;
+        let asked = tokio::spawn(async move { client.manage(json!({ "op": op, "node": "01JNODE" })).await });
+        let rid = conn.recv().await["rid"].clone();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        conn.send(json!({ "t": "managed", "op": op, "ok": true, "rid": rid }));
+        assert_eq!(asked.await.expect("the task").is_ok(), waited, "{op}");
+    }
 }
 
 #[tokio::test]

@@ -90,6 +90,7 @@ fn a_replay_says_what_it_rebuilt_once() {
     assert_eq!(count(|u| matches!(u, Update::Tasks(t) if t.len() == 1)), 1);
     assert_eq!(count(|u| matches!(u, Update::Cost(_))), 1);
     assert_eq!(count(|u| matches!(u, Update::Live(_))), 0);
+    assert_eq!(count(|u| matches!(u, Update::Standing)), 1);
 }
 
 #[test]

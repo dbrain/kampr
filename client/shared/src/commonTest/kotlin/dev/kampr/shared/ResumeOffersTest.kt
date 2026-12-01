@@ -3,7 +3,9 @@ package dev.kampr.shared
 import dev.kampr.shared.model.ResumeOffers
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ManageOp
+import dev.kampr.shared.wire.NativeExit
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ResumeRecord
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Wire
@@ -83,6 +85,32 @@ class ResumeOffersTest {
         o.offers.disconnected()
         o.offers.herd(listOf(HUB))
         assertEquals(4, o.sent.size)
+    }
+
+    // A keeper that crashes leaves a machine that never left the herd, and a session it can offer.
+    @Test
+    fun aMachineThatLosesASessionIsAskedAgainOnceForEach() {
+        val o = Offers()
+        val lost = PaneInfo(id = "01JHUB/n:a", nodeId = "01JHUB", provider = "native", exited = NativeExit())
+        o.offers.herd(listOf(HUB, PEER), listOf(lost.copy(exited = null)))
+        assertEquals(2, o.sent.size)
+        o.offers.herd(listOf(HUB, PEER), listOf(lost.copy(exited = NativeExit(code = 1))))
+        assertEquals(2, o.sent.size, "one that ended by itself has nothing to offer")
+        o.offers.herd(listOf(HUB, PEER), listOf(lost))
+        o.offers.herd(listOf(HUB, PEER), listOf(lost))
+        assertEquals(3, o.sent.size)
+        assertEquals(ManageOp.NativeResumable("01JHUB"), o.sent.last().request)
+        o.offers.herd(listOf(HUB, PEER), listOf(lost, lost.copy(id = "01JHUB/n:b", exited = NativeExit(signal = 9))))
+        assertEquals(4, o.sent.size)
+    }
+
+    @Test
+    fun aLostShellDecodesWithWhenItEndedAndWhereItStood() {
+        val ack = managed(
+            """{"t":"managed","op":"native.resumable","ok":true,"rid":"r","resumable":[{"id":"s1/shell","shell":true,"label":"build",""" +
+                """"argv":["zsh"],"cwd":"/w","ended":1796000000,"workspace":"My API"}]}""",
+        )
+        assertEquals(listOf(ResumeRecord("s1/shell", "build", listOf("zsh"), "/w", true, 1_796_000_000, "My API")), ack.resumeRecords)
     }
 
     @Test

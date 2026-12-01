@@ -6,6 +6,7 @@ use super::{Fake, app, node, painted, pane, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::Event;
 use kampr_tui::app::App;
+use kampr_tui::mouse::Click;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
 
@@ -30,6 +31,10 @@ async fn tab_of(count: usize) -> (App, super::Conn) {
     );
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
+    app.clicked(Click::Edge {
+        width: 30,
+        done: false,
+    });
     painted(&mut app, WIDTH, HEIGHT);
     conn.heard().await;
     (app, conn)

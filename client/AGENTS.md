@@ -20,8 +20,8 @@ is a pre-node wire fixture from the same era. Neither is on a shipping path.
 - **A `FontFamily` of loaded fonts draws everything from its first font.** A second face in it
   supplies no glyph the first is missing, either way round (#416) — so a codepoint the terminal
   face lacks is tofu in the browser and nothing else can answer for it. `tools/terminalmono.py`
-  (at the repository root) merges glyphs into the four faces; adding a font beside them fixes
-  nothing.
+  (at the repository root) merges glyphs into the four JetBrains Mono faces and the four Hack ones;
+  adding a font beside them fixes nothing. Only the set this device picked is fetched.
 - **Text shaping is the whole cost of a frame** (#58–#62, `terminal-spike/FINDINGS.md`). Run-level
   layouts are cached and pinch-zoom scales a layer until it settles; a refactor that shapes per
   frame is a regression however much cleaner it reads.

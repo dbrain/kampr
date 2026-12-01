@@ -98,12 +98,8 @@ private fun cellStatusWord(status: AgentStatus): String? = if (status == AgentSt
 
 // Input reaches exactly one cell. Refusing it the way a read-only device is refused it means the
 // key row and the destructive-command guard both follow the focus without knowing about it.
-internal class CellIo(private val base: PaneIo, private val writable: Boolean) : PaneIo {
-    override fun send(msg: ClientMsg) = base.send(msg)
-    override fun prefs(paneId: String): PanePrefs = base.prefs(paneId)
-    override fun info(paneId: String): PaneInfo? = base.info(paneId)
+internal class CellIo(private val base: PaneIo, private val writable: Boolean) : PaneIo by base {
     override val readOnly: Boolean get() = !writable || base.readOnly
-    override fun show(view: PaneView) = base.show(view)
 }
 
 @Composable
@@ -146,6 +142,7 @@ fun MosaicCell(
     place: String = "",
     onDrop: (String) -> Unit = {},
     onMove: (Int) -> Unit = {},
+    moving: () -> Boolean = { false },
 ) {
     val tokens = Kampr.tokens
     val base = LocalPaneIo.current
@@ -199,10 +196,12 @@ fun MosaicCell(
             LocalPaneChrome provides PaneChrome(header),
             LocalMosaicCell provides true,
         ) {
-            if (info.paints) {
-                surfaces.Terminal(pane, info, Modifier.fillMaxSize())
-            } else {
-                surfaces.Conversation(pane, info, Modifier.fillMaxSize().padding(top = header))
+            Box(Modifier.fillMaxSize().heldSize(moving)) {
+                if (info.paints) {
+                    surfaces.Terminal(pane, info, Modifier.fillMaxSize())
+                } else {
+                    surfaces.Conversation(pane, info, Modifier.fillMaxSize().padding(top = header))
+                }
             }
         }
 

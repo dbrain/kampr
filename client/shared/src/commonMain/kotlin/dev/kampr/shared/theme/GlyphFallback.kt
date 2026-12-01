@@ -20,7 +20,7 @@ class GlyphGaps internal constructor(private val ranges: IntArray) {
     fun holds(codePoint: Int): Boolean {
         // ASCII is in every face by construction, and it is almost all of every string. One
         // comparison per character is the whole cost of the common path.
-        if (codePoint < 0xA0) return false
+        if (codePoint < NOT_ASCII) return false
         var low = 0
         var high = ranges.size / 2 - 1
         while (low <= high) {
@@ -39,6 +39,8 @@ class GlyphGaps internal constructor(private val ranges: IntArray) {
     }
 }
 
+private const val NOT_ASCII = 0xA0
+
 internal fun gapsOf(id: FamilyId) = GlyphGaps(gapsFor(id))
 
 // The same table, reachable from a test that has to assert what it holds. `internal` does not
@@ -51,15 +53,26 @@ fun gapsOfForTest(id: FamilyId): GlyphGaps = gapsOf(id)
 //
 // Runs are coalesced: a row of six box-drawing characters is one span, not six, because a span per
 // character would break the shaper into six runs and #59 measured what that costs.
-fun AnnotatedString.withGlyphFallback(gaps: GlyphGaps, terminal: FontFamily): AnnotatedString {
-    if (!needsFallback(text, gaps)) return this
+//
+// A span that names a family of its own — inline code in a sentence — is answered for by that
+// family's gaps rather than the sentence's.
+fun AnnotatedString.withGlyphFallback(
+    gaps: GlyphGaps,
+    terminal: FontFamily,
+    gapsIn: (FontFamily) -> GlyphGaps = { gaps },
+): AnnotatedString {
+    val faces = spanStyles.mapNotNull { span -> span.item.fontFamily?.let { Faced(span.start, span.end, gapsIn(it)) } }
+    val missing = { at: Int, code: Int ->
+        code >= NOT_ASCII && (faces.lastOrNull { at >= it.start && at < it.end }?.gaps ?: gaps).holds(code)
+    }
+    if (!needsFallback(text, missing)) return this
     val source = this
     return buildAnnotatedString {
         append(source)
         var at = 0
         while (at < text.length) {
             val start = at
-            val run = runOf(text, at, gaps)
+            val run = runOf(text, at, missing)
             at = run
             if (run == start) {
                 at = start + charCount(text, start)
@@ -71,15 +84,17 @@ fun AnnotatedString.withGlyphFallback(gaps: GlyphGaps, terminal: FontFamily): An
 }
 
 fun String.withGlyphFallback(gaps: GlyphGaps, terminal: FontFamily): AnnotatedString? {
-    if (!needsFallback(this, gaps)) return null
+    if (!needsFallback(this) { _, code -> gaps.holds(code) }) return null
     return AnnotatedString(this).withGlyphFallback(gaps, terminal)
 }
 
-private fun needsFallback(text: String, gaps: GlyphGaps): Boolean {
+private class Faced(val start: Int, val end: Int, val gaps: GlyphGaps)
+
+private fun needsFallback(text: String, missing: (Int, Int) -> Boolean): Boolean {
     var at = 0
     while (at < text.length) {
         val code = text.codePointAtIndex(at)
-        if (gaps.holds(code)) return true
+        if (missing(at, code)) return true
         at += charCount(text, at)
     }
     return false
@@ -87,9 +102,9 @@ private fun needsFallback(text: String, gaps: GlyphGaps): Boolean {
 
 // The end of the run of consecutive routable characters starting at `from`, or `from` when the
 // character there is not one.
-private fun runOf(text: String, from: Int, gaps: GlyphGaps): Int {
+private fun runOf(text: String, from: Int, missing: (Int, Int) -> Boolean): Int {
     var at = from
-    while (at < text.length && gaps.holds(text.codePointAtIndex(at))) {
+    while (at < text.length && missing(at, text.codePointAtIndex(at))) {
         at += charCount(text, at)
     }
     return at

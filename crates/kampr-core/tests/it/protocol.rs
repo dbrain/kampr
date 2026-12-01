@@ -79,6 +79,9 @@ fn a_pane_entry_carries_the_node_qualified_id() {
             docker: None,
             containers: Vec::new(),
             parent: None,
+            via: None,
+            order: None,
+            ops: Vec::new(),
         }],
         panes: vec![PaneEntry::new("01J", &info, true)],
     })
@@ -398,6 +401,9 @@ fn a_node_names_the_release_that_supersedes_it_and_says_nothing_otherwise() {
         docker: None,
         containers: Vec::new(),
         parent: None,
+        via: None,
+        order: None,
+        ops: Vec::new(),
     };
     let v = serde_json::to_value(ServerMsg::Herd {
         nodes: vec![entry.clone()],
@@ -550,6 +556,9 @@ fn a_node_serves_while_herdr_or_its_native_or_muffit_sessions_can() {
         docker: None,
         containers: Vec::new(),
         parent: None,
+        via: None,
+        order: None,
+        ops: Vec::new(),
     };
     let cases = [
         (node(true, Some(true), None, None), true),

@@ -119,21 +119,24 @@ and no prompt, and `kampr setup` lists the device it minted.
 
 **The layout is herdr's, with one structural change.** A left sidebar, then a tab strip, then
 bordered panes with inset titles and an accent border on the focused one. The change is that the
-sidebar is **grouped by node**: a node header band carrying its name, status dot and rtt, with that
-node's workspaces a step in under it and their panes a step further.
+sidebar is **grouped by node**: a band carrying the node's mark (`◆` coloured by its health, `◇` not
+serving, `▣` a node inside a container), and everything under it at the same indent. The sections are
+the web client's: sessions in no workspace first and under no heading, then a heading per workspace,
+`workspace · tab` where it has several, and no heading on a node with only one section. Such a
+session's directory stands at its row's end where the name leaves room.
 
 ```
- spaces    grouped  priority │   opencode │ ❰ herdr ❱ │ +
- comingclean          ● local│ ┌─ claude ─────────────┐┌─ bun ──────────────┐
-  herdr                herdr │ │ Claude Code v2.1.198 ││ ~/Projects/herdr   │
-▌   ◐ make the hero mock     │ │                      ││ master             │
-    · bun run dev            │ │ ❯ make the hero mock ││ ❯ bun run dev      │
-  web-dashboard      website │ │                      ││ astro v5.18.1 ready│
-    ⚑ usage charts           │ │ ⠴ Baking… 14m · esc  ││ ❯ watching for     │
+ spaces    grouped  priority │ opencode  herdr  ◐ make the hero mock · claude · comingclean   +
+ ◆ comingclean               │ ┌─ claude ─────────────┐┌─ bun ──────────────┐
+ herdr                       │ │ Claude Code v2.1.198 ││ ~/Projects/herdr   │
+▌◐ make the hero mock        │ │                      ││ master             │
+ · bun run dev               │ │ ❯ make the hero mock ││ ❯ bun run dev      │
+ web-dashboard               │ │                      ││ astro v5.18.1 ready│
+ ⚑ usage charts              │ │ ⠴ Baking… 14m · esc  ││ ❯ watching for     │
                              │ │ ❯ █                  ││   file changes…    │
- workbox              ● 41ms │ ├──────────────────────┤│                    │
-  data-pipeline     pipeline │ │ ~/…/website master   ││                    │
-    ○ backfill events-v2     │ └──────────────────────┘└────────────────────┘
+ ◆ workbox                   │ ├──────────────────────┤│                    │
+ ○ backfill events-v2        │ │ ~/…/website master   ││                    │
+                             │ └──────────────────────┘└────────────────────┘
 ```
 
 **One list, not two.** There used to be an `agents` section under `spaces` that listed every agent
@@ -149,16 +152,15 @@ COPY and RESIZE footers paint *over* live pane content and vanish with the mode 
 two rows on a permanent status line and a permanent `^b ? help` bar, and two more on a border around
 a lone pane that herdr does not draw (#375) — four of thirty, on chrome herdr does without.
 
-So: `[tab strip][panes]`, and the pane's own last row is **borrowed**. A mode's binds win it while a
-mode is open; a note wins it for the five seconds it lives, because `prefix [ y` raises "copied 5
-characters" *inside* copy mode and a footer that wins outright swallows the answer to the key just
-pressed; below that it carries only **departures from steady state** — company, a pan window, a
-scroll off the live rows, a link offered, a dead socket, a read-only device. The facts that are
-always true of a pane are not departures: the pane's name, its host and its directory ride on the
-tab strip's empty right half, which costs no row and answers the question herdr never has to
-(*which machine am I typing into*).
+So: `[strip][panes]`, and the pane's own last row is **borrowed** by a mode's binds and by nothing
+else. Everything this client says is on the strip, where it covers nothing: the tabs of a workspace
+with more than one, the pane's name, host and directory (*which machine am I typing into*), and at
+the right every **departure from steady state** (a dead socket, a read-only device, company, a pan
+window, a scroll off the live rows, a link offered) with a note beside them for the five seconds it
+lives. Its `+` opens the New menu. What went as planned is not a departure: connecting, the fit
+ladder and a herd patch on its way say nothing.
 
-**A lone pane has no border.** The box appears when there are two panes to separate, as herdr's
+**A lone pane has no border**, and is asked for at every cell of its box. The box appears when there are two panes to separate, as herdr's
 does. A `pane.rename` on a flush pane lands on the strip's identity line, which is why that line
 leads with the pane's own name.
 
@@ -184,7 +186,9 @@ Panes are not dropped for an outage (#70), so the rule is mark stale and keep th
 because it only ever talks to one server; this is the sidebar earning the whole project.
 
 The **herd view** is a second binding away: every node, every workspace, every pane, one screen,
-with `⚑ blocked` first. It is the triage screen you cannot get at a desk.
+with `⚑ blocked` first. It is the triage screen you cannot get at a desk. It and the fleet board take
+the keyboard while they are up (arrows, `enter` opens, `esc` goes back, and on the board the keys of
+[docs/13](./13-fleet-runs.md#using-it)): no pane is on screen to hear it.
 
 **Two panes side by side is Kampr's own mosaic, not a herdr split.** It is a client-side arrangement
 of independent `observe` streams that may come from different sessions on different hosts, and it
@@ -211,7 +215,8 @@ The input router is the whole risk in this workstream. Rules:
   reason: local muscle memory beats remote config. Copy it, and copy the escape hatch — a flag to
   take the node's instead.
 - **Prefix is `ctrl+b`, and `ctrl+b ctrl+b` sends a literal `ctrl+b`.** Anything not a binding after
-  the prefix, and everything outside it, goes to the pane.
+  the prefix, and everything outside it, goes to the pane. Those are defaults: `[keys]` in `tui.toml`
+  moves any of them.
 - **Input goes over `input`, never a terminal stream.** `text` is preferred; `keys` only for what
   herdr's grammar accepts (probe #7). Home, End, PgUp, PgDn, Insert and Delete are *not* in that
   grammar and go as escape sequences through `text` (probes #8/#9).
@@ -390,7 +395,8 @@ This is the largest gap in the first draft of this document, and it is not optio
 default moved, and the reason is worth keeping. It used to be *an agent pane opens on the
 conversation, not the grid*: right for a phone, where a 94-column grid is unreadable, and wrong for
 somebody who typed `kampr` into a terminal and got a transcript back. **In the CLI every pane opens
-on its terminal and the conversation is `prefix shift+v` away**, remembered per pane; the screen
+on its terminal and the conversation is `alt+v` away** (`prefix shift+v`, or the top row's switch; a pane with
+no adapter keeps the chord), remembered per pane; the screen
 size picks the default in the Compose clients and nowhere else
 ([ADR 0005](./adr/0005-structure-comes-from-the-transcript.md), superseded bullet).
 

@@ -34,6 +34,10 @@ impl HookedLive {
         }
     }
 
+    pub fn showing(&self) -> bool {
+        self.sent.is_some()
+    }
+
     pub fn superseded(&mut self) -> bool {
         match self.sent.as_deref() {
             Some(sent) if self.known(sent) => {

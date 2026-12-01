@@ -18,12 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -42,6 +37,7 @@ import dev.kampr.shared.model.areas
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.NodeInfo
 
+// The height of the + and … chips on the same line.
 private val TAB_INK = 22.dp
 
 fun shortCount(n: Int): String = if (n > 99) "9+" else n.toString()
@@ -72,43 +68,30 @@ fun AreaTabs(group: NodeGroup, ctx: HerdRowsCtx) {
     if (areas.size < 2) return
     val tokens = Kampr.tokens
     val shown = ctx.folds.area(group)
-    val ground = tokens.color.surface
-    val line = tokens.card
-    Row(
-        Modifier
-            .height(ctx.look.control)
-            .group()
-            .drawBehind {
-                val ink = TAB_INK.toPx() + 4.dp.toPx()
-                val top = (size.height - ink) / 2
-                val radius = CornerRadius(ink / 2)
-                drawRoundRect(ground, Offset(0f, top), Size(size.width, ink), radius)
-                if (line.visible) drawRoundRect(line.color, Offset(0f, top), Size(size.width, ink), radius, style = Stroke(line.width.toPx()))
-            }
-            .padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val least = if (ctx.look.rows) 0.dp else ctx.look.control
+    val shape = RoundedCornerShape(tokens.radii.sm)
+    Row(Modifier.height(ctx.look.control).group(), verticalAlignment = Alignment.CenterVertically) {
         for (area in areas) {
             val active = area == shown
             val count = group.count(area)
-            val shape = RoundedCornerShape(TAB_INK / 2)
             val spoken = areaSpoken(area, count)
             Box(
                 Modifier
                     .height(ctx.look.control)
+                    .widthIn(min = least)
                     .action(spoken, { ctx.onArea(group.node.id, area) }, shape, role = Role.Tab, selected = active),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
                     Modifier
                         .height(TAB_INK)
-                        .let { if (active) it.background(tokens.color.raise, shape) else it }
-                        .padding(horizontal = 7.dp),
+                        .let { if (active) it.background(tokens.color.accent.copy(alpha = 0.16f), shape) else it }
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val tint = if (active) tokens.color.text else tokens.color.mute
-                    IconGlyph(areaIcon(area), 13.dp, tint)
+                    val tint = if (active) tokens.color.accent else tokens.color.dim
+                    IconGlyph(areaIcon(area), 12.dp, tint)
                     if (count != null && count > 0) DisableSelection { TwoCells(shortCount(count), tint) }
                 }
                 Hint(spoken)
@@ -157,6 +140,8 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
                         manage.newOn(node.id)
                     }, KamprIcons.plus, label = "New on ${node.name}, with every option")
                 }
+                MoveRow(node, -1, "Move up", KamprIcons.chevronUp, close)
+                MoveRow(node, 1, "Move down", KamprIcons.chevronDown, close)
             }
             if (ctx.look == HerdLook.Sidebar) {
                 val below = with(LocalDensity.current) { ctx.look.control.roundToPx() }
@@ -179,6 +164,16 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
             }
         }
     }
+}
+
+@Composable
+private fun MoveRow(node: NodeInfo, by: Int, text: String, icon: Icon, close: () -> Unit) {
+    val manage = LocalManage.current
+    if (!manage.movesMachine(node.id, by)) return
+    MenuRow(text, {
+        close()
+        manage.moveMachine(node.id, by)
+    }, icon, label = "$text, ${node.name}")
 }
 
 // The sheet covers the window rather than hanging off the glyph that opened it.

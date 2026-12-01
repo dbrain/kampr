@@ -33,6 +33,7 @@ import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.TriageItem
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.tree
 import dev.kampr.shared.theme.Kampr
 
@@ -70,7 +71,7 @@ fun HerdPortrait(
                     NewAction(target = LANDSCAPE_TOUCH)
                 }
             }
-            PaletteBar(hint = null, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+            PaletteBar(hint = false, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 11.dp))
             }
@@ -93,7 +94,7 @@ fun HerdPortrait(
                         NodeHeader(
                             group,
                             ctx,
-                            PaddingValues(start = 22.dp, end = 12.dp, top = if (index == 0) 2.dp else 10.dp, bottom = 4.dp),
+                            PaddingValues(start = 22.dp, end = 12.dp, top = if (index == 0) 0.dp else 8.dp, bottom = 2.dp),
                         )
                         GroupBody(group, ctx, Modifier.padding(horizontal = 16.dp))
                     }
@@ -101,7 +102,7 @@ fun HerdPortrait(
                 }
             }
         }
-        if (listing) NodeListSheet(herd.nodes, Breakpoint.Portrait, onResync) { listing = false }
+        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Portrait, onResync) { listing = false }
     }
 }
 
@@ -176,7 +177,7 @@ fun HerdLandscape(
                                     }
                                 }
                                 for (group in column) {
-                                    NodeHeader(group, ctx, PaddingValues(start = 8.dp, end = 0.dp, top = 8.dp, bottom = 4.dp))
+                                    NodeHeader(group, ctx, PaddingValues(start = 8.dp, end = 0.dp, top = 6.dp, bottom = 2.dp))
                                     GroupBody(group, ctx)
                                 }
                             }
@@ -185,7 +186,7 @@ fun HerdLandscape(
                 }
             }
         }
-        if (listing) NodeListSheet(herd.nodes, Breakpoint.Landscape, onResync) { listing = false }
+        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Landscape, onResync) { listing = false }
     }
 }
 
@@ -298,7 +299,7 @@ fun HerdSidebar(
                     NewAction(target = POINTER_TOUCH)
                 }
             }
-            PaletteBar(hint = "ctrl K", modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+            PaletteBar(hint = true, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             }
@@ -350,7 +351,7 @@ fun HerdSidebar(
                 IconGlyph(KamprIcons.gear, 14.dp, tokens.color.mute)
             }
         }
-        if (listing) NodeListSheet(herd.nodes, Breakpoint.Desktop, onResync) { listing = false }
+        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Desktop, onResync) { listing = false }
     }
 }
 

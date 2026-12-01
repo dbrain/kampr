@@ -4,8 +4,12 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.math.abs
 
 private data class CellRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    val midX: Float get() = (left + right) / 2
+    val midY: Float get() = (top + bottom) / 2
+
     fun holds(x: Float, y: Float): Boolean = x >= left && x < right && y >= top && y < bottom
 }
 
@@ -27,6 +31,19 @@ class MosaicDrag {
     }
 
     fun at(x: Float, y: Float): String? = rects.entries.firstOrNull { it.value.holds(x, y) }?.key
+
+    // The nearest cell that way, measured between middles and preferring one in the same row or column.
+    fun beside(paneId: String, dx: Int, dy: Int): String? {
+        val from = rects[paneId] ?: return null
+        return rects.entries.filter { it.key != paneId }
+            .mapNotNull { (id, rect) ->
+                val along = (rect.midX - from.midX) * dx + (rect.midY - from.midY) * dy
+                val across = abs((rect.midX - from.midX) * dy) + abs((rect.midY - from.midY) * dx)
+                if (along > 1f && along >= across / 2) id to along + across * 2 else null
+            }
+            .minByOrNull { it.second }
+            ?.first
+    }
 
     fun start(paneId: String) {
         held = paneId

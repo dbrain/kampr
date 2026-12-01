@@ -1,17 +1,16 @@
 //! A Claude with no terminal (docs/21 "Starting a conversation without a terminal"): a directory,
 //! then a first prompt to start one or a stored conversation from that directory to resume.
 
+use crate::field::Field;
+use crate::popup::field;
 use crate::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-const WIDTH: u16 = 72;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -32,8 +31,8 @@ pub enum Went {
 
 pub struct NewClaude {
     pub node: String,
-    cwd: String,
-    prompt: String,
+    cwd: Field,
+    prompt: Field,
     asked: bool,
     found: Option<Result<Vec<Stored>, String>>,
     at: Option<usize>,
@@ -43,8 +42,8 @@ impl NewClaude {
     pub fn new(node: &str) -> Self {
         Self {
             node: node.to_string(),
-            cwd: String::new(),
-            prompt: String::new(),
+            cwd: Field::default(),
+            prompt: Field::default(),
             asked: false,
             found: None,
             at: None,
@@ -52,8 +51,9 @@ impl NewClaude {
     }
 
     fn with_cwd(&self, mut op: Value) -> Value {
-        if !self.cwd.trim().is_empty() {
-            op["cwd"] = json!(self.cwd.trim());
+        let cwd = self.cwd.text().trim();
+        if !cwd.is_empty() {
+            op["cwd"] = json!(cwd);
         }
         op
     }
@@ -69,22 +69,27 @@ impl NewClaude {
         }
     }
 
+    pub fn paste(&mut self, line: &str) {
+        match (self.asked, self.at) {
+            (false, _) => self.cwd.insert_str(line),
+            (true, None) => self.prompt.insert_str(line),
+            (true, Some(_)) => {}
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Went {
         if key.code == KeyCode::Esc {
             return Went::Close;
         }
-        let typing = !key.modifiers.contains(KeyModifiers::CONTROL);
         if !self.asked {
             match key.code {
-                KeyCode::Char(c) if typing => self.cwd.push(c),
-                KeyCode::Backspace => {
-                    self.cwd.pop();
-                }
                 KeyCode::Enter => {
                     self.asked = true;
                     return Went::Ask(self.with_cwd(json!({ "op": "claude.resumable", "node": self.node })));
                 }
-                _ => {}
+                _ => {
+                    self.cwd.key(key);
+                }
             }
             return Went::Stay;
         }
@@ -101,14 +106,14 @@ impl NewClaude {
             }
             (None, KeyCode::Enter) => {
                 let mut op = self.with_cwd(json!({ "op": "claude.create", "node": self.node }));
-                if !self.prompt.trim().is_empty() {
-                    op["prompt"] = json!(self.prompt.trim());
+                let prompt = self.prompt.text().trim();
+                if !prompt.is_empty() {
+                    op["prompt"] = json!(prompt);
                 }
                 return Went::Send(op);
             }
-            (None, KeyCode::Char(c)) if typing => self.prompt.push(c),
-            (None, KeyCode::Backspace) => {
-                self.prompt.pop();
+            (None, _) => {
+                self.prompt.key(key);
             }
             _ => {}
         }
@@ -116,19 +121,12 @@ impl NewClaude {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, t: &Theme) {
-        let field = |label: &str, text: &str, on: bool| {
-            Line::from(vec![
-                Span::styled(format!(" {label:<13}"), Style::default().fg(t.accent)),
-                Span::styled(
-                    format!("{text}{}", if on { "▏" } else { "" }),
-                    Style::default().fg(t.text),
-                ),
-            ])
-        };
         let dim = Style::default().fg(t.dim);
-        let mut lines = vec![field("directory", &self.cwd, !self.asked)];
+        let mut lines = vec![field("directory", &self.cwd, !self.asked, t)];
+        let mut chosen = 0;
         if self.asked {
-            lines.push(field("first prompt", &self.prompt, self.at.is_none()));
+            chosen = 1;
+            lines.push(field("first prompt", &self.prompt, self.at.is_none(), t));
             lines.push(Line::default());
             match &self.found {
                 None => lines.push(Line::from(Span::styled(
@@ -143,6 +141,9 @@ impl NewClaude {
                     lines.push(Line::from(Span::styled(" or resume", dim)));
                     for (i, s) in list.iter().enumerate() {
                         let on = self.at == Some(i);
+                        if on {
+                            chosen = lines.len();
+                        }
                         let style = match on {
                             true => Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
                             false => Style::default().fg(t.text),
@@ -159,31 +160,10 @@ impl NewClaude {
                 }
             }
         }
-        let width = area.width.min(WIDTH);
-        let height = (lines.len() as u16 + 2).min(area.height);
-        let rect = Rect {
-            x: area.x + (area.width - width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 3,
-            width,
-            height,
-        };
         let keys = match self.asked {
             false => " enter next · esc cancel ",
             true => " enter start · ↓ resume one · esc cancel ",
         };
-        Clear.render(rect, buf);
-        Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(t.accent))
-                    .title(Span::styled(
-                        " Claude without a terminal ",
-                        Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                    ))
-                    .title_bottom(Span::styled(keys, Style::default().fg(t.mute))),
-            )
-            .style(Style::default().bg(t.surface))
-            .render(rect, buf);
+        crate::popup::draw("Claude without a terminal", keys, lines, chosen, area, buf, t);
     }
 }

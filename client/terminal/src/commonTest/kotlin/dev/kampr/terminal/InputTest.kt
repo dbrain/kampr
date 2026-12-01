@@ -548,14 +548,16 @@ private fun fnSlot(rows: List<List<dev.kampr.terminal.input.KeyCap?>>): Pair<Int
 class PaneScrollTest {
     private fun reports(keys: ScrollKeys, up: Boolean): List<String> {
         val sent = mutableListOf<String>()
-        PaneScroll(keys) { sent += it }.wheel(rows = if (up) 3 else -3, col = 40, row = 20)
+        val scroll = PaneScroll(keys) { sent += it }
+        scroll.wheel(rows = if (up) 3 else -3, col = 40, row = 20)
+        while (scroll.drain()) continue
         return sent
     }
 
     @Test
-    fun aHarnessThatAskedForTheMouseGetsAWheelReportARowAndNothingElseMoves() {
-        assertEquals(List(3) { "\u001b[<64;41;21M" }, reports(ScrollKeys.Wheel, up = true))
-        assertEquals(List(3) { "\u001b[<65;41;21M" }, reports(ScrollKeys.Wheel, up = false))
+    fun aHarnessThatAskedForTheMouseGetsWheelReportsAndNothingElseMoves() {
+        assertEquals("\u001b[<64;41;21M".repeat(3), reports(ScrollKeys.Wheel, up = true).joinToString(""))
+        assertEquals("\u001b[<65;41;21M".repeat(3), reports(ScrollKeys.Wheel, up = false).joinToString(""))
     }
 
     // muffit's TUI turns mouse capture on and moves its transcript three lines a wheel report, with no
@@ -757,14 +759,31 @@ class PaneScrollTest {
         assertEquals(187, scroll.queued, "4000 rows of travel queued ${scroll.queued} rows")
     }
 
-    // The wheel is inside the pipeline's capacity already — a hand makes 10-30 detents a second
-    // against the 20-35 it returns — so a notch is not queued behind anything (#527).
+    // A report a row ran Claude's ramp up under a trackpad's stream, and one browser notch of six
+    // rows landed eight.
     @Test
-    fun aWheelNotchIsNotPacedBecauseAHandNeverOutrunsTheProgram() {
+    fun aWheelNotchOverClaudeIsTheReportsThatLandItsRows() {
         val sent = mutableListOf<String>()
         val scroll = PaneScroll(ScrollKeys.Wheel) { sent += it }
-        scroll.wheel(rows = 3, col = 0, row = 0)
-        assertEquals(3, sent.size, "a notch waited for a pace it does not need")
+        scroll.wheel(rows = 6, col = 0, row = 0)
+        assertFalse(scroll.drain())
+        assertEquals(listOf("\u001b[<64;1;1M".repeat(5)), sent, "six rows is five reports")
+        scroll.wheel(rows = -1, col = 0, row = 0)
+        assertFalse(scroll.drain())
+        assertEquals("\u001b[<65;1;1M".repeat(2), sent.last(), "the first report after a reversal moves nothing")
+    }
+
+    // The rows a muffit drag leaves short of a report stay queued with nothing left to wait for.
+    @Test
+    fun aRemainderNoReportCanLandIsCarriedIntoTheNextTravel() {
+        val sent = mutableListOf<String>()
+        val scroll = PaneScroll(ScrollKeys.Notch) { sent += it }
+        scroll.refused(400f, step = 100f, col = 0, row = 0)
+        scroll.drain()
+        assertEquals(1, sent.size)
+        scroll.refused(200f, step = 100f, col = 0, row = 0)
+        scroll.drain()
+        assertEquals(2, sent.size, "four rows and two are two reports of three")
         assertEquals(0, scroll.queued)
     }
 
@@ -780,6 +799,7 @@ class PaneScrollTest {
         repeat(5) { scroll.refused(100f, step = 100f, col = 0, row = 0) }
         while (scroll.drain()) continue
         scroll.wheel(rows = 3, col = 0, row = 0)
+        while (scroll.drain()) continue
         trace.arrived()
         scroll.rest()
         assertEquals(1, lines.size, "one gesture is one line")
@@ -849,10 +869,10 @@ class PaneScrollTest {
 
     // The whole table, because the defect was one row of it: `ctrl+shift+C` lowercased to `c` and
     // went to the pane as `^C`, so copying interrupted the process, and `⌘C` did the same. C and V
-    // are taken only with shift or the command key, K only without shift — everything else is
-    // still a terminal's own control byte.
+    // are taken only with shift or the command key — everything else is still a terminal's own
+    // control byte.
     @Test
-    fun onlyTheCopyPasteAndPaletteChordsAreTakenOffThePane() {
+    fun onlyTheCopyAndPasteChordsAreTakenOffThePane() {
         val table = listOf(
             Triple('c', "ctrl", null),
             Triple('v', "ctrl", null),
@@ -867,9 +887,8 @@ class PaneScrollTest {
             Triple('t', "meta", null),
             Triple('c', "", null),
             Triple('c', "shift", null),
-            Triple('k', "ctrl", PaneChord.Palette),
-            Triple('K', "ctrl", PaneChord.Palette),
-            Triple('k', "meta", PaneChord.Palette),
+            Triple('k', "ctrl", null),
+            Triple('k', "meta", null),
             Triple('k', "ctrl+shift", null),
             Triple('k', "", null),
         )

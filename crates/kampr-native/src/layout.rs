@@ -25,6 +25,26 @@ pub enum Node {
     },
 }
 
+impl Node {
+    pub(crate) fn renamed(self, old: &str, new: &str) -> Self {
+        match self {
+            Self::Pane { pane } if pane == old => Self::Pane { pane: new.into() },
+            Self::Pane { .. } => self,
+            Self::Split {
+                split,
+                ratio,
+                first,
+                second,
+            } => Self::Split {
+                split,
+                ratio,
+                first: Box::new(first.renamed(old, new)),
+                second: Box::new(second.renamed(old, new)),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Group {
     group: String,
@@ -77,6 +97,89 @@ impl Layouts {
         self.save()
     }
 
+    pub(crate) fn split_up(&self, pane: &str) -> bool {
+        self.groups.iter().any(|g| contains(&g.root, pane))
+    }
+
+    /// `pane` standing alone, its half closed up behind it.
+    pub(crate) fn take(&mut self, pane: &str) -> Result<()> {
+        self.remove(pane);
+        self.save()
+    }
+
+    /// `pane` taken from wherever it is and put in the second half of `beside`'s box.
+    pub(crate) fn place_beside(&mut self, pane: &str, beside: &str, split: Split, ratio: u16) -> Result<()> {
+        self.remove(pane);
+        self.split(beside, pane, split, ratio)
+    }
+
+    /// Each in the other's place; a session in no tree trades its standing alone.
+    pub(crate) fn swap(&mut self, a: &str, b: &str) -> Result<()> {
+        const HELD: &str = "";
+        let put = |groups: &mut Vec<Group>, at: &str, pane: &str| {
+            if let Some(node) = groups.iter_mut().find_map(|g| leaf(&mut g.root, at)) {
+                *node = Node::Pane { pane: pane.into() };
+            }
+        };
+        put(&mut self.groups, a, HELD);
+        put(&mut self.groups, b, a);
+        put(&mut self.groups, HELD, b);
+        self.name_by_members();
+        self.save()
+    }
+
+    fn remove(&mut self, pane: &str) {
+        self.retain(&|here| here != pane);
+        self.name_by_members();
+    }
+
+    fn retain(&mut self, keep: &dyn Fn(&str) -> bool) {
+        self.groups = std::mem::take(&mut self.groups)
+            .into_iter()
+            .filter_map(|g| {
+                let root = prune(g.root, keep)?;
+                matches!(root, Node::Split { .. }).then_some(Group { root, ..g })
+            })
+            .collect();
+    }
+
+    /// A group is named for a session in it. Left with the name of one that is somewhere else, it
+    /// shares that session's own tab, or the next group made from it.
+    fn name_by_members(&mut self) {
+        for group in &mut self.groups {
+            if !leaves(&group.root).iter().any(|pane| tab_of(pane) == group.group) {
+                group.group = tab_of(first(&group.root));
+            }
+        }
+    }
+
+    /// The tree `pane` stands in, if it is split from anything.
+    pub(crate) fn around(&self, pane: &str) -> Option<Node> {
+        self.groups
+            .iter()
+            .find(|g| contains(&g.root, pane))
+            .map(|g| g.root.clone())
+    }
+
+    /// A tab as it stood before a boot or a crash took some of it: what is left of it, put back.
+    /// Nothing is moved out of a tab it has since come to share with a session of another.
+    pub(crate) fn put_back(&mut self, tab: Node, alive: &BTreeSet<String>) -> Result<()> {
+        let Some(root) = prune(tab, &|pane| alive.contains(pane)) else {
+            return Ok(());
+        };
+        let members = leaves(&root);
+        let shared = self.groups.iter().map(|g| leaves(&g.root)).any(|have| {
+            have.iter().any(|p| members.contains(p))
+                && have.iter().any(|p| alive.contains(p) && !members.contains(p))
+        });
+        if shared || members.len() < 2 {
+            return Ok(());
+        }
+        self.retain(&|here| !members.iter().any(|m| m == here));
+        self.name_by_members();
+        self.add(root).map(drop)
+    }
+
     /// A tree of sessions already made, as a tab of its own named for its first.
     pub(crate) fn add(&mut self, root: Node) -> Result<String> {
         let group = tab_of(first(&root));
@@ -100,16 +203,15 @@ impl Layouts {
     }
 
     /// Drops every session not in `alive`, closing its split up behind it, and writes the file
-    /// back only when that changed something.
-    pub(crate) fn keep(&mut self, alive: &BTreeSet<String>) -> Result<()> {
+    /// back only when that changed something. `alive` is read here, under the lock a split is made
+    /// under: a list made before it does not have the session that was split in since.
+    pub(crate) fn keep(&mut self, alive: impl FnOnce() -> Result<BTreeSet<String>>) -> Result<()> {
+        if self.groups.is_empty() {
+            return Ok(());
+        }
+        let alive = alive()?;
         let before = self.groups.clone();
-        self.groups = std::mem::take(&mut self.groups)
-            .into_iter()
-            .filter_map(|g| {
-                let root = prune(g.root, alive)?;
-                matches!(root, Node::Split { .. }).then_some(Group { root, ..g })
-            })
-            .collect();
+        self.retain(&|pane| alive.contains(pane));
         match self.groups == before {
             true => Ok(()),
             false => self.save(),
@@ -157,15 +259,21 @@ fn leaf<'a>(node: &'a mut Node, pane: &str) -> Option<&'a mut Node> {
     }
 }
 
-fn prune(node: Node, alive: &BTreeSet<String>) -> Option<Node> {
+fn leaves(node: &Node) -> Vec<String> {
+    let mut out = Vec::new();
+    crate::structure::leaves_of(node, &mut out);
+    out
+}
+
+fn prune(node: Node, keep: &dyn Fn(&str) -> bool) -> Option<Node> {
     match node {
-        Node::Pane { ref pane } => alive.contains(pane).then_some(node),
+        Node::Pane { ref pane } => keep(pane).then_some(node),
         Node::Split {
             split,
             ratio,
             first,
             second,
-        } => match (prune(*first, alive), prune(*second, alive)) {
+        } => match (prune(*first, keep), prune(*second, keep)) {
             (Some(first), Some(second)) => Some(Node::Split {
                 split,
                 ratio,
@@ -243,7 +351,7 @@ mod tests {
         );
         assert_eq!(tiles["n:y"].group, "k:x");
 
-        layouts.keep(&alive(&["n:a", "n:c", "n:x"])).unwrap();
+        layouts.keep(|| Ok(alive(&["n:a", "n:c", "n:x"]))).unwrap();
         let tiles = Layouts::load(root.path()).tiles();
         assert_eq!(
             tiles["n:c"].path,

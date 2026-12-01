@@ -1,6 +1,7 @@
 //! A node's Docker containers (docs/19): the manage ops, and the read a detail sheet polls.
 
 use crate::manage::{ManageError, ManageOp, Manager, native_geometry};
+use crate::session::managing::relayed;
 use crate::state::Node;
 use kampr_core::wire::ErrorCode;
 use kampr_docker::Directory;
@@ -58,20 +59,10 @@ pub fn off_the_loop(op: &str) -> bool {
 }
 
 /// The `managed` ack for an [`off_the_loop`] op, served here or on the peer that has the container.
-pub async fn served(node: &Arc<Node>, op: &ManageOp, mut raw: Value) -> Result<Value, (ErrorCode, String)> {
+pub async fn served(node: &Arc<Node>, op: &ManageOp, raw: Value) -> Result<Value, (ErrorCode, String)> {
     let target = op.node.as_deref().or(op.at.as_deref());
     if let Some(target) = target.filter(|t| node.route(t).is_none()) {
-        if let Some(object) = raw.as_object_mut() {
-            object.remove("rid");
-        }
-        return match node.peers.manage(target, raw).await {
-            Ok(reply) => Ok(reply),
-            Err(kampr_mesh::RelayError::Unknown(_)) => Err((
-                ErrorCode::UnknownPane,
-                format!("{target} is not on a node this herd serves"),
-            )),
-            Err(e) => Err((e.code(), e.to_string())),
-        };
+        return relayed(node, target, raw).await;
     }
     let refused = |e: ManageError| (e.code(), e.to_string());
     let id = container_id(op).map_err(refused)?;

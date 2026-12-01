@@ -1,8 +1,10 @@
 //! herdr's structure ops on Kampr sessions: workspaces, tabs, agents, worktrees and layouts kept by
 //! the node, so herdr is the optional extra rather than the only way to have any (docs/17).
 
+use crate::git_worktrees::git;
 use crate::hooks::launch;
 use crate::manage::{ManageError, ManageOp, Manager, native_argv, native_geometry};
+use crate::worktrees::off_loop;
 use kampr_core::tile::{Split, WHOLE, ratio};
 use kampr_native::{LayoutNode, NativeProvider, NewSession, PREFIX, TAB_PREFIX, WORKSPACE_PREFIX};
 use serde_json::{Value, json};
@@ -14,6 +16,8 @@ const OPS: &[&str] = &[
     "agent.start",
     "worktree.create",
     "worktree.open",
+    "worktree.list",
+    "worktree.remove",
     "layout.export",
     "layout.apply",
 ];
@@ -94,7 +98,7 @@ impl Manager<'_> {
             }
             "tab.create" => {
                 let workspace = self
-                    .workspace_at(native, op)
+                    .workspace_at(native, op)?
                     .ok_or_else(|| ManageError::BadRequest("tab.create needs a workspace".into()))?;
                 let pane = self
                     .start(
@@ -109,6 +113,8 @@ impl Manager<'_> {
             }
             "agent.start" => self.agent(native, op).await,
             "worktree.create" => self.worktree_create(native, op).await,
+            "worktree.list" => self.worktree_list(op).await,
+            "worktree.remove" => self.worktree_remove(op).await,
             "worktree.open" => {
                 let path = op
                     .path
@@ -117,13 +123,18 @@ impl Manager<'_> {
                     .ok_or_else(|| {
                         ManageError::BadRequest("worktree.open needs the `path` of a worktree".into())
                     })?;
-                let branch = git(Path::new(path), &["branch", "--show-current"]).ok();
+                let branch = off_loop({
+                    let path = PathBuf::from(path);
+                    move || git(&path, &["branch", "--show-current"]).map_err(failed)
+                })
+                .await
+                .ok();
                 let name = branch
-                    .map(|b| b.replace('/', "-"))
                     .filter(|b| !b.is_empty())
                     .or_else(|| base_name(path))
                     .unwrap_or_else(|| "worktree".to_string());
-                self.workspace_on(native, op, &name, path).await
+                let workspace = self.workspace_asked(native, op)?;
+                self.start_in(native, op, &name, path, workspace).await
             }
             "layout.export" => {
                 let tab = self.tab_at(native, op)?;
@@ -202,23 +213,27 @@ impl Manager<'_> {
         self.native_target(op)
     }
 
-    /// The workspace an op is aimed at: `at` naming one, a tab or a session in one, or `workspace`.
-    fn workspace_at(&self, native: &NativeProvider, op: &ManageOp) -> Option<String> {
-        let from_at = self.local_at(op).and_then(|local| {
-            if let Some(id) = local.strip_prefix(WORKSPACE_PREFIX) {
-                return Some(id.to_string());
-            }
+    /// The workspace an op names outright: `at` being one, or `workspace`.
+    fn workspace_asked(&self, native: &NativeProvider, op: &ManageOp) -> Result<Option<String>, ManageError> {
+        let at = self.local_at(op).filter(|l| l.starts_with(WORKSPACE_PREFIX));
+        match at.as_deref().or(op.named_workspace()) {
+            Some(wanted) => self.workspace_named(native, wanted).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The workspace an op is aimed at: one it names, or that of the tab or session `at` is.
+    fn workspace_at(&self, native: &NativeProvider, op: &ManageOp) -> Result<Option<String>, ManageError> {
+        if let Some(asked) = self.workspace_asked(native, op)? {
+            return Ok(Some(asked));
+        }
+        Ok(self.local_at(op).and_then(|local| {
             let pane = match local.starts_with(TAB_PREFIX) {
                 true => native.tab_members(&local).into_iter().next()?,
                 false => local,
             };
             native.workspace_of(&pane)
-        });
-        from_at.or_else(|| {
-            op.workspace
-                .as_deref()
-                .and_then(|w| native.resolve_workspace(w).ok())
-        })
+        }))
     }
 
     fn tab_at(&self, native: &NativeProvider, op: &ManageOp) -> Result<String, ManageError> {
@@ -246,17 +261,27 @@ impl Manager<'_> {
             op.args.clone().unwrap_or_default(),
             self.claude_settings,
         ));
-        let beside = self.local_at(op).filter(|l| l.starts_with(PREFIX));
-        let cwd = op.cwd.clone().or_else(|| {
-            let pane = beside.as_deref()?;
-            native.session(pane)?.spec().ok()?.cwd
-        });
-        let workspace = self.workspace_at(native, op);
+        let at = self.local_at(op).filter(|l| l.starts_with(PREFIX));
+        let split = match op.direction.as_deref() {
+            None => None,
+            Some(d) => Some(Split::parse(d).ok_or_else(|| {
+                ManageError::BadRequest(format!("direction must be right or down, not {d:?}"))
+            })?),
+        };
+        let beside = match (split, &at) {
+            (Some(split), Some(at)) => Some((at.clone(), split)),
+            (Some(_), None) => {
+                return Err(ManageError::BadRequest(
+                    "a direction needs `at`, the session to start beside".into(),
+                ));
+            }
+            (None, _) => None,
+        };
+        let cwd = op.cwd.clone().or_else(|| native.cwd_of(at.as_deref()?));
+        let workspace = self.workspace_at(native, op)?;
         let pane = self.start(native, op, argv, cwd, workspace.as_deref()).await?;
-        if let Some(at) = beside {
-            native
-                .split(&at, &pane, Split::Right, WHOLE / 2)
-                .map_err(failed)?;
+        if let Some((at, split)) = beside {
+            native.split(&at, &pane, split, WHOLE / 2).map_err(failed)?;
         }
         Ok(json!({ "pane": { "pane_id": pane } }))
     }
@@ -273,67 +298,48 @@ impl Manager<'_> {
             .clone()
             .or_else(|| {
                 let pane = self.local_at(op).filter(|l| l.starts_with(PREFIX))?;
-                native.session(&pane)?.spec().ok()?.cwd
+                native.cwd_of(&pane)
             })
             .ok_or_else(|| {
                 ManageError::BadRequest("worktree.create needs a `cwd` in a git repository".into())
             })?;
-        let repo = PathBuf::from(git(Path::new(&cwd), &["rev-parse", "--show-toplevel"]).map_err(failed)?);
-        let name = branch.replace('/', "-");
-        let path = self
-            .config
-            .native
-            .worktrees_dir()
-            .join(base_name(&repo.display().to_string()).unwrap_or_else(|| "repo".into()))
-            .join(&name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| failed(e.into()))?;
-        }
-        let at = path.display().to_string();
-        let exists = git(
-            &repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        )
-        .is_ok();
-        let mut args = vec!["worktree", "add"];
-        match exists {
-            true => args.extend([at.as_str(), branch]),
-            false => {
-                args.extend(["-b", branch, at.as_str()]);
-                args.extend(op.base.as_deref());
-            }
-        }
-        git(&repo, &args).map_err(failed)?;
-        self.workspace_on(native, op, &name, &at).await
+        let workspace = self.workspace_asked(native, op)?;
+        let at = off_loop({
+            let (under, branch, base) = (
+                self.config.native.worktrees_dir(),
+                branch.to_string(),
+                op.base.clone(),
+            );
+            move || check_out(Path::new(&cwd), &under, &branch, base.as_deref()).map_err(failed)
+        })
+        .await?;
+        self.start_in(native, op, branch, &at, workspace).await
     }
 
-    async fn workspace_on(
+    /// A session in a worktree, labelled for it: loose unless the op named a workspace.
+    async fn start_in(
         &self,
         native: &NativeProvider,
         op: &ManageOp,
         name: &str,
         path: &str,
+        workspace: Option<String>,
     ) -> Result<Value, ManageError> {
-        let workspace = native.new_workspace(name).map_err(failed)?;
-        let pane = self
-            .start(
-                native,
-                op,
-                native_argv(op, self.claude_settings),
-                Some(path.to_string()),
-                Some(&workspace),
-            )
-            .await?;
-        Ok(json!({
-            "pane": { "pane_id": pane },
-            "workspace_id": format!("{WORKSPACE_PREFIX}{workspace}"),
-            "path": path,
-        }))
+        let (cols, rows) = native_geometry(op)?;
+        let label = op.label.clone().filter(|l| !l.trim().is_empty());
+        let pane = native
+            .create(NewSession {
+                argv: native_argv(op, self.claude_settings),
+                cwd: Some(path.to_string()),
+                label: Some(label.unwrap_or_else(|| name.to_string())),
+                cols,
+                rows,
+                workspace,
+                ..NewSession::default()
+            })
+            .await
+            .map_err(failed)?;
+        Ok(json!({ "pane": { "pane_id": pane }, "path": path }))
     }
 
     async fn apply(&self, native: &NativeProvider, op: &ManageOp) -> Result<Value, ManageError> {
@@ -342,7 +348,7 @@ impl Manager<'_> {
             .as_ref()
             .ok_or_else(|| ManageError::BadRequest("layout.apply needs a layout".into()))?;
         let root = layout.get("root").unwrap_or(layout);
-        let workspace = self.workspace_at(native, op);
+        let workspace = self.workspace_at(native, op)?;
         let mut made = Vec::new();
         let tree = Box::pin(self.build(native, op, root, workspace.as_deref(), &mut made)).await;
         let tree = match tree {
@@ -401,6 +407,38 @@ impl Manager<'_> {
     }
 }
 
+/// A worktree for `branch`, made if it has to be, at `<under>/<repo>/<branch>`.
+fn check_out(cwd: &Path, under: &Path, branch: &str, base: Option<&str>) -> anyhow::Result<String> {
+    let repo = PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?);
+    let path = under
+        .join(base_name(&repo.display().to_string()).unwrap_or_else(|| "repo".into()))
+        .join(branch.replace('/', "-"));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let at = path.display().to_string();
+    let exists = git(
+        &repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_ok();
+    let mut args = vec!["worktree", "add"];
+    match exists {
+        true => args.extend([at.as_str(), branch]),
+        false => {
+            args.extend(["-b", branch, at.as_str()]);
+            args.extend(base);
+        }
+    }
+    git(&repo, &args)?;
+    Ok(at)
+}
+
 /// herdr's `layout.export` shape (#47), with each leaf's directory and command so an apply can
 /// start the same thing again.
 fn exported(native: &NativeProvider, node: &LayoutNode) -> Value {
@@ -444,20 +482,4 @@ fn base_name(path: &str) -> Option<String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty())
-}
-
-fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()?;
-    if !out.status.success() {
-        anyhow::bail!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }

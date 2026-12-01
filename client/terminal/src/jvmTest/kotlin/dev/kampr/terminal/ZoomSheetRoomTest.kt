@@ -63,7 +63,7 @@ private object RoomManage : ManageIo {
 // The real surfaces, with the two edges of the room written down as they are laid out: the header
 // is the number the pane screen measures and hands the terminal, and the key row is where the
 // bottom chrome actually starts. Neither can be read off a semantics node.
-private class Measured(private val real: TerminalSurfaces = TerminalSurfaces()) : PaneSurfaces {
+private class Measured(private val real: TerminalSurfaces = TerminalSurfaces()) : PaneSurfaces by real {
     var headerBottom: Dp? = null
     var keyRowTop: Dp? = null
 

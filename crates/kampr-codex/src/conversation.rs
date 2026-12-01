@@ -94,6 +94,9 @@ impl Conversation for CodexConversation {
         {
             return finish(pump, &herd, &thread_id, &mut emit).await;
         }
+        if !emit(Update::Standing) {
+            return finish(pump, &herd, &thread_id, &mut emit).await;
+        }
 
         loop {
             tokio::select! {

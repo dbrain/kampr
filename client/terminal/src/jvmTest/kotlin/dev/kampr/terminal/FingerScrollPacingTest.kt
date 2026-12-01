@@ -21,15 +21,18 @@ class FingerScrollPacingTest {
 
     private class Pump(val scroll: PaneScroll, val writes: MutableList<Write>, val clock: TestClock)
 
-    private fun ComposeUiTest.pump(): Pump {
+    private fun ComposeUiTest.pump(keys: ScrollKeys = ScrollKeys.Wheel, read: () -> Unit = {}): Pump {
         val writes = mutableListOf<Write>()
-        val clock = TestClock { mainClock.currentTime }
+        val clock = TestClock {
+            read()
+            mainClock.currentTime
+        }
         lateinit var scroll: PaneScroll
         mainClock.autoAdvance = false
         setContent {
             val scope = rememberCoroutineScope()
             scroll = remember {
-                PaneScroll(ScrollKeys.Wheel, scope = scope, clock = clock) { writes += Write(mainClock.currentTime, it) }
+                PaneScroll(keys, scope = scope, clock = clock) { writes += Write(mainClock.currentTime, it) }
             }
         }
         mainClock.advanceTimeByFrame()
@@ -142,6 +145,19 @@ class FingerScrollPacingTest {
         tick(80)
         assertEquals(2, pump.writes.size, "the travel never went out after the reset")
         assertTrue(pump.writes[1].at - pump.writes[0].at >= 60, "the fresh write went inside the jitter band")
+    }
+
+    // A row of a three-row program is queued with no report to land it, and a pump kept waking for it.
+    @Test
+    fun aRemainderNoReportCanLandDoesNotKeepThePumpAwake() = runComposeUiTest {
+        var reads = 0
+        val pump = pump(ScrollKeys.Notch) { reads++ }
+        drag(pump, 4)
+        tick(500)
+        val settled = reads
+        tick(5_000)
+        assertEquals(1, pump.scroll.queued, "there has to be a remainder, or nothing is tested")
+        assertEquals(settled, reads, "the pump went on waking for a row it cannot send")
     }
 
     @Test

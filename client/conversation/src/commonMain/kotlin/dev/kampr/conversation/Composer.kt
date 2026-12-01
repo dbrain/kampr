@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -46,12 +48,15 @@ import dev.kampr.shared.model.BoxEdit
 import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.DeskLine
 import dev.kampr.shared.model.PendingFile
+import dev.kampr.shared.model.attachedIn
 import dev.kampr.shared.model.keepTokensWhole
+import dev.kampr.shared.model.labelsOf
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.platform.acceptsPastedFiles
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Answering
+import dev.kampr.shared.ui.CommandHook
 import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
@@ -72,7 +77,7 @@ import kotlinx.coroutines.delay
 // that cleared the handle by a single dp. The handle is the floor of both paddings now, so
 // retuning either of them for how it looks cannot put a handle under the keys.
 private val SELECTION_HANDLE = 25.dp
-private val FIELD_INSET_X = 16.dp
+internal val FIELD_INSET_X = 16.dp
 private val FIELD_INSET_Y = 12.dp
 
 // How often a line the desk typed while the box's own keys were still coming back is looked at
@@ -165,22 +170,39 @@ fun Composer(
         onDraft(text)
     }
 
-    val labels by rememberUpdatedState(files.mapNotNull { it.label })
+    val named = labelsOf(files, mirror)
+    val labels by rememberUpdatedState(named)
     val labelGone by rememberUpdatedState(onLabelGone)
+
+    fun TextFieldBuffer.settle(before: String): String {
+        val tokens = mirror?.images == true
+        keepTokensWhole(before, asCharSequence().toString(), labels).takeIf { tokens || labels.isNotEmpty() }?.let { (text, caret) ->
+            replace(0, length, text)
+            placeCursorBeforeCharAt(caret)
+        }
+        val after = asCharSequence().toString()
+        labels.filter { it in before && it !in after }.forEach(labelGone)
+        return after
+    }
     val report = remember(onDraft, mirror) {
         InputTransformation {
             val before = originalText.toString()
-            val tokens = mirror?.images == true
-            keepTokensWhole(before, asCharSequence().toString(), labels).takeIf { tokens || labels.isNotEmpty() }?.let { (text, caret) ->
-                replace(0, length, text)
-                placeCursorBeforeCharAt(caret)
-            }
-            val after = asCharSequence().toString()
-            labels.filter { it in before && it !in after }.forEach(labelGone)
+            val after = settle(before)
             onDraft(after)
             edited(before, after)
         }
     }
+
+    fun rewrite(change: TextFieldBuffer.() -> Unit) {
+        val before = value.text.toString()
+        value.edit {
+            change()
+            settle(before)
+        }
+        onDraft(value.text.toString())
+        edited(before, value.text.toString())
+    }
+    val unlabelled = remember(named) { HideLabels(named) }
     // Outside edits are the box's own, never keys for the pane: a label stands for a file the
     // reply carries, and the box stops being the pane's line while it holds one.
     val edit by rememberUpdatedState(onEdit)
@@ -190,7 +212,9 @@ fun Composer(
         snapshotFlow { edits.toList() }.collect { queued ->
             if (queued.isEmpty()) return@collect
             for (next in queued) {
+                val before = value.text.toString()
                 value.edit { applyBoxEdit(next) }
+                if (next is BoxEdit.Whole) labels.filter { it in before && it !in value.text }.forEach(labelGone)
                 edit(next)
             }
             onDraft(value.text.toString())
@@ -221,6 +245,8 @@ fun Composer(
         (typed.isNotBlank() || files.any { it.state is PendingFile.State.Ready }) &&
         files.none { it.state == PendingFile.State.Sending }
     val hard = LocalHardKeyboard.current
+    val replyFocus = remember { FocusRequester() }
+    CommandHook("reply.focus", enabled) { replyFocus.requestFocus() }
     val lateAlt = remember { LateAlt() }
     // Stop takes the send's place the moment the box empties, so a second tap meant for the send
     // would land on it.
@@ -257,14 +283,11 @@ fun Composer(
     // shift and return inserts a line on its own and alt and return inserts nothing at all. Doing
     // both here is what makes the two modifiers the same key to whoever is holding one.
     fun newline() {
-        val before = value.text.toString()
-        value.edit {
+        rewrite {
             val at = selection.min
             replace(selection.min, selection.max, "\n")
             placeCursorBeforeCharAt(at + 1)
         }
-        onDraft(value.text.toString())
-        edited(before, value.text.toString())
     }
 
     // Return sends, and a modifier with it writes the second line — which is what every agent CLI
@@ -300,14 +323,11 @@ fun Composer(
     fun lineEditing(event: KeyEvent): Boolean {
         val key = lineKeyFor(event) ?: return false
         if (event.type == KeyEventType.KeyDown) {
-            val before = value.text.toString()
             val edit = lineEdit(key, value.text, value.selection.min, value.selection.max)
-            value.edit {
+            rewrite {
                 if (edit.to > edit.from) replace(edit.from, edit.to, "")
                 placeCursorBeforeCharAt(edit.from)
             }
-            onDraft(value.text.toString())
-            edited(before, value.text.toString())
         }
         return true
     }
@@ -382,7 +402,6 @@ fun Composer(
         // is already in it, or is about to be.
         val apart = desk?.takeIf { it.text.isNotEmpty() && it.text != typed && mirror?.echoing(it, typed) != true }
         DeskStrip(apart, agent, enabled, { apart?.let(::takeOver) })
-        FileChips(files, onOpenFile, onRemoveFile)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -396,6 +415,10 @@ fun Composer(
                 .edge(tokens.card.takeIf { it.visible } ?: BorderSpec(1.dp, tokens.color.line), field),
         ) {
             activity()
+            FileTiles(attachedIn(typed, files, mirror), onOpenFile) { attached ->
+                val token = attached.label.takeIf { attached.file.label == null }
+                if (token == null) onRemoveFile(attached.file) else rewrite { cut(token) }
+            }
             Row(Modifier.fillMaxWidth().padding(if (oneRow) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (oneRow) {
                     lead()
@@ -415,7 +438,7 @@ fun Composer(
                         !enabled -> "read-only device"
                         else -> answering.note ?: "Reply to ${agent ?: "the agent"}…"
                     }
-                    if (typed.isEmpty()) {
+                    if (unlabelled.shown(typed).isEmpty()) {
                         KText(
                             idle,
                             tokens.type.body,
@@ -426,9 +449,11 @@ fun Composer(
                         state = value,
                         enabled = enabled,
                         inputTransformation = report,
+                        outputTransformation = unlabelled,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 96.dp)
+                            .focusRequester(replyFocus)
                             .onPreviewKeyEvent { onReturn(it) || onUp(it) || lineEditing(it) }
                             .named(if (enabled) "Reply to ${agent ?: "the agent"}" else "Read-only device — replies are refused"),
                         textStyle = tokens.type.body.copy(color = tokens.color.text),
@@ -460,6 +485,11 @@ fun Composer(
             }
         }
     }
+}
+
+private fun TextFieldBuffer.cut(words: String) {
+    val at = asCharSequence().indexOf(words)
+    if (at >= 0) replace(at, at + words.length, "")
 }
 
 // A label goes in at the caret set apart from the words either side, and comes out with the space

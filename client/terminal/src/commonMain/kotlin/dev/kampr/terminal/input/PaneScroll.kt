@@ -22,16 +22,11 @@ enum class ScrollKeys {
     // arrived just before it (#567), which is `land`.
     Wheel,
 
-    // A program that took the mouse and moves a fixed three rows a report: muffit's TUI enables
-    // mouse capture and scrolls its transcript `WHEEL_LINES` (3) a wheel report, with no ramp and no
-    // loss on a change of direction (`muffit-tui/src/keys.rs`). Cursor keys went to its composer and
-    // recalled the operator's input history.
+    // Any other program that took the mouse. A report is taken to move it three rows, a wheel
+    // notch at the desk: muffit's TUI does exactly that (`WHEEL_LINES`, `muffit-tui/src/keys.rs`)
+    // and so does vim. One that moves fewer lags the hand; a report a row ran the others three
+    // times as far as it travelled.
     Notch,
-
-    // A program that took the mouse and is not one of the two above: a report moves it a row, which
-    // scrolls it correctly if not smoothly, so a program nobody has measured degrades in smoothness
-    // rather than breaking.
-    Report,
 
     // Alternate scroll, and the default for everything else: the wheel becomes cursor keys. The
     // caret moves and the view follows it at the edge — which is exactly what herdr does with vim,
@@ -42,26 +37,21 @@ enum class ScrollKeys {
     CursorKeys,
 }
 
-// How far a report moves a program that took the mouse, by name, because that is what is measured
-// and nothing the program says. Claude ramps (#567); muffit's TUI moves a fixed three rows a report.
-// A program in neither gets a row a report, which scrolls it correctly if not smoothly, so a program
-// nobody has measured degrades in smoothness rather than breaking.
+// How far a report moves a program that took the mouse is by name, because it is measured and
+// nothing the program says: Claude ramps (#567).
 private val RAMPS = setOf("claude")
 
-private val FIXED_NOTCH = setOf("muffit")
+// Programs known to take the mouse where nothing reports modes.
+private val TAKES_THE_WHEEL = RAMPS + "muffit"
 
-// herdr labels a muffit TUI pane nothing and names its job `muffit-tui` however it was started
-// (#699), so the job names it. Claude is still named by its label alone: a ring under an unlabelled
-// `claude` job is history to scroll until its label arrives.
-private val BY_JOB = mapOf("muffit-tui" to "muffit")
+// A label arrives after the job it names, and cursor keys sent in between walk Claude's prompt
+// history (#613). herdr labels a muffit TUI pane nothing and names its job `muffit-tui` however it
+// was started (#699); a bare `muffit` is its line REPL, which a report would be typed into.
+private val BY_JOB = mapOf("claude" to "claude", "muffit-tui" to "muffit")
 
 private fun program(agent: String?, cmd: String?): String? = agent ?: BY_JOB[cmd?.substringAfterLast('/')]
 
-private fun tuned(program: String?): ScrollKeys? = when (program) {
-    in RAMPS -> ScrollKeys.Wheel
-    in FIXED_NOTCH -> ScrollKeys.Notch
-    else -> null
-}
+private fun reported(program: String?): ScrollKeys = if (program in RAMPS) ScrollKeys.Wheel else ScrollKeys.Notch
 
 private const val NOTCH_ROWS = 3
 
@@ -83,14 +73,14 @@ private const val NOTCH_ROWS = 3
 // minute after the agent quit.
 fun paneScrollKeys(agent: String?, cmd: String?, modes: PaneModes? = null): ScrollKeys? = when {
     modes != null -> when {
-        modes.tracksMouse -> if (modes.mouseSgr) tuned(program(agent, cmd)) ?: ScrollKeys.Report else null
+        modes.tracksMouse -> if (modes.mouseSgr) reported(program(agent, cmd)) else null
         modes.altScreen && modes.altScroll -> ScrollKeys.CursorKeys
         else -> null
     }
 
     cmd == null -> null
 
-    else -> tuned(program(agent, cmd)) ?: ScrollKeys.CursorKeys
+    else -> program(agent, cmd).let { if (it in TAKES_THE_WHEEL) reported(it) else ScrollKeys.CursorKeys }
 }
 
 // Whether the wheel goes to the program while Kampr holds a ring for the pane. The ring under a
@@ -104,11 +94,13 @@ fun paneScrollKeys(agent: String?, cmd: String?, modes: PaneModes? = null): Scro
 // the conversation itself (#588), so a ring under a labelled Claude is history to scroll.
 private val HOLDS_THE_SCREEN = setOf("muffit")
 
-fun paneWheelBeatsTheRing(agent: String?, cmd: String?, modes: PaneModes?): Boolean = modes != null || program(agent, cmd) in HOLDS_THE_SCREEN
+// **Any other job does where herdr has `hidden` the ring Kampr still holds**: it answers no rows for
+// as long as the alternate screen is up (#244, #293), which is how less and vim are told from a build.
+fun paneWheelBeatsTheRing(agent: String?, cmd: String?, modes: PaneModes?, hidden: Boolean = false): Boolean = modes != null || (hidden && cmd != null) || program(agent, cmd) in HOLDS_THE_SCREEN
 
 // SGR (`?1006h`): a wheel is a press with no release — 64 up, 65 down — at 1-based cell coordinates.
 internal fun scrollReport(keys: ScrollKeys, up: Boolean, col: Int, row: Int): String = when (keys) {
-    ScrollKeys.Wheel, ScrollKeys.Notch, ScrollKeys.Report -> "\u001b[<${if (up) 64 else 65};${col + 1};${row + 1}M"
+    ScrollKeys.Wheel, ScrollKeys.Notch -> "\u001b[<${if (up) 64 else 65};${col + 1};${row + 1}M"
     ScrollKeys.CursorKeys -> if (up) "\u001bOA" else "\u001bOB"
 }
 
@@ -122,7 +114,7 @@ internal fun scrollReport(keys: ScrollKeys, up: Boolean, col: Int, row: Int): St
 internal class Landing(val rows: Int, val ramp: Double?)
 
 internal fun ScrollKeys.land(count: Int, reversed: Boolean, ramp: Double? = null): Landing = when (this) {
-    ScrollKeys.CursorKeys, ScrollKeys.Report -> Landing(count, null)
+    ScrollKeys.CursorKeys -> Landing(count, null)
 
     ScrollKeys.Notch -> Landing(count * NOTCH_ROWS, null)
 
@@ -182,10 +174,10 @@ private const val UNANSWERED_MS = 150L
 // Positive is into history — the same sense `TerminalViewState.scrollY` uses — so a finger pulled
 // *down* the screen asks for what is above it, and that is a scroll *up*.
 //
-// **A drag goes out as whole writes and the wheel does not.** Each write carries every row the
-// finger travelled since the last, turned into however many reports land that many rows, so the
-// program's view keeps up with the finger and nothing is left to trickle out once it lifts. While
-// the finger keeps moving a write goes out every tick with Claude's ramp carried across them; when
+// **A drag goes out as whole writes, and so does a wheel over Claude.** Each write carries every row
+// the hand travelled since the last, turned into however many reports land that many rows, so the
+// program's view keeps up with the hand and nothing is left to trickle out once it stops. While
+// it keeps moving a write goes out every tick with Claude's ramp carried across them; when
 // it slows past what one carried report is worth, the ramp is let reset before the next. `scope`
 // is what releases them; without one the rows only move when [`drain`] is called, which is how a
 // test drives it without a clock.
@@ -212,10 +204,13 @@ class PaneScroll(
     private val cap = keys.land(MAX_REPORTS, reversed = false).rows
 
     // Whole rows, because the fractions a trackpad hands over are carried by the wheel until they
-    // make one: a report for every tiny delta ran Claude's view a row per event. Unpaced: a hand
-    // makes 10-30 detents a second, and the ramp is what Claude does for a wheel spun fast.
+    // make one: a report for every tiny delta ran Claude's view a row per event.
     fun wheel(rows: Int, col: Int, row: Int) {
         if (rows == 0) return
+        if (keys == ScrollKeys.Wheel) {
+            queue(rows, col, row)
+            return
+        }
         if (lastUp != (rows > 0)) overshot = 0
         lastUp = rows > 0
         val reports = if (keys == ScrollKeys.Notch) notches(abs(rows)) else abs(rows)
@@ -232,16 +227,20 @@ class PaneScroll(
         val owed = rows - overshot
         val reports = if (owed <= 0) 0 else (owed + NOTCH_ROWS - 1) / NOTCH_ROWS
         overshot = reports * NOTCH_ROWS - owed
-        return reports
+        return reports.coerceAtMost(MAX_REPORTS)
     }
 
     fun refused(distance: Float, step: Float, col: Int, row: Int) {
         if (step <= 0f) return
-        atCol = col
-        atRow = row
         carried += distance
         val rows = (carried / step).toInt()
         carried -= rows * step
+        queue(rows, col, row)
+    }
+
+    private fun queue(rows: Int, col: Int, row: Int) {
+        atCol = col
+        atRow = row
         trace?.travelled(rows)
         pending = (pending + rows).coerceIn(-cap, cap)
         start()
@@ -284,8 +283,7 @@ class PaneScroll(
         pump = where.launch {
             // The first write of a gesture is not made to wait: the gap is between writes, not a
             // delay on the answer.
-            while (pending != 0) {
-                write(carry = false)
+            while (write(carry = false)) {
                 do {
                     delay(TICK_MS)
                 } while (wrote.elapsedNow().inWholeMilliseconds <= CARRY_MS && write(carry = true))
@@ -299,6 +297,12 @@ class PaneScroll(
                 unanswered.cancel()
             }
         }
+    }
+
+    // Travel queued for a program that has gone would be typed at whatever took its place.
+    fun close() {
+        pump?.cancel()
+        pending = 0
     }
 
     // A gesture's leftover fraction of a row is its own. Carried into the next one, the first row

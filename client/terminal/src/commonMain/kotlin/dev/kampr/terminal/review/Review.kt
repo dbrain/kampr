@@ -9,6 +9,7 @@ class ReviewSurface(
     private val rows: SurfaceRows,
     private val logical: LogicalText,
     val cursorIndex: Int,
+    val herdr: Boolean,
 ) {
     val total: Int get() = rows.total
     val historyRows: Int get() = rows.historyRows
@@ -60,9 +61,12 @@ fun historyEdgeSpoken(surface: ReviewSurface): String = when (historyEdge(surfac
 
     HistoryEdge.Whole -> "Top of the history. The record starts here."
 
-    HistoryEdge.Clipped ->
+    HistoryEdge.Clipped -> if (surface.herdr) {
         "Top of the history. Older output was never captured — herdr hands back at most 1000 " +
             "lines and cannot be asked for more."
+    } else {
+        "Top of the history. Older output was never captured."
+    }
 
     HistoryEdge.Discarded ->
         "Top of the history. ${surface.fromTop} rows above this were discarded when output " +
@@ -79,8 +83,8 @@ fun historyWarning(surface: ReviewSurface): String? = when (historyEdge(surface)
             "is running, and what ran before it is no longer this pane's history"
 
     HistoryEdge.Clipped ->
-        "history is clipped — output older than this scrolled away before Kampr was watching, " +
-            "and herdr caps a read at 1000 lines"
+        "history is clipped — output older than this scrolled away before Kampr was watching" +
+            if (surface.herdr) ", and herdr caps a read at 1000 lines" else ""
 
     HistoryEdge.Discarded ->
         "history is broken — ${surface.fromTop} rows were discarded here because output outran " +

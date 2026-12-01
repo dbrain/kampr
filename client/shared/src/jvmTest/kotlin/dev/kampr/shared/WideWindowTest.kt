@@ -233,7 +233,7 @@ class WideWindowTest {
         setContent {
             Themed {
                 Box(Modifier.fillMaxSize()) {
-                    AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {})
+                    AppearanceScreen(themeOf("soft").id, ThemeMode.Dark, {}, {}, {}, {}, {})
                 }
             }
         }

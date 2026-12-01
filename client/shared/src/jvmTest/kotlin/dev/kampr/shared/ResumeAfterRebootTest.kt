@@ -4,15 +4,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.Fold
+import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.net.Endpoint
@@ -25,7 +38,10 @@ import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.ManageIo
 import dev.kampr.shared.ui.MenuAnchor
+import dev.kampr.shared.ui.NO_FOLD
+import dev.kampr.shared.ui.OnFold
 import dev.kampr.shared.ui.Screen
+import dev.kampr.shared.util.displayArgv
 import dev.kampr.shared.wire.ResumeRecord
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Wire
@@ -35,12 +51,24 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val HUB = "01JHUB"
 private const val PEER = "01JPEER"
 
 private val NVIM = ResumeRecord("01k8/74877", "work", listOf("/usr/bin/nvim", "-S", "/home/u/s.vim"), "/home/u/dev")
+private val SHELL = ResumeRecord("s1/shell", "build box", listOf("/usr/bin/zsh", "-l"), "/home/u/dev", true, 1_796_000_000L - 3 * 3600, "My API")
 private val SNEAKY = ResumeRecord("01k9/1", null, listOf("sh", "-c", "echo hi; \$(reboot)"), null)
+
+private val LONG = ResumeRecord(
+    "01k9/2",
+    null,
+    listOf("cargo", "test", "-p", "kampr-native", "--test", "it", "--", "shells::what_is_kept_is_private", "resume::auto", "--nocapture"),
+    "/home/u/dev/kampr",
+)
+
+private fun many(n: Int): List<ResumeRecord> = List(n) { ResumeRecord("01k9/$it", null, listOf("job$it", "-v"), "/srv") }
 
 private const val HERD_JSON = """{"t":"herd","nodes":[
   {"id":"$HUB","name":"hub","kind":"local","online":true,"native":true,"resume":true},
@@ -73,10 +101,10 @@ private fun ComposeUiTest.count(label: String): Int = onAllNodesWithContentDescr
 @OptIn(ExperimentalTestApi::class)
 class ResumeAfterRebootTest {
     @Composable
-    private fun Portrait(manage: ManageIo) {
+    private fun Portrait(manage: ManageIo, now: Double = 0.0, folds: Folds = Folds(), onFold: OnFold = NO_FOLD) {
         CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
             Box(Modifier.size(420.dp, 3000.dp)) {
-                HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null)
+                HerdPortrait(HERD, ConnectionStatus.Live("full"), now, 12.0, emptyList(), {}, null, folds = folds, onFold = onFold)
             }
         }
     }
@@ -91,13 +119,133 @@ class ResumeAfterRebootTest {
     }
 
     @Test
+    fun aShellIsNamedByItsLabelItsDirectoryAndHowLongAgoItEnded() = runComposeUiTest {
+        val manage = Offering(mapOf(HUB to listOf(SHELL, SHELL.copy(id = "s2/shell", label = null, workspace = null))))
+        setContent { Portrait(manage, now = 1_796_000_000_000.0) }
+        assertEquals(1, count("build box, in ~/dev, shell, 3h ago, in workspace My API"))
+        assertEquals(1, count("zsh, in ~/dev, shell, 3h ago"))
+        onNodeWithContentDescription("Resume build box").performClick()
+        onNodeWithContentDescription("Dismiss zsh").performClick()
+        assertEquals(listOf(HUB to "s1/shell"), manage.resumed)
+        assertEquals(listOf(HUB to "s2/shell"), manage.dismissed)
+    }
+
+    @Test
     fun resumeAndDismissAskTheMachineTheRecordIsOn() = runComposeUiTest {
-        val manage = Offering(mapOf(HUB to listOf(NVIM)))
+        val manage = Offering(mapOf(HUB to listOf(NVIM.copy(argv = listOf("nvim", "-S", "s.vim")))))
         setContent { Portrait(manage) }
         onNodeWithContentDescription("Resume nvim").performClick()
         onNodeWithContentDescription("Dismiss nvim").performClick()
         assertEquals(listOf(HUB to NVIM.id), manage.resumed)
         assertEquals(listOf(HUB to NVIM.id), manage.dismissed)
+    }
+
+    @Test
+    fun aCommandTheRowCannotShowWholeIsOpenedByTheFirstPressAndRunByAnother() = runComposeUiTest {
+        val manage = Offering(mapOf(HUB to listOf(LONG)))
+        setContent { Portrait(manage) }
+        val chip = onNodeWithContentDescription("Resume cargo").fetchSemanticsNode().boundsInRoot.center
+        repeat(2) {
+            onRoot().performTouchInput { click(chip) }
+            waitForIdle()
+            assertEquals(emptyList(), manage.resumed, "a second press in the same place is not a reading")
+            if (it == 0) {
+                onNodeWithText(displayArgv(LONG.argv)).assertIsDisplayed()
+                onNodeWithText("in ~/dev/kampr").assertIsDisplayed()
+            }
+        }
+        onNodeWithContentDescription("Resume cargo").performClick()
+        onNodeWithContentDescription("Run cargo as shown").performClick()
+        assertEquals(listOf(HUB to LONG.id), manage.resumed)
+    }
+
+    @Test
+    fun aRowOpensToAllOfItAndOneAtATime() = runComposeUiTest {
+        val manage = Offering(mapOf(HUB to listOf(NVIM, SHELL)))
+        setContent { Portrait(manage, now = 1_796_000_000_000.0) }
+        onNodeWithContentDescription("build box, in", substring = true).performClick()
+        onNodeWithText("in ~/dev").assertIsDisplayed()
+        onNodeWithText("workspace My API").assertIsDisplayed()
+        onNodeWithContentDescription("nvim, in", substring = true).performClick()
+        onNodeWithText("workspace My API").assertDoesNotExist()
+        onNodeWithText("/usr/bin/nvim -S /home/u/s.vim").assertIsDisplayed()
+        onNodeWithContentDescription("nvim, in", substring = true).performClick()
+        onNodeWithText("/usr/bin/nvim -S /home/u/s.vim").assertDoesNotExist()
+        onNodeWithContentDescription("build box, in", substring = true).performClick()
+        onNodeWithContentDescription("Resume build box as shown").performClick()
+        assertEquals(listOf(HUB to SHELL.id), manage.resumed)
+    }
+
+    @Test
+    fun threeAreShownAndTheRestAreOnePressAway() = runComposeUiTest {
+        setContent { Portrait(Offering(mapOf(HUB to many(8)))) }
+        assertEquals(1, count("Resume after reboot on hub, 8"))
+        assertEquals(3, count("Resume job"))
+        onNodeWithContentDescription("Show 5 more to resume on hub").performClick()
+        assertEquals(8, count("Resume job"))
+        onNodeWithContentDescription("Show fewer to resume on hub").performClick()
+        assertEquals(3, count("Resume job"))
+    }
+
+    @Test
+    fun threeOrFewerAreAllShownWithNothingToOpen() = runComposeUiTest {
+        setContent { Portrait(Offering(mapOf(HUB to many(3)))) }
+        assertEquals(3, count("Resume job"))
+        assertEquals(0, count("more to resume"))
+    }
+
+    @Test
+    fun dismissingThemAllIsAskedTwice() = runComposeUiTest {
+        val manage = Offering(mapOf(HUB to many(8)))
+        setContent { Portrait(manage) }
+        onNodeWithContentDescription("Dismiss all on hub").performClick()
+        assertEquals(emptyList(), manage.dismissed)
+        onNodeWithContentDescription("Yes, dismiss all 8 on hub").performClick()
+        assertEquals(many(8).map { HUB to it.id }, manage.dismissed)
+    }
+
+    @Test
+    fun oneRecordHasOnlyItsOwnDismiss() = runComposeUiTest {
+        setContent { Portrait(Offering(mapOf(HUB to listOf(NVIM)))) }
+        assertEquals(0, count("Dismiss all"))
+    }
+
+    @Test
+    fun theGroupFoldsToItsCount() = runComposeUiTest {
+        var folds by mutableStateOf(Folds())
+        setContent { Portrait(Offering(mapOf(HUB to many(8))), folds = folds, onFold = { node, fold, open -> folds = folds.with(node, fold, open) }) }
+        onNodeWithContentDescription("Resume after reboot on hub, 8").performClick()
+        assertEquals(0, count("Resume job"))
+        assertEquals(1, count("Resume after reboot on hub, 8"))
+        onNodeWithContentDescription("Resume after reboot on hub, 8").performClick()
+        assertEquals(3, count("Resume job"))
+    }
+
+    @Test
+    fun aFoldedGroupStaysFoldedOnThisDevice() {
+        val prefs = MemoryPrefs()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val first = AppState(scope, KamprStore(), prefs, null, NoPush())
+            assertTrue(first.folds.open(HUB, Fold.Resume))
+            first.fold(HUB, Fold.Resume, false)
+            val again = AppState(scope, KamprStore(), prefs, null, NoPush())
+            assertFalse(again.folds.open(HUB, Fold.Resume))
+            assertTrue(again.folds.open(PEER, Fold.Resume))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun everyControlIsAFingersSizeOnAPhone() = runComposeUiTest {
+        setContent { Portrait(Offering(mapOf(HUB to many(8)))) }
+        for (label in listOf("Resume after reboot on hub, 8", "Dismiss all on hub", "Resume job0", "Dismiss job0", "job0, in", "Show 5 more")) {
+            val box = onNodeWithContentDescription(label, substring = true).getUnclippedBoundsInRoot()
+            assertTrue(box.height >= 40.dp && box.width >= 40.dp, "$label is ${box.width} by ${box.height}")
+        }
+        val row = onNodeWithContentDescription("job0, in", substring = true).getUnclippedBoundsInRoot()
+        assertTrue(row.height <= 52.dp, "one row is ${row.height}")
     }
 
     @Test

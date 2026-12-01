@@ -16,7 +16,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// The child's config and key, written from what its host handed it. The host is the authority on
 /// both, so they are rewritten whenever they differ and everything else an operator set is kept.
 pub fn prepare(config_dir: &Path, state_dir: Option<&Path>, spec: &PeerStdio) -> Result<(Config, PathBuf)> {
-    let mut config = match Config::load(config_dir) {
+    let config = match Config::load(config_dir) {
         Ok(config) => config,
         Err(crate::ConfigError::Missing(_)) => {
             let mut fresh = Config::bootstrap(&spec.node_name);
@@ -26,6 +26,16 @@ pub fn prepare(config_dir: &Path, state_dir: Option<&Path>, spec: &PeerStdio) ->
         }
         Err(e) => return Err(e.into()),
     };
+    settle(config, config_dir, state_dir, spec)
+}
+
+/// `config` as the child its host says it is, written to the child's own directories.
+pub fn settle(
+    mut config: Config,
+    config_dir: &Path,
+    state_dir: Option<&Path>,
+    spec: &PeerStdio,
+) -> Result<(Config, PathBuf)> {
     config.node_id = spec.node_id.clone();
     config.node_name = spec.node_name.clone();
     config.config_dir = config_dir.display().to_string();

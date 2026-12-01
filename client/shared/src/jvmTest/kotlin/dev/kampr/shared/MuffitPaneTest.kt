@@ -28,6 +28,7 @@ import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.MenuAnchor
 import dev.kampr.shared.ui.PaneActionsSheet
 import dev.kampr.shared.ui.PaneCard
@@ -72,7 +73,7 @@ private const val HERD = """
 
 private fun muffit(): PaneInfo = (Wire.decode(HERD) as ServerMsg.Herd).panes.single()
 
-private class Probe : PaneSurfaces {
+private class Probe : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier.named(TERMINAL_SURFACE))
 

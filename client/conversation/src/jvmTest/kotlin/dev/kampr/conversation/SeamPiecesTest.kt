@@ -41,6 +41,7 @@ import dev.kampr.shared.wire.Queued
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SessionFacts
 import dev.kampr.shared.wire.Task
+import dev.kampr.shared.wire.TaskEnd
 import dev.kampr.shared.wire.Trouble
 import dev.kampr.shared.wire.TroubleFix
 import dev.kampr.shared.wire.TroubleRetry
@@ -320,6 +321,39 @@ class SeamPiecesTest {
         val said = texts()
         assertTrue(said.contains("shell · running 8m 6s"), said.toString())
         assertTrue(said.none { PANE_ID in it }, said.toString())
+    }
+
+    // A phone's task sheet stood at "waiting for output" for a shell that ended two hours before.
+    @Test
+    fun theTaskSheetSaysWhatBecameOfOutputThatDidNotCome() = runComposeUiTest {
+        val task = SEAM_TASKS[1]
+        val store = seamStore(ServerMsg.ConvoTasks(PANE_ID, SEAM_TASKS))
+        val pane = store.pane(PANE_ID)
+        RecordingIo.sent.clear()
+        seamScreen(PORTRAIT) { TaskOutputSheet(pane, task, RecordingIo, Breakpoint.Portrait, onDismiss = {}, now = SEAM_NOW) }
+        fun says(words: String) {
+            waitForIdle()
+            assertTrue(texts().contains(words), "$words: ${texts()}")
+        }
+        fun asked() = RecordingIo.sent.count { it == ClientMsg.ConvoFollow(PANE_ID, task.id, 0) }
+        says("waiting for output")
+        assertEquals(1, asked())
+        store.accept(ServerMsg.Failure("not_found", "no conversation open for this pane", PANE_ID))
+        says("its output could not be opened")
+        assertEquals(null, store.failure.value)
+
+        store.accept(ServerMsg.ConvoAbilities(PANE_ID, SEAM_HEADLESS))
+        waitForIdle()
+        assertEquals(2, asked(), "a conversation opened again has no follow in it")
+        says("waiting for output")
+        store.accept(ServerMsg.ConvoTask(PANE_ID, task.id, 4096, "tail line\n", start = true))
+        says("tail line")
+        says("earlier output is not shown")
+        store.accept(ServerMsg.ConvoTask(PANE_ID, task.id, 0, "", start = true, ended = TaskEnd(true, "its output is gone")))
+        says("ended: its output is gone")
+        assertTrue(texts().none { it == "waiting for output" || it == "no output" }, texts().toString())
+        store.accept(ServerMsg.ConvoTask(PANE_ID, task.id, 0, "", start = true, ended = TaskEnd(true)))
+        says("no output")
     }
 
     // An operator's screenshot of a muffit pane: the facts were drawn under the gesture handle, below

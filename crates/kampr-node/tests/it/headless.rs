@@ -248,6 +248,22 @@ async fn a_headless_panes_composer_send_and_answer_reach_the_child() {
     s.end().await;
 }
 
+/// The client may hold a task, a trouble or a question from before it was away, and a source with
+/// none of them has nothing to say of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_headless_pane_opened_again_says_what_no_longer_stands() {
+    let mut s = Headless::start(json!([init(), done()])).await;
+    for _ in 0..2 {
+        s.client.others.clear();
+        s.open().await;
+        assert_eq!(s.client.reply("convo.tasks").await["tasks"], json!([]));
+        assert!(s.client.reply("convo.trouble").await["trouble"].is_null());
+        assert_eq!(s.client.reply("convo.live").await["live"]["text"], "");
+        assert!(s.client.reply("pending").await["question"].is_null());
+    }
+    s.end().await;
+}
+
 fn allow(remember: bool) -> Value {
     json!({ "allow": { "input": null, "remember": remember } })
 }

@@ -11,7 +11,7 @@ fn local(id: &Value) -> String {
 }
 
 impl Client {
-    async fn made(&mut self, op: Value) -> (Value, Value) {
+    pub(super) async fn made(&mut self, op: Value) -> (Value, Value) {
         let ack = self.manage(op.clone()).await;
         assert_eq!(ack["ok"], json!(true), "{op}: {ack}");
         let id = ack["id"]
@@ -89,10 +89,11 @@ async fn a_workspace_holds_tabs_of_kampr_sessions_and_keeps_them_across_a_restar
     }
 }
 
-/// An agent is a Kampr session running its harness: beside the pane it was started from, the way
-/// herdr starts one, and offered only where its binary is on the node's PATH.
+/// An agent is a Kampr session running its harness: in the directory and the workspace of the pane
+/// it was started from, split beside it only where a direction asks, and offered only where its
+/// binary is on the node's PATH.
 #[tokio::test]
-async fn an_agent_starts_as_a_kampr_session_beside_the_pane_and_only_where_it_is_installed() {
+async fn an_agent_starts_on_its_own_unless_a_direction_is_asked_for_and_only_where_it_is_installed() {
     let h = Harness::start_with(Harness::home(), |c| {
         let bin = PathBuf::from(&c.native.worktrees).with_file_name("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -115,7 +116,7 @@ async fn an_agent_starts_as_a_kampr_session_beside_the_pane_and_only_where_it_is
     );
 
     let (_, shell) = client
-        .made(json!({ "op": "workspace.create", "label": "work" }))
+        .made(json!({ "op": "workspace.create", "label": "work", "cwd": h.work() }))
         .await;
     let (_, agent) = client
         .made(json!({ "op": "agent.start", "kind": "claude", "at": shell["id"], "args": ["--resume"] }))
@@ -125,7 +126,29 @@ async fn an_agent_starts_as_a_kampr_session_beside_the_pane_and_only_where_it_is
     let id = agent["id"].as_str().unwrap().to_string();
     client.watch(&id, false).await;
     client.shows(&id, "fake claude --resume").await;
-    client.pane(&id, |p| p["tab_id"] == shell["tab_id"]).await;
+    let tab = client
+        .manage(json!({ "op": "layout.export", "at": shell["tab_id"] }))
+        .await;
+    assert_eq!(
+        tab["layout"]["root"]["type"], "pane",
+        "nobody asked for a split: {tab}"
+    );
+    assert_eq!(resolved(&agent["cwd"]), std::fs::canonicalize(h.work()).unwrap());
+
+    let (_, beside) = client
+        .made(json!({ "op": "agent.start", "kind": "claude", "at": shell["id"], "direction": "down" }))
+        .await;
+    client
+        .pane(beside["id"].as_str().unwrap(), |p| p["tab_id"] == shell["tab_id"])
+        .await;
+
+    let stale = client
+        .manage(json!({ "op": "agent.start", "kind": "claude", "workspace": "kw:gone" }))
+        .await;
+    assert!(
+        stale["message"].as_str().unwrap_or_default().contains("kw:gone"),
+        "{stale}"
+    );
 
     let missing = client
         .manage(json!({ "op": "agent.start", "kind": "codex" }))
@@ -137,7 +160,12 @@ async fn an_agent_starts_as_a_kampr_session_beside_the_pane_and_only_where_it_is
     );
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+// macOS's /tmp is a link to /private/tmp, and a pane's cwd may come back by either name.
+pub(super) fn resolved(cwd: &Value) -> PathBuf {
+    std::fs::canonicalize(cwd.as_str().expect("a cwd")).expect("a cwd that exists")
+}
+
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -152,16 +180,17 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// A worktree is a branch checked out beside the repo and a workspace named for it, laid out as
-/// herdr lays its own out (#617): `<repo>/<branch>` with a slash in the branch made a dash.
-#[tokio::test]
-async fn a_worktree_is_a_checkout_and_a_workspace_named_for_its_branch() {
-    let h = Harness::start().await;
+pub(super) fn repo(h: &Harness) -> PathBuf {
     let repo = h.work().join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
+    repo_at(&repo);
+    repo
+}
+
+pub(super) fn repo_at(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    git(repo, &["init", "-q"]);
     git(
-        &repo,
+        repo,
         &[
             "-c",
             "user.name=t",
@@ -174,29 +203,69 @@ async fn a_worktree_is_a_checkout_and_a_workspace_named_for_its_branch() {
             "init",
         ],
     );
+}
+
+/// A worktree is a branch checked out beside the repo, laid out as herdr lays its own out (#617):
+/// `<repo>/<branch>` with a slash in the branch made a dash. The session in it stands alone,
+/// labelled for the branch, unless a workspace is named.
+#[tokio::test]
+async fn a_worktree_is_a_checkout_and_a_loose_session_unless_a_workspace_is_named() {
+    let h = Harness::start().await;
+    let repo = repo(&h);
     let mut client = h.client().await;
 
     let (_, pane) = client
         .made(json!({ "op": "worktree.create", "cwd": repo, "branch": "feat/y" }))
         .await;
-    // macOS's /tmp is a link to /private/tmp, and a pane's cwd may come back by either name.
-    let resolved = |cwd: &serde_json::Value| {
-        std::fs::canonicalize(cwd.as_str().expect("a cwd")).expect("a cwd that exists")
-    };
     let path = std::fs::canonicalize(
         PathBuf::from(&h.node.config.native.worktrees)
             .join("repo")
             .join("feat-y"),
     )
     .expect("the worktree");
-    assert_eq!(pane["workspace"], "feat-y", "{pane}");
+    assert!(pane["workspace_id"].is_null(), "{pane}");
+    assert_eq!(pane["label"], "feat/y", "{pane}");
     assert_eq!(resolved(&pane["cwd"]), path, "{pane}");
     assert!(git(&repo, &["worktree", "list"]).contains(&path.display().to_string()));
     assert!(git(&path, &["branch", "--show-current"]).trim() == "feat/y");
 
     let (_, again) = client.made(json!({ "op": "worktree.open", "path": path })).await;
-    assert_eq!(again["workspace"], "feat-y", "{again}");
+    assert!(again["workspace_id"].is_null(), "{again}");
+    assert_eq!(again["label"], "feat/y", "{again}");
     assert_eq!(resolved(&again["cwd"]), path, "{again}");
+
+    let (_, shell) = client
+        .made(json!({ "op": "workspace.create", "label": "api", "cwd": repo }))
+        .await;
+    let (_, found) = client
+        .made(
+            json!({ "op": "worktree.create", "at": shell["id"], "branch": "found", "label": "by the pane" }),
+        )
+        .await;
+    assert!(
+        found["workspace_id"].is_null(),
+        "a pane only says which repository: {found}"
+    );
+    assert_eq!(found["label"], "by the pane", "{found}");
+
+    for op in [
+        json!({ "op": "worktree.create", "cwd": repo, "branch": "named", "workspace": shell["workspace_id"] }),
+        json!({ "op": "worktree.create", "cwd": repo, "branch": "aimed", "at": shell["workspace_id"] }),
+        json!({ "op": "worktree.open", "path": path, "workspace": "api" }),
+    ] {
+        let (_, joined) = client.made(op.clone()).await;
+        assert_eq!(joined["workspace_id"], shell["workspace_id"], "{op}: {joined}");
+    }
+    for op in [
+        json!({ "op": "native.create", "node": NODE, "workspace": "kw:gone" }),
+        json!({ "op": "worktree.open", "path": path, "workspace": format!("{NODE}/kw:gone") }),
+    ] {
+        let refused = client.manage(op.clone()).await;
+        assert_eq!(refused["ok"], json!(false), "{op}: {refused}");
+    }
+    let spaces: Value =
+        serde_json::from_slice(&std::fs::read(h.root().join("workspaces.json")).unwrap()).unwrap();
+    assert_eq!(spaces, json!({ "api": "api" }), "a stale id made a workspace");
 }
 
 /// A tab's split tree goes out in the shape herdr's `layout.export` has (#47) and comes back as a

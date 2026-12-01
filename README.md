@@ -17,6 +17,11 @@ running at your desk.
   reconstructs the grid exactly — truecolour, cursor, hyperlinks and all.
 - **A conversation view for agents.** Claude, Codex and Antigravity transcripts render as real markdown, so a
   table is a table. This is the default view for agent panes.
+- **A terminal font per device.** Settings → Appearance picks JetBrains Mono (the default) or Hack; the
+  open terminals change under you.
+- **A code font per device.** The same screen picks the face code is set in across conversations: the
+  theme's own (the default), JetBrains Mono or IBM Plex Mono. Ligatures stay off, so a diff shows
+  `=>` and `!=` as they were typed.
 - **Looking never reshapes.** Kampr observes and types; watching a pane cannot change it, however
   small the screen. Small screens are handled with zoom, pan and the conversation view, so the desk
   you come back to is the desk you left. There is one deliberate exception, behind a panel and a
@@ -346,6 +351,10 @@ into a confirmed one.
 Check from the hub with `kampr mesh list`, and cut one off with `kampr mesh revoke laptop` — which
 drops the live link within seconds rather than waiting for the next handshake.
 
+A machine you can ssh to needs no service of its own: with kampr installed there,
+`kampr ssh add user@host` on the hub runs it over your ssh
+([docs/15](docs/15-mesh-deployment.md#a-machine-reached-over-ssh)).
+
 ### 6. Pair your phone
 
 Open the hub's URL, and pair with a code from `kampr setup` (interactive) or `kampr pair`. Use
@@ -415,6 +424,7 @@ installed the app.
 | `kampr pair [--readonly]` | A pairing code, without the menu |
 | `kampr recover` | Get back in when no paired device is left |
 | `kampr mesh invite / join / list / revoke / forget` | Join hosts into one herd |
+| `kampr ssh add / list / remove` | Machines this node runs over your own ssh, with no service of their own |
 | `kampr service install / uninstall / status` | The user service that keeps the node running |
 | `kampr service refresh` | Rewrite an installed launchd agent from this build's template and reload it; `kampr update` runs it |
 | `kampr` | **No subcommand: open this machine's herd in the terminal.** Exactly as bare `herdr` opens a session |
@@ -433,7 +443,14 @@ Results are numbered: press the digit to go there, or use the arrows and enter. 
 it is the sidebar, numbered, which is the way out of a terminal without the mouse. Without a
 keyboard, the search bar at the top of the herd list and the sidebar opens the same thing. Because
 the palette takes `ctrl+K`, readline's kill-to-end moved to `ctrl+shift+K`, in the terminal and in
-the reply box alike.
+the reply box alike. On a Mac only `⌘K` is taken and `ctrl+K` is the shell's.
+
+The same box runs commands: they are listed with their keys, and `>` in front of what you type shows
+nothing else. `ctrl+shift+;` opens it that way and `ctrl+/` lists every key (`⌘` for `ctrl` on a Mac).
+**Settings → Keyboard** changes them, for this device: record a new chord, clear one, reset one or
+all, and take a chord from the command that has it. A chord a shell or a text field needs, or one a
+browser keeps for itself, is refused with the reason. A chord whose command can do nothing on the
+screen in front of you is left to whatever has the focus.
 
 ### The terminal client
 
@@ -455,12 +472,13 @@ the moment a dial to it lands; if the hub turns the device away, the pair row co
 A hub on an https domain never expires a device, as a browser's never does; only a node reached by
 bare IP puts one on `auth.token_days`.
 
-`prefix g` jumps to any pane on any node by a few letters of its title, workspace or machine, and
+`alt+g` (or `prefix g`) jumps to any pane on any node by a few letters of its title, workspace or machine, and
 opens a container's panel by its name, image, compose project or service ([docs/19](./docs/19-docker.md));
 with nothing typed it lists the panes last visited first, and `1`–`9` (or `alt+1`–`9` once something is
 typed) or a click opens one. `kampr` reopens on the pane it was last showing, and remembers the
 sidebar's order, in `tui.toml` beside `client.toml`. The sidebar's header switches between `grouped`
-(node, workspace, pane) and `priority` (blocked first), by click or `o` in the navigator. The wheel
+(node, workspace, pane) and `priority` (blocked first), by click or `o` in the navigator. `K` and `J` there move a machine up and down, for every client
+of the hub. The wheel
 scrolls kampr's own scrollback, and over a full-screen program with none, such as Claude Code,
 `less` or `vim`, it scrolls the program.
 
@@ -469,8 +487,9 @@ herdr's `[ui.toast]` does. kampr's own `[toast]` in `tui.toml` (`delivery = "off
 "system"`, `delay_seconds`) says how; on a desk with herdr and no such section, herdr's `[ui.toast]`
 is followed; with neither it is a terminal notification after a second. `KAMPR_TUI_TOAST` overrides
 the delivery. `ctrl+v` sends the clipboard's picture to
-the pane's agent, as `herdr --remote` does; pasting or dropping a picture file's path sends that
-file. Either lands as a file on the pane's own machine.
+the pane's agent, as `herdr --remote` does; dropping picture files, or pasting their paths, sends
+those. Each lands as a file on the pane's own machine. In a conversation they are held in the reply
+box as `[image 1: name]`, as many as you like, until the reply goes; one backspace takes one out.
 
 A herdr tab is laid out the way herdr has it — every pane, at herdr's ratios, following a divider
 moved at the desk — and a kampr session split with `ctrl+b -` or `ctrl+b v` starts another session
@@ -478,15 +497,48 @@ beside it, kept in one tree by its node so every client lays the two out alike. 
 (`ctrl+b r`) and dragging a divider move this screen's boxes only, until the tree's keeper moves that
 divider itself; a pinned mosaic, or a tab from a node too old to send a tree, is tiled by count.
 
+A program that says how to bring itself back (`OSC 7577`) is listed by its node under **Resume after
+reboot** once a boot or a crash has taken it, in the web client and on the terminal client's herd screen
+and host menu. Each is one row with *Resume* and a dismiss; a command its row cannot show whole is opened
+first. The list folds, and *Dismiss all* empties it. `[native] resume` is `"ask"`, `"auto"` or `"off"`.
+
+With `[native] resume_shells = true` in a machine's `config.toml` (off by default, read when the node
+starts), a kampr shell comes back the same way, whatever it ran: its directory, name, workspace, split and
+last screen are kept on disk, and *Resume* opens a new shell there with the old screen above its prompt. A
+shell you closed or left is not kept, and turning it off deletes what was.
+
+The web and phone client draws the same tab. In its mosaic the line between two panes drags, by mouse,
+finger or arrow keys, and a double click or double tap puts it back; *Save layout* keeps it, on that
+device and as a share of the window, and no pane changes size. On a phone, a pane split beside others
+has a map button at the end of its tab row: the tab to scale with every pane live in it, one tap from
+each. A swipe along the pane's title goes to the one beside it.
+
 The keymap is herdr's — `ctrl+b` prefix, `ctrl+b ctrl+b` for a literal, `ctrl+b [` for copy mode —
 and it is the **client's**, not the node's, for the reason herdr gives for `--remote`: local muscle
 memory beats remote config. `KAMPR_TUI_PREFIX=ctrl+a` moves it out of the way so `ctrl+b` reaches
-the pane's own program.
+the pane's own program. `KAMPR_TUI_GOTO=ctrl+k` moves `alt+g`, and `off` gives it to the pane.
 
-Every pane opens on its **terminal**, and `ctrl+b shift+V` swaps it for the conversation —
-markdown rendered as markdown, images inline where the terminal can draw them, and a reply box that
+Every other key moves in a `[keys]` table in `tui.toml`, read at launch, and `ctrl+b ?` shows what each
+is on now:
+
+```toml
+[keys]
+prefix = "ctrl+a"
+direct-go-to = "ctrl+k"
+close-pane = ["x", "shift+q"]
+toggle-view = ""
+```
+
+A value is a chord or a list of them, pressed after the prefix (or bare, for a key of the sidebar's
+navigator). `""` or `[]` unbinds. `ctrl+b :`, or `>` in the go-to box, lists the commands by the names
+`[keys]` takes, with their keys, and runs one. An unknown name, a bad chord or one already taken is said
+at launch and ignored. The two environment variables win over the file.
+
+Every pane opens on its **terminal**, and `alt+v` (or a click on `conversation` in the top
+row, or `ctrl+b shift+V`) swaps it for the conversation — markdown rendered as markdown, images inline where the terminal can draw them, and a reply box that
 sends on enter rather than typing each character into the agent as it arrives. The choice sticks
-per pane. Once you are in one: `ctrl+b /` searches the **whole** transcript the agent recorded,
+per pane. Under 80 columns — a phone over ssh — the sidebar opens over the pane from `≡` in the top
+row. Once you are in one: `ctrl+b /` searches the **whole** transcript the agent recorded,
 which is not the page on screen and not the same history `find` searches; `ctrl+b y` copies the
 code block you are looking at; `ctrl+b shift+O` reads the conversation a subagent is having; and
 `ctrl+b shift+C` takes the half-typed line somebody left at the pane's own keyboard, because a

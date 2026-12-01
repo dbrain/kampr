@@ -158,7 +158,7 @@ impl Intake {
             .store
             .update(self.session.id(), |file| {
                 let mut running = Vec::new();
-                if self.stopped() {
+                if self.stopped() || !self.session.alive() {
                     return Vec::new();
                 }
                 file.owners.retain(|o| {

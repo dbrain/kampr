@@ -1,4 +1,5 @@
 mod facet;
+pub mod notified;
 mod plan;
 mod record;
 mod running;

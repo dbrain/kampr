@@ -3,6 +3,7 @@
 use crate::layout::Node;
 use crate::provider::{NativeProvider, PREFIX};
 use anyhow::Result;
+use kampr_core::tile::Split;
 
 impl NativeProvider {
     pub fn new_workspace(&self, name: &str) -> Result<String> {
@@ -11,7 +12,7 @@ impl NativeProvider {
         Ok(id)
     }
 
-    /// An id or a name, made when nothing has it.
+    /// An id or a name, the name made when nothing has it.
     pub fn resolve_workspace(&self, wanted: &str) -> Result<String> {
         self.inner.workspaces.lock().unwrap().resolve(wanted)
     }
@@ -20,6 +21,44 @@ impl NativeProvider {
         let renamed = self.inner.workspaces.lock().unwrap().rename(id, name)?;
         self.inner.bump();
         Ok(renamed)
+    }
+
+    pub fn set_workspace(&self, pane: &str, workspace: Option<String>) -> Result<()> {
+        self.edit_spec(pane, |spec| spec.workspace = workspace)
+    }
+
+    pub fn split_up(&self, pane: &str) -> bool {
+        self.inner.layouts.lock().unwrap().split_up(pane)
+    }
+
+    /// `pane` out of its split and into `workspace`: a tab is in one workspace, so a session that
+    /// changes its own leaves the others where they are.
+    pub fn stand_alone(&self, pane: &str, workspace: Option<String>) -> Result<()> {
+        self.inner.layouts.lock().unwrap().take(pane)?;
+        self.set_workspace(pane, workspace)
+    }
+
+    /// `pane` beside another session, in that one's workspace.
+    pub fn move_beside(&self, pane: &str, beside: &str, split: Split, ratio: u16) -> Result<()> {
+        let workspace = self.workspace_of(beside);
+        self.inner
+            .layouts
+            .lock()
+            .unwrap()
+            .place_beside(pane, beside, split, ratio)?;
+        self.set_workspace(pane, workspace)
+    }
+
+    /// Each in the other's place, its workspace included.
+    pub fn swap(&self, a: &str, b: &str) -> Result<()> {
+        let (of_a, of_b) = (self.workspace_of(a), self.workspace_of(b));
+        self.inner.layouts.lock().unwrap().swap(a, b)?;
+        if of_a != of_b {
+            self.set_workspace(a, of_b)?;
+            self.set_workspace(b, of_a)?;
+        }
+        self.inner.bump();
+        Ok(())
     }
 
     pub fn workspace_of(&self, pane: &str) -> Option<String> {

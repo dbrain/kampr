@@ -289,6 +289,7 @@ fun PaneScreenMobile(
     tab: List<PaneInfo> = emptyList(),
     onTab: (String) -> Unit = {},
     backLabel: String = "Back to the herd",
+    onMap: (() -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
     val density = LocalDensity.current
@@ -337,6 +338,7 @@ fun PaneScreenMobile(
                     .background(tokens.color.bar)
                     .edgeBottom()
                     .progressEdge(info?.programProgress, tokens.color.working)
+                    .flipsTab(tab, pane.id, onTab)
                     .absolutePadding(left = (if (landscape) 4.dp else 0.dp) + safe.left, top = safe.top + 3.dp, right = 8.dp + safe.right, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (landscape) 8.dp else 4.dp),
@@ -385,7 +387,7 @@ fun PaneScreenMobile(
                 NewAction(pane.id, target = LANDSCAPE_TOUCH)
                 PaneManageAction(pane.id, target = LANDSCAPE_TOUCH)
             }
-            TabStrip(tab, pane.id, onTab, onSideBySide = null, Modifier.absolutePadding(left = safe.left, right = safe.right))
+            TabStrip(tab, pane.id, onTab, onSideBySide = null, Modifier.absolutePadding(left = safe.left, right = safe.right), onMap)
             gone?.let { GoneStrip(it, Modifier.fillMaxWidth()) }
         }
 

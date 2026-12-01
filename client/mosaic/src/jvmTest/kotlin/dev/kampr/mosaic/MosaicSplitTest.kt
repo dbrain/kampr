@@ -22,6 +22,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.ui.Screen
@@ -41,7 +42,7 @@ private const val SOURCE = "01JNODE/w1:p1"
 private const val MADE = "01JNODE/w1:p2"
 private const val ELSEWHERE = "01JNODE/w2:p1"
 
-private object NoSurface : PaneSurfaces {
+private object NoSurface : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

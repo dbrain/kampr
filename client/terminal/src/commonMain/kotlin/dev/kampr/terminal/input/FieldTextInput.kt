@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import dev.kampr.shared.ui.Claims
 import dev.kampr.shared.ui.LateAlt
 import dev.kampr.terminal.PaneSession
 import kotlinx.coroutines.flow.drop
@@ -64,6 +66,8 @@ private const val PAD_FLOOR = 16
 private const val PAD_CEILING = 1024
 
 private val PAD = " ".repeat(PAD_LENGTH)
+
+private val softKeyboard = Claims<FocusRequester>()
 
 // The IME-backed capture used everywhere except the browser: a zero-size field whose edits are
 // diffed rather than displayed. Autocapitalise and autocorrect are off because a terminal is not
@@ -104,11 +108,18 @@ fun FieldTextInput(
     }
 
     // Focus alone does not raise the IME on Android; the controller is what actually shows it.
-    LaunchedEffect(session.focusRequests, session.keyboardOpen, enabled) {
-        if (enabled && session.keyboardOpen) {
+    // Every cell of a mosaic is told of a change of focus in the order they were laid out, so the
+    // one it left is kept from putting away what the one it went to has raised.
+    val wanted = enabled && session.keyboardOpen
+    DisposableEffect(wanted) {
+        if (wanted) softKeyboard.take(focus)
+        onDispose { softKeyboard.release(focus) }
+    }
+    LaunchedEffect(session.focusRequests, wanted) {
+        if (wanted) {
             runCatching { focus.requestFocus() }
             keyboard?.show()
-        } else {
+        } else if (softKeyboard.holder == null) {
             keyboard?.hide()
         }
     }
@@ -174,7 +185,7 @@ private fun emitDiff(previous: CharSequence, current: CharSequence, sink: InputS
     if (current.length > shared) sink.type(current.subSequence(shared, current.length).toString())
 }
 
-private val chordLetters = mapOf(Key.C to 'c', Key.V to 'v', Key.K to 'k')
+private val chordLetters = mapOf(Key.C to 'c', Key.V to 'v')
 
 private val functionKeys = listOf(
     Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6,

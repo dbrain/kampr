@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -22,6 +23,7 @@ import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PROVIDER_HERDR
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ServerMsg
+import dev.kampr.shared.wire.SplitDirection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -37,14 +39,14 @@ private val IN_WORKSPACE = PaneInfo(
 )
 
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.sheet(pane: PaneInfo? = null, sent: MutableList<ManageOp>) = setContent {
+private fun ComposeUiTest.sheet(pane: PaneInfo? = null, sent: MutableList<ManageOp>, node: NodeInfo = NODE) = setContent {
     CompositionLocalProvider(LocalTokens provides phoneTokens()) {
         Box(Modifier.size(420.dp, 2400.dp)) {
             NewSheet(
                 breakpoint = Breakpoint.Portrait,
-                node = NODE,
+                node = node,
                 pane = pane,
-                nodes = listOf(NODE),
+                nodes = listOf(node),
                 caps = CAPS,
                 outcome = null,
                 onManage = { sent += it },
@@ -78,14 +80,26 @@ class NewSheetKamprStructureTest {
     }
 
     @Test
-    fun anAgentStartedFromAKamprPaneOpensBesideIt() = runComposeUiTest {
+    fun anAgentStartedFromAKamprPaneStandsAloneOnAnyNode() = runComposeUiTest {
         val sent = mutableListOf<ManageOp>()
         sheet(IN_WORKSPACE, sent)
         waitForIdle()
         press("Start claude as a Kampr session")
         onNodeWithContentDescription("Start claude").performClick()
         waitForIdle()
-        assertEquals(listOf<ManageOp>(ManageOp.AgentStart(kind = "claude", at = IN_WORKSPACE.id)), sent)
+        assertEquals(listOf<ManageOp>(ManageOp.AgentStart(kind = "claude", node = NODE.id, workspace = "kw:api", cwd = "/srv/api")), sent)
+    }
+
+    @Test
+    fun anAgentIsSplitFromTheKamprPaneWhenAsked() = runComposeUiTest {
+        val sent = mutableListOf<ManageOp>()
+        sheet(IN_WORKSPACE, sent)
+        waitForIdle()
+        press("Start claude as a Kampr session")
+        press("Beside ")
+        onNodeWithContentDescription("Start claude").performClick()
+        waitForIdle()
+        assertEquals(listOf<ManageOp>(ManageOp.AgentStart(kind = "claude", at = IN_WORKSPACE.id, direction = SplitDirection.Right)), sent)
     }
 
     @Test
@@ -121,6 +135,19 @@ class NewSheetKamprStructureTest {
         onNodeWithContentDescription("Create worktree").performClick()
         waitForIdle()
         assertEquals(listOf<ManageOp>(ManageOp.WorktreeCreate(NODE.id, "feat/x", cwd = "/srv/api")), sent)
+    }
+
+    @Test
+    fun anOlderNodesWorktreeIsSaidToBeAWorkspaceAndTakesNoLabel() {
+        for ((ops, labels) in listOf(emptyList<String>() to 0, listOf(ManageOp.WorktreeList.OP) to 1)) {
+            runComposeUiTest {
+                sheet(IN_WORKSPACE, mutableListOf(), NODE.copy(ops = ops))
+                waitForIdle()
+                press("Kampr worktree,")
+                assertEquals(1 - labels, onAllNodesWithText("a Kampr workspace named after it", substring = true).fetchSemanticsNodes().size, "$ops")
+                assertEquals(labels, onAllNodesWithContentDescription("Label").fetchSemanticsNodes().size, "$ops")
+            }
+        }
     }
 
     @Test

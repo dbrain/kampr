@@ -35,9 +35,19 @@ pub enum Click {
     Pair,
     /// A row of the `prefix g` box.
     Go(crate::switcher::Pick),
-    /// A press outside the `prefix g` box, which closes it and does nothing else.
+    /// A press outside the `prefix g` box or a menu, which closes it and does nothing else.
     Dismiss,
+    /// A row of the menu that is up.
+    Choose(usize),
     OpenHerd,
+    /// The strip's `+`.
+    New,
+    /// A command the fleet board remembers.
+    Kept(String),
+    /// The strip's button for a sidebar that is not beside the pane.
+    Drawer,
+    /// The strip's terminal/conversation switch.
+    Swap,
     Answer {
         pane: String,
         key: String,
@@ -59,6 +69,14 @@ pub enum Click {
     /// SGR 1006 with 1002 drag reporting, as `text`, and only for a pane the operator armed.
     Passthrough {
         pane: String,
+        text: String,
+    },
+    /// The wheel over a pane the operator armed: `text` where its program hears reports, and what
+    /// [`Click::Wheel`] does where it does not.
+    ArmedWheel {
+        pane: String,
+        up: bool,
+        cell: (u16, u16),
         text: String,
     },
     /// The right button over something kampr draws: the manage menu for whatever is under the
@@ -185,6 +203,23 @@ impl Mouse {
                 None => Click::Dismiss,
             };
         }
+        if let Some((popup, rows)) = &layout.menu {
+            return match rows.iter().position(|rect| inside(*rect, at)) {
+                Some(i) => Click::Choose(i),
+                None if inside(*popup, at) => Click::None,
+                None => Click::Dismiss,
+            };
+        }
+        // Before the tabs: a strip too narrow for all of them is clipped under it.
+        if layout.add.is_some_and(|rect| inside(rect, at)) {
+            return Click::New;
+        }
+        if layout.drawer.is_some_and(|rect| inside(rect, at)) {
+            return Click::Drawer;
+        }
+        if layout.swap.is_some_and(|rect| inside(rect, at)) {
+            return Click::Swap;
+        }
         if let Some(tab) = pick(&layout.tabs, at) {
             return Click::Tab(tab);
         }
@@ -255,6 +290,9 @@ impl Mouse {
         if let Some(pane) = pick(&layout.herd, at) {
             return Click::Focus(pane);
         }
+        if let Some(id) = pick(&layout.kept, at) {
+            return Click::Kept(id);
+        }
         if layout.order.is_some_and(|rect| inside(rect, at)) {
             return Click::Order;
         }
@@ -267,7 +305,7 @@ impl Mouse {
         if let Some((hit, _)) = layout.hits.iter().find(|(_, rect)| inside(*rect, at)) {
             return Click::Sidebar(hit.clone());
         }
-        match inside(layout.sidebar, at) {
+        match inside(layout.sidebar, at) && at.1 == layout.sidebar.y {
             true => Click::OpenHerd,
             false => Click::None,
         }
@@ -316,8 +354,10 @@ impl Mouse {
     fn wheel(&mut self, at: (u16, u16), up: bool, layout: &Layout, role: Role) -> Click {
         if let Some((pane, cell)) = self.driving(at, layout, role) {
             let button = if up { 64 } else { 65 };
-            return Click::Passthrough {
+            return Click::ArmedWheel {
                 pane,
+                up,
+                cell,
                 text: sgr(button, cell, true),
             };
         }
@@ -582,10 +622,18 @@ const HOLDS_THE_SCREEN: &[&str] = &["muffit"];
 
 /// Whether the wheel goes to the program while kampr holds a ring for the pane, the rule the web
 /// client's `paneWheelBeatsTheRing` writes down: the node supersedes the ring only under a program
-/// it can name, so modes it reported beat the ring, as in every terminal, and with no modes only a
-/// program that holds the screen does.
-pub fn beats_the_ring(agent: Option<&str>, cmd: Option<&str>, modes: Option<PaneModes>) -> bool {
-    modes.is_some() || program(agent, cmd).is_some_and(|name| HOLDS_THE_SCREEN.contains(&name))
+/// it can name, so modes it reported beat the ring, as in every terminal. With none, a program that
+/// holds the screen does, and so does any job under which herdr has `hidden` the ring kampr still
+/// holds: it answers no rows for as long as the alternate screen is up (#244, #293).
+pub fn beats_the_ring(
+    agent: Option<&str>,
+    cmd: Option<&str>,
+    modes: Option<PaneModes>,
+    hidden: bool,
+) -> bool {
+    modes.is_some()
+        || (hidden && cmd.is_some())
+        || program(agent, cmd).is_some_and(|name| HOLDS_THE_SCREEN.contains(&name))
 }
 
 /// herdr labels no agent on a muffit TUI pane and names its job `muffit-tui` (probe #699), so the

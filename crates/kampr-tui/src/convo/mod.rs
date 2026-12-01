@@ -1,14 +1,17 @@
 //! W8 — the conversation view, the pending strip, and the reply box.
 //!
 //! A pane opens on its **terminal**; the conversation is a view the operator asks for with
-//! `prefix shift+v`, offered on the pane entry's `converses` — the adapter half of the question,
+//! `alt+v`, offered on the pane entry's `converses` — the adapter half of the question,
 //! true from the moment the harness opens rather than from the moment it first writes.
 
 mod composer;
 mod context;
 mod declared;
+mod draft;
 mod form;
 mod markdown;
+mod output;
+mod pictures;
 mod search;
 mod sheet;
 mod stamps;
@@ -16,8 +19,9 @@ mod strip;
 mod worker;
 
 pub use composer::{Answering, Composer, Typed, box_of};
-pub use declared::{Declared, Held, task_name, trouble_text};
+pub use declared::{Declared, Held, task_name};
 pub use form::Form;
+pub use pictures::{Part, plain};
 pub use search::{Search, Took as Searched};
 pub use sheet::{Do as SheetDo, Kind as SheetKind, Sheet, Took as SheetTook};
 pub use worker::{Lost, Worker};
@@ -289,6 +293,13 @@ struct Laid {
     pieces: Vec<Piece>,
 }
 
+impl Laid {
+    /// The furthest a view `rows` tall can be scrolled back.
+    fn ceiling(&self, rows: usize) -> usize {
+        self.pieces.len().saturating_sub(rows)
+    }
+}
+
 #[derive(Default)]
 struct Transcript {
     turns: Vec<Turn>,
@@ -308,6 +319,10 @@ struct Transcript {
     /// Lines held back from the bottom. Zero is pinned to the newest turn, which is where a
     /// conversation belongs.
     scroll: usize,
+    /// How many rows the last frame had to draw on.
+    rows: usize,
+    /// The cursor the wheel last asked for the page before, so a run of notches asks once.
+    paged: Option<String>,
     revision: u64,
     /// Attachment ids whose bytes are here and inline-drawable. A header that resolves earns its
     /// rows; one that answered `404` — expected, since an id names a record in a transcript —
@@ -391,7 +406,6 @@ impl Transcript {
 
     fn touch(&mut self) {
         self.revision += 1;
-        self.laid = None;
     }
 
     /// Opens every summary this transcript holds, or puts every one of them away, and says whether
@@ -519,6 +533,10 @@ pub struct Convo {
     /// until the conversation is opened again.
     later: HashSet<String>,
     said: worker::Said,
+    /// What opens the newest launched conversation, said on its card.
+    pub launch_keys: Option<String>,
+    /// What swaps this view for the terminal.
+    pub swap_keys: Option<String>,
 }
 
 impl std::fmt::Debug for Reading {
@@ -552,7 +570,11 @@ impl std::fmt::Debug for Transcript {
 
 impl Convo {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            launch_keys: crate::keys::Keymap::default().keys("open-launched"),
+            swap_keys: crate::keys::Keymap::default().swapping(),
+            ..Self::default()
+        }
     }
 
     /// `convo`, `convo.turn` and `pending`. **A page merges by id and `fresh` replaces**; a turn
@@ -620,6 +642,7 @@ impl Convo {
                 if page.fresh {
                     held.turns.clear();
                     held.scroll = 0;
+                    held.paged = None;
                 }
                 held.merge(decode(&page.turns));
                 held.cursor = page.cursor.clone();
@@ -637,12 +660,12 @@ impl Convo {
                 let held = self.panes.entry(pane.clone()).or_default();
                 held.desk = text.clone().filter(|line| !line.trim().is_empty());
                 held.clear = clear.clone();
-                held.laid = None;
+                held.touch();
             }
             Event::Pending(pending) => {
                 let held = self.panes.entry(pending.pane.clone()).or_default();
                 held.pending = pending.outstanding().then(|| pending.clone());
-                held.laid = None;
+                held.touch();
                 self.follow_context(&pending.pane);
             }
             Event::ClaudeHooks(hooks) => {
@@ -657,7 +680,7 @@ impl Convo {
                 for held in self.panes.values_mut() {
                     held.pending = None;
                     held.hooks = None;
-                    held.laid = None;
+                    held.touch();
                 }
                 let panes: Vec<String> = self.launched.keys().cloned().collect();
                 panes.iter().for_each(|pane| self.follow_context(pane));
@@ -706,7 +729,7 @@ impl Convo {
         };
         held.aiming = Some(turn.to_string());
         if held.at(turn).is_some() {
-            held.laid = None;
+            held.touch();
             return Aimed::Shown;
         }
         match held.more.then(|| held.cursor.clone()).flatten() {
@@ -937,6 +960,17 @@ impl Convo {
         true
     }
 
+    /// The page before this one, once, when the wheel has reached the top of what is held.
+    pub fn wheel_past(&mut self, pane: &str) -> Option<More> {
+        let held = self.showing_mut(pane)?;
+        let ceiling = held.laid.as_ref()?.ceiling(held.rows);
+        if held.scroll < ceiling || held.paged == held.cursor {
+            return None;
+        }
+        held.paged = held.cursor.clone();
+        self.load_more(pane)
+    }
+
     /// Whether a transcript for this pane has produced anything to show. A prompt counts: a
     /// blocked agent whose first page has not landed is exactly the pane this client exists to
     /// answer, and the strip is the only surface that answers it.
@@ -1005,7 +1039,7 @@ impl Convo {
         let mut strip = held
             .pending
             .as_ref()
-            .map(|p| prompt(p, theme, area.width))
+            .map(|p| prompt(p, theme, area.width, self.swap_keys.as_deref()))
             .unwrap_or_default();
         strip.chip_row += lines.len() as u16;
         lines.append(&mut strip.lines);
@@ -1026,10 +1060,11 @@ impl Convo {
                 ..body
             };
         }
+        let launch_keys = self.launch_keys.clone();
         let Some(held) = self.showing_mut(pane) else {
             return Marks::default();
         };
-        held.lay(body.width, theme, role.writes());
+        held.lay(body.width, theme, role.writes(), launch_keys.as_deref());
         let mut marks = held.paint(buf, body, pane, images, role);
         let chips = strip.chips;
         for (row, line) in strip.lines.into_iter().enumerate() {
@@ -1112,7 +1147,7 @@ fn fill(buf: &mut Buffer, x: u16, y: u16, width: u16, bg: Color) {
 }
 
 impl Transcript {
-    fn lay(&mut self, width: u16, theme: &Theme, writes: bool) {
+    fn lay(&mut self, width: u16, theme: &Theme, writes: bool, launch_keys: Option<&str>) {
         if self
             .laid
             .as_ref()
@@ -1136,6 +1171,7 @@ impl Transcript {
             notes: &self.notes,
             writes,
             newest_launch: newest.as_deref(),
+            launch_keys,
         };
         // The queue stands at the foot, after everything recorded: it is what has not happened
         // yet, and the transcript is pinned to its own end.
@@ -1149,6 +1185,7 @@ impl Transcript {
             heads.push((turn.id.clone(), pieces.len()));
             lay_turn(turn, &at, &self.open, &mut pieces);
         }
+        let held = self.top_line();
         self.laid = Some(Laid {
             width,
             revision: self.revision,
@@ -1156,6 +1193,28 @@ impl Transcript {
             writes,
             pieces,
         });
+        // A reader who has scrolled back keeps the line they are on, whatever landed either side.
+        if let Some((turn, offset)) = held
+            && let Some(laid) = self.laid.as_ref()
+            && let Some((_, head)) = laid.heads.iter().find(|(id, _)| *id == turn)
+        {
+            self.scroll = laid
+                .ceiling(self.rows)
+                .saturating_sub(head.saturating_add_signed(offset))
+                .max(1);
+        }
+    }
+
+    /// The turn the top of a scrolled-back view is in, and how far into it.
+    fn top_line(&self) -> Option<(String, isize)> {
+        let laid = self.laid.as_ref().filter(|_| self.scroll > 0)?;
+        let top = laid.ceiling(self.rows).saturating_sub(self.scroll);
+        laid.heads
+            .iter()
+            .rev()
+            .find(|(_, at)| *at <= top)
+            .or_else(|| laid.heads.first())
+            .map(|(id, at)| (id.clone(), top as isize - *at as isize))
     }
 
     fn paint(&mut self, buf: &mut Buffer, area: Rect, pane: &str, images: &mut Images, role: Role) -> Marks {
@@ -1163,7 +1222,8 @@ impl Transcript {
             return Marks::default();
         };
         let rows = area.height as usize;
-        let ceiling = laid.pieces.len().saturating_sub(rows);
+        let ceiling = laid.ceiling(rows);
+        self.rows = rows;
         // The aim is spent here rather than where it was taken, because this is the first place
         // that knows both where the turn was drawn and how much of it a screen this tall holds.
         if let Some(at) = self
@@ -1273,6 +1333,8 @@ pub(super) struct Laying<'a> {
     /// The newest launched conversation this transcript holds, which is the one the key opens and
     /// so the only card that may say so.
     pub newest_launch: Option<&'a str>,
+    /// What opens it, or none where nothing does.
+    pub launch_keys: Option<&'a str>,
 }
 
 impl Laying<'_> {
@@ -1286,6 +1348,7 @@ impl Laying<'_> {
             notes,
             writes: false,
             newest_launch: None,
+            launch_keys: None,
         }
     }
 }
@@ -1495,9 +1558,11 @@ pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, o
                     Style::default().fg(theme.text),
                 ),
             ];
-            if at.newest_launch == Some(id.as_str()) {
+            if at.newest_launch == Some(id.as_str())
+                && let Some(keys) = at.launch_keys
+            {
                 spans.push(Span::styled(
-                    "  ⟨ prefix shift+o to open ⟩".to_string(),
+                    format!("  ⟨ {keys} to open ⟩"),
                     Style::default().fg(theme.mute),
                 ));
             }
@@ -1592,6 +1657,14 @@ fn diff(path: Option<&str>, text: &str, width: u16, theme: &Theme, out: &mut Vec
             format!("  {}", clip(line, width.saturating_sub(2) as usize)),
             Style::default().fg(ink).bg(theme.surface),
         )));
+    }
+}
+
+/// What to do, and the keys that do it where there are any.
+pub(super) fn keyed(what: &str, keys: Option<&str>) -> String {
+    match keys {
+        Some(keys) => format!("{what} · {keys}"),
+        None => what.to_string(),
     }
 }
 

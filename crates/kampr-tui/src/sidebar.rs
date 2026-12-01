@@ -16,7 +16,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
-pub const WIDTH: u16 = 30;
+/// The web's 296 dp in cells.
+pub const WIDTH: u16 = 38;
+/// The narrowest screen with room for the sidebar beside a pane.
+pub const BESIDE: u16 = 80;
 
 /// The header's switch, drawn right-aligned: both words, the live one lit.
 const SWITCH: [Order; 2] = [Order::Grouped, Order::Priority];
@@ -68,7 +71,10 @@ pub enum Row {
         serving: bool,
         /// The machine this client connects through.
         local: bool,
-        detail: Option<String>,
+        /// A node adopted into one of the host's containers, listed under that host.
+        adopted: bool,
+        /// Whether a session can be made here, and then the heading carries `+` and `…`.
+        makes: bool,
         /// Empty when terminals are all the host has, and then no switch is drawn.
         tabs: Vec<Tab>,
         area: Area,
@@ -76,14 +82,8 @@ pub enum Row {
     /// An offline node keeps its row: panes are not dropped for an outage (#70), so the pane
     /// count and the last-seen are what say the node exists and is unreachable.
     Absence(String),
+    /// A workspace, and its tab where it has more than one.
     Workspace {
-        name: String,
-        subtitle: Option<String>,
-        pane: String,
-    },
-    /// Only in a workspace with more than one tab: one tab is the workspace, and saying so again is
-    /// a row spent on nothing.
-    Tab {
         name: String,
         pane: String,
     },
@@ -93,6 +93,8 @@ pub enum Row {
         pane: String,
         /// The node, where the order has stopped saying it.
         place: Option<String>,
+        /// The directory of a session in no workspace, drawn where the name leaves room for it.
+        dir: Option<String>,
         /// A shell into the host's containers, in the terminals list: it carries the ▣.
         docker: bool,
         /// OSC 7501's failure or progress (docs/24).
@@ -116,17 +118,38 @@ pub enum Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
-    Host { node: String },
-    Area { node: String, area: Area },
-    Stopped { node: String },
-    Container { node: String, id: String },
-    Shell { node: String, id: String },
+    Host {
+        node: String,
+    },
+    /// The heading's `+`: a session there, with nothing to decide.
+    Quick {
+        node: String,
+    },
+    /// The heading's `…`: everything that can be made there.
+    Make {
+        node: String,
+    },
+    Area {
+        node: String,
+        area: Area,
+    },
+    Stopped {
+        node: String,
+    },
+    Container {
+        node: String,
+        id: String,
+    },
+    Shell {
+        node: String,
+        id: String,
+    },
 }
 
 impl Row {
     pub fn pane(&self) -> Option<&str> {
         match self {
-            Self::Workspace { pane, .. } | Self::Tab { pane, .. } | Self::Pane { pane, .. } => Some(pane),
+            Self::Workspace { pane, .. } | Self::Pane { pane, .. } => Some(pane),
             Self::Nested(inner) => inner.pane(),
             _ => None,
         }
@@ -156,6 +179,15 @@ impl Row {
         self.pane().is_some() || self.hit().is_some() || matches!(self, Self::Pair(_))
     }
 
+    /// A device that may not write is offered neither way to add.
+    pub fn makes_nothing(&mut self) {
+        match self {
+            Self::Nested(inner) => inner.makes_nothing(),
+            Self::Node { makes, .. } => *makes = false,
+            _ => {}
+        }
+    }
+
     fn depth(&self) -> usize {
         match self {
             Self::Nested(inner) => 1 + inner.depth(),
@@ -172,7 +204,7 @@ impl Row {
                 width: rect.width.saturating_sub(1),
                 ..rect
             }),
-            Self::Node { id, tabs, .. } => heading::spots(id, tabs, rect),
+            Self::Node { id, tabs, makes, .. } => heading::spots(id, tabs, *makes, rect),
             Self::Container { node, entry } if docker::shellable(entry) => vec![(
                 Hit::Shell {
                     node: node.clone(),
@@ -342,7 +374,7 @@ pub fn spaces(herd: &Herd, hosts: &Hosts, now: i64, questions: &impl Fn(&str) ->
         if !rows.is_empty() {
             rows.push(Row::Blank);
         }
-        host(&mut rows, &branch, &look);
+        host(&mut rows, &branch, &look, false);
     }
     rows
 }
@@ -351,6 +383,7 @@ fn host<Q: Fn(&str) -> Option<String>>(
     rows: &mut Vec<Row>,
     branch: &docker::Branch<'_>,
     look: &docker::Look<'_, Q>,
+    adopted: bool,
 ) {
     let node = branch.group.node;
     let serving = node.is_serving();
@@ -368,14 +401,15 @@ fn host<Q: Fn(&str) -> Option<String>>(
         name: node.name.clone(),
         serving,
         local: node.kind == "local",
-        detail: node.detail.clone().filter(|_| node.online || !serving),
+        adopted,
+        makes: node.is_reachable() && (node.native == Some(true) || crate::manage::herdr_on(node)),
         tabs: tabs.clone(),
         area,
     });
     if !serving {
         rows.push(Row::Absence(absence(&branch.group.panes)));
-        if let Some(detail) = &node.detail {
-            rows.push(Row::Absence(detail.clone()));
+        if let Some(detail) = node.trouble() {
+            rows.push(Row::Absence(detail.to_string()));
         }
         docker::strays(rows, branch, look, true);
         return;
@@ -408,66 +442,80 @@ fn terminals<Q: Fn(&str) -> Option<String>>(
     // `groups()` ranks by status first, and a workspace whose panes are not all in one state
     // was drawn as a header per run of them. Priority is the other order; this one is shape.
     live.sort_by(|a, b| {
-        space(a)
-            .cmp(space(b))
+        a.workspace
+            .cmp(&b.workspace)
+            .then_with(|| match a.workspace {
+                Some(_) => a.tab.is_some().cmp(&b.tab.is_some()),
+                None => a.cwd.cmp(&b.cwd),
+            })
             .then_with(|| a.tab_id.cmp(&b.tab_id))
             .then_with(|| a.id.cmp(&b.id))
     });
-    if !node.online && crate::manage::herdr_on(node) {
-        rows.push(Row::Absence(match remembered.is_empty() {
-            true => "no herdr".to_string(),
-            false => format!("no herdr · {}", absence(&remembered)),
-        }));
+    if !remembered.is_empty() {
+        rows.push(Row::Absence(absence(&remembered)));
     }
-    let mut workspace = None;
-    let mut tab = None;
-    for pane in live.iter().copied() {
-        let here = space(pane);
-        if workspace != Some(here) {
-            tab = None;
+    let sections = sections(&live);
+    let headed = sections.len() > 1;
+    for (heading, panes) in sections {
+        let heading = heading.filter(|_| headed);
+        if let Some(name) = &heading {
             rows.push(Row::Workspace {
-                subtitle: pane
-                    .workspace
-                    .as_ref()
-                    .and(pane.cwd.as_deref())
-                    .map(short)
-                    .map(str::to_string),
-                name: here.to_string(),
-                pane: pane.id.clone(),
-            });
-            workspace = Some(here);
-        }
-        let tabs = live
-            .iter()
-            .filter(|p| space(p) == here)
-            .filter_map(|p| p.tab_id.as_deref())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
-        if tabs > 1 && tab != pane.tab_id.as_deref() {
-            tab = pane.tab_id.as_deref();
-            rows.push(Row::Tab {
-                name: pane
-                    .tab
-                    .clone()
-                    .or_else(|| pane.tab_id.clone())
-                    .unwrap_or_default(),
-                pane: pane.id.clone(),
+                name: name.clone(),
+                pane: panes[0].id.clone(),
             });
         }
-        push_pane(rows, pane, None, docker::shell(node, pane), true, look.questions);
+        for pane in panes {
+            let dir = pane
+                .workspace
+                .is_none()
+                .then(|| pane.cwd.as_deref().map(short))
+                .flatten();
+            push_pane(
+                rows,
+                pane,
+                Spot {
+                    docker: docker::shell(node, pane),
+                    headed: heading.is_some(),
+                    dir: dir.map(str::to_string),
+                    place: None,
+                },
+                look.questions,
+            );
+        }
     }
-    if switched && live.is_empty() && (node.online || !crate::manage::herdr_on(node)) {
+    if switched && live.is_empty() && remembered.is_empty() {
         rows.push(Row::Note("no terminals here".into()));
     }
 }
 
-/// A session kampr keeps or muffit runs has no herdr workspace, and its directory is the nearest
-/// thing to one.
-fn space(pane: &PaneEntry) -> &str {
-    pane.workspace
-        .as_deref()
-        .or(pane.cwd.as_deref().map(short))
-        .unwrap_or("—")
+/// The Compose client's `sections`: the sessions in no workspace first and under no heading, then a
+/// heading per workspace, or per tab of one with several. The panes arrive sorted that way.
+fn sections<'a>(live: &[&'a PaneEntry]) -> Vec<(Option<String>, Vec<&'a PaneEntry>)> {
+    let mut out: Vec<(Option<String>, Vec<&PaneEntry>)> = Vec::new();
+    for pane in live.iter().copied() {
+        let heading = pane.workspace.as_deref().map(|space| {
+            let split = live
+                .iter()
+                .any(|p| p.workspace.as_deref() == Some(space) && p.tab_id != pane.tab_id);
+            match pane.tab.as_deref().filter(|_| split) {
+                Some(tab) => format!("{space} · {tab}"),
+                None => space.to_string(),
+            }
+        });
+        match out.last_mut() {
+            Some((last, panes)) if *last == heading => panes.push(pane),
+            _ => out.push((heading, vec![pane])),
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct Spot {
+    place: Option<String>,
+    dir: Option<String>,
+    docker: bool,
+    headed: bool,
 }
 
 fn priority(herd: &Herd, questions: &impl Fn(&str) -> Option<String>) -> Vec<Row> {
@@ -485,25 +533,28 @@ fn priority(herd: &Herd, questions: &impl Fn(&str) -> Option<String>) -> Vec<Row
             .node(&pane.node_id)
             .filter(|_| several)
             .map(|n| n.name.clone());
-        push_pane(&mut rows, pane, place, false, false, questions);
+        push_pane(
+            &mut rows,
+            pane,
+            Spot {
+                place,
+                ..Spot::default()
+            },
+            questions,
+        );
     }
     rows
 }
 
-fn push_pane(
-    rows: &mut Vec<Row>,
-    pane: &PaneEntry,
-    place: Option<String>,
-    docker: bool,
-    grouped: bool,
-    questions: &impl Fn(&str) -> Option<String>,
-) {
+fn push_pane(rows: &mut Vec<Row>, pane: &PaneEntry, spot: Spot, questions: &impl Fn(&str) -> Option<String>) {
+    let name = row_name(pane, spot.headed);
     rows.push(Row::Pane {
-        name: row_name(pane, grouped),
+        dir: spot.dir.filter(|dir| !name.contains(dir.as_str())),
+        name,
         status: pane.agent_status,
         pane: pane.id.clone(),
-        place,
-        docker,
+        place: spot.place,
+        docker: spot.docker,
         program: crate::program::mark(pane),
     });
     if let Some(question) = questions(&pane.id) {
@@ -518,7 +569,7 @@ fn absence(panes: &[&PaneEntry]) -> String {
     format!("{n} {noun} · seen {seen}")
 }
 
-fn short(path: &str) -> &str {
+pub(crate) fn short(path: &str) -> &str {
     path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path)
 }
 
@@ -555,9 +606,9 @@ impl Widget for Sidebar<'_> {
     }
 }
 
-/// Cut in the middle, never at the end. A sidebar 30 columns wide cuts something on most rows, and
+/// Cut in the middle, never at the end. A sidebar cuts something on most rows, and
 /// the tail is the half that tells `kampr · cargo test -p kampr-tui` from `-p kampr-core`.
-fn elide(text: &str, width: usize) -> String {
+pub(crate) fn elide(text: &str, width: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= width {
         return text.to_string();
@@ -638,13 +689,13 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             Line::from(spans).style(base)
         }
         Row::Pair(hub) => Line::from(Span::styled(
-            elide(&format!("  ⇄ pair with {hub}"), width as usize),
+            elide(&format!(" ⇄ pair with {hub}"), width as usize),
             lift(base.fg(t.accent)),
         ))
         .style(base),
         Row::Away(hub) => Line::from(Span::styled(
             format!(
-                "  ⇄ {} unreachable",
+                " ⇄ {} unreachable",
                 elide(hub, (width as usize).saturating_sub(16))
             ),
             base.fg(t.mute).add_modifier(Modifier::ITALIC),
@@ -654,7 +705,8 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             name,
             serving,
             local,
-            detail,
+            adopted,
+            makes,
             tabs,
             area,
             ..
@@ -663,7 +715,8 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
                 name,
                 serving: *serving,
                 local: *local,
-                alarm: detail.is_some(),
+                adopted: *adopted,
+                makes: *makes,
                 tabs,
                 area: *area,
             },
@@ -672,27 +725,17 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             width,
         ),
         Row::Absence(text) => Line::from(Span::styled(
-            format!("  {}", elide(text, width.saturating_sub(3) as usize)),
+            format!(" {}", elide(text, width.saturating_sub(2) as usize)),
             base.fg(t.mute).add_modifier(Modifier::ITALIC),
         ))
         .style(base),
         Row::Question(text) => Line::from(Span::styled(
-            format!("      {}", elide(text, width.saturating_sub(7) as usize)),
+            format!("   {}", elide(text, width.saturating_sub(4) as usize)),
             base.fg(t.blocked).add_modifier(Modifier::ITALIC),
         ))
         .style(base),
-        Row::Workspace { name, subtitle, .. } => Line::from(spread(
-            (format!("  {name}"), lift(base.fg(t.text))),
-            subtitle
-                .as_deref()
-                .filter(|sub| *sub != name.as_str())
-                .map(|sub| (format!("{} ", elide(sub, 12)), base.fg(t.mute))),
-            width,
-            base,
-        ))
-        .style(base),
-        Row::Tab { name, .. } => Line::from(Span::styled(
-            format!("   ▸ {}", elide(name, width.saturating_sub(5) as usize)),
+        Row::Workspace { name, .. } => Line::from(Span::styled(
+            format!(" {}", elide(name, width.saturating_sub(2) as usize)),
             lift(base.fg(t.mute)),
         ))
         .style(base),
@@ -700,6 +743,7 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             name,
             status,
             place,
+            dir,
             docker,
             program,
             ..
@@ -708,12 +752,7 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
                 true => base.fg(t.accent_hi).add_modifier(Modifier::BOLD),
                 false => lift(base.fg(t.dim)),
             };
-            let lead = match (here, place.is_some()) {
-                (true, true) => "▌ ",
-                (true, false) => "▌   ",
-                (false, true) => "  ",
-                (false, false) => "    ",
-            };
+            let lead = if here { "▌" } else { " " };
             let mark = match program.as_deref() {
                 Some("✗") => Span::styled("✗ ", base.fg(t.blocked).add_modifier(Modifier::BOLD)),
                 _ => Span::styled(format!("{} ", glyph(*status)), base.fg(t.status(*status))),
@@ -722,15 +761,21 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
                 Some(progress) => format!("{name} {progress}"),
                 None => name.clone(),
             };
+            let room = width.saturating_sub(len(lead) + 2);
             let mut spans = vec![Span::styled(lead, base.fg(t.accent)), mark];
+            let right = place
+                .as_deref()
+                .map(|p| format!("{} ", clip(p, 9)))
+                .or_else(|| docker.then(|| "▣ ".to_string()))
+                .or_else(|| {
+                    dir.as_deref()
+                        .map(|d| format!("{d} "))
+                        .filter(|d| len(&named) + len(d) + 2 <= room)
+                });
             spans.extend(spread(
                 (named, body),
-                place
-                    .as_deref()
-                    .map(|p| format!("{} ", clip(p, 9)))
-                    .or_else(|| docker.then(|| "▣ ".to_string()))
-                    .map(|mark| (mark, base.fg(t.mute))),
-                width.saturating_sub(len(lead) + 2),
+                right.map(|mark| (mark, base.fg(t.mute))),
+                room,
                 base,
             ));
             Line::from(spans).style(base)
@@ -738,13 +783,13 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
         Row::Blank => Line::from(Span::styled(" ", base)).style(base),
         Row::Stopped { open, count, .. } => docker::stopped_line(*open, *count, t, base, lift(base), width),
         Row::Project(project) => Line::from(Span::styled(
-            format!("   {}", elide(project, width.saturating_sub(4) as usize)),
+            format!(" {}", elide(project, width.saturating_sub(2) as usize)),
             base.fg(t.mute).add_modifier(Modifier::BOLD),
         ))
         .style(base),
         Row::Container { entry, .. } => docker::container_line(entry, t, base, lift(base.fg(t.text)), width),
         Row::Note(text) => Line::from(Span::styled(
-            format!("    {}", elide(text, width.saturating_sub(5) as usize)),
+            format!("   {}", elide(text, width.saturating_sub(4) as usize)),
             base.fg(t.mute),
         ))
         .style(base),
@@ -796,9 +841,8 @@ mod tests {
             .collect()
     }
 
-    /// A machine with no herdr and native sessions was drawn as a machine that is gone, though its
-    /// sessions worked. herdr's absence is still true, so it is said once, quietly, and the herdr
-    /// panes it still remembers are folded into that line rather than offered as live.
+    /// A machine with no herdr and native sessions is a machine serving its sessions. The herdr panes
+    /// it still remembers are folded into one line rather than offered as live.
     #[test]
     fn a_machine_with_no_herdr_serving_native_sessions_reads_as_serving() {
         let herd = herd_on(node(serde_json::json!({
@@ -814,16 +858,18 @@ mod tests {
                     name: "shed".into(),
                     serving: true,
                     local: false,
-                    detail: None,
+                    adopted: false,
+                    makes: true,
                     tabs: vec![],
                     area: Area::Terminals,
                 },
-                Row::Absence("no herdr · 1 pane · seen —".into()),
+                Row::Absence("1 pane · seen —".into()),
                 Row::Pane {
-                    name: row_name(&herd.panes[1], true),
+                    name: row_name(&herd.panes[1], false),
                     status: AgentStatus::Unknown,
                     pane: "n/n:01ja".into(),
                     place: None,
+                    dir: None,
                     docker: false,
                     program: None,
                 },
@@ -832,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn a_herdr_only_machine_losing_herdr_reads_exactly_as_it_did() {
+    fn a_herdr_only_machine_losing_herdr_is_offline_without_the_socket_error() {
         let herd = herd_on(node(serde_json::json!({
             "id": "n", "name": "coldbox", "kind": "peer", "online": false, "reachable": true,
             "rtt_ms": 12.0, "detail": NO_HERDR,
@@ -846,12 +892,12 @@ mod tests {
                     name: "coldbox".into(),
                     serving: false,
                     local: false,
-                    detail: Some(NO_HERDR.into()),
+                    adopted: false,
+                    makes: true,
                     tabs: vec![],
                     area: Area::Terminals,
                 },
                 Row::Absence("2 panes · seen —".into()),
-                Row::Absence(NO_HERDR.into()),
             ]
         );
     }

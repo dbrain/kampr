@@ -62,6 +62,7 @@ impl Machine {
                 id,
                 at: total,
                 text: String::new(),
+                start: false,
                 ended: Some(TaskEnd {
                     ok: notification.status.as_deref() != Some("failed"),
                     summary: None,

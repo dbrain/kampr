@@ -240,9 +240,8 @@ fn is_continuation(line: &str, indent: usize) -> bool {
 /// **The comparison is the point**, exactly as it is in [`crate::FacetFeed`]: a conversation is
 /// polled several times a second and a desk line moves only when somebody at the keyboard moves
 /// it, so publishing every poll would be a frame per tick per pane for a string that had not
-/// changed. The first look at a pane with no composer drawn is silence too — it says the same
-/// thing as never having sent anything at all. A drawn empty one is not: it is a box a client can
-/// start typing into.
+/// changed. A pane with no composer drawn says so once, because a client may hold a line from
+/// before it was away. A drawn empty one is a box a client can start typing into.
 #[derive(Debug, Default)]
 pub struct ComposerFeed {
     last: Option<Composed>,
@@ -270,13 +269,10 @@ impl ComposerFeed {
             Some(_) => 0,
             None => self.missing + 1,
         };
-        if now.is_none() && self.last.is_some() && self.missing < GONE_AFTER {
+        if now.is_none() && (self.last.is_some() || !self.sent) && self.missing < GONE_AFTER {
             return None;
         }
         if now == self.last && self.sent {
-            return None;
-        }
-        if now.is_none() && !self.sent {
             return None;
         }
         self.last = now.clone();

@@ -150,6 +150,15 @@ impl std::fmt::Display for PasteError {
 /// path. A client that could name the location would be a client that can write anywhere this
 /// process can, which is a different verb entirely from the one this is.
 pub fn write(state_dir: &Path, body: &[u8], name: Option<&str>) -> Result<PathBuf, PasteError> {
+    write_at(state_dir, body, name, SystemTime::now())
+}
+
+fn write_at(
+    state_dir: &Path,
+    body: &[u8],
+    name: Option<&str>,
+    now: SystemTime,
+) -> Result<PathBuf, PasteError> {
     if body.is_empty() {
         return Err(PasteError::Empty);
     }
@@ -162,12 +171,20 @@ pub fn write(state_dir: &Path, body: &[u8], name: Option<&str>) -> Result<PathBu
     sweep(&dir);
 
     let stem = stem(name);
-    let at = SystemTime::now()
+    let extension = extension(body);
+    let mut at = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    let path = dir.join(format!("{stem}-{at}.{}", extension(body)));
-    let mut file = std::fs::File::create(&path).map_err(PasteError::Io)?;
+    // Pictures sent together carry one name and can land in one millisecond.
+    let (path, mut file) = loop {
+        let path = dir.join(format!("{stem}-{at}.{extension}"));
+        match std::fs::File::create_new(&path) {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => at += 1,
+            Err(e) => return Err(PasteError::Io(e)),
+        }
+    };
     file.write_all(body).map_err(PasteError::Io)?;
     file.sync_all().map_err(PasteError::Io)?;
     Ok(path)
@@ -292,6 +309,23 @@ mod tests {
 
         let files = paste_files(&dir, &lifted);
         assert_eq!(files, vec![notes.display().to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pictures_of_one_name_landing_together_are_all_kept() {
+        let dir = scratch("together");
+        let bodies: Vec<Vec<u8>> = (0..16u8)
+            .map(|n| [b"\x89PNG\r\n\x1a\n".as_slice(), &[n]].concat())
+            .collect();
+        let at = SystemTime::now();
+        let paths: Vec<PathBuf> = bodies
+            .iter()
+            .map(|body| write_at(&dir, body, Some("clipboard"), at).expect("written"))
+            .collect();
+        for (path, body) in paths.iter().zip(&bodies) {
+            assert_eq!(&std::fs::read(path).expect("kept"), body);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

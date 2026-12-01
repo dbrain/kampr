@@ -21,10 +21,11 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.composer` `caret`, `keys` | mirror box | no | not built: the TUI's box is its own, never mirrored |
 | `convo.heard` | ack a send | decoded, unused | drops this client's matching queued send |
 | `pending` (every field, `kind`, `fields`) | card; a form's `1` opens its fields | strip; a form's `1` fills its fields in the box one at a time | both send `reply.form.values`; a form's fields are its context line. See [asks](#asks-and-the-node) |
-| `pasted` | yes | no | not built: the TUI sends typed pastes only |
+| `pasted` | yes | no | a picture in a conversation is handed over with `typed: false` and stands in the reply box as a label until the reply goes; a refusal takes the label out and says why. The terminal view still sends typed pastes |
+| `fleet.book` | Saved and recent commands | no | listed under the runs on the fleet board |
 | `convo.abilities` | gates pieces | no | gates every piece below |
 | `convo.live` | live turn | no | `✎` row: thinking estimate, last line, tool calls; empty withdraws it |
-| `convo.tasks`, `convo.task` | activity bar, task sheet | no | `◐ N running` row; tasks sheet, output via `convo.follow` |
+| `convo.tasks`, `convo.task` | activity bar, task sheet | no | `◐ N running` row; tasks sheet, output via `convo.follow`, asked again at each `convo.abilities`; an error answering it is said in the sheet, as on the web |
 | `convo.state` | gates stop and queue | no | same gates |
 | `convo.trouble` | banner | no | `⚠` row with retry and hold; `null` clears |
 | `convo.session`, `.limits`, `.context` | facts line, session sheet | no | `≡` facts row where `account`/`billing`/`limits`/`context` is declared; the session sheet |
@@ -32,14 +33,14 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.suggested` | chips | no | `tab` row for the current `/` or `@` word |
 | `convo.acted` | sheet line | no | sheet line and status note |
 | `convo.said` | ack a send to a worker | no | a refusal says why and puts the words back in that worker's box; a taken message waits as `queued` at the foot of the worker's transcript until a user turn there holds it |
-| `convo.input` | says where a send stands, and gives its words back | no | gives a withdrawn or refused send's words back; says why one was kept |
+| `convo.input` | says where a send stands, and gives its words back | no | gives a withdrawn or refused send's words back; says why one was kept, or why a terminal's Enter was refused |
 
 ## Client verbs
 
 | Verb | Web | TUI before | TUI now |
 |---|---|---|---|
-| `watch`, `unwatch`, `find`, `done.read`, `resync`, `ping`, `paste` | yes | yes | unchanged |
-| `input` | text | text then `\r` | to a source declaring `queuenext`, `sendnow` or `unqueue`: one `input` with a minted `id`, `when: next` while a turn runs, `now` for send-now; otherwise unchanged |
+| `watch`, `unwatch`, `find`, `done.read`, `resync`, `ping`, `paste` | yes | yes | unchanged; a file goes up as `paste.open` and chunks where the node takes them, as it does from the web client |
+| `input` | text | text then `\r` | to a source declaring `queuenext`, `sendnow` or `unqueue`: one `input` with a minted `id`, `when: next` while a turn runs, `now` for send-now; otherwise text then `\r`, the `\r` under a minted `id` where the pane has a terminal |
 | `input.unqueue` | no | no | `alt+u`: the newest send the harness has not heard, its words back in the box once `convo.input` says it is withdrawn |
 | `answer`, `answer.submit` | yes, `reply` allow/deny only | yes, no `reply` | unchanged (the node maps 1/2/3 itself) |
 | `convo.load`, `convo.sub`, `convo.find` | yes | yes | `convo.sub` also from the tasks sheet |
@@ -53,11 +54,15 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 
 | Op | Web | TUI before | TUI now |
 |---|---|---|---|
-| structure, `focus`, `pane.*`, `layout.*`, `session.*`, `native.create/desk/forget`, `docker.*`, `fleet.run`, `claude.hooks.*` | yes | yes | unchanged |
+| structure (`close` is also what ends a native or muffit session), `focus`, `pane.*`, `layout.*`, `session.*`, `native.create/desk/forget`, `docker.*`, `fleet.run`, `claude.hooks.*` | yes | yes | unchanged |
 | `claude.resumable`, `claude.create`, `claude.resume` | New sheet | no | host menu `c` on a node with `claude` |
 | `claude.to_terminal`, `claude.end`, `claude.from_terminal` | pane actions; `busy` then confirm then `interrupt` | no | pane menu (right-click: `t`, `e`, `h`; the manage menu without keys), same `busy` flow; a made pane is opened on its ack |
-| `native.resumable`, `native.resume`, `native.resume.dismiss` | Resume after reboot group | no | asked of each serving node with `native`, once per socket and again when it rejoins; listed under the node on the herd screen and in its host menu (`enter` resume, `x` dismiss) |
-| `native.close`, `muffit.create`, `fleet.stop/forget/save/drop` | yes | no | not in this pass |
+| `native.resumable`, `native.resume`, `native.resume.dismiss` | Resume after reboot group | no | asked of each serving node with `native`, once per socket and again when it rejoins or loses a session; a command as it would run, a shell by name, workspace, directory and age; listed under the node on the herd screen (the first three) and in its host menu (`enter` resume, `x` dismiss, `X` all, `r` fold); folded per device |
+| `muffit.create` | New sheet | no | host menu `u` and the New menu, on a node with `muffit`; a made pane is opened on its ack |
+| `native.create` with nothing filled in | `+` beside a machine | no | `+` beside a machine or `n` on it in the navigator; `…` or `N` lists everything that machine makes. What a create makes is opened on its ack |
+| `worktree.list`, `worktree.remove`, `pane.clear`, `native.move`, `native.swap` | New sheet, pane actions (no swap) | no | the New menu's `worktree`, then `list`, with the commits and ignored files a removal would take and a worktree whose directory is gone; a removal under way stays on the notice line; the rest are rows of the pane and New menus. Each only where the node's `ops` names it |
+| `herd.order` | Move up / Move down in a machine's menu | no | `shift+k` / `shift+j` on a machine in the navigator, offered under `herd.order`; the selection follows it. Both clients sort the machines the same way |
+| `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
 
 ## Asks and the node
 
@@ -93,10 +98,22 @@ Without `workers` the box stays the pane's with a launched conversation open.
 
 ## Keys
 
+The prefix, the prefix keymap, navigate mode, `alt+g` (`direct-go-to`) and `alt+v` (`direct-toggle-view`)
+move in `[keys]` of `tui.toml`; the rest of the table below is fixed. `prefix :`, or `>` in the go-to box,
+lists commands by their `[keys]` names with their keys and runs them, as the web's palette does. Help,
+footers and hints name the keys bound, and a hint names none for an action on none. What `[keys]` gets wrong
+is said in the startup note and ignored. So is any other value that cannot be read, and it alone is lost.
+Only the running TUI writes `tui.toml`, when it remembers something: whole, through a symlink, and leaving
+`[keys]`, `[toast]`, comments, tables not its own and whatever it could not read as they are. A file that is
+not TOML is said at startup and not written that run.
+
 In a conversation view. Each is answered only where its gate holds; otherwise the key is the box's.
 
 | Key | Does | Gate |
 |---|---|---|
+| `alt+g` | the switcher, in any view (the web's `ctrl+k`); `KAMPR_TUI_GOTO` moves it | |
+| `ctrl+v`, or dropped files | holds each picture in the box for the next reply; backspace takes one out | the source takes `images` or `files`, or declares no input |
+| `alt+v` | terminal ⇄ conversation, also a click on the top row; the pane's own key elsewhere | a terminal with an adapter |
 | `enter` | send; queues behind a running turn; to the worker on screen | queues under `queuenext`; the worker under `workers` |
 | `alt+n` | send now | a turn runs and `sendnow` |
 | `alt+u` | take back the newest unheard send | `unqueue` |
@@ -108,4 +125,5 @@ In a conversation view. Each is answered only where its gate holds; otherwise th
 In a sheet: `↑`/`↓` move, `enter` changes or runs, `esc` backs out or closes, `y`/`n` answer a
 confirm sentence. Host menu (navigate mode `.`): `c` Claude without a terminal (directory,
 `enter`, then a first prompt and `enter`, or `↓` to a stored conversation and `enter`), `↑`/`↓`
-over the records to resume, `enter` resume, `x` dismiss.
+over the records to resume (three at a time, the picked one's command in full under them), `enter`
+resume, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.

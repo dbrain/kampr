@@ -26,6 +26,7 @@ import dev.kampr.shared.model.gone
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneSurfaces
@@ -59,7 +60,7 @@ private const val NODE_GONE =
 // A surfaces stub that says whether the key row was offered. Typing into a shell that has exited
 // is the failure this project keeps paying for: an affordance that works perfectly and reaches
 // nothing.
-private class KeyRowSpy : PaneSurfaces {
+private class KeyRowSpy : PaneSurfaces by FallbackSurfaces {
     var keyRow = false
         private set
 

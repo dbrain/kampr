@@ -141,6 +141,7 @@ fun tokensFor(
     // draws prose differently from the app is an artboard that cannot show the app being wrong —
     // and a test that wants the *un*routed rendering asks for it, which is what proves the seam.
     routed: Boolean = true,
+    code: FamilyId = spec.mono,
 ): KamprTokens {
     val grounded = spec.on(ground)
     // The real terminal face, not JetBrains Mono. It is what ships, it is the only face carrying
@@ -151,6 +152,8 @@ fun tokensFor(
         terminalFamily(),
         if (routed) gapsOfForTest(grounded.ui) else GlyphGaps.none,
         if (routed) gapsOfForTest(grounded.mono) else GlyphGaps.none,
+        family(code),
+        if (routed) gapsOfForTest(code) else GlyphGaps.none,
     )
     return KamprTokens(grounded, fonts, typography(fonts, grounded.label, scale))
 }

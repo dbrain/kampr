@@ -38,7 +38,7 @@ pub struct Store {
 
 static SAVES: AtomicU64 = AtomicU64::new(0);
 
-fn named(session: &str) -> bool {
+pub(super) fn named(session: &str) -> bool {
     !session.is_empty() && session.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
@@ -51,24 +51,12 @@ impl Store {
         self.load(session)
     }
 
-    fn lock(&self) -> std::io::Result<std::fs::File> {
-        private_dir(&self.dir)?;
-        let lock = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(self.dir.join(".lock"))?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
-        Ok(lock)
-    }
-
     /// `change` on the stored file, saved if it changed anything and removed once it holds nothing.
     pub fn update<T>(&self, session: &str, change: impl FnOnce(&mut File) -> T) -> std::io::Result<T> {
         if !named(session) {
             return Err(std::io::Error::other("not a session id"));
         }
-        let _held = self.lock()?;
+        let _held = lock(&self.dir)?;
         let mut file = self.load(session);
         let before = serde_json::to_vec(&file).unwrap_or_default();
         let out = change(&mut file);
@@ -80,22 +68,15 @@ impl Store {
 
     pub fn remove(&self, session: &str) {
         if named(session) {
-            let _held = self.lock();
+            let _held = lock(&self.dir);
             let _ = std::fs::remove_file(self.path(session));
         }
     }
 
     pub fn all(&self) -> Vec<(String, File)> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                let session = name.strip_suffix(".json")?.to_string();
-                named(&session).then(|| (session.clone(), self.load(&session)))
-            })
+        sessions(&self.dir)
+            .into_iter()
+            .map(|session| (session.clone(), self.load(&session)))
             .collect()
     }
 
@@ -115,21 +96,52 @@ impl Store {
             let _ = std::fs::remove_file(self.path(session));
             return Ok(());
         }
-        let tmp = self.dir.join(format!(
-            ".{session}.json.{}.{}.tmp",
-            std::process::id(),
-            SAVES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        out.write_all(&serde_json::to_vec(file)?)?;
-        out.sync_all()?;
-        std::fs::rename(&tmp, self.path(session))
+        write_private(&self.dir, session, &serde_json::to_vec(file)?)
     }
+}
+
+/// The sessions `dir` holds a file of.
+pub(super) fn sessions(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let session = name.strip_suffix(".json")?;
+            named(session).then(|| session.to_string())
+        })
+        .collect()
+}
+
+pub(super) fn lock(dir: &Path) -> std::io::Result<std::fs::File> {
+    private_dir(dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join(".lock"))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
+    Ok(lock)
+}
+
+pub(super) fn write_private(dir: &Path, session: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = dir.join(format!(
+        ".{session}.json.{}.{}.tmp",
+        std::process::id(),
+        SAVES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    out.write_all(bytes)?;
+    out.sync_all()?;
+    std::fs::rename(&tmp, dir.join(format!("{session}.json")))
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {

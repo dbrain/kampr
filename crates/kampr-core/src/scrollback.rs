@@ -143,6 +143,7 @@ pub struct ScrollbackRing {
     /// before it changes the grid a full lay-out would produce, so the cache stops being the thing
     /// a full lay-out would have built and has to go.
     rendered_cols: u16,
+    clears: u64,
 }
 
 impl Default for ScrollbackRing {
@@ -163,6 +164,7 @@ impl ScrollbackRing {
             max_rows: max_rows.max(1),
             rendered: None,
             rendered_cols: 0,
+            clears: 0,
         }
     }
 
@@ -479,6 +481,19 @@ impl ScrollbackRing {
         // Not "there is no history": there is, and this node cannot reach it (#233).
         self.capped = true;
         dropped
+    }
+
+    /// Somebody asked for the history to go, so unlike [`Self::superseded`] there is none that this
+    /// node cannot reach.
+    pub fn cleared(&mut self) {
+        self.superseded();
+        self.capped = false;
+        self.clears += 1;
+    }
+
+    /// Moves when the ring is cleared: a read begun before then is of what went.
+    pub fn clears(&self) -> u64 {
+        self.clears
     }
 
     /// The newest read shares nothing with what we hold. Splicing them would fabricate adjacency

@@ -15,15 +15,22 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 mod adopt;
+mod arrange;
 mod claude;
+mod clear;
 mod convo;
 mod docker;
 mod history;
 mod hooks;
 mod modes;
+mod paste;
 mod reflow;
 mod resume;
+mod shells;
 mod structure;
+mod submit;
+mod worktrees;
+mod worktrees_held;
 
 const NODE: &str = "01JNATIVENODE";
 const DEVICE: &str = "native";
@@ -166,10 +173,14 @@ impl Harness {
     }
 
     pub(crate) async fn client(&self) -> Client {
+        self.client_as(Role::Full).await
+    }
+
+    async fn client_as(&self, role: Role) -> Client {
         let pairing = self
             .node
             .auth
-            .create_pairing(Role::Full, kampr_auth::Delivery::Console)
+            .create_pairing(role, kampr_auth::Delivery::Console)
             .await
             .expect("a pairing");
         if !pairing.armed {

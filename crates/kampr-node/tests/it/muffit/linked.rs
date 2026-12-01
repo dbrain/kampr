@@ -168,7 +168,7 @@ async fn a_tui_started_in_a_watched_terminal_brings_the_session_s_controls() {
     fake.status(Value::Null, json!([]));
     let controls = client
         .frame("muffit's controls on the terminal", |f| {
-            f["t"] == "convo.controls" && f["pane"] == terminal
+            f["t"] == "convo.controls" && f["pane"] == terminal && f["controls"] != json!([])
         })
         .await;
     assert!(
@@ -552,7 +552,9 @@ async fn a_new_session_opens_in_a_terminal_running_the_tui() {
     let terminal = ack["id"].as_str().unwrap().to_string();
     assert!(terminal.starts_with(&format!("{NODE}/n:")), "{ack}");
     let args = eventually("the tui started", || {
-        std::fs::read_to_string(dir.path().join("args")).ok()
+        std::fs::read_to_string(dir.path().join("args"))
+            .ok()
+            .filter(|args| args.ends_with('\n'))
     })
     .await;
     assert_eq!(args.trim(), "--resume new1");

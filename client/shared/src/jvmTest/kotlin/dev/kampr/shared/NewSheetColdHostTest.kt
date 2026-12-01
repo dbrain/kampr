@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +19,7 @@ import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.NewSheet
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.PROVIDER_HERDR
 import dev.kampr.shared.wire.ServerMsg
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -74,7 +76,7 @@ class NewSheetColdHostTest {
 
         onNodeWithContentDescription("Create workspace").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
-        assertEquals(listOf(ManageOp.WorkspaceCreate(COLD.id) as ManageOp), sent)
+        assertEquals(listOf<ManageOp>(ManageOp.WorkspaceCreate(COLD.id, provider = PROVIDER_HERDR)), sent)
     }
 
     @Test
@@ -103,10 +105,7 @@ class NewSheetColdHostTest {
         onNodeWithContentDescription("Change machine, currently coldbox").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
 
-        // The stopped herdr says what is actually true of it, and what making something will do —
-        // `detail` there is a socket path and an errno, which answers a question nobody asked.
-        onNodeWithText("Herdr is not running here — making something starts it", useUnmergedTree = true)
-            .assertExists()
+        onAllNodesWithText("not running", substring = true, useUnmergedTree = true).assertCountEquals(0)
         onNodeWithContentDescription("Create on coldbox").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(COLD.id, aimed)
@@ -147,15 +146,8 @@ class NewSheetColdHostTest {
         onNodeWithContentDescription("Change machine, currently coldbox").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
 
-        // Not the socket path and the errno, which is what it said before: the same sentence the
-        // local cold host gets, because it is the same situation and the same remedy — so both of
-        // them say it and the machine with no node behind it does not.
-        assertEquals(
-            2,
-            onAllNodesWithText("Herdr is not running here — making something starts it", useUnmergedTree = true)
-                .fetchSemanticsNodes().size,
-            "a stopped herdr reads differently depending on whose machine it is on",
-        )
+        onAllNodesWithText("No such file", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        onNodeWithText("A paired machine", useUnmergedTree = true).assertExists()
         onNodeWithContentDescription("Create on shed").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(SHED.id, aimed)

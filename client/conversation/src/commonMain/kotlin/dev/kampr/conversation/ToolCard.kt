@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.net.filePathOf
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LabelText
@@ -89,7 +90,7 @@ fun ToolCard(
                 tool.summary?.let { summary ->
                     KText(
                         if (path != null) fileName(path) else summary,
-                        if (link != null) tokens.type.meta.copy(textDecoration = TextDecoration.Underline) else tokens.type.meta,
+                        tokens.code(tokens.type.meta).copy(textDecoration = TextDecoration.Underline.takeIf { link != null }),
                         tokens.color.text,
                         Modifier
                             .weight(1f, fill = false)

@@ -11,6 +11,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.ManageIo
@@ -47,7 +48,7 @@ private object HeaderManage : ManageIo {
     override fun openActions(paneId: String) = Unit
 }
 
-private class HeaderZoom(private val session: PaneSession) : PaneSurfaces {
+private class HeaderZoom(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

@@ -1,15 +1,16 @@
 mod checkpoint;
 mod modes;
+mod still;
 
 use crate::answer::{self, Scan};
 use crate::frame::{self, Cursor, Links};
 use crate::history::{self, History, Line, Row};
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Row as GridRow};
 use alacritty_terminal::index::Line as At;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::Parser;
-use alacritty_terminal::vte::ansi::{CursorShape, Processor, Timeout};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, Processor, Timeout};
 use checkpoint::Ground;
 use kampr_core::program::{Event as Program, ProgramRecords};
 use kampr_core::provider::{Found, RawScrollback};
@@ -186,6 +187,36 @@ impl Screen {
             asked,
             resume,
         }
+    }
+
+    /// As herdr's `pane.clear` leaves a pane (#717): the line the cursor is on, wrapped rows
+    /// included, goes to the top with the cursor at the same place in it, and every other row and
+    /// the history go. Done on the grid rather than by sequences, which a scroll region or origin
+    /// mode would bend. A program that draws relative to its cursor, as a shell's editor does, draws
+    /// on as before; one that kept absolute rows of the primary screen draws at the old ones.
+    pub(crate) fn clear(&mut self) {
+        let lines = self.term.grid().screen_lines() as i32;
+        let grid = self.term.grid_mut();
+        let cursor = grid.cursor.point.line.0;
+        let mut top = cursor;
+        while top > 0 && frame::wrapped(&grid[At(top - 1)]) {
+            top -= 1;
+        }
+        let mut end = cursor;
+        while end + 1 < lines && frame::wrapped(&grid[At(end)]) {
+            end += 1;
+        }
+        grid.scroll_up::<Color>(&(At(0)..At(lines)), top as usize);
+        for line in end - top + 1..lines {
+            grid[At(line)] = GridRow::new(grid.columns());
+        }
+        grid.cursor.point.line = At(cursor - top);
+        grid.saved_cursor.point.line = At((grid.saved_cursor.point.line.0 - top).max(0));
+        self.sync(false);
+        self.term.grid_mut().clear_history();
+        self.history.clear();
+        self.known = 0;
+        self.forget_sent();
     }
 
     /// Height first, at the old width, so that what a shorter screen pushes into history is read

@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.isHerdr
 import dev.kampr.shared.model.isNative
 import dev.kampr.shared.model.othersWatching
 import dev.kampr.shared.model.reflowCols
@@ -70,7 +72,6 @@ import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalLooking
 import dev.kampr.shared.ui.LocalMosaicCell
 import dev.kampr.shared.ui.LocalOpenPlace
-import dev.kampr.shared.ui.LocalPalette
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.PaneIo
@@ -102,6 +103,7 @@ import dev.kampr.terminal.input.clickReports
 import dev.kampr.terminal.input.paneScrollKeys
 import dev.kampr.terminal.input.paneTakesClicks
 import dev.kampr.terminal.input.paneWheelBeatsTheRing
+import dev.kampr.terminal.input.ringHidden
 import dev.kampr.terminal.input.scrollTracing
 import dev.kampr.terminal.render.GridPoint
 import dev.kampr.terminal.render.GridRenderer
@@ -133,7 +135,6 @@ private const val CURSOR_BLINK_MS = 530L
 
 const val BOTTOM_CHROME_TAG = "pane bottom chrome"
 
-private const val DECAY = 0.94f
 private const val PREFS_DEBOUNCE_MS = 400L
 private const val FONT_SETTLE_FRAMES = 120
 
@@ -360,7 +361,7 @@ fun TerminalView(
         }
     }
 
-    fun reviewSurface() = ReviewSurface(rows, logical, rows.historyRows + pane.cursor.row)
+    fun reviewSurface() = ReviewSurface(rows, logical, rows.historyRows + pane.cursor.row, io.info(pane.id)?.isHerdr == true)
 
     // ADR 0010: what a screen reader is given instead of 74x30 cells. Review turns it off — the
     // reader walking the grid and the pane reading its caret line would speak over each other, and
@@ -775,20 +776,14 @@ fun TerminalView(
             }
         }
 
+        var toPane by remember(pane.id) { mutableStateOf<PaneScroll?>(null) }
         LaunchedEffect(view.flings, stillness) {
             if (stillness) {
                 view.velocityX = 0f
                 view.velocityY = 0f
                 return@LaunchedEffect
             }
-            while (abs(view.velocityX) > 1f || abs(view.velocityY) > 1f) {
-                withFrameNanos { }
-                view.scrollBy(view.velocityX / 60f, view.velocityY / 60f)
-                view.velocityX *= DECAY
-                view.velocityY *= DECAY
-                if (abs(view.velocityX) < 20f) view.velocityX = 0f
-                if (abs(view.velocityY) < 20f) view.velocityY = 0f
-            }
+            coast(view, probe) { toPane }
         }
 
         // Only a zoom the operator picked is worth storing; writing the computed default back
@@ -839,7 +834,6 @@ fun TerminalView(
             }
         }
 
-        val openPalette = LocalPalette.current
         val covered = LocalCovered.current
 
         // Bracketed by `InputSink.paste`, so a multi-line paste reaches a shell as one block rather
@@ -957,11 +951,12 @@ fun TerminalView(
         // so nothing recomposes mid-drag and the same instance happened to live. Travel not yet
         // sent, and the frame the pump is waiting on, cannot be built on that.
         val keptScroll = rows.historyRows > 0
-        val scrollToPane = remember(pane.id, io.readOnly, keptScroll, info?.agent, info?.cmd, info?.modes) {
+        val ringHidden = ringHidden(pane, info)
+        val scrollToPane = remember(pane.id, io.readOnly, keptScroll, ringHidden, info?.agent, info?.cmd, info?.modes) {
             when {
                 io.readOnly -> null
 
-                keptScroll && !paneWheelBeatsTheRing(info?.agent, info?.cmd, info?.modes) -> null
+                keptScroll && !paneWheelBeatsTheRing(info?.agent, info?.cmd, info?.modes, ringHidden) -> null
 
                 else -> paneScrollKeys(info?.agent, info?.cmd, info?.modes)?.let { keys ->
                     PaneScroll(keys, session.scrollTrace, scope, session.clock) { report ->
@@ -979,9 +974,18 @@ fun TerminalView(
             Float.POSITIVE_INFINITY
         }
         LaunchedEffect(scrollToPane) {
-            val toPane = scrollToPane ?: return@LaunchedEffect
-            snapshotFlow { pane.revision }.drop(1).collect { toPane.answered() }
+            val program = scrollToPane ?: return@LaunchedEffect
+            snapshotFlow { pane.revision }.drop(1).collect { program.answered() }
         }
+        DisposableEffect(scrollToPane) { onDispose { scrollToPane?.close() } }
+        SideEffect { toPane = scrollToPane }
+
+        // A gesture detector keeps the lambda it started with for as long as its keys stand, so
+        // what it uses is read through these. A lambda for the tap and not `::tapped`: a reference
+        // to a local function equals the one before it, so the state never took the new one.
+        val presetsNow by rememberUpdatedState(presets)
+        val stageNow by rememberUpdatedState(stage)
+        val onTap by rememberUpdatedState { at: Offset -> tapped(at) }
 
         Box(
             Modifier
@@ -1019,7 +1023,7 @@ fun TerminalView(
                 // The wheel stays live under a sheet. It consumes nothing but a scroll, so it
                 // cannot steal the tap the scrim needs — and ctrl+wheel while the zoom sheet is
                 // open is the sheet's own readout moving, which is the point of having it there.
-                .pointerInput(pane.id, scrollToPane != null) { terminalWheel(view, probe, presets, scrollToPane) }
+                .pointerInput(pane.id) { terminalWheel(view, probe, { presetsNow }, { toPane }) }
                 // A right-click over the text, which is the one surface on this screen that had
                 // no menu at all. On the **Main** pass and only on an unconsumed press, which is
                 // what keeps it out of a mosaic: `Modifier.paneActions` on a cell runs on the
@@ -1047,8 +1051,8 @@ fun TerminalView(
                     if (view.sheetOpen || view.menuAt != null || session.confirm.held != null) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(pane.id, scrollToPane != null) {
-                            terminalGestures(session, presets, stage, probe, rows, scrollToPane, ::tapped)
+                        Modifier.pointerInput(pane.id) {
+                            terminalGestures(session, { presetsNow }, { stageNow }, probe, rows, { toPane }) { onTap(it) }
                         }
                     },
                 ),
@@ -1163,7 +1167,6 @@ fun TerminalView(
                 when (chord) {
                     PaneChord.Copy -> copySelection()
                     PaneChord.Paste -> pasteIntoPane?.invoke()
-                    PaneChord.Palette -> openPalette()
                 }
             },
             modifier = Modifier.align(Alignment.BottomStart).size(1.dp),

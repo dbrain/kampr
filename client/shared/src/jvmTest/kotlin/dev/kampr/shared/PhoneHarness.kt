@@ -15,6 +15,7 @@ import dev.kampr.shared.theme.KamprTokens
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.LocalZoomGlyph
 import dev.kampr.shared.ui.ManageIo
@@ -47,7 +48,7 @@ fun Bars(bars: SafeArea = BARS, content: @Composable () -> Unit) {
 
 // A pane screen without the three surfaces it hosts, for the tests that are about the chrome
 // around them. The zoom control is a real 40 dp box because the header measures what it holds.
-object BlankSurfaces : PaneSurfaces {
+object BlankSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)

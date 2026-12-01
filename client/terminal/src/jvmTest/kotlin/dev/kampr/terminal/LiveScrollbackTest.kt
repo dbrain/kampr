@@ -65,7 +65,7 @@ private class LiveIo(private val store: KamprStore) : PaneIo {
 
 private fun warningFor(pane: PaneState): String? {
     val rows = SurfaceRows(pane)
-    return historyWarning(ReviewSurface(rows, LogicalText(rows), 0))
+    return historyWarning(ReviewSurface(rows, LogicalText(rows), 0, herdr = true))
 }
 
 private suspend fun <T : Any> await(what: String, poll: () -> T?): T {

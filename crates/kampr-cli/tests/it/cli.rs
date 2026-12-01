@@ -295,6 +295,32 @@ fn doctor_reports_a_dead_herdr_as_broken() {
     assert!(!out.status.success(), "a node with no herd is not healthy");
 }
 
+#[test]
+fn doctor_holds_nothing_against_an_installed_herdr_that_is_not_running() {
+    let cli = Cli::new();
+    cli.init();
+    let shim = cli.nowhere.join("herdr");
+    std::fs::create_dir_all(&cli.nowhere).expect("a directory for the shim");
+    std::fs::write(&shim, "#!/bin/sh\necho 'herdr 0.9.0'\n").expect("a herdr");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    cli.pin_herdr(&shim);
+    let out = cli.run(&["doctor", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).expect("json");
+    let herdr = check(&json, "herdr");
+    assert_eq!(herdr["status"], "ok", "{herdr:#}");
+    assert!(
+        herdr["detail"].as_str().unwrap().contains("not running"),
+        "{herdr:#}"
+    );
+    for c in json["checks"].as_array().expect("checks") {
+        assert!(
+            !["sessions", "integrations"].contains(&c["id"].as_str().unwrap()),
+            "{c:#}"
+        );
+    }
+}
+
 /// Herdr is the optional extra: a machine that turned it off is not a broken one, and nothing in
 /// the report goes on to fail or warn about the herdr it does not have.
 #[test]

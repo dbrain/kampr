@@ -34,10 +34,10 @@ gate there was about not clicking at a prompt a minute after the agent quit; mod
 
 How many reports, not which kind. Claude ramps (+0.3 rows per report landing within 40 ms of the last,
 ceiling 6, and the first report after a change of direction moves nothing, #567–#572), and `PaneScroll`'s
-drag pacing is tuned to it. muffit moves a fixed three rows a report (`ScrollKeys.Notch`). A table keyed by
-agent keeps those two: `rowsPerReport` / ramp. A program not in it gets one row per report, which scrolls
-correctly if not smoothly. So the table is a tuning list, and forgetting a program degrades smoothness
-rather than breaking the scroll.
+pacing, for the wheel as for a drag, is tuned to it. Every other program is taken to move three rows a
+report (`ScrollKeys.Notch`), which muffit does exactly and vim by default: a report per row ran those three
+times as far as the hand travelled. One that moves fewer lags the hand. So the table is a tuning list, and
+forgetting a program degrades smoothness rather than breaking the scroll.
 
 ## Wire (additive only)
 
@@ -65,6 +65,12 @@ case, and herdr will never report them. `wire-shapes.txt` is blessed with the ne
   private-mode vocabulary is `?2026` and `?25`, and nothing else on its socket names a mouse, alternate
   screen or cursor-key mode. A herdr pane stays on the name tables. That is a documented limit, not a gap
   to close.
+- **A full-screen program in a herdr pane is told by the rows herdr stops reporting**: it answers none
+  for as long as the alternate screen is up (#244, #293), so a pane with a named job, no modes and
+  `scrollback_rows: 0` gets its wheel ahead of the ring Kampr still holds. That is what less and vim get
+  in both clients; a build keeps its rows, and the ring. The count is as old as the last sweep while the
+  ring fills live, so a zero the ring has grown since is read that way only once it has been counted
+  again: it has gone back to zero from a number, or five seconds have passed without more rows.
 - **Native sessions** read them off their own emulator (`Screen::modes`, alacritty `TermMode`), checked
   against a real Claude Code session's bytes (#687). `?1007` starts on, as in xterm-likes. `?47` and
   `?1047` are not tracked, so `alt_screen` is `?1049` alone.

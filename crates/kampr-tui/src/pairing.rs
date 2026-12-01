@@ -1,3 +1,4 @@
+use crate::field::Field;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::{ClientConfig, HubOffer, Session, Via};
 use ratatui::buffer::Buffer;
@@ -14,7 +15,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 /// side has to collect is the code itself.
 pub struct Pairing {
     hub: HubOffer,
-    code: Option<String>,
+    code: Option<Field>,
     sending: bool,
     done: UnboundedSender<Result<Session, String>>,
     results: UnboundedReceiver<Result<Session, String>>,
@@ -44,7 +45,7 @@ impl Pairing {
 
     pub fn open(&mut self) {
         if !self.sending {
-            self.code = Some(String::new());
+            self.code = Some(Field::default());
         }
     }
 
@@ -61,16 +62,15 @@ impl Pairing {
         }
         match key.code {
             KeyCode::Esc => self.code = None,
-            KeyCode::Backspace => {
-                code.pop();
-            }
-            KeyCode::Char(c) if !c.is_whitespace() => code.push(c),
+            KeyCode::Char(' ') => {}
             KeyCode::Enter if !code.is_empty() => {
-                let code = code.clone();
+                let code = code.text().to_string();
                 self.sending = true;
                 self.send(code);
             }
-            _ => {}
+            _ => {
+                code.key(key);
+            }
         }
         true
     }
@@ -114,7 +114,7 @@ impl Pairing {
         let hub = &self.hub.name;
         let tail = match self.sending {
             true => "  pairing…".to_string(),
-            false => "▏  ↵ pair · esc".to_string(),
+            false => "  ↵ pair · esc".to_string(),
         };
         Clear.render(row, buf);
         Paragraph::new(Line::from(vec![
@@ -130,7 +130,7 @@ impl Pairing {
                 Style::default().fg(t.dim).bg(t.accent_soft),
             ),
             Span::styled(
-                code.clone(),
+                code.marked('▏'),
                 Style::default()
                     .fg(t.accent_hi)
                     .bg(t.accent_soft)

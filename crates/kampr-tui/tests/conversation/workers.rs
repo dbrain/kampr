@@ -92,7 +92,7 @@ impl Talk {
 
     /// The reply box: the last row but the one the chrome borrows.
     fn reply_box(&mut self) -> String {
-        rows_of(&self.screen(), 1)
+        rows_of(&self.screen(), 1).trim_end_matches('▏').to_string()
     }
 
     fn esc(&mut self) {
@@ -382,7 +382,12 @@ async fn without_the_ability_the_box_stays_the_panes_with_a_worker_open() {
     assert!(of(&frames, "convo.say").is_empty(), "{frames:?}");
     assert_eq!(of(&frames, "input")[0]["text"], json!("for the pane"));
     talk.app.paste("pasted");
-    assert_eq!(of(&talk.conn.heard().await, "input").len(), 1);
+    assert!(of(&talk.conn.heard().await, "input").is_empty());
+    assert!(
+        talk.reply_box().ends_with("\u{203a} pasted"),
+        "{}",
+        talk.reply_box()
+    );
 }
 
 #[tokio::test]

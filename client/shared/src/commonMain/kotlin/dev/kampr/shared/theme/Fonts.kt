@@ -24,6 +24,10 @@ import dev.kampr.shared.res.manrope_500
 import dev.kampr.shared.res.manrope_600
 import dev.kampr.shared.res.manrope_700
 import dev.kampr.shared.res.manrope_800
+import dev.kampr.shared.res.terminalhack_bold
+import dev.kampr.shared.res.terminalhack_bolditalic
+import dev.kampr.shared.res.terminalhack_italic
+import dev.kampr.shared.res.terminalhack_regular
 import dev.kampr.shared.res.terminalmono_bold
 import dev.kampr.shared.res.terminalmono_bolditalic
 import dev.kampr.shared.res.terminalmono_italic
@@ -40,7 +44,16 @@ data class KamprFonts(
     // does not describe the faces it handed over.
     val uiGaps: GlyphGaps = GlyphGaps.none,
     val monoGaps: GlyphGaps = GlyphGaps.none,
-)
+    val code: FontFamily = mono,
+    val codeGaps: GlyphGaps = monoGaps,
+) {
+    fun gapsIn(family: FontFamily?): GlyphGaps = when (family) {
+        terminal -> GlyphGaps.none
+        mono -> monoGaps
+        code -> codeGaps
+        else -> uiGaps
+    }
+}
 
 private fun faces(id: FamilyId): List<FontFace> = when (id) {
     FamilyId.Manrope -> listOf(
@@ -89,18 +102,34 @@ private fun faces(id: FamilyId): List<FontFace> = when (id) {
 // deliberately overflows the cell so neighbours join and a cut-in is centred inside it; that is
 // also the only path that keeps the weight of the face. What the face must cover is measured, and
 // the list lives in `shared/src/jvmTest/resources/agent-glyphs.txt`.
-private val terminalFaces = listOf(
-    FontFace("kmono-regular", Res.font.terminalmono_regular, FontWeight.W400),
-    FontFace("kmono-bold", Res.font.terminalmono_bold, FontWeight.W700),
-    FontFace("kmono-italic", Res.font.terminalmono_italic, FontWeight.W400, FontStyle.Italic),
-    FontFace("kmono-bolditalic", Res.font.terminalmono_bolditalic, FontWeight.W700, FontStyle.Italic),
-)
+//
+// Hack is built by the same tool and takes from JetBrains Mono everything it does not draw, so
+// either choice covers what the other does.
+internal fun terminalFaces(font: TerminalFont): List<FontFace> = when (font) {
+    TerminalFont.JetBrainsMono -> listOf(
+        FontFace("kmono-regular", Res.font.terminalmono_regular, FontWeight.W400),
+        FontFace("kmono-bold", Res.font.terminalmono_bold, FontWeight.W700),
+        FontFace("kmono-italic", Res.font.terminalmono_italic, FontWeight.W400, FontStyle.Italic),
+        FontFace("kmono-bolditalic", Res.font.terminalmono_bolditalic, FontWeight.W700, FontStyle.Italic),
+    )
+
+    TerminalFont.Hack -> listOf(
+        FontFace("khack-regular", Res.font.terminalhack_regular, FontWeight.W400),
+        FontFace("khack-bold", Res.font.terminalhack_bold, FontWeight.W700),
+        FontFace("khack-italic", Res.font.terminalhack_italic, FontWeight.W400, FontStyle.Italic),
+        FontFace("khack-bolditalic", Res.font.terminalhack_bolditalic, FontWeight.W700, FontStyle.Italic),
+    )
+}
 
 @Composable
-fun resolveFonts(spec: ThemeSpec): KamprFonts? {
+fun resolveFonts(spec: ThemeSpec, terminalFont: TerminalFont, codeFont: CodeFont): KamprFonts? {
     val ui = rememberFamily(remember(spec.ui) { faces(spec.ui) })
     val mono = rememberFamily(remember(spec.mono) { faces(spec.mono) })
-    val terminal = rememberFamily(terminalFaces)
+    val terminal = rememberFamily(remember(terminalFont) { terminalFaces(terminalFont) })
     if (ui == null || mono == null || terminal == null) return null
-    return KamprFonts(ui, mono, terminal, gapsOf(spec.ui), gapsOf(spec.mono))
+    val monoGaps = gapsOf(spec.mono)
+    val code = rememberFamily(remember(codeFont) { codeFont.family?.let(::faces).orEmpty() }, mono) ?: mono
+    // Keyed on the face rather than the pick: until the picked one arrives the old one is drawn.
+    val codeGaps = remember(code) { codeFont.family?.let(::gapsOf) ?: monoGaps }
+    return KamprFonts(ui, mono, terminal, gapsOf(spec.ui), monoGaps, code, codeGaps)
 }

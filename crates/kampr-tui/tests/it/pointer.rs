@@ -226,15 +226,19 @@ fn the_wheel_scrolls_kamprs_own_surface_until_a_pane_is_armed_to_hear_it() {
     mouse.set_passthrough("01JNODE/w1:p1", true);
     assert_eq!(
         mouse.hit(at(MouseEventKind::ScrollUp, 5, 4), &layout, Role::Full),
-        Click::Passthrough {
+        Click::ArmedWheel {
             pane: "01JNODE/w1:p1".into(),
+            up: true,
+            cell: (4, 3),
             text: "\u{1b}[<64;5;4M".into()
         }
     );
     assert_eq!(
         mouse.hit(at(MouseEventKind::ScrollDown, 5, 4), &layout, Role::Full),
-        Click::Passthrough {
+        Click::ArmedWheel {
             pane: "01JNODE/w1:p1".into(),
+            up: false,
+            cell: (4, 3),
             text: "\u{1b}[<65;5;4M".into()
         }
     );
@@ -256,7 +260,7 @@ fn a_readonly_device_puts_nothing_into_a_pane_however_the_toggle_is_set() {
         assert!(
             !matches!(
                 mouse.hit(event, &layout, Role::Readonly),
-                Click::Passthrough { .. }
+                Click::Passthrough { .. } | Click::ArmedWheel { .. }
             ),
             "a read-only device sends nothing into a pane"
         );
@@ -799,10 +803,7 @@ async fn a_click_in_a_panned_pane_names_the_cell_the_program_drew_there() {
 
     let placement = app.layout.panes[0].placement.expect("a live grid");
     assert_eq!(placement.pan.col, 4, "the pan moved");
-    assert!(
-        placement.grid.y > placement.grid.y.saturating_sub(1).min(1),
-        "the live grid is pinned to the bottom of the box, not the top"
-    );
+    assert_eq!(placement.grid.y, 1, "the live grid starts under the strip");
 
     // The **rect is not the grid**: its origin is the box's, its first column is the pan's, and
     // its first row is wherever a four-row grid landed in a taller box.
@@ -891,7 +892,7 @@ async fn a_url_a_pane_printed_is_offered_and_never_followed() {
     let screen = painted(&mut app, 120, 12);
     // Pane output is attacker-influenceable, so a detected URL is something the operator opens.
     assert!(
-        screen.contains("link https://herdr.dev/docs · ^b o opens it"),
+        screen.contains("link https://herdr.dev/docs · prefix o opens it"),
         "offered, not navigated:\n{screen}"
     );
 
@@ -917,6 +918,7 @@ async fn a_blocked_agents_option_chip_answers_it_and_the_herd_view_opens_a_pane(
     let mut agent = pane("01JNODE/w1:p1", "t1");
     agent["agent"] = json!("claude");
     agent["agent_status"] = json!("blocked");
+    agent["converses"] = json!(true);
     conn.greet(json!([agent]), json!({}));
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), Images::default());
@@ -1061,17 +1063,28 @@ async fn the_wheel_over_a_program_that_holds_the_screen_beats_the_ring_under_it(
     let tui = json!({ "mouse": "any", "mouse_sgr": true, "alt_scroll": true, "alt_screen": true });
     let less = json!({ "mouse": "none", "alt_scroll": true, "app_cursor": true, "alt_screen": true });
     let shell = json!({ "mouse": "none", "alt_scroll": true });
-    type Case<'a> = (Option<&'a str>, &'a str, Option<Value>, Option<&'a str>);
-    let cases: [Case; 7] = [
-        (Some("muffit"), "muffit", None, Some("\u{1b}[<64;")),
-        (None, "muffit-tui", None, Some("\u{1b}[<64;")),
-        (None, "muffit-tui", Some(tui), Some("\u{1b}[<64;")),
-        (None, "less", Some(less), Some("\u{1b}OA\u{1b}OA\u{1b}OA")),
-        (None, "cat", Some(shell), None),
-        (Some("claude"), "claude", None, None),
-        (None, "less", None, None),
+    type Case<'a> = (Option<&'a str>, &'a str, Option<Value>, u32, Option<&'a str>);
+    let cases: [Case; 10] = [
+        (Some("muffit"), "muffit", None, 40, Some("\u{1b}[<64;")),
+        (None, "muffit-tui", None, 40, Some("\u{1b}[<64;")),
+        (None, "muffit-tui", Some(tui), 40, Some("\u{1b}[<64;")),
+        (None, "less", Some(less), 40, Some("\u{1b}OA\u{1b}OA\u{1b}OA")),
+        (None, "cat", Some(shell), 0, None),
+        (Some("claude"), "claude", None, 40, None),
+        (None, "cargo", None, 40, None),
+        // herdr hides the ring while a program holds the alternate screen (#244, #293).
+        (None, "less", None, 0, Some("\u{1b}OA\u{1b}OA\u{1b}OA")),
+        (None, "vim", None, 0, Some("\u{1b}OA\u{1b}OA\u{1b}OA")),
+        (None, "claude", None, 0, Some("\u{1b}[<64;")),
     ];
-    for (agent, cmd, modes, sent) in cases {
+    // Arming a pane changes nothing where the node said what its program asked for.
+    let armed = cases.clone().into_iter().filter(|case| case.2.is_some());
+    let cases = cases
+        .clone()
+        .into_iter()
+        .map(|c| (c, false))
+        .chain(armed.map(|c| (c, true)));
+    for ((agent, cmd, modes, held, sent), armed) in cases {
         let mut fake = Fake::start().await;
         let client = Arc::new(fake.client());
         let mut events = client.events();
@@ -1079,6 +1092,7 @@ async fn the_wheel_over_a_program_that_holds_the_screen_beats_the_ring_under_it(
         let mut entry = pane("01JNODE/w1:p1", "t1");
         entry["agent"] = json!(agent);
         entry["cmd"] = json!(cmd);
+        entry["scrollback_rows"] = json!(held);
         if let Some(modes) = &modes {
             entry["modes"] = modes.clone();
         }
@@ -1109,13 +1123,21 @@ async fn the_wheel_over_a_program_that_holds_the_screen_beats_the_ring_under_it(
         let _ = conn.heard().await;
 
         let grid = app.layout.panes[0].placement.expect("a placed grid").grid;
+        if armed {
+            let layout = app.layout.clone();
+            for event in [down(grid.x + 2, grid.y + 1), up(grid.x + 2, grid.y + 1)] {
+                app.mouse.hit(event, &layout, Role::Full);
+            }
+            app.mouse.set_passthrough("01JNODE/w1:p1", true);
+        }
         wheel(&mut app, &client, true, grid.x + 2, grid.y + 1);
         let screen = painted(&mut app, 100, 20);
         let typed = inputs(&conn.heard().await)
             .iter()
             .map(|v| v["text"].as_str().unwrap_or_default().to_string())
             .collect::<Vec<_>>();
-        let case = format!("{agent:?} running {cmd:?} with modes {modes:?}");
+        let case =
+            format!("{agent:?} running {cmd:?} with modes {modes:?}, {held} rows behind it, armed {armed}");
         match sent {
             Some(lead) => {
                 assert_eq!(typed.len(), 1, "{case}: {typed:?}");
@@ -1131,6 +1153,61 @@ async fn the_wheel_over_a_program_that_holds_the_screen_beats_the_ring_under_it(
             }
         }
     }
+}
+
+/// The count of rows behind a pane is as old as the node's last sweep, so a fresh pane a command is
+/// filling still counts none. Its wheel is the ring's, and a pager's once the node has counted.
+#[tokio::test]
+async fn a_zero_the_ring_has_outgrown_is_not_the_alternate_screen() {
+    const PANE: &str = "01JNODE/w1:p1";
+    let entry = |cmd: &str, rows: u32| {
+        let mut entry = pane(PANE, "t1");
+        entry["cmd"] = json!(cmd);
+        entry["scrollback_rows"] = json!(rows);
+        entry
+    };
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([entry("cargo", 0)]), json!({}));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.adopt_prefs();
+    app.refocus();
+    conn.send(json!({
+        "t": "grid.reset", "pane": PANE, "cols": 12, "rows": 4,
+        "rows_data": [{ "row": 0, "runs": [{ "s": 0, "x": "live" }] }],
+        "cursor": { "col": 0, "row": 0, "visible": true }, "links": []
+    }));
+    until(&mut events, |e| matches!(e, Event::Grid { .. }).then_some(())).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    conn.send(json!({
+        "t": "scrollback", "pane": PANE, "from_top": 0, "total_rows": 40, "complete": true, "capped": false,
+        "rows": (0..40).map(|n| json!({ "row": n, "runs": [{ "s": 0, "x": format!("old {n}") }] })).collect::<Vec<_>>()
+    }));
+    let ring = until(&mut events, |e| {
+        matches!(e, Event::Scrollback { .. }).then(|| e.clone())
+    })
+    .await;
+    app.absorb(&ring);
+    painted(&mut app, 100, 20);
+    let _ = conn.heard().await;
+    let grid = app.layout.panes[0].placement.expect("a placed grid").grid;
+    wheel(&mut app, &client, true, grid.x + 2, grid.y + 1);
+    let heard = conn.heard().await;
+    let typed = inputs(&heard);
+    assert!(typed.is_empty(), "the command was typed at: {typed:?}");
+    wheel(&mut app, &client, false, grid.x + 2, grid.y + 1);
+
+    for entry in [entry("cargo", 40), entry("less", 0)] {
+        conn.send(json!({ "t": "herd.patch", "changed": { "panes": [entry] }, "removed_ids": [] }));
+        let herd = until(&mut events, |e| matches!(e, Event::Herd).then(|| e.clone())).await;
+        app.absorb(&herd);
+    }
+    painted(&mut app, 100, 20);
+    wheel(&mut app, &client, true, grid.x + 2, grid.y + 1);
+    assert_eq!(inputs(&conn.heard().await).len(), 1, "the pager heard nothing");
 }
 
 /// The chrome a right-click has to be able to name, laid out so nothing overlaps: a tab strip, a
@@ -1334,6 +1411,10 @@ async fn a_right_click_opens_the_manage_menu_for_the_pane_it_landed_on() {
 async fn a_right_click_on_the_tab_strip_and_on_the_sidebar_ask_about_those_instead() {
     let mut fake = Fake::start().await;
     let (client, mut conn, mut app) = two_panes(&mut fake).await;
+    let mut events = client.events();
+    conn.send(json!({ "t": "herd.patch", "changed": { "panes": [pane("01JNODE/w1:p3", "t2")] }, "removed_ids": [] }));
+    until(&mut events, |e| matches!(e, Event::Herd).then_some(())).await;
+    painted(&mut app, 110, 24);
     let _ = conn.heard().await;
 
     let (_, tab) = app.layout.tabs[0].clone();

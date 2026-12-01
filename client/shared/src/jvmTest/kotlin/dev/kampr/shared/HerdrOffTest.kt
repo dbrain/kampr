@@ -23,7 +23,6 @@ import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.NewSheet
 import dev.kampr.shared.ui.NodeQuiet
 import dev.kampr.shared.ui.nodeFacts
-import dev.kampr.shared.ui.quickSessionOp
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
@@ -127,7 +126,7 @@ class HerdrOffTest {
         onNodeWithContentDescription("Herdr options").assertExists()
         onNodeWithContentDescription(START).performClick()
         waitForIdle()
-        assertEquals(listOf<ManageOp>(ManageOp.NativeCreate(WITH_HERDR.id, desk = true)), sent)
+        assertEquals(listOf<ManageOp>(ManageOp.NativeCreate(WITH_HERDR.id)), sent)
     }
 
     @Test
@@ -141,9 +140,8 @@ class HerdrOffTest {
     }
 
     @Test
-    fun aNodeWithHerdrOffHasNoDeskAndItsPlusKeepsTheSessionOffIt() {
+    fun aNodeWithHerdrOffHasNoDesk() {
         assertFalse(KAMPR_ONLY.copy(herdrVersion = "0.9.5").hasDesk)
-        assertEquals(ManageOp.NativeCreate(KAMPR_ONLY.id, desk = false), quickSessionOp(KAMPR_ONLY.copy(herdrVersion = "0.9.5")))
         assertTrue(WITH_HERDR.hasDesk)
     }
 }

@@ -54,9 +54,9 @@ private fun PaneState.history(
     ),
 )
 
-private fun surfaceOf(pane: PaneState): ReviewSurface {
+private fun surfaceOf(pane: PaneState, herdr: Boolean = true): ReviewSurface {
     val rows = SurfaceRows(pane)
-    return ReviewSurface(rows, LogicalText(rows), rows.historyRows + pane.cursor.row)
+    return ReviewSurface(rows, LogicalText(rows), rows.historyRows + pane.cursor.row, herdr)
 }
 
 // The review mode ADR 0010 named as its own missing piece: a reader-owned cursor over the grid,
@@ -210,6 +210,18 @@ class ReviewTest {
         assertEquals(null, historyWarning(surfaceOf(bare)), "a pane with no ring has nothing to warn about")
         assertTrue(historyWarning(surfaceOf(clipped))!!.contains("1000"), historyWarning(surfaceOf(clipped))!!)
         assertTrue(historyWarning(surfaceOf(discarded))!!.contains("90"), historyWarning(surfaceOf(discarded))!!)
+    }
+
+    // The read cap is herdr's and so is the sentence about it.
+    @Test
+    fun onlyAHerdrPaneIsToldAboutHerdr() {
+        val clipped = pane().also { it.history(0, listOf("a", "b"), capped = true) }
+        for (said in listOf(historyWarning(surfaceOf(clipped, herdr = false))!!, historyEdgeSpoken(surfaceOf(clipped, herdr = false)))) {
+            assertFalse(said.contains("herdr"), said)
+            assertTrue(said.contains("scrolled away") || said.contains("never captured"), said)
+        }
+        assertTrue(historyWarning(surfaceOf(clipped))!!.contains("herdr"))
+        assertTrue(historyEdgeSpoken(surfaceOf(clipped)).contains("herdr"))
     }
 
     @Test

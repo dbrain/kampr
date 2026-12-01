@@ -149,6 +149,14 @@ impl Herdr {
     }
 }
 
+/// Whether a call failed because no herdr is listening, rather than because one did not answer.
+pub fn not_running(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| matches!(e.kind(), NotFound | ConnectionRefused))
+}
+
 /// One entry in an `events.subscribe` list.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sub {

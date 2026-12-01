@@ -64,7 +64,7 @@ impl Job {
         }
     }
 
-    /// What [`crate::secretish`] reads. A shell line is one argument and that rule already
+    /// What [`kampr_core::secretish`] reads. A shell line is one argument and that rule already
     /// flattens on whitespace, which is how it has always read `sh -c 'TOKEN=abc ./deploy'`.
     pub fn words(&self) -> Vec<String> {
         match self {

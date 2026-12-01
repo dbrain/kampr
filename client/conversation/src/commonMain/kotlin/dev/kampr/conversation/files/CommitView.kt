@@ -27,6 +27,7 @@ import dev.kampr.conversation.ConversationIcons
 import dev.kampr.conversation.DiffCard
 import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.FilesNav
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.GlyphTarget
@@ -66,7 +67,7 @@ private fun Parts(place: FilesPlace.Commit, parts: CommitParts, nav: FilesNav) {
             SelectionContainer {
                 KText(
                     parts.header,
-                    tokens.type.caption.copy(fontFamily = tokens.fonts.mono),
+                    tokens.code(tokens.type.caption),
                     tokens.color.dim,
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     maxLines = Int.MAX_VALUE,
@@ -97,7 +98,7 @@ private fun FileSection(patch: FilePatch, startOpen: Boolean, onOpen: () -> Unit
             )
             KText(
                 patch.path,
-                tokens.type.meta,
+                tokens.code(tokens.type.meta),
                 tokens.color.accent,
                 Modifier
                     .weight(1f)

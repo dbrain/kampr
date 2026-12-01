@@ -39,7 +39,7 @@ private class AgentIo(
         }
     }
     override fun prefs(paneId: String) = PanePrefs()
-    override fun info(paneId: String) = PaneInfo(paneId, "node", agent = agent, cmd = cmd, cols = 94, rows = 40)
+    override fun info(paneId: String) = PaneInfo(paneId, "node", agent = agent, cmd = cmd, cols = 94, rows = 40, scrollbackRows = 200)
 }
 
 // The app's own lookup: the pane as the herd last described it, from the store every frame and
@@ -146,10 +146,15 @@ class PaneWheelTest {
         val session = PaneSession(Phone.PANE)
         phoneTerminal(noRing(), session, io = io)
         repeat(TO_THE_END) { wheel(-1f) }
+        mainClock.advanceTimeBy(1_000)
         val before = io.typed.size
 
-        repeat(4) { wheel(-0.25f) }
-        assertEquals(3, io.typed.size - before, "four quarter clicks: ${io.typed.drop(before)}")
+        repeat(4) {
+            wheel(-0.25f)
+            mainClock.advanceTimeBy(300)
+        }
+        val reports = io.typed.drop(before).sumOf { it.split(WHEEL_UP).size - 1 }
+        assertEquals(3, reports, "four quarter clicks: ${io.typed.drop(before)}")
     }
 
     // The gate that keeps the two apart. A pane Kampr holds history for is a pane Kampr scrolls
@@ -185,14 +190,20 @@ class PaneWheelTest {
     // the screen."* A pump that let one report out every 40 ms moved Claude a row at a time and
     // was still sending seconds after the finger lifted. The travel goes out in whole writes, and
     // by the time a frame could have answered the last of them there is nothing left to send.
+    // A finger that stopped before it left, that is: a thrown one coasts (`ScrollGestureTest`).
     @Test
     fun aFingerDragIsSentWithTheFingerAndNothingTrailsItsLift() = runComposeUiTest {
         val io = AgentIo("claude")
         val session = PaneSession(Phone.PANE)
-        phoneTerminal(noRing(), session, io = io)
+        phoneTerminal(noRing(), session, io = io, reduceMotion = false)
 
         mainClock.autoAdvance = false
-        dragDown(steps = 20)
+        onRoot().performTouchInput {
+            down(Offset(width / 2f, 100f))
+            repeat(20) { moveBy(Offset(0f, 150f)) }
+            repeat(3) { moveBy(Offset(0f, 0.1f), delayMillis = 100) }
+            up()
+        }
         mainClock.advanceTimeBy(400)
         val atLift = io.typed.toList()
         mainClock.advanceTimeBy(5_000)

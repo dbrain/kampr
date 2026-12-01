@@ -43,7 +43,13 @@ data class BorderSpec(val width: Dp, val color: Color) {
 data class LabelSpec(val uppercase: Boolean, val tracking: TextUnit, val weight: FontWeight)
 
 @Immutable
-enum class FamilyId { Manrope, IbmPlexMono, JetBrainsMono, InstrumentSans, Archivo }
+enum class FamilyId(val title: String) {
+    Manrope("Manrope"),
+    IbmPlexMono("IBM Plex Mono"),
+    JetBrainsMono("JetBrains Mono"),
+    InstrumentSans("Instrument Sans"),
+    Archivo("Archivo"),
+}
 
 @Immutable
 enum class Ground { Dark, Light }

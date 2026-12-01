@@ -15,7 +15,7 @@ use kampr_journal::{Harness, PaneProcess};
 use kampr_proc::Table as _;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
@@ -67,6 +67,9 @@ const TOPOLOGY_EVENTS: &[&str] = &[
 /// entire `events.subscribe` call (probe #54). So it is subscribed once per agent pane, and the
 /// list is rebuilt whenever the agent-pane set moves.
 const STATUS_EVENT: &str = "pane.agent_status_changed";
+
+/// When a herdr pane is looked at again after a write that may have changed what is listening.
+const LOOKS: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(1250)];
 
 /// How many `pane.process_info` calls one sweep has in flight at a time. See the fan-out comment
 /// in [`Inner::refresh_processes`] for the measurement behind it (#450).
@@ -265,6 +268,9 @@ struct Inner {
     /// probe re-measures at once rather than at the far end of its interval. Node-wide because
     /// the probe is per-stream and a resize is rare; the cost of a spurious wake is one read.
     resized: watch::Sender<u64>,
+    written: watch::Sender<u64>,
+    writes: AtomicU64,
+    looking: AtomicBool,
     /// What herdr's round trip costs, taken from the sweep's own `session.snapshot` rather than
     /// from a `ping` of its own — one per session per herd rebuild, 2/min quiet and 19/min with
     /// four panes busy ([#448](#)), for a number the node was already in a position to know.
@@ -411,6 +417,9 @@ impl HerdrProvider {
             probed: AtomicBool::new(false),
             watching: watch::channel(0).0,
             resized: watch::channel(0).0,
+            written: watch::channel(0).0,
+            writes: AtomicU64::new(0),
+            looking: AtomicBool::new(false),
             stream_fault: Mutex::new(None),
         });
         let (topology_task, liveness_task, desk_task) = match inner.config.enabled {
@@ -638,6 +647,46 @@ impl Inner {
         self.desk_reporter
             .sweep_desk(&self.herdr, &hosted, resumes(&snapshot.version))
             .await;
+    }
+
+    /// Whether what was typed may have changed which program is listening: a line run, or anything
+    /// at all to a full-screen program, which one key can end.
+    fn may_change_hands(&self, pane_id: &str, input: &Input) -> bool {
+        let runs = match input {
+            Input::Bytes(bytes) => bytes.iter().any(|b| matches!(b, b'\r' | b'\n')),
+            Input::Keys(_) => true,
+            Input::Paste(text) => text.contains('\n'),
+        };
+        runs || (self.commands.lock().unwrap().contains_key(pane_id)
+            && self
+                .snapshot
+                .borrow()
+                .panes
+                .iter()
+                .any(|p| p.pane_id == pane_id && !p.is_agent() && !p.scrollback_is_safe_to_read()))
+    }
+
+    /// Looks once for a program that answers at once and once for one that takes a moment, and
+    /// again for as long as writes keep coming.
+    fn look_soon(self: &Arc<Self>) {
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        if self.looking.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let inner = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let seen = inner.writes.load(Ordering::Relaxed);
+                for wait in LOOKS {
+                    tokio::time::sleep(wait).await;
+                    inner.written.send_modify(|n| *n += 1);
+                }
+                if inner.writes.load(Ordering::Relaxed) == seen {
+                    inner.looking.store(false, Ordering::Relaxed);
+                    return;
+                }
+            }
+        });
     }
 
     fn sweep(&self) -> Duration {
@@ -1149,6 +1198,9 @@ impl Provider for HerdrProvider {
 
     async fn write_pane(&self, pane_id: &str, input: Input) -> Result<()> {
         self.inner.refuse_hosted(pane_id)?;
+        if self.inner.may_change_hands(pane_id, &input) {
+            self.inner.look_soon();
+        }
         match input {
             // `pane.send_text` takes a JSON string, so input must be UTF-8 representable.
             // Every escape sequence herdr's key grammar rejects is (probe #8/#9).
@@ -1698,6 +1750,7 @@ async fn follow(inner: &Arc<Inner>, mut sub: Subscription, agents: &[String]) ->
     });
     let mut watching = inner.watching.subscribe();
     let mut resized = inner.resized.subscribe();
+    let mut written = inner.written.subscribe();
     // A change between the snapshot this set came from and the subscription opening reached no
     // subscriber, and herdr replays nothing when one opens (#618): unlooked-at, a report into a
     // pane that has just become an agent waited out the whole unwatched sweep.
@@ -1721,6 +1774,9 @@ async fn follow(inner: &Arc<Inner>, mut sub: Subscription, agents: &[String]) ->
                 // wakes on the same bump, but a resize that leaves the width alone is rows only, and
                 // only a fresh snapshot carries those to a running stream (#573).
                 _ = resized.changed() => true,
+                // A program taking the screen or giving it back is no event (#54), and a wheel is
+                // aimed by the rows and the job it leaves (docs/26).
+                _ = written.changed() => true,
                 _ = tokio::time::sleep(inner.sweep()) => true,
             };
         if !live || inner.refresh().await.is_err() {

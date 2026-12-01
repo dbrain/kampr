@@ -1,28 +1,16 @@
 package dev.kampr.shared
 
-import androidx.compose.runtime.AbstractApplier
-import androidx.compose.runtime.BroadcastFrameClock
-import androidx.compose.runtime.Composition
-import androidx.compose.runtime.Recomposer
-import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.ui.imeInset
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-
-private object Inert : AbstractApplier<Any?>(null) {
-    override fun insertTopDown(index: Int, instance: Any?) = Unit
-    override fun insertBottomUp(index: Int, instance: Any?) = Unit
-    override fun remove(index: Int, count: Int) = Unit
-    override fun move(from: Int, to: Int, count: Int) = Unit
-    override fun onClear() = Unit
-}
 
 // A keyboard 300 px tall, the way a phone browser reports one: the layout viewport keeps its
 // height and the visual viewport loses it.
@@ -57,39 +45,44 @@ private fun lowerKeyboard() {
 // The report: a Kampr tab held half a core with nothing on it moving. In a browser every frame
 // anything awaits is a `requestAnimationFrame` and a repaint of the whole scene, and the keyboard
 // inset awaited one every frame just to read a number that moves only when a keyboard does.
-@OptIn(ExperimentalCoroutinesApi::class)
 class BrowserIdleTest {
     @Test
     fun theKeyboardInsetAsksForNoFramesAndStillFollowsTheKeyboard() = runTest {
-        val clock = BroadcastFrameClock()
-        val recomposer = Recomposer(coroutineContext + clock)
-        val running = launch(clock) { recomposer.runRecomposeAndApplyChanges() }
         var inset: Dp = (-1).dp
-        val composition = Composition(Inert, recomposer)
-        composition.setContent { inset = imeInset() }
-        fun settle() = repeat(SETTLE_FRAMES) {
-            Snapshot.sendApplyNotifications()
-            runCurrent()
-            clock.sendFrame(it * FRAME_NANOS)
-            runCurrent()
-        }
+        val page = HandDrivenPage(this) { inset = imeInset() }
         try {
-            settle()
-            assertFalse(clock.hasAwaiters, "the keyboard inset polls the browser every frame")
+            page.settle()
+            assertFalse(page.asksForFrames, "the keyboard inset polls the browser every frame")
             raiseKeyboard(300)
-            settle()
+            page.settle()
             assertEquals(300.dp, inset, "the inset never noticed the keyboard come up")
             lowerKeyboard()
-            settle()
+            page.settle()
             assertEquals(0.dp, inset, "the inset never noticed the keyboard go away")
         } finally {
             lowerKeyboard()
-            composition.dispose()
-            recomposer.cancel()
-            running.cancel()
+            page.close()
+        }
+    }
+
+    @Test
+    fun anAppThatLeavesAfterTheNextCameStillLeavesItTheKeyboard() = runTest {
+        var apps by mutableStateOf(listOf("old"))
+        val insets = mutableMapOf<String, Dp>()
+        val page = HandDrivenPage(this) {
+            for (app in apps) key(app) { insets[app] = imeInset() }
+        }
+        try {
+            for (on in listOf(listOf("old"), listOf("old", "new"), listOf("new"))) {
+                apps = on
+                page.settle()
+            }
+            raiseKeyboard(300)
+            page.settle()
+            assertEquals(300.dp, insets["new"])
+        } finally {
+            lowerKeyboard()
+            page.close()
         }
     }
 }
-
-private const val SETTLE_FRAMES = 10
-private const val FRAME_NANOS = 16_000_000L

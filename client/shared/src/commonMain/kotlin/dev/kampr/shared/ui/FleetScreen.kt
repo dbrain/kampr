@@ -27,6 +27,7 @@ import dev.kampr.shared.model.Matching
 import dev.kampr.shared.model.cohorts
 import dev.kampr.shared.model.fleetTargets
 import dev.kampr.shared.model.matching
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.recipients
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.Palette
@@ -61,7 +62,7 @@ fun FleetScreen(
 ) {
     val tokens = Kampr.tokens
     val cohorts = herd.cohorts()
-    val targets = fleetTargets(herd.nodes)
+    val targets = fleetTargets(herd.orderedNodes())
     var confirming by remember { mutableStateOf<PendingBroadcast?>(null) }
     var composing by remember { mutableStateOf(false) }
     // What the box opens holding, when a quick link on the empty board opened it. Cleared by the

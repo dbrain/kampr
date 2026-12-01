@@ -15,6 +15,7 @@ mod muffit;
 mod observe;
 mod origin;
 mod render;
+mod ssh;
 
 use crate::dirs::Dirs;
 use crate::report::{Local, StoreProblem};
@@ -134,6 +135,7 @@ async fn collect(dirs: &Dirs) -> Report {
     checks.push(host::fleet_path(&config));
     checks.push(keep::check(&config));
     checks.push(muffit::check(&config).await);
+    checks.extend(ssh::checks(&config).await);
     let service_path = service.installed.then(crate::service::manager_path).flatten();
     let running = match config.docker.enabled {
         Some(false) => None,

@@ -2,6 +2,7 @@ mod dirs;
 mod doctor;
 mod herdr_bin;
 mod hook;
+mod hosted;
 mod init;
 mod mesh;
 mod native;
@@ -13,6 +14,7 @@ mod resize;
 mod restored;
 mod service;
 mod setup;
+mod ssh;
 mod update;
 
 use anyhow::Result;
@@ -51,7 +53,7 @@ enum Command {
         #[arg(long)]
         origin: Option<String>,
         /// Rewrite config.toml from defaults, carrying the identity, the bind, the origin, the
-        /// proxy settings and `[mesh]` forward. It says what it keeps and what it resets.
+        /// proxy settings, `[mesh]` and `[[ssh]]` forward. It says what it keeps and what it resets.
         #[arg(long)]
         force: bool,
         /// Mint a new node identity as well. Every enrolled passkey and every mesh peer pinned to
@@ -144,6 +146,11 @@ enum Command {
         #[command(subcommand)]
         action: MeshAction,
     },
+    /// Run machines that have no hub to join, over your own ssh
+    Ssh {
+        #[command(subcommand)]
+        action: SshAction,
+    },
     /// Replace this binary with the latest release, verifying it first
     Update {
         #[command(flatten)]
@@ -198,6 +205,46 @@ enum Command {
     Hook {
         #[arg(long)]
         socket: std::path::PathBuf,
+    },
+    /// What a hub runs on this machine over ssh
+    #[command(hide = true)]
+    Hosted {
+        #[command(flatten)]
+        dirs: Dirs,
+        /// Say what would stand in the way, and change nothing
+        #[arg(long)]
+        check: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SshAction {
+    /// Add a machine. It needs kampr installed, and a login that asks nothing
+    Add {
+        #[command(flatten)]
+        dirs: Dirs,
+        /// `user@host`, or a `Host` from ~/.ssh/config
+        target: String,
+        /// What the herd calls it. Defaults to the host
+        #[arg(long)]
+        name: Option<String>,
+        /// Where kampr is on that machine, when its login does not find it
+        #[arg(long)]
+        path: Option<String>,
+        /// The ssh program to run here
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// The machines this node runs over ssh
+    List {
+        #[command(flatten)]
+        dirs: Dirs,
+    },
+    /// Stop running a machine. Its sessions stay there
+    Remove {
+        #[command(flatten)]
+        dirs: Dirs,
+        name: String,
     },
 }
 
@@ -282,6 +329,7 @@ fn main() -> Result<()> {
             dirs,
             peer_stdio: true,
         }) => peer_stdio::run(&dirs),
+        Some(Command::Hosted { dirs, check }) => hosted::run(&dirs, check),
         _ => run(cli),
     }
 }
@@ -396,6 +444,30 @@ async fn run(cli: Cli) -> Result<()> {
                 mesh::leave(&dirs.config(), dirs.state_override(), &node).await
             }
         },
+        Command::Ssh { action } => match action {
+            SshAction::Add {
+                dirs,
+                target,
+                name,
+                path,
+                program,
+            } => {
+                ssh::add(
+                    &dirs.config(),
+                    ssh::Add {
+                        target,
+                        name,
+                        path,
+                        program,
+                    },
+                )
+                .await
+            }
+            SshAction::List { dirs } => ssh::list(&dirs.config()),
+            SshAction::Remove { dirs, name } => {
+                ssh::remove(&dirs.config(), dirs.state_override(), &name).await
+            }
+        },
         Command::Update { dirs, check, version } => {
             update::run(
                 &dirs.config(),
@@ -406,6 +478,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Keep { .. }
         | Command::Hook { .. }
+        | Command::Hosted { .. }
         | Command::New { .. }
         | Command::Ls { .. }
         | Command::Attach { .. } => {

@@ -28,6 +28,7 @@ import dev.kampr.shared.ui.AppScaffold
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.AuthSurface
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.NoMosaic
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.wire.PaneInfo
@@ -61,6 +62,9 @@ private const val ELSEWHERE_OFFLINE =
 private const val HERE_OFFLINE =
     """{"t":"error","code":"node_offline","message":"comingclean is offline","node":"01JHERE"}"""
 
+private const val HERE_HERDR_DOWN =
+    """{"t":"error","code":"herdr_unavailable","message":"comingclean has no herdr","node":"01JHERE"}"""
+
 private const val REVOKED =
     """{"t":"error","code":"revoked","message":"this device was revoked"}"""
 
@@ -69,7 +73,7 @@ private fun tokens() = themeOf("soft").on(Ground.Dark).let { spec ->
     KamprTokens(spec, fonts, typography(fonts, spec.label, TypeScale.Phone))
 }
 
-private class BlankPaneSurfaces : PaneSurfaces {
+private class BlankPaneSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
@@ -150,6 +154,33 @@ class QuietNodeTest {
             onNodeWithContentDescription("comingclean is offline", substring = true).assertExists()
         } finally {
             scope.cancel()
+        }
+    }
+
+    // The node has no frame meaning "never mind": the herd saying the machine serves again is the end
+    // of it, and a strip still up over a pane that is moving says something untrue.
+    @Test
+    fun aNodeComingBackTakesItsStripDown() {
+        for ((said, gone) in listOf(
+            HERE_OFFLINE to """"reachable":false,"online":false""",
+            HERE_HERDR_DOWN to """"reachable":true,"online":false""",
+        )) {
+            runComposeUiTest {
+                val (state, scope) = app()
+                try {
+                    state.openPane(HERE)
+                    phone(state)
+                    state.store.accept(Wire.decode(said) ?: error("undecodable"))
+                    state.store.accept(Wire.decode(HERD.replaceFirst(""""online":true""", gone)) ?: error("undecodable"))
+                    waitForIdle()
+                    assertTrue(strips("comingclean") > 0 && state.store.failure.value != null, "the strip went while the node was still away: $said")
+                    state.store.accept(Wire.decode(HERD) ?: error("undecodable"))
+                    waitForIdle()
+                    assertTrue(state.store.failure.value == null, "the strip outlived what it was about: $said")
+                } finally {
+                    scope.cancel()
+                }
+            }
         }
     }
 

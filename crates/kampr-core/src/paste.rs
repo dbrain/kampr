@@ -1,3 +1,11 @@
+/// How much of a pasted file's base64 one `paste.chunk` carries: what a keystroke on the same link
+/// can be made to wait behind.
+pub const CHUNK_CHARS: usize = 22_000;
+
+/// Chunks a paste may have in flight, which is the most of it that can be sitting in a socket's own
+/// buffers where nothing can overtake it.
+pub const CHUNK_WINDOW: u32 = 4;
+
 const START: &str = "\u{1b}[200~";
 const END: &str = "\u{1b}[201~";
 

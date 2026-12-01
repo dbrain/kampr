@@ -47,7 +47,7 @@ private fun testTokens() = KamprFonts(FontFamily.Default, FontFamily.Monospace, 
 
 // The real terminal underneath, with the one number it is told about the chrome above it read back
 // out. A stub surface would prove the bar moved and nothing about the grid the bar sits on.
-private class ChromeProbe(private val inner: PaneSurfaces = TerminalSurfaces()) : PaneSurfaces {
+private class ChromeProbe(private val inner: PaneSurfaces = TerminalSurfaces()) : PaneSurfaces by inner {
     var top: Dp? = null
     var bottom: Dp? = null
     val bottoms = HashMap<String, Dp>()

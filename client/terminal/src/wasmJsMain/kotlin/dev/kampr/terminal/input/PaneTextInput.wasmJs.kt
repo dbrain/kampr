@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import dev.kampr.shared.platform.touchBrowser
 import dev.kampr.terminal.PaneSession
@@ -14,12 +16,12 @@ import kotlinx.coroutines.delay
 // the text path in a browser. The readable input is an offscreen contenteditable driven through
 // beforeinput / input / composition*, diffed against what it last held. keydown is kept
 // only for the keys a hardware keyboard sends and an IME never does.
-private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: () -> Unit, keys: (String) -> Unit) {
+private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclaim: () -> Unit, keys: (String) -> Unit) {
     js(
         """
         (function () {
             if (globalThis.__kamprInput) {
-                globalThis.__kamprInput.notify = notify;
+                globalThis.__kamprInput.type = type;
                 globalThis.__kamprInput.chord = chord;
                 globalThis.__kamprInput.reclaim = reclaim;
                 globalThis.__kamprInput.keys = keys;
@@ -39,7 +41,7 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 'background:transparent;overflow:hidden;z-index:-1;';
             document.body.appendChild(el);
 
-            var state = { el: el, queue: [], hold: false, notify: notify, chord: chord, reclaim: reclaim, keys: keys };
+            var state = { el: el, composed: null, hold: false, type: type, chord: chord, reclaim: reclaim, keys: keys };
             state.typing = function () {
                 var active = document.activeElement;
                 while (active && active.shadowRoot && active.shadowRoot.activeElement) {
@@ -51,7 +53,6 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
             document.addEventListener('focusout', function () { setTimeout(function () { state.reclaim(); }, 0); }, true);
             globalThis.__kamprInput = state;
 
-            var composed = '';
             var handled = false;
 
             // `LateAlt`, for the keys the browser gives this handler rather than Compose.
@@ -60,14 +61,7 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 return (altDown >= 0 && at - altDown <= 1000) || (altUp >= 0 && at - altUp <= 250);
             }
 
-            function push(text) { if (text) state.queue.push(text); }
-
-            function listen(type, handler) {
-                el.addEventListener(type, function (e) {
-                    handler(e);
-                    if (state.queue.length && state.notify) state.notify();
-                });
-            }
+            function push(text) { if (text) state.type(text); }
 
             function diff(previous, current) {
                 var shared = 0;
@@ -78,20 +72,23 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 return out + current.slice(shared);
             }
 
-            listen('compositionstart', function () { composed = ''; });
-            listen('compositionupdate', function (e) {
+            // Null is no composition of this pane's: one begun in another is not finished here.
+            function compose(e) {
+                if (state.composed === null) return;
                 var data = e.data || '';
-                push(diff(composed, data));
-                composed = data;
-            });
-            listen('compositionend', function (e) {
-                var data = e.data || '';
-                push(diff(composed, data));
-                composed = '';
+                push(diff(state.composed, data));
+                state.composed = data;
+            }
+
+            el.addEventListener('compositionstart', function () { state.composed = ''; });
+            el.addEventListener('compositionupdate', compose);
+            el.addEventListener('compositionend', function (e) {
+                compose(e);
+                state.composed = null;
                 el.textContent = '';
             });
 
-            listen('beforeinput', function (e) {
+            el.addEventListener('beforeinput', function (e) {
                 if (e.isComposing) return;
                 var kind = e.inputType;
                 handled = true;
@@ -113,7 +110,7 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 e.preventDefault();
             });
 
-            listen('input', function (e) {
+            el.addEventListener('input', function (e) {
                 if (e.isComposing) return;
                 var current = el.textContent || '';
                 if (!handled && current.length) push(current);
@@ -147,13 +144,13 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                 return sequence;
             }
 
-            listen('keyup', function (e) {
+            el.addEventListener('keyup', function (e) {
                 if (e.key !== 'Alt' && e.key !== 'AltGraph') return;
                 altUp = altDown < 0 ? -1 : e.timeStamp;
                 altDown = -1;
             });
 
-            listen('keydown', function (e) {
+            el.addEventListener('keydown', function (e) {
                 if (e.key === 'Alt' || e.key === 'AltGraph') {
                     altDown = e.timeStamp;
                     altUp = -1;
@@ -172,7 +169,7 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
                     if (sequence === '\t' && e.shiftKey) sequence = '\u001b[Z';
                     else if (sequence === '\r' && e.shiftKey) {
                         // A legacy terminal sends the same byte for Enter and shift+Enter, so
-                        // the chord leaves as a named key beside the queue: the pane's side is
+                        // the chord leaves as a named key beside the text: the pane's side is
                         // the one that encodes it for the program there.
                         if (state.keys) state.keys('shift+enter');
                         else push('\r');
@@ -218,59 +215,6 @@ private fun installDom(notify: () -> Unit, chord: (String) -> String, reclaim: (
     )
 }
 
-internal fun drainInput(): String = js("(function () { var s = globalThis.__kamprInput; if (!s || !s.queue.length) return ''; var out = s.queue.join(''); s.queue.length = 0; return out; })()")
-
-// The queue used to be emptied from a Compose frame loop, and `withFrameNanos` is
-// `requestAnimationFrame`. A browser stops calling that back for a hidden tab, so the drain parked
-// with the tab and whatever was in the array arrived in one lump when the tab came back, with
-// nothing saying so; and even on a visible tab every keystroke waited up to a frame before it was
-// sent, which is the only latency Kampr still owns: #273 puts herdr's own share at 1-3 ms.
-//
-// So a listener hands over before it returns and delivery has no clock at all. The array stays,
-// because the ordering is the array: several events land in one turn of the event loop,
-// `compositionupdate` interleaves with `beforeinput`, and the order they arrived in is what the
-// operator typed. Only the emptying moved.
-//
-// A keystroke that lands with no sink standing stays queued and goes to the next one the instant
-// it stands up, which is what makes the handover between two panes lossless. Nothing waits here
-// for a frame any more, so a keystroke that does not reach the pane is one the socket could not
-// carry — and that one is counted by `PaneState.undelivered` and badged, where an operator can
-// see it. This array was upstream of every counter in the client.
-private var deliverTo: ((String) -> Unit)? = null
-
-// The copy and paste chords do not go to the pane, so they do not go through the queue either:
-// they are actions on the surface that put them up, and the surface is what holds the selection
-// and the clipboard.
-private var chordTo: ((PaneChord) -> Unit)? = null
-
-internal fun deliverChordsTo(take: ((PaneChord) -> Unit)?) {
-    chordTo = take
-}
-
-// A named key, the way a chord is delivered: it is not text, so it does not go through the
-// queue, and the pane's side is the one that encodes it for the program there.
-private var keysTo: ((String) -> Unit)? = null
-
-internal fun deliverKeysTo(take: ((String) -> Unit)?) {
-    keysTo = take
-}
-
-internal fun sendKey(name: String) {
-    keysTo?.invoke(name)
-}
-
-private fun flushInput() {
-    val deliver = deliverTo ?: return
-    val pending = drainInput()
-    if (pending.isNotEmpty()) deliver(pending)
-}
-
-internal fun deliverInputTo(deliver: ((String) -> Unit)?) {
-    flushInput()
-    deliverTo = deliver
-    flushInput()
-}
-
 // The chord's whole descriptor in one string, because it crosses into JS and back: the key
 // itself, then `c`, `m` and `s` for the modifiers that were down. The answer is what the DOM
 // handler does next — take the key, send a control byte, or leave it to the browser.
@@ -278,9 +222,9 @@ private fun answerChord(descriptor: String): String {
     val key = descriptor.firstOrNull() ?: return "pass"
     val flags = descriptor.drop(1)
     val chord = paneChord(key, ctrl = flags.contains('c'), meta = flags.contains('m'), shift = flags.contains('s'))
-    val take = chordTo
-    if (chord != null && take != null) {
-        take(chord)
+    val pane = PaneKeyboard.holder
+    if (chord != null && pane != null) {
+        pane.chord(chord)
         return "taken"
     }
     // With nothing standing to act on it, the key is left to the browser rather than swallowed:
@@ -290,7 +234,15 @@ private fun answerChord(descriptor: String): String {
     return if (chordSendsControl(ctrl = flags.contains('c'), meta = flags.contains('m'))) "control" else "pass"
 }
 
-internal fun installInput() = installDom(::flushInput, ::answerChord, ::reclaimInputFocus, ::sendKey)
+private fun typeAtPane(text: String) {
+    PaneKeyboard.holder?.type?.invoke(text)
+}
+
+private fun sendKey(name: String) {
+    PaneKeyboard.holder?.key?.invoke(name)
+}
+
+internal fun installInput() = installDom(::typeAtPane, ::answerChord, ::reclaimInputFocus, ::sendKey)
 
 // `touchBrowser` and not the key row's reading, because these are two questions off one browser
 // and they want different thresholds. Here the question is whether focusing would raise a soft
@@ -332,6 +284,7 @@ internal fun focusInput(open: Boolean, yieldToText: Boolean = false) {
                 s.el.focus({ preventScroll: true });
                 return;
             }
+            if (s.typing()) return;
             s.el.blur();
             var find = function (root) {
                 var c = root.querySelector ? root.querySelector('canvas') : null;
@@ -398,27 +351,24 @@ actual fun PaneTextInput(
 ) {
     LaunchedEffect(Unit) { installInput() }
     val touch = remember { touchBrowser() }
-    LaunchedEffect(session.keyboardOpen, session.focusRequests, session.surfaceSettled) {
-        focusInput(holdsInput(enabled, session.keyboardOpen, touch))
+    val latestChord by rememberUpdatedState(onChord)
+    val claim = remember(session, sink, touch) {
+        PaneClaim(
+            holds = { holdsInput(true, session.keyboardOpen, touch) },
+            type = sink::type,
+            key = { sink.keys(listOf(it)) },
+            chord = { latestChord(it) },
+        )
     }
-    LaunchedEffect(enabled) {
-        focusInput(holdsInput(enabled, session.keyboardOpen, touch), yieldToText = true)
+    DisposableEffect(claim, enabled) {
+        if (enabled) PaneKeyboard.take(claim)
+        onDispose { PaneKeyboard.release(claim) }
     }
-    DisposableEffect(sink, enabled) {
-        deliverInputTo(if (enabled) sink::type else null)
-        deliverKeysTo(if (enabled) { name -> sink.keys(listOf(name)) } else null)
-        onDispose {
-            deliverInputTo(null)
-            deliverKeysTo(null)
-        }
+    LaunchedEffect(claim, session.keyboardOpen, session.focusRequests, session.surfaceSettled) {
+        if (enabled) PaneKeyboard.ask(claim) else PaneKeyboard.idle()
     }
-    // Ungated, because this is a route and not a permission: whether any key reaches the handler
-    // at all is `holdsInput`'s answer, and a read-only pane never takes the focus. What a paste
-    // chord does on a device that may not type is the caller's to refuse, the way the selection
-    // pill refuses it — by handing in nothing to call.
-    DisposableEffect(onChord) {
-        deliverChordsTo(onChord)
-        onDispose { deliverChordsTo(null) }
+    LaunchedEffect(claim, enabled) {
+        if (enabled) PaneKeyboard.ask(claim, yieldToText = true) else PaneKeyboard.idle()
     }
     LaunchedEffect(enabled) {
         if (!enabled) return@LaunchedEffect

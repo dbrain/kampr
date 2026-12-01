@@ -12,6 +12,9 @@ private const val NATIVE = "native"
 
 val PaneInfo.isNative: Boolean get() = provider == NATIVE
 
+// A pane with no provider is herdr's, unless the node forked it for a fleet run.
+val PaneInfo.isHerdr: Boolean get() = provider == null && fleet == null
+
 // `native.desk` is the one native op that needs herdr, and the node starts a cold one for it, so a
 // machine that has ever named its herdr version can host a session as well as one whose herdr is up.
 val NodeInfo.hasDesk: Boolean get() = herdrOn && (online || herdrVersion != null)

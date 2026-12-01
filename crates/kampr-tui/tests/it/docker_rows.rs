@@ -136,10 +136,7 @@ fn front_with_everything() -> Herd {
 fn a_host_lists_its_terminals_by_default_and_offers_a_switch_for_the_lists_it_has() {
     let herd = front_with_everything();
 
-    assert_eq!(
-        drawn(&herd, &Hosts::default()),
-        ["host front", "space kampr", "pane 01JA/w1:p1"]
-    );
+    assert_eq!(drawn(&herd, &Hosts::default()), ["host front", "pane 01JA/w1:p1"]);
     assert_eq!(
         tabs(&herd, &Hosts::default()),
         (
@@ -173,10 +170,7 @@ fn a_host_with_only_terminals_has_no_switch_and_a_pick_whose_list_went_falls_bac
     let gone = showing(&[("01JA", Area::Containers)]);
 
     assert_eq!(tabs(&herd, &gone), (vec![], Area::Terminals));
-    assert_eq!(
-        drawn(&herd, &gone),
-        ["host front", "space kampr", "pane 01JA/w1:p1"]
-    );
+    assert_eq!(drawn(&herd, &gone), ["host front", "pane 01JA/w1:p1"]);
 }
 
 #[test]
@@ -297,13 +291,7 @@ fn a_muffit_session_stays_out_of_the_terminals_list() {
 
     assert_eq!(
         drawn(&herd, &Hosts::default()),
-        [
-            "host front",
-            "space kampr",
-            "pane 01JA/w1:p1",
-            "space srv",
-            "pane 01JA/n1",
-        ]
+        ["host front", "pane 01JA/n1", "space kampr", "pane 01JA/w1:p1",]
     );
     assert_eq!(
         drawn(&herd, &showing(&[("01JA", Area::Background)])),
@@ -329,11 +317,9 @@ fn an_adopted_nodes_terminals_sit_in_the_hosts_terminals_list() {
         drawn(&herd, &Hosts::default()),
         [
             "host front",
-            "space kampr",
             "pane 01JA/w1:p1",
-            "│host web-node",
-            "│space kampr",
-            "│pane 01JA-c-web/w1:p1",
+            "host web-node",
+            "pane 01JA-c-web/w1:p1",
         ]
     );
 }
@@ -386,13 +372,7 @@ fn a_shell_into_a_container_sits_in_both_lists_and_never_twice_in_one() {
     let terminals = drawn(&herd, &Hosts::default());
     assert_eq!(
         terminals,
-        [
-            "host front",
-            "space kampr",
-            "pane 01JA/w1:p1",
-            "space srv",
-            "pane 01JA/n1",
-        ]
+        ["host front", "pane 01JA/n1", "space kampr", "pane 01JA/w1:p1",]
     );
     let containers = drawn(&herd, &showing(&[("01JA", Area::Containers)]));
     assert_eq!(
@@ -436,12 +416,10 @@ fn an_adopted_node_hangs_under_its_container_and_a_stray_shows_whichever_list_is
         drawn(&herd, &Hosts::default()),
         [
             "host front",
-            "space kampr",
             "pane 01JA/w1:p1",
-            "│host web-node",
-            "│space kampr",
-            "│pane 01JA-c-web/w1:p1",
-            "│host old-node",
+            "host old-node",
+            "host web-node",
+            "pane 01JA-c-web/w1:p1",
         ]
     );
     assert_eq!(
@@ -451,11 +429,33 @@ fn an_adopted_node_hangs_under_its_container_and_a_stray_shows_whichever_list_is
             "container web",
             "note up 3h",
             "│host web-node",
-            "│space kampr",
             "│pane 01JA-c-web/w1:p1",
-            "│host old-node",
+            "host old-node",
         ]
     );
+}
+
+#[test]
+fn a_machine_run_over_ssh_hangs_under_its_host_and_is_not_marked_as_a_container() {
+    let mut boxed = host("01JA-c-db", "db-node");
+    boxed["parent"] = json!("01JA");
+    let mut far = host("01JA-c-ssh-shed", "shed");
+    far["parent"] = json!("01JA");
+    far["via"] = json!("ssh");
+    far["reachable"] = json!(false);
+    far["online"] = json!(false);
+    far["kind"] = json!("peer");
+    far["detail"] = json!("dan@shed refused the login");
+    let herd = herd(json!([host("01JA", "front"), boxed, far]), json!([]));
+    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let screen = painted(&rows, 40);
+    let line = |name: &str| screen.lines().find(|l| l.contains(name)).expect(name).to_string();
+    assert!(line("db-node").contains('▣'), "{screen}");
+    assert!(
+        line("shed").contains('◇') && !line("shed").contains('▣'),
+        "{screen}"
+    );
+    assert!(screen.contains("dan@shed refused the login"), "{screen}");
 }
 
 #[test]
@@ -574,8 +574,8 @@ fn the_switch_is_drawn_on_the_host_line_with_its_counts_two_cells_wide() {
     let screen = painted(&rows, 40);
     let line = screen.lines().find(|l| l.contains("front")).unwrap_or_default();
     assert!(
-        line.contains("›_") && line.contains("▣ 12 ") && line.contains("◉ 1  "),
-        "{screen}"
+        line.contains(" ›_  ▣ 12 ◉ 1 "),
+        "the segments sit against each other: {screen}"
     );
     assert!(
         !line.contains("ms") && !line.contains("local"),
@@ -717,5 +717,71 @@ fn a_count_holds_two_cells_and_past_ninety_nine_is_nine_plus() {
     assert!(
         starts.windows(2).all(|w| w[0] == w[1]),
         "the switch starts in the same column: {starts:?}"
+    );
+}
+
+/// A session in no workspace has a tab the node numbered for nobody, whose id is a ULID, and a
+/// directory. Both used to be levels of their own here and are neither on the web.
+#[test]
+fn sessions_in_no_workspace_are_rows_of_the_host_and_never_a_level_per_directory_or_tab() {
+    let session = |n: u32, cwd: &str| {
+        let mut p = native(&format!("01JA/n:{n}"), "native", None);
+        p["tab_id"] = json!(format!("01JA/k:01M82RNRNQ1R{n}"));
+        p["cwd"] = json!(cwd);
+        p
+    };
+    let herd = herd(
+        json!([host("01JA", "front")]),
+        json!([
+            session(1, "/home/dbrain/dev/PLAT-2721"),
+            session(2, "/home/dbrain/dev/PLAT-2721"),
+            session(3, "/home/dbrain/dev/klaxon"),
+        ]),
+    );
+    assert_eq!(
+        drawn(&herd, &Hosts::default()),
+        ["host front", "pane 01JA/n:1", "pane 01JA/n:2", "pane 01JA/n:3"]
+    );
+    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let screen = painted(&rows, 40);
+    assert!(!screen.contains("01M82"), "{screen}");
+    assert!(
+        screen
+            .lines()
+            .nth(2)
+            .is_some_and(|l| l.trim_end().ends_with("PLAT-2721")),
+        "the directory stands at the row's end where there is room:\n{screen}"
+    );
+    assert!(
+        !painted(&rows, 16).contains("PLAT"),
+        "and gives way to the name where there is none"
+    );
+}
+
+#[test]
+fn a_heading_names_the_tab_only_in_a_workspace_with_several() {
+    let tab = |n: u32, space: &str, tab: &str| {
+        let mut p = term(&format!("01JA/{space}:p{n}"));
+        p["workspace"] = json!(space);
+        p["workspace_id"] = json!(format!("01JA/{space}"));
+        p["tab_id"] = json!(format!("01JA/{space}:t{tab}"));
+        p["tab"] = json!(tab);
+        p
+    };
+    let herd = herd(
+        json!([host("01JA", "front")]),
+        json!([tab(1, "api", "1"), tab(2, "api", "2"), tab(3, "web", "1")]),
+    );
+    assert_eq!(
+        drawn(&herd, &Hosts::default()),
+        [
+            "host front",
+            "space api · 1",
+            "pane 01JA/api:p1",
+            "space api · 2",
+            "pane 01JA/api:p2",
+            "space web",
+            "pane 01JA/web:p3",
+        ]
     );
 }

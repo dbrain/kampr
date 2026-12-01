@@ -36,6 +36,39 @@ fn control<'a>(controls: &'a Value, id: &str) -> &'a Value {
 }
 
 #[tokio::test]
+async fn a_session_watched_again_says_a_trouble_is_over_and_never_that_its_workers_are() {
+    let fake = fake::Fake::start(vec![session("s1", "running", Some("install ripgrep"))]).await;
+    fake.set_transcript("s1", vec![text(1, "user", "install ripgrep")]);
+    let h = Harness::start(&fake).await;
+    let mut client = h.client().await;
+    let id = pane("s1");
+    let worker = json!([
+        { "call_id": "call_7", "id": "s1.s1", "liveness": "Alive", "role": "TaskChimp",
+          "state": "running", "task_id": "t-1", "title": "Make the file" }
+    ]);
+    for round in 0..2 {
+        client.frames.clear();
+        client.watch(&id).await;
+        client
+            .frame("the attach's greeting", |f| f["t"] == "convo.facets")
+            .await;
+        fake.status(Value::Null, worker.clone());
+        let first = client.frame("the workers", |f| f["t"] == "convo.tasks").await;
+        assert_eq!(first["tasks"][0]["state"], "running", "{round} {first}");
+        let trouble = client.frame("no trouble", |f| f["t"] == "convo.trouble").await;
+        assert!(trouble["trouble"].is_null(), "{round} {trouble}");
+        fake.push(json!({ "type": "error", "message": "the model said no" }));
+        client
+            .frame("the trouble", |f| {
+                f["t"] == "convo.trouble" && f["trouble"]["text"] == "the model said no"
+            })
+            .await;
+        client.send(json!({ "t": "unwatch", "pane": id })).await;
+        client.pump(Duration::from_millis(300)).await;
+    }
+}
+
+#[tokio::test]
 async fn the_daemons_facts_ride_the_new_frames() {
     let fake = fake::Fake::start(vec![session("s1", "running", Some("install ripgrep"))]).await;
     fake.set_transcript("s1", vec![text(1, "user", "install ripgrep")]);
@@ -144,7 +177,9 @@ async fn the_daemons_facts_ride_the_new_frames() {
 
     fake.push(json!({ "type": "error", "message": "the model said no" }));
     let trouble = client
-        .frame("convo.trouble", |f| f["t"] == "convo.trouble" && f["pane"] == id)
+        .frame("convo.trouble", |f| {
+            f["t"] == "convo.trouble" && f["pane"] == id && !f["trouble"].is_null()
+        })
         .await;
     assert_eq!(trouble["trouble"]["text"], "the model said no", "{trouble}");
     super::asked(&fake);

@@ -18,11 +18,14 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.capsFor
 import dev.kampr.shared.model.hasDesk
+import dev.kampr.shared.model.moved
+import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.net.anchorPane
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.ClientMsg
+import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.ResumeRecord
 
@@ -64,6 +67,10 @@ interface ManageIo {
     // The whole New sheet, aimed at one machine.
     fun newOn(nodeId: String) = Unit
 
+    // Whether a machine can step `by` places, and the step itself.
+    fun movesMachine(nodeId: String, by: Int): Boolean = false
+    fun moveMachine(nodeId: String, by: Int) = Unit
+
     // docs/25: what a boot left on a machine that a person may run again, or drop unrun.
     fun resumable(nodeId: String): List<ResumeRecord> = emptyList()
     fun resume(nodeId: String, record: ResumeRecord) = Unit
@@ -87,7 +94,7 @@ class AppManage(private val state: AppState) : ManageIo {
     override fun openNew(paneId: String?) {
         val node = paneId?.let { state.store.paneInfo(it)?.nodeId }
             ?: state.store.herd.value.nodes.firstOrNull { it.kind == "local" }?.id
-            ?: state.store.herd.value.nodes.firstOrNull()?.id
+            ?: state.store.herd.value.orderedNodes().firstOrNull()?.id
             ?: return
         state.openSheet(Sheet.New(node, paneId))
     }
@@ -114,6 +121,17 @@ class AppManage(private val state: AppState) : ManageIo {
 
     override fun newOn(nodeId: String) {
         state.openSheet(Sheet.New(nodeId, null))
+    }
+
+    private fun orderAfter(nodeId: String, by: Int): List<String>? {
+        if (!enabled || state.store.hello.value?.caps?.herdOrder != true) return null
+        return state.store.herd.value.moved(nodeId, by)
+    }
+
+    override fun movesMachine(nodeId: String, by: Int): Boolean = orderAfter(nodeId, by) != null
+
+    override fun moveMachine(nodeId: String, by: Int) {
+        orderAfter(nodeId, by)?.let { state.manage(ManageOp.HerdOrder(it)) }
     }
 
     override fun resumable(nodeId: String): List<ResumeRecord> = state.resumes.on(nodeId)
@@ -221,7 +239,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 breakpoint = breakpoint,
                 node = node,
                 pane = sheet.paneId?.let { id -> herd.panes.firstOrNull { it.id == id } },
-                nodes = herd.nodes,
+                nodes = herd.orderedNodes(),
                 caps = capsFor(node.id, caps, herd),
                 outcome = outcome,
                 onManage = state::manage,
@@ -261,8 +279,10 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 tools = { surfaces.Tools(pane.id, state::closeSheet) },
                 desk = herd.hasDesk(pane.nodeId),
                 headless = herd.nodes.firstOrNull { it.id == pane.nodeId }?.claude == true,
+                ops = herd.nodes.firstOrNull { it.id == pane.nodeId }?.ops.orEmpty(),
                 onCreated = state::opening,
                 onAsk = { op, rid -> state.connection.send(ClientMsg.Manage(op, rid)) },
+                start = sheet.start,
             )
         }
 

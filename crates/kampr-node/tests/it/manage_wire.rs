@@ -68,6 +68,12 @@ fn a_cleared_pane_label_is_a_null_and_not_an_absent_key() {
 }
 
 #[test]
+fn leaving_a_workspace_is_a_null_and_not_an_absent_key() {
+    assert_eq!(op("native.move.leave").workspace, Some(None));
+    assert_eq!(op("native.move").workspace, None);
+}
+
+#[test]
 fn each_target_lands_on_the_kind_its_op_requires() {
     let at = |case: &str| op(case).at.expect("case has an `at`");
     let node = "01JNODE";

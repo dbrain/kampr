@@ -9,7 +9,7 @@ type Events = tokio::sync::broadcast::Receiver<Event>;
 
 const NODE: &str = "01JNODE";
 
-fn greet_node(conn: &Conn, node: Value, panes: Value) {
+pub(super) fn greet_node(conn: &Conn, node: Value, panes: Value) {
     conn.send(json!({
         "t": "hello", "protocol": 1, "node_id": NODE, "node_name": "comingclean",
         "build": "0.1.29", "role": "full",
@@ -19,7 +19,7 @@ fn greet_node(conn: &Conn, node: Value, panes: Value) {
     conn.send(json!({ "t": "prefs", "panes": {} }));
 }
 
-fn node(extra: Value) -> Value {
+pub(super) fn node(extra: Value) -> Value {
     let mut node = json!({ "id": NODE, "name": "comingclean", "kind": "local", "online": true });
     for (k, v) in extra.as_object().expect("fields") {
         node[k] = v.clone();
@@ -27,7 +27,13 @@ fn node(extra: Value) -> Value {
     node
 }
 
-async fn ready(conn: &Conn, events: &mut Events, client: &Arc<Client>, node: Value, panes: Value) -> App {
+pub(super) async fn ready(
+    conn: &Conn,
+    events: &mut Events,
+    client: &Arc<Client>,
+    node: Value,
+    panes: Value,
+) -> App {
     greet_node(conn, node, panes);
     until(events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(client);
@@ -35,11 +41,11 @@ async fn ready(conn: &Conn, events: &mut Events, client: &Arc<Client>, node: Val
     app
 }
 
-fn key(app: &mut App, code: KeyCode) {
+pub(super) fn key(app: &mut App, code: KeyCode) {
     app.key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
-fn press(app: &mut App, c: char) {
+pub(super) fn press(app: &mut App, c: char) {
     key(app, KeyCode::Char(c));
 }
 
@@ -48,19 +54,19 @@ fn typed(app: &mut App, words: &str) {
 }
 
 /// The ack lands on a task; the next key is what settles it into the app.
-async fn answered(conn: &Conn, app: &mut App, ack: Value) {
+pub(super) async fn answered(conn: &Conn, app: &mut App, ack: Value) {
     conn.send(ack);
     tokio::time::sleep(SETTLE).await;
     key(app, KeyCode::F(12));
 }
 
-fn host_menu(app: &mut App) {
+pub(super) fn host_menu(app: &mut App) {
     app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     press(app, 'w');
     press(app, '.');
 }
 
-fn manages(frames: &[Value]) -> Vec<Value> {
+pub(super) fn manages(frames: &[Value]) -> Vec<Value> {
     frames
         .iter()
         .filter(|f| f["t"] == json!("manage"))
@@ -324,10 +330,376 @@ async fn programs_to_resume_after_a_reboot_are_asked_for_listed_and_resumed_or_d
         [json!({ "t": "manage", "op": "native.resume.dismiss", "node": NODE, "id": "01k8/2" })]
     );
     key(&mut app, KeyCode::Up);
+    painted(&mut app, 120, 30);
     key(&mut app, KeyCode::Enter);
     assert_eq!(
         manages(&conn.heard().await),
         [json!({ "t": "manage", "op": "native.resume", "node": NODE, "id": "01k8/1" })]
     );
     assert!(!painted(&mut app, 120, 30).contains("nvim -S"), "both are spent");
+}
+
+fn records(n: usize) -> Value {
+    (0..n)
+        .map(|i| {
+            json!({ "id": format!("01k8/{i}"), "argv": ["run", format!("job-{i}"), "x".repeat(90), format!("end-{i}")],
+                    "cwd": format!("/srv/dir-{i}") })
+        })
+        .collect()
+}
+
+async fn offering(conn: &mut Conn, app: &mut App, n: usize) {
+    let asked = conn.sent("manage").await;
+    answered(
+        conn,
+        app,
+        json!({ "t": "managed", "rid": asked["rid"], "op": "native.resumable", "ok": true, "resumable": records(n) }),
+    )
+    .await;
+}
+
+fn herd_screen(app: &mut App) {
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+}
+
+#[tokio::test]
+async fn a_long_list_to_resume_is_three_rows_and_a_command_runs_only_once_it_was_on_screen_whole() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let offers = node(json!({ "native": true, "resume": true }));
+    let mut app = ready(&conn, &mut events, &client, offers, json!([])).await;
+    offering(&mut conn, &mut app, 8).await;
+
+    herd_screen(&mut app);
+    let herd = painted(&mut app, 100, 40);
+    assert!(herd.contains("resume after reboot · 8"), "{herd}");
+    assert_eq!(
+        herd.matches("· /srv/dir-").count(),
+        3,
+        "one row each, three of them:\n{herd}"
+    );
+    assert!(herd.contains("5 more"), "{herd}");
+
+    host_menu(&mut app);
+    key(&mut app, KeyCode::Enter);
+    assert!(manages(&conn.heard().await).is_empty(), "ran before it was drawn");
+    let small = painted(&mut app, 100, 4);
+    key(&mut app, KeyCode::Enter);
+    assert!(manages(&conn.heard().await).is_empty(), "ran half read:\n{small}");
+    assert!(painted(&mut app, 100, 4).contains("command"), "and said why");
+
+    let menu = painted(&mut app, 100, 40);
+    assert!(
+        menu.contains("resume after reboot · 8") && menu.contains("5 more"),
+        "{menu}"
+    );
+    assert!(
+        menu.contains("end-0") && !menu.contains("end-1 "),
+        "only the one picked is whole:\n{menu}"
+    );
+    assert!(menu.matches('x').count() >= 90, "{menu}");
+    for _ in 0..4 {
+        key(&mut app, KeyCode::Down);
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(
+        manages(&conn.heard().await).is_empty(),
+        "the one drawn is not the one picked"
+    );
+    let menu = painted(&mut app, 100, 40);
+    assert!(menu.contains("end-4") && menu.contains("/srv/dir-4"), "{menu}");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        manages(&conn.heard().await),
+        [json!({ "t": "manage", "op": "native.resume", "node": NODE, "id": "01k8/4" })]
+    );
+}
+
+#[tokio::test]
+async fn a_list_to_resume_folds_to_its_count_stays_folded_and_goes_all_at_once_when_asked_twice() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let offers = node(json!({ "native": true, "resume": true }));
+    let mut app = ready(&conn, &mut events, &client, offers, json!([])).await;
+    let dir = tempfile::tempdir().expect("a config dir");
+    app.remember_in(dir.path().to_path_buf());
+    offering(&mut conn, &mut app, 4).await;
+
+    host_menu(&mut app);
+    assert!(painted(&mut app, 120, 40).contains("r hide"));
+    press(&mut app, 'r');
+    let menu = painted(&mut app, 120, 40);
+    assert!(
+        menu.contains("resume after reboot · 4") && !menu.contains("job-"),
+        "{menu}"
+    );
+    assert!(
+        menu.contains("r show") && !menu.contains("enter resume"),
+        "{menu}"
+    );
+    key(&mut app, KeyCode::Enter);
+    press(&mut app, 'x');
+    press(&mut app, 'X');
+    press(&mut app, 'X');
+    assert!(
+        manages(&conn.heard().await).is_empty(),
+        "nothing acts on a row that is not shown"
+    );
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Esc);
+    herd_screen(&mut app);
+    let herd = painted(&mut app, 120, 40);
+    assert!(
+        herd.contains("resume after reboot · 4") && !herd.contains("job-"),
+        "{herd}"
+    );
+
+    let kept = kampr_tui::prefs::Prefs::load(dir.path());
+    assert!(kept.hosts.resumes_folded(NODE), "{kept:?}");
+
+    host_menu(&mut app);
+    press(&mut app, 'r');
+    press(&mut app, 'X');
+    assert!(painted(&mut app, 120, 40).contains("X again dismisses all 4"));
+    key(&mut app, KeyCode::Down);
+    press(&mut app, 'X');
+    assert!(
+        manages(&conn.heard().await).is_empty(),
+        "another key between takes it back"
+    );
+    press(&mut app, 'X');
+    let sent = manages(&conn.heard().await);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert!(
+        sent.iter().all(|m| m["op"] == "native.resume.dismiss"),
+        "{sent:?}"
+    );
+    assert!(!painted(&mut app, 120, 40).contains("resume after reboot"));
+}
+
+#[tokio::test]
+async fn a_lost_shell_is_listed_by_name_place_and_age_and_a_crash_is_asked_about_at_once() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let shell = json!([{ "id": format!("{NODE}/n:s1"), "node_id": NODE, "provider": "native", "rows": 24 }]);
+    let offers = node(json!({ "native": true, "resume": true }));
+    let mut app = ready(&conn, &mut events, &client, offers.clone(), shell).await;
+    let asked = conn.sent("manage").await;
+    answered(
+        &conn,
+        &mut app,
+        json!({ "t": "managed", "rid": asked["rid"], "op": "native.resumable", "ok": true, "resumable": [] }),
+    )
+    .await;
+
+    let lost = json!([{ "id": format!("{NODE}/n:s1"), "node_id": NODE, "provider": "native", "rows": 24, "exited": {} }]);
+    conn.send(json!({ "t": "herd", "nodes": [offers], "panes": lost }));
+    tokio::time::sleep(SETTLE).await;
+    app.absorb(&Event::Herd);
+    let asked = conn.sent("manage").await;
+    assert_eq!(asked["op"], json!("native.resumable"));
+    app.absorb(&Event::Herd);
+    assert!(
+        manages(&conn.heard().await).is_empty(),
+        "asked once about a crash"
+    );
+    let ended = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 3 * 3600;
+    answered(
+        &conn,
+        &mut app,
+        json!({ "t": "managed", "rid": asked["rid"], "op": "native.resumable", "ok": true, "resumable": [
+            { "id": "s1/shell", "shell": true, "label": "build box", "argv": ["/bin/zsh", "-l"],
+              "cwd": "/srv/app", "workspace": "My API", "ended": ended }] }),
+    )
+    .await;
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    let herd = painted(&mut app, 120, 30);
+    assert!(
+        herd.contains("build box · My API · /srv/app · shell, ended 3h ago"),
+        "{herd}"
+    );
+    assert!(
+        !herd.contains("/bin/zsh"),
+        "a shell is not a command to read before it runs:\n{herd}"
+    );
+    host_menu(&mut app);
+    assert!(painted(&mut app, 120, 30).contains("shell, ended 3h ago"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        manages(&conn.heard().await).pop(),
+        Some(json!({ "t": "manage", "op": "native.resume", "node": NODE, "id": "s1/shell" }))
+    );
+}
+
+#[tokio::test]
+async fn a_muffit_session_is_started_from_the_host_menu_and_from_new_and_its_pane_opened() {
+    for from_new in [false, true] {
+        let mut fake = Fake::start().await;
+        let client = Arc::new(fake.client());
+        let mut events = client.events();
+        let mut conn = fake.accept().await;
+        let mut app = ready(
+            &conn,
+            &mut events,
+            &client,
+            node(json!({ "muffit": true })),
+            json!([]),
+        )
+        .await;
+        let _ = conn.heard().await;
+        match from_new {
+            false => {
+                host_menu(&mut app);
+                press(&mut app, 'u');
+            }
+            true => {
+                app.clicked(Click::New);
+                assert!(painted(&mut app, 120, 30).contains("a muffit session"));
+                press(&mut app, 'u');
+            }
+        }
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        assert!(
+            manages(&conn.heard().await).is_empty(),
+            "a session in the background is its message"
+        );
+        key(&mut app, KeyCode::BackTab);
+        app.paste("/srv/app");
+        key(&mut app, KeyCode::Enter);
+        typed(&mut app, "fix it");
+        key(&mut app, KeyCode::Enter);
+        let asked = conn.sent("manage").await;
+        assert_eq!(
+            [
+                &asked["op"],
+                &asked["node"],
+                &asked["cwd"],
+                &asked["prompt"],
+                &asked["terminal"]
+            ],
+            [
+                &json!("muffit.create"),
+                &json!(NODE),
+                &json!("/srv/app"),
+                &json!("fix it"),
+                &Value::Null
+            ]
+        );
+        let made = json!({ "id": "01JNODE/m:1", "node_id": NODE, "provider": "muffit",
+            "agent_status": "working", "rows": 0, "converses": true });
+        conn.send(json!({ "t": "managed", "rid": asked["rid"], "op": "muffit.create", "ok": true, "id": "01JNODE/m:1" }));
+        conn.send(json!({ "t": "herd", "nodes": [node(json!({ "muffit": true }))], "panes": [made] }));
+        tokio::time::sleep(SETTLE).await;
+        painted(&mut app, 120, 30);
+        app.absorb(&Event::Herd);
+        painted(&mut app, 120, 30);
+        assert_eq!(app.focused(), Some("01JNODE/m:1"));
+    }
+}
+
+#[tokio::test]
+async fn a_muffit_tui_needs_no_message_and_a_node_without_muffit_offers_none() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = ready(
+        &conn,
+        &mut events,
+        &client,
+        node(json!({ "muffit": true })),
+        json!([]),
+    )
+    .await;
+    let _ = conn.heard().await;
+    host_menu(&mut app);
+    press(&mut app, 'u');
+    key(&mut app, KeyCode::Up);
+    press(&mut app, ' ');
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        manages(&conn.heard().await),
+        [json!({ "t": "manage", "op": "muffit.create", "node": NODE, "terminal": true })]
+    );
+
+    let mut bare = ready(&conn, &mut events, &client, node(json!({})), json!([])).await;
+    host_menu(&mut bare);
+    assert!(!painted(&mut bare, 120, 30).contains("muffit"));
+    press(&mut bare, 'u');
+    key(&mut bare, KeyCode::Esc);
+    bare.clicked(Click::New);
+    assert!(!painted(&mut bare, 120, 30).contains("muffit"));
+}
+
+#[tokio::test]
+async fn a_muffit_pane_offers_only_its_close_and_a_kept_session_closes_and_forgets_from_its_own_menu() {
+    let cases = [
+        (
+            json!({ "id": "01JNODE/m:1", "provider": "muffit" }),
+            'c',
+            true,
+            "close",
+        ),
+        (
+            json!({ "id": "01JNODE/n:1", "provider": "native", "detached": true }),
+            'c',
+            true,
+            "close",
+        ),
+        (
+            json!({ "id": "01JNODE/n:1", "provider": "native", "exited": { "code": 0 } }),
+            'x',
+            false,
+            "native.forget",
+        ),
+    ];
+    for (extra, press_key, confirms, op) in cases {
+        let mut fake = Fake::start().await;
+        let client = Arc::new(fake.client());
+        let mut events = client.events();
+        let mut conn = fake.accept().await;
+        let mut made = json!({ "node_id": NODE, "agent_status": "idle", "rows": 24, "converses": true });
+        for (k, v) in extra.as_object().expect("fields") {
+            made[k] = v.clone();
+        }
+        let mut app = ready(
+            &conn,
+            &mut events,
+            &client,
+            node(json!({ "native": true })),
+            json!([made]),
+        )
+        .await;
+        let _ = conn.heard().await;
+        app.clicked(Click::Menu(kampr_tui::mouse::Menu::Pane(
+            extra["id"].as_str().unwrap().into(),
+        )));
+        let screen = painted(&mut app, 120, 30);
+        assert_eq!(
+            screen.contains("split right"),
+            extra["provider"] == "native",
+            "{screen}"
+        );
+        press(&mut app, press_key);
+        if confirms {
+            key(&mut app, KeyCode::Enter);
+        }
+        assert_eq!(
+            manages(&conn.heard().await),
+            [json!({ "t": "manage", "op": op, "at": extra["id"] })]
+        );
+    }
 }

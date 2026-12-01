@@ -1,4 +1,5 @@
 use crate::dir::{CTL, SPEC, SessionDir, Spec, make_private_dir, write_json};
+use crate::log::{SEGMENT, segment_name};
 use anyhow::{Context, Result, bail};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::fs::{File, OpenOptions};
@@ -45,11 +46,20 @@ pub fn unit_name(id: &str) -> String {
 }
 
 pub fn spawn(root: &Path, spec: Spec, launch: Launch, exe: &Path) -> Result<SessionDir> {
+    spawn_after(root, spec, launch, exe, &[])
+}
+
+/// [`spawn`], with `before` already in the log when the program writes its first byte, so whoever
+/// reads the session shows it above what the program prints.
+pub fn spawn_after(root: &Path, spec: Spec, launch: Launch, exe: &Path, before: &[u8]) -> Result<SessionDir> {
+    if before.len() as u64 >= SEGMENT {
+        bail!("a session cannot start with {} bytes before it", before.len());
+    }
     let path = root.join(&spec.id);
     make_private_dir(root)?;
     std::fs::create_dir(&path).with_context(|| format!("creating {}", path.display()))?;
     let session = SessionDir::at(&path);
-    match start(&session, &spec, launch, exe) {
+    match start(&session, &spec, launch, exe, before) {
         Ok(()) => Ok(session),
         Err(e) => {
             let _ = std::fs::remove_dir_all(&path);
@@ -58,12 +68,15 @@ pub fn spawn(root: &Path, spec: Spec, launch: Launch, exe: &Path) -> Result<Sess
     }
 }
 
-fn start(session: &SessionDir, spec: &Spec, launch: Launch, exe: &Path) -> Result<()> {
+fn start(session: &SessionDir, spec: &Spec, launch: Launch, exe: &Path, before: &[u8]) -> Result<()> {
     std::fs::set_permissions(
         session.path(),
         std::os::unix::fs::PermissionsExt::from_mode(0o700),
     )?;
     write_json(&session.path().join(SPEC), spec)?;
+    if !before.is_empty() {
+        std::fs::write(session.path().join(segment_name(0)), before)?;
+    }
     // systemd-run returns once a Type=notify unit has sent READY=1 or failed, which is what the
     // pipe says for a detached keeper.
     match launch {

@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 pub mod muffit;
+pub mod ssh;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -52,6 +53,8 @@ pub struct Config {
     pub hooks: Hooks,
     #[serde(default)]
     pub claude: Claude,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh: Vec<ssh::SshHost>,
 }
 
 /// The `[claude]` section: the headless Claude source and its billing safeguards (docs/21).
@@ -150,6 +153,9 @@ pub struct Native {
     /// What a boot does with the commands programs registered over `OSC 7577` (docs/25): `ask`
     /// (empty) lists them for a person to start, `auto` starts them, `off` stores none.
     pub resume: String,
+    /// Whether a session that registered nothing comes back too, as a shell under its last screen,
+    /// which keeps that screen on disk.
+    pub resume_shells: bool,
 }
 
 impl Native {
@@ -161,6 +167,7 @@ impl Native {
         };
         Ok(kampr_native::Resume {
             mode,
+            shells: self.resume_shells,
             dir: state_dir.join("resume"),
         })
     }
@@ -563,6 +570,7 @@ impl Config {
             docker: Docker::default(),
             hooks: Hooks::default(),
             claude: Claude::default(),
+            ssh: Vec::new(),
         }
     }
 

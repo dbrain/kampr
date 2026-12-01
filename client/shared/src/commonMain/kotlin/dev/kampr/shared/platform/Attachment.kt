@@ -9,6 +9,10 @@ import org.jetbrains.compose.resources.decodeToImageBitmap
 // Android, skia everywhere else — so this is one function rather than three actuals of it.
 fun decodeImage(bytes: ByteArray): ImageBitmap? = runCatching { bytes.decodeToImageBitmap() }.getOrNull()
 
+// No smaller than `px` on its longest side where the picture is, and no larger than the platform has
+// to decode to get there.
+expect fun decodeSampled(bytes: ByteArray, px: Int): ImageBitmap?
+
 // Where the file landed, in words an operator can go and look at, or null if this device refused
 // it. A silent "saved" that saved nothing is the failure mode this return type exists to prevent.
 expect fun saveToDevice(name: String, mime: String?, bytes: ByteArray): String?

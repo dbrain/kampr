@@ -1,11 +1,13 @@
 use crate::wire::Wire;
 use kampr_core::conversation::ask::Ask;
-use kampr_core::conversation::{Command, InputState, Live, RunState, Source, Update};
+use kampr_core::conversation::{Command, InputState, Source, Update};
 use kampr_core::wire::{ErrorCode, PendingKind, PendingOption, PendingSource, ServerMsg};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+mod opening;
 
 const COMMANDS: usize = 64;
 pub const MATCHES: usize = 50;
@@ -62,8 +64,16 @@ impl Conversations {
         let pane_key = pane.to_string();
         let wire = wire.clone();
         let pane = pane.to_string();
-        let task =
-            tokio::spawn(conversation.run(received, Box::new(move |update| emit(&wire, &pane, update))));
+        let mut opening = opening::Opening::of(convo.terminal);
+        let task = tokio::spawn(conversation.run(
+            received,
+            Box::new(move |update| {
+                opening
+                    .take(update)
+                    .into_iter()
+                    .all(|update| emit(&wire, &pane, update))
+            }),
+        ));
         self.0.insert(pane_key, ConversationLink { commands, task });
     }
 
@@ -151,11 +161,18 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
             pane: pane.into(),
             tasks,
         }),
-        Update::TaskOutput { id, at, text, ended } => wire.send(&ServerMsg::ConvoTask {
+        Update::TaskOutput {
+            id,
+            at,
+            text,
+            start,
+            ended,
+        } => wire.send(&ServerMsg::ConvoTask {
             pane: pane.into(),
             id,
             at,
             text,
+            start,
             ended,
         }),
         Update::State(state) => wire.send(&ServerMsg::ConvoState {
@@ -221,15 +238,7 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
 /// Takes down what a source left on a terminal that outlives it. The terminal's own conversation
 /// only speaks when these change, so it never would.
 pub(crate) fn withdraw(wire: &Wire, pane: &str) {
-    for update in [
-        Update::Live(Live::default()),
-        Update::State(RunState::Idle),
-        Update::Trouble(None),
-        Update::Tasks(Vec::new()),
-        Update::Controls(Vec::new()),
-        Update::Actions(Vec::new()),
-        Update::Asks(Vec::new()),
-    ] {
+    for update in opening::blank() {
         emit(wire, pane, update);
     }
 }

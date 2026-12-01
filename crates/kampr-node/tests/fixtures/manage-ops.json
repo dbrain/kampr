@@ -114,6 +114,57 @@
     "cwd": "/home/dbrain/dev/kampr",
     "label": "mesh-auth"
   },
+  "worktree.list": {
+    "t": "manage",
+    "op": "worktree.list",
+    "node": "01JNODE",
+    "cwd": "/home/dbrain/dev/kampr"
+  },
+  "worktree.remove": {
+    "t": "manage",
+    "op": "worktree.remove",
+    "node": "01JNODE",
+    "path": "/home/dbrain/dev/kampr-feat-x",
+    "cwd": "/home/dbrain/dev/kampr"
+  },
+  "worktree.remove.force": {
+    "t": "manage",
+    "op": "worktree.remove",
+    "node": "01JNODE",
+    "path": "/home/dbrain/dev/kampr-feat-x",
+    "provider": "herdr",
+    "force": true
+  },
+  "pane.clear": {
+    "t": "manage",
+    "op": "pane.clear",
+    "at": "01JNODE/w3:p2"
+  },
+  "native.move": {
+    "t": "manage",
+    "op": "native.move",
+    "at": "01JNODE/n:01k8native"
+  },
+  "native.move.beside": {
+    "t": "manage",
+    "op": "native.move",
+    "at": "01JNODE/n:01k8native",
+    "beside": "01JNODE/n:01k9native",
+    "direction": "down"
+  },
+  "native.move.leave": {
+    "t": "manage",
+    "op": "native.move",
+    "at": "01JNODE/n:01k8native",
+    "workspace": null
+  },
+  "agent.start.beside": {
+    "t": "manage",
+    "op": "agent.start",
+    "at": "01JNODE/n:01k8native",
+    "kind": "claude",
+    "direction": "right"
+  },
   "worktree.open": {
     "t": "manage",
     "op": "worktree.open",
@@ -175,6 +226,11 @@
     "t": "manage",
     "op": "fleet.drop",
     "entry": "01JBOOK"
+  },
+  "herd.order": {
+    "t": "manage",
+    "op": "herd.order",
+    "nodes": ["01JPEER", "01JNODE"]
   },
   "native.create": {
     "t": "manage",

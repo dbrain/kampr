@@ -44,6 +44,7 @@ pub struct Host {
     #[serde(deserialize_with = "lenient")]
     pub area: Area,
     pub stopped: bool,
+    pub resumes_folded: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -66,5 +67,14 @@ impl Hosts {
     pub fn flip_stopped(&mut self, node: &str) {
         let host = self.0.entry(node.to_string()).or_default();
         host.stopped = !host.stopped;
+    }
+
+    pub fn resumes_folded(&self, node: &str) -> bool {
+        self.0.get(node).is_some_and(|h| h.resumes_folded)
+    }
+
+    pub fn flip_resumes(&mut self, node: &str) {
+        let host = self.0.entry(node.to_string()).or_default();
+        host.resumes_folded = !host.resumes_folded;
     }
 }

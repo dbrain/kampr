@@ -19,22 +19,9 @@ import dev.kampr.terminal.input.InputSink
 import dev.kampr.terminal.input.Latches
 import dev.kampr.terminal.input.PaneTextInput
 import dev.kampr.terminal.input.focusInput
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
-
-private fun putStage(): org.w3c.dom.Element = js(
-    "(function () { var d = document.createElement('div'); d.id = 'typing-stage'; document.body.appendChild(d); return d; })()",
-)
-
-private fun removeStage() {
-    js("(function () { var d = document.getElementById('typing-stage'); if (d) d.remove(); })()")
-}
-
-private suspend fun pause(ms: Long) = withContext(Dispatchers.Default) { delay(ms) }
 
 private class Counting : PaneIo {
     var sent = 0
@@ -49,25 +36,6 @@ private class Counting : PaneIo {
 private var mounted by mutableStateOf(false)
 private var prompt by mutableStateOf(true)
 private var composed by mutableStateOf("")
-
-private fun typeIntoWhateverHasTheFocus(text: String) {
-    js(
-        """
-        (function () {
-            var a = document.activeElement;
-            while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
-            if (!a) return;
-            if (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') {
-                a.dispatchEvent(new InputEvent('beforeinput', { data: text, inputType: 'insertText', bubbles: true, cancelable: true }));
-                a.value = a.value + text;
-                a.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true }));
-            } else {
-                a.dispatchEvent(new InputEvent('beforeinput', { data: text, inputType: 'insertText', bubbles: true, cancelable: true }));
-            }
-        })()
-        """,
-    )
-}
 
 @Composable
 private fun PaneBesideComposer(session: PaneSession, sink: InputSink) {

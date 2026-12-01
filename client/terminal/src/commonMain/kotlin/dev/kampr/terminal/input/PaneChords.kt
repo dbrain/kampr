@@ -12,12 +12,11 @@ package dev.kampr.terminal.input
 // and every other `ctrl+shift+<letter>` still produces its own control byte, which is what a
 // terminal does with them.
 //
-// ctrl+K is the exception the other way round: it opens the palette, and readline's kill-line
-// moves to ctrl+shift+K, which still sends `^K`.
-enum class PaneChord { Copy, Paste, Palette }
+// A command's chord never gets here: the app's command keys (`CommandKeys.kt`) see every key before
+// the pane, and `chordRefusal` is what keeps a program's own keys from being given to one.
+enum class PaneChord { Copy, Paste }
 
 fun paneChord(key: Char, ctrl: Boolean, meta: Boolean, shift: Boolean): PaneChord? {
-    if (key.lowercaseChar() == 'k') return if ((ctrl || meta) && !shift) PaneChord.Palette else null
     val wanted = when (key.lowercaseChar()) {
         'c' -> PaneChord.Copy
         'v' -> PaneChord.Paste

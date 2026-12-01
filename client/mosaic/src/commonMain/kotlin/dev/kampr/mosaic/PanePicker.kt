@@ -93,7 +93,7 @@ fun PanePicker(
                     if (group.panes.isEmpty()) {
                         Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp)) {
                             KText(
-                                node.detail ?: "No panes",
+                                node.trouble ?: "No panes",
                                 tokens.type.captionSmall,
                                 tokens.color.mute,
                             )

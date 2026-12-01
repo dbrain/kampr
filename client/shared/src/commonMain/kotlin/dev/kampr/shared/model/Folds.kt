@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 
 enum class Fold(val key: String, val openByDefault: Boolean) {
     Stopped("stopped", false),
+    Resume("resume", true),
 }
 
 // Which of a host's lists is showing. Terminals is always there; the other two only on a host that

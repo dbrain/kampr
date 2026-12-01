@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absolutePadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,13 +22,16 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
-import dev.kampr.shared.model.TILE_WHOLE
 import dev.kampr.shared.model.TileNode
 import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.leaves
+import dev.kampr.shared.model.orderedNodes
+import dev.kampr.shared.model.outline
+import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.tileTree
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.BottomEdgeHeldBelow
+import dev.kampr.shared.ui.CommandHook
 import dev.kampr.shared.ui.Icon
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
@@ -50,7 +52,7 @@ import dev.kampr.shared.ui.readingOrder
 import dev.kampr.shared.ui.touchable
 import dev.kampr.shared.util.formatLatency
 
-private val GAP = 1.dp
+private val WAYS = listOf(Triple("left", -1, 0), Triple("right", 1, 0), Triple("up", 0, -1), Triple("down", 0, 1))
 
 @Composable
 fun MosaicScreen(
@@ -98,76 +100,52 @@ fun MosaicScreen(
 private fun MosaicGrid(store: KamprStore, mosaic: MosaicState, herd: Herd, surfaces: PaneSurfaces) {
     val nodes = herd.nodes.associateBy { it.id }
     val drag = remember { MosaicDrag() }
-    val cell: @Composable (String, Modifier) -> Unit = { paneId, modifier ->
-        val at = mosaic.panes.indexOf(paneId)
-        val info = herd.panes.firstOrNull { it.id == paneId }
-        MosaicCell(
-            pane = store.pane(paneId),
-            info = info,
-            node = nodes[info?.nodeId ?: paneId.substringBefore('/')],
-            focused = mosaic.focused == paneId,
-            surfaces = surfaces,
-            onFocus = { mosaic.focus(paneId) },
-            onRemove = { mosaic.remove(paneId) },
-            modifier = modifier,
-            gone = herd.gone(paneId),
-            drag = drag,
-            place = "cell ${at + 1} of ${mosaic.panes.size}",
-            onDrop = { onto -> mosaic.move(paneId, mosaic.panes.indexOf(onto)) },
-            onMove = { delta -> mosaic.moveBy(paneId, delta) },
-        )
+    for ((way, dx, dy) in WAYS) {
+        CommandHook("mosaic.$way", mosaic.panes.size > 1) { mosaic.focused?.let { drag.beside(it, dx, dy) }?.let(mosaic::focus) }
     }
-    val tree = remember(mosaic.panes, herd) { tabTree(mosaic.panes, herd) }
-    if (tree != null) {
-        TileBox(tree, Modifier.fillMaxSize(), cell)
-        return
-    }
+    val titles = { id: String -> herd.panes.firstOrNull { it.id == id }?.let(::paneTitle) ?: id.substringAfter('/') }
+    val tab = remember(mosaic.panes, herd) { tabTree(mosaic.panes, herd) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val shape = mosaicShape(mosaic.panes.size, maxWidth, mosaic.stacked)
-        var index = 0
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
-            for (row in shape.perRow) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                    repeat(row) {
-                        cell(mosaic.panes[index++], Modifier.weight(1f).fillMaxSize())
-                    }
-                }
-            }
+        val tree = tab?.second ?: remember(shape, mosaic.panes) { shape.tree(mosaic.panes) }
+        val place = tab?.let { (group, tree) -> tabPlace(group, tree.outline()) } ?: gridPlace(shape, mosaic.panes)
+        SplitLayout(
+            tree,
+            ratio = { mosaic.splits.ratio(place, it) },
+            onRatio = { path, ratio -> mosaic.divide(place, path, ratio) },
+            title = titles,
+            modifier = Modifier.fillMaxSize(),
+        ) { paneId, moving ->
+            val at = mosaic.panes.indexOf(paneId)
+            val info = herd.panes.firstOrNull { it.id == paneId }
+            MosaicCell(
+                pane = store.pane(paneId),
+                info = info,
+                node = nodes[info?.nodeId ?: paneId.substringBefore('/')],
+                focused = mosaic.focused == paneId,
+                surfaces = surfaces,
+                onFocus = { mosaic.focus(paneId) },
+                onRemove = { mosaic.remove(paneId) },
+                gone = herd.gone(paneId),
+                drag = drag,
+                place = "cell ${at + 1} of ${mosaic.panes.size}",
+                onDrop = { onto -> mosaic.move(paneId, mosaic.panes.indexOf(onto)) },
+                onMove = { delta -> mosaic.moveBy(paneId, delta) },
+                moving = moving,
+            )
         }
     }
 }
 
 // The panes of one tab, exactly, are drawn as the tab is split; anything else the operator put
 // together is a grid, because there is no tree to follow.
-private fun tabTree(panes: List<String>, herd: Herd): TileNode? {
+private fun tabTree(panes: List<String>, herd: Herd): Pair<String, TileNode>? {
     if (panes.size < 2) return null
     val infos = panes.map { id -> herd.panes.firstOrNull { it.id == id } ?: return null }
     val group = infos.first().tile?.group ?: return null
     if (infos.any { it.tile?.group != group }) return null
     val tree = tileTree(infos) ?: return null
-    return tree.takeIf { it.leaves().toSet() == panes.toSet() }
-}
-
-@Composable
-private fun TileBox(node: TileNode, modifier: Modifier, cell: @Composable (String, Modifier) -> Unit) {
-    when (node) {
-        is TileNode.Leaf -> cell(node.pane, modifier)
-
-        is TileNode.Split -> {
-            val first = node.ratio.toFloat() / TILE_WHOLE
-            if (node.down) {
-                Column(modifier, verticalArrangement = Arrangement.spacedBy(GAP)) {
-                    TileBox(node.first, Modifier.weight(first).fillMaxWidth(), cell)
-                    TileBox(node.second, Modifier.weight(1f - first).fillMaxWidth(), cell)
-                }
-            } else {
-                Row(modifier, horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                    TileBox(node.first, Modifier.weight(first).fillMaxHeight(), cell)
-                    TileBox(node.second, Modifier.weight(1f - first).fillMaxHeight(), cell)
-                }
-            }
-        }
-    }
+    return (group to tree).takeIf { tree.leaves().toSet() == panes.toSet() }
 }
 
 @Composable
@@ -301,7 +279,7 @@ private fun MosaicStatus(
                 if (live) tokens.color.done else tokens.color.working,
             )
         }
-        for (node in herd.nodes.filter { it.kind != "local" }) {
+        for (node in herd.orderedNodes().filter { it.kind != "local" }) {
             val skewed = node.build != null && build != null && node.build != build
             KText(
                 listOfNotNull(

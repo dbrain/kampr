@@ -1,3 +1,4 @@
+use crate::field::Field;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_core::provider::AgentStatus;
 use ratatui::buffer::Buffer;
@@ -7,17 +8,20 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 
 const MAX_SHOWN: usize = 12;
+const COMMANDS: &str = ">";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Pane(String),
     Container { node: String, id: String },
+    Run(crate::keymap::Bind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     Agent(AgentStatus),
     Container { running: bool },
+    Command,
 }
 
 #[derive(Debug, Clone)]
@@ -32,7 +36,7 @@ pub struct Item {
 /// against its name and where it lives.
 #[derive(Debug, Default)]
 pub struct Switcher {
-    query: Option<String>,
+    query: Option<Field>,
     at: usize,
 }
 
@@ -44,12 +48,33 @@ pub enum Went {
 
 impl Switcher {
     pub fn open(&mut self) {
-        self.query = Some(String::new());
+        self.query = Some(Field::default());
         self.at = 0;
+    }
+
+    /// The same box, already past the `>` that turns it over to the commands.
+    pub fn open_commands(&mut self) {
+        self.open();
+        self.insert(COMMANDS);
+    }
+
+    pub fn commanding(&self) -> bool {
+        self.query
+            .as_ref()
+            .is_some_and(|query| query.text().starts_with(COMMANDS))
     }
 
     pub fn active(&self) -> bool {
         self.query.is_some()
+    }
+
+    pub fn insert(&mut self, text: &str) {
+        if let Some(query) = self.query.as_mut() {
+            text.chars()
+                .filter(|c| !c.is_control())
+                .for_each(|c| query.insert(c));
+            self.at = 0;
+        }
     }
 
     pub fn close(&mut self) {
@@ -65,10 +90,10 @@ impl Switcher {
         // Bare while nothing is typed, because then a digit cannot be the start of a name; behind
         // alt once something is.
         if let KeyCode::Char(c @ '1'..='9') = key.code
-            && (alt || query.is_empty())
+            && (alt || query.is_empty() || query.text() == COMMANDS)
         {
             let n = c as usize - '1' as usize;
-            let picked = matches(query, items).get(n).map(|item| item.to.clone());
+            let picked = matches(query.text(), items).get(n).map(|item| item.to.clone());
             if picked.is_some() {
                 self.query = None;
             }
@@ -80,7 +105,9 @@ impl Switcher {
                 return Went::Closed;
             }
             KeyCode::Enter => {
-                let picked = matches(query, items).get(self.at).map(|item| item.to.clone());
+                let picked = matches(query.text(), items)
+                    .get(self.at)
+                    .map(|item| item.to.clone());
                 self.query = None;
                 return picked.map_or(Went::Closed, Went::To);
             }
@@ -88,17 +115,15 @@ impl Switcher {
             KeyCode::Char('p') if ctrl => self.at = self.at.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => self.at += 1,
             KeyCode::Char('n') if ctrl => self.at += 1,
-            KeyCode::Backspace => {
-                query.pop();
-                self.at = 0;
+            _ => {
+                let before = query.text().to_string();
+                query.key(key);
+                if query.text() != before {
+                    self.at = 0;
+                }
             }
-            KeyCode::Char(c) if !ctrl && !alt => {
-                query.push(c);
-                self.at = 0;
-            }
-            _ => {}
         }
-        let found = matches(self.query.as_deref().unwrap_or_default(), items).len();
+        let found = matches(query.text(), items).len();
         self.at = self.at.min(found.saturating_sub(1));
         Went::Stayed
     }
@@ -112,7 +137,7 @@ impl Switcher {
         t: &crate::theme::Theme,
     ) -> Option<(Rect, Vec<(Rect, Pick)>)> {
         let query = self.query.as_ref()?;
-        let found = matches(query, items);
+        let found = matches(query.text(), items);
         let width = area.width.saturating_sub(4).min(72);
         let shown = found.len().clamp(1, MAX_SHOWN);
         let height = (shown as u16 + 3).min(area.height);
@@ -131,7 +156,7 @@ impl Switcher {
         let mut lines = vec![Line::from(vec![
             Span::styled(" › ", Style::default().fg(t.accent).bg(t.surface)),
             Span::styled(
-                format!("{query}▏"),
+                query.marked('▏'),
                 Style::default()
                     .fg(t.text)
                     .bg(t.surface)
@@ -181,6 +206,7 @@ impl Switcher {
                             format!(" {} ", crate::sidebar::glyph(status)),
                             Style::default().fg(t.status(status)).bg(ground),
                         ),
+                        Mark::Command => Span::styled(" › ", Style::default().fg(t.accent).bg(ground)),
                         Mark::Container { running } => Span::styled(
                             " ▣ ",
                             Style::default()
@@ -202,11 +228,17 @@ impl Switcher {
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(t.accent))
                     .title(Span::styled(
-                        " go to ",
+                        match self.commanding() {
+                            true => " run ",
+                            false => " go to ",
+                        },
                         Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
                     ))
                     .title_bottom(Span::styled(
-                        " ↑↓ pick · ↵ go · 1-9 · esc ",
+                        match self.commanding() {
+                            true => " ↑↓ pick · ↵ run · 1-9 · esc ",
+                            false => " ↑↓ pick · ↵ go · 1-9 · > commands · esc ",
+                        },
                         Style::default().fg(t.mute),
                     )),
             )
@@ -218,6 +250,7 @@ impl Switcher {
 
 /// Best first. An empty query is everything in the order it was handed over.
 pub fn matches<'a>(query: &str, items: &'a [Item]) -> Vec<&'a Item> {
+    let query = query.strip_prefix(COMMANDS).unwrap_or(query);
     let mut scored: Vec<(i32, usize, &Item)> = items
         .iter()
         .enumerate()

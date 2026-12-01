@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-auth"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-claude"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2763,11 +2763,12 @@ dependencies = [
 
 [[package]]
 name = "kampr-cli"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
  "clap",
+ "futures-util",
  "kampr-auth",
  "kampr-client",
  "kampr-core",
@@ -2800,7 +2801,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-client"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2825,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-codex"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "async-trait",
  "kampr-core",
@@ -2839,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-core"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2866,7 +2867,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-docker"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2888,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-fleet"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2908,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-herdr"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2923,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-journal"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "base64 0.23.1",
  "kampr-proc",
@@ -2937,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-keep"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "kampr-proc",
@@ -2952,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-mesh"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2977,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-muffit"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2998,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-native"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3027,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-node"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3071,6 +3072,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
  "toml",
+ "toml_edit",
  "tower",
  "tower-http 0.7.1",
  "tracing",
@@ -3082,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-proc"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "libc",
  "tempfile",
@@ -3090,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-push"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "base64 0.23.1",
  "jwt-simple",
@@ -3107,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-spike"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "kampr-herdr",
@@ -3118,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-term"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "kampr-testkit",
@@ -3131,7 +3133,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-testkit"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "kampr-keep",
  "libc",
@@ -3142,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "kampr-tui"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3165,12 +3167,13 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 
 [[package]]
 name = "kampr-watch"
-version = "0.1.165"
+version = "0.1.166"
 dependencies = [
  "libc",
  "rustix",
@@ -6103,27 +6106,40 @@ dependencies = [
 
 [[package]]
 name = "toml_datetime"
-version = "1.1.2+spec-1.1.0"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
-name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+dependencies = [
+ "indexmap 2.14.2",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
 
 [[package]]
 name = "toml_writer"
-version = "1.1.3+spec-1.1.0"
+version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tower"
@@ -6980,6 +6996,9 @@ name = "winnow"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "wit-bindgen"

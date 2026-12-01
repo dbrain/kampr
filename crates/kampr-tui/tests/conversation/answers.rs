@@ -197,7 +197,7 @@ async fn a_hooked_question_with_nothing_to_press_sends_the_operator_to_the_termi
     assert!(screen.contains("linear · Sign in to Linear"), "{screen}");
     assert!(screen.contains("Email address"), "{screen}");
     assert!(screen.contains("answer at the terminal"), "{screen}");
-    assert!(screen.contains("prefix shift+v"), "{screen}");
+    assert!(screen.contains("alt+v"), "{screen}");
     assert!(!screen.contains("no keys were offered"), "{screen}");
 
     press(&mut app, '1');

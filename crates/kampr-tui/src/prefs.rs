@@ -1,7 +1,10 @@
 use crate::sidebar::{Hosts, Order};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use toml_edit::DocumentMut;
 
 /// How many panes a herd remembers having been looked at. Enough for a switcher's empty query to
 /// be a useful list, few enough that a pane long gone does not linger in the file.
@@ -9,34 +12,102 @@ const RECENT: usize = 20;
 
 /// What this terminal remembers between launches, per device and never on the node: the node's
 /// `prefs` follow the operator between machines, and these are about this desk.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Prefs {
     pub order: Order,
     pub sidebar: Option<u16>,
-    pub toast: Option<crate::alert::Setting>,
     /// Most recent first, keyed by the herd's origin: a pane id means nothing on another herd.
     pub recent: BTreeMap<String, Vec<String>>,
     pub hosts: Hosts,
+    /// The operator's own tables, read as they stand and never written: `save` leaves them, and
+    /// anything else in the file that is not kampr's, exactly as they are.
+    #[serde(skip)]
+    pub toast: Option<crate::alert::Setting>,
+    #[serde(skip)]
+    pub keys: Option<toml::Value>,
+    /// What in the file could not be read, each in a sentence.
+    #[serde(skip)]
+    pub problems: Vec<String>,
+    /// The fields those are about, which this launch does not know and so never writes.
+    #[serde(skip)]
+    unread: Vec<&'static str>,
 }
+
+const OWN: [&str; 4] = ["order", "sidebar", "recent", "hosts"];
 
 impl Prefs {
     pub fn path(config_dir: &Path) -> PathBuf {
         config_dir.join("tui.toml")
     }
 
-    /// A missing or unreadable file is a first launch, not a reason to refuse to open.
+    /// A missing file is a first launch, and one that cannot be read is not a reason to refuse to
+    /// open.
     pub fn load(config_dir: &Path) -> Self {
-        std::fs::read_to_string(Self::path(config_dir))
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default()
+        let text = match std::fs::read_to_string(Self::path(config_dir)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Self::default(),
+            Err(e) => return Self::unreadable(format!("not read, and left as it is · {e}")),
+        };
+        let mut table: toml::Table = match text.parse() {
+            Ok(table) => table,
+            Err(e) => return Self::unreadable(not_toml(&text, &e)),
+        };
+        let mut prefs = Self::default();
+        prefs.order = prefs.field(&mut table, "order").unwrap_or_default();
+        prefs.sidebar = prefs.field(&mut table, "sidebar");
+        prefs.recent = prefs.field(&mut table, "recent").unwrap_or_default();
+        prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
+        prefs.toast = prefs.field(&mut table, "toast");
+        prefs.keys = table.remove("keys");
+        prefs
+    }
+
+    fn unreadable(why: String) -> Self {
+        Self {
+            problems: vec![why],
+            unread: OWN.to_vec(),
+            ..Self::default()
+        }
+    }
+
+    fn field<T: DeserializeOwned>(&mut self, table: &mut toml::Table, name: &'static str) -> Option<T> {
+        match table.remove(name)?.try_into() {
+            Ok(value) => Some(value),
+            Err(e) => {
+                self.problems.push(format!("{name}: {}", first_line(e.message())));
+                self.unread.push(name);
+                None
+            }
+        }
     }
 
     pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
+        if OWN.iter().all(|key| self.unread.contains(key)) {
+            return Ok(());
+        }
         std::fs::create_dir_all(config_dir)?;
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(Self::path(config_dir), text)
+        let path = Self::path(config_dir);
+        let mut file: DocumentMut = match std::fs::read_to_string(&path) {
+            Ok(text) => text.parse().map_err(|e| {
+                std::io::Error::other(format!(
+                    "{} is not TOML, so it is left alone: {e}",
+                    path.display()
+                ))
+            })?,
+            Err(e) if e.kind() == ErrorKind::NotFound => DocumentMut::new(),
+            Err(e) => return Err(e),
+        };
+        let mut mine: DocumentMut = toml::to_string_pretty(self)
+            .map_err(std::io::Error::other)?
+            .parse()
+            .map_err(std::io::Error::other)?;
+        for key in OWN.iter().filter(|key| !self.unread.contains(key)) {
+            match mine.remove(key) {
+                Some(item) => file.insert(key, item),
+                None => file.remove(key),
+            };
+        }
+        crate::replace::whole(&path, &file.to_string())
     }
 
     pub fn recent(&self, origin: &str) -> &[String] {
@@ -54,4 +125,17 @@ impl Prefs {
         list.truncate(RECENT);
         true
     }
+}
+
+fn not_toml(text: &str, e: &toml::de::Error) -> String {
+    let at = e.span().map_or(0, |span| span.start.min(text.len()));
+    let line = text.as_bytes()[..at].iter().filter(|b| **b == b'\n').count() + 1;
+    format!(
+        "line {line} is not TOML, so none of it is read and it is left as it is · {}",
+        first_line(e.message())
+    )
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
 }

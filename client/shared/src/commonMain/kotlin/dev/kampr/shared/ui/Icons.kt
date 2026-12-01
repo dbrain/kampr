@@ -38,6 +38,7 @@ object KamprIcons {
     val chevronRight = icon(14f, 1.8f, d("M4.5 2.5 9 7l-4.5 4.5"))
     val chevronLeft = icon(16f, 1.7f, d("M10 3 5 8l5 5"))
     val chevronDown = icon(14f, 1.8f, d("M2.5 4.5 7 9l4.5-4.5"))
+    val chevronUp = icon(14f, 1.8f, d("M2.5 9.5 7 5l4.5 4.5"))
     val lock = icon(18f, 1.6f, Glyph.Frame(3f, 7.6f, 12f, 8f, 1.8f), d("M5.6 7.6V5.2a3.4 3.4 0 0 1 6.8 0v2.4"))
     val lockSmall = icon(14f, 1.6f, Glyph.Frame(3.4f, 6f, 7.2f, 6f, 1.4f), d("M4.8 6V4.2a2.2 2.2 0 0 1 4.4 0V6"))
     val gear = icon(
@@ -68,6 +69,7 @@ object KamprIcons {
     val workspace = icon(18f, 1.7f, Glyph.Frame(1.5f, 2.5f, 15f, 13f, 2f), d("M1.5 6.5h15"))
     val tab = icon(18f, 1.7f, Glyph.Frame(1.5f, 2.5f, 15f, 13f, 2f), d("M1.5 6.5h15M6.5 2.5v4"))
     val mosaic = icon(18f, 1.7f, Glyph.Frame(1.5f, 2.5f, 15f, 13f, 2f), d("M9 2.5v13M1.5 9h15"))
+    val map = icon(18f, 1.6f, Glyph.Frame(1.5f, 2.5f, 9f, 13f, 2f), Glyph.Frame(12.2f, 2.5f, 4.3f, 5.6f, 1.6f), Glyph.Frame(12.2f, 9.9f, 4.3f, 5.6f, 1.6f))
     val split = icon(18f, 1.7f, Glyph.Frame(1.5f, 2.5f, 15f, 13f, 2f), d("M9 2.5v13"))
 
     // Three machines and one instruction reaching all of them.

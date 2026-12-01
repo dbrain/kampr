@@ -7,7 +7,7 @@ use crate::streaming;
 use crate::upload;
 use kampr_auth::{MeshRole, Role};
 use kampr_journal::attach::{FileRef, Source};
-use kampr_node::child::{Child, ChildSpec, ChildState, child_node_id};
+use kampr_node::child::{Child, ChildSpec, ChildState, Reach, child_node_id};
 use kampr_node::{Config, Node};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -75,6 +75,8 @@ impl Chain {
             node_id: self.grand_id.clone(),
             node_name: "grand".into(),
             key: self.keys.path().join("grand.key"),
+            reach: Reach::Here,
+            reinstated: "adopt it again".into(),
         }
     }
 
@@ -126,7 +128,7 @@ impl Chain {
 }
 
 /// The middle dials the top as any peer dials its hub.
-async fn link(top: &Arc<Node>, origin: &str, middle: &Arc<Node>) {
+pub(crate) async fn link(top: &Arc<Node>, origin: &str, middle: &Arc<Node>) {
     let now = kampr_auth::now();
     let middle_key = middle.identity().expect("a key").public_hex();
     top.auth
@@ -157,7 +159,7 @@ async fn link(top: &Arc<Node>, origin: &str, middle: &Arc<Node>) {
     .await;
 }
 
-fn grandchild_config(home: &Path) {
+pub(crate) fn grandchild_config(home: &Path) {
     let mut config = Config::bootstrap("grand");
     config.muffit.enabled = Some(false);
     config.update.check = false;
@@ -173,7 +175,7 @@ fn grandchild_config(home: &Path) {
     config.save(&home.join("config")).expect("a config");
 }
 
-async fn settles(what: &str, done: impl Fn() -> bool) {
+pub(crate) async fn settles(what: &str, done: impl Fn() -> bool) {
     let deadline = tokio::time::Instant::now() + SOON;
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "{what} never happened");
@@ -181,7 +183,7 @@ async fn settles(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-async fn reset_where(client: &mut Client, id: &str, want: impl Fn(&Value) -> bool) -> Value {
+pub(crate) async fn reset_where(client: &mut Client, id: &str, want: impl Fn(&Value) -> bool) -> Value {
     let id = id.to_string();
     client
         .until(&format!("a grid.reset of {id} as wanted"), |c| {
@@ -329,4 +331,38 @@ async fn a_child_that_ends_leaves_its_sessions_running_and_a_supervised_one_come
         .unwrap()
         .expect("a row");
     assert!(!row.active(), "{row:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_child_says_so_and_comes_back_only_under_a_key_of_its_own() {
+    let mut chain = Chain::start().await;
+    chain.child.take().expect("a child").stop().await;
+    let supervise = |chain: &Chain| {
+        kampr_node::child::supervise(&chain.middle.node, chain.spec(), || async { Ok(true) })
+            .expect("a child")
+    };
+    let child = supervise(&chain);
+    let store = chain.middle.node.auth.store();
+    settles("the child up", || child.state() == ChildState::Up).await;
+    store
+        .mesh()
+        .revoke(child.pubkey(), kampr_auth::now())
+        .await
+        .expect("revoked");
+    let why = child.failures();
+    settles("the child said to be revoked", || {
+        why.borrow().as_deref() == Some("revoked here; adopt it again")
+    })
+    .await;
+    child.kick();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(child.pid(), None, "it was run again");
+    let row = store.mesh().node(child.pubkey()).await.unwrap().expect("a row");
+    assert!(!row.active(), "{row:?}");
+
+    child.release(&chain.middle.node).await.expect("released");
+    std::fs::remove_file(chain.spec().key).expect("its key");
+    let again = supervise(&chain);
+    settles("a child of another key", || again.state() == ChildState::Up).await;
+    chain.reachable_at_top(true).await;
 }

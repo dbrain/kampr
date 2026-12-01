@@ -93,21 +93,48 @@ fn run(program: &str, args: &[&str], within: Duration) -> Option<Vec<u8>> {
         .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_BYTES)
 }
 
-/// A terminal hands a dropped file over as a paste of its path. One path to a picture on this
-/// machine is that picture; anything else is text.
-pub fn dropped(text: &str) -> Option<(Vec<u8>, String)> {
+/// A terminal hands dropped files over as a paste of their paths. Paths to pictures on this machine
+/// are those pictures; anything else is text.
+pub fn dropped(text: &str) -> Vec<(Vec<u8>, String)> {
     let text = text.trim();
-    let text = text
-        .strip_prefix('\'')
-        .and_then(|t| t.strip_suffix('\''))
-        .or_else(|| text.strip_prefix('"').and_then(|t| t.strip_suffix('"')))
-        .unwrap_or(text);
-    let text = text.strip_prefix("file://").unwrap_or(text);
-    let text = text.replace("\\ ", " ");
-    if text.contains('\n') {
-        return None;
+    if let Some(one) = read(text) {
+        return vec![one];
     }
-    let path = Path::new(&text);
+    let paths = paths(text);
+    let read: Vec<_> = paths.iter().filter_map(|path| read(path)).collect();
+    match read.len() == paths.len() {
+        true => read,
+        false => Vec::new(),
+    }
+}
+
+/// The words of a drop, quoted or escaped as each terminal does it.
+fn paths(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => word.extend(chars.next()),
+            (None, c) if c.is_whitespace() => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            (_, c) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+fn read(path: &str) -> Option<(Vec<u8>, String)> {
+    let path = Path::new(path.strip_prefix("file://").unwrap_or(path));
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     if !IMAGES.contains(&ext.as_str()) {
         return None;

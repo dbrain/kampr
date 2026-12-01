@@ -56,6 +56,11 @@ pub struct Caps {
     /// and predate the other, and one promise standing in for the other is a search that hangs.
     #[serde(rename = "convo.find")]
     pub convo_find: bool,
+    #[serde(rename = "herd.order")]
+    pub herd_order: bool,
+    /// Absent, a file goes as the one `paste` frame and everything else waits behind it.
+    #[serde(rename = "paste.chunk")]
+    pub paste_chunk: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -111,6 +116,7 @@ pub struct Managed {
     pub detail: Option<Value>,
     /// `claude.resumable` and `native.resumable` answer with a list under this one name.
     pub resumable: Option<Value>,
+    pub worktrees: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -288,6 +294,48 @@ pub struct Failure {
     pub code: String,
     pub message: String,
     pub pane: Option<String>,
+    /// The machine it is about, where it is about one rather than a pane or an op.
+    pub node: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Pasted {
+    pub pane: String,
+    pub id: Option<String>,
+    /// What a reply says for the file, which is the node's call.
+    pub text: Option<String>,
+    pub refused: Option<String>,
+}
+
+/// The commands this node remembers: the last few run, and the ones somebody kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct FleetBook {
+    pub recent: Vec<BookEntry>,
+    pub saved: Vec<BookEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct BookEntry {
+    pub id: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub label: Option<String>,
+}
+
+impl BookEntry {
+    /// A typed line is stored as its single argument, so this is the line as it was typed.
+    pub fn command(&self) -> String {
+        self.args.join(" ")
+    }
+}
+
+impl FleetBook {
+    pub fn entry(&self, id: &str) -> Option<&BookEntry> {
+        self.saved.iter().chain(&self.recent).find(|e| e.id == id)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -382,6 +430,10 @@ pub enum Event {
     Pong {
         n: u64,
     },
+    /// Where a file handed over with an `id` landed, or why it did not.
+    Pasted(Pasted),
+    /// The node's fleet book moved; it is on the state.
+    Book,
     /// Somebody else took a pane this client was holding at its window's size.
     HoldLost {
         pane: String,

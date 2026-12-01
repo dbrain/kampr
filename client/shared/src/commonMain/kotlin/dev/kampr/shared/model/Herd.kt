@@ -80,8 +80,23 @@ fun statusOf(pane: PaneInfo): AgentStatus = when (pane.agentStatus) {
 // belong to their cohort and are reached from the fleet board.
 fun Herd.groups(): List<NodeGroup> {
     val byNode = panes.filter { it.fleet == null }.groupBy { it.nodeId }
-    val ordered = nodes.sortedByDescending { it.kind == "local" }
-    return ordered.map { NodeGroup(it, byNode[it.id].orEmpty().sortedWith(paneOrder)) }
+    return orderedNodes().map { NodeGroup(it, byNode[it.id].orEmpty().sortedWith(paneOrder)) }
+}
+
+// Kept in step with `NodeEntry::cmp_listed`, which MachineOrderTest and its Rust twin both pin.
+private val nodeOrder = compareBy<NodeInfo>({ it.order ?: Int.MAX_VALUE }, { it.kind != "local" }, { it.name.lowercase() }, { it.id })
+
+fun Herd.orderedNodes(): List<NodeInfo> = nodes.sortedWith(nodeOrder)
+
+// The order to send for one machine stepping `by` places among those standing on their own, or null
+// where it cannot: it is at that end, or it hangs under the host that adopted it.
+fun Herd.moved(nodeId: String, by: Int): List<String>? {
+    val ids = nodes.mapTo(HashSet()) { it.id }
+    val order = orderedNodes().filter { it.parent !in ids || it.parent == it.id }.mapTo(ArrayList()) { it.id }
+    val at = order.indexOf(nodeId).takeIf { it >= 0 } ?: return null
+    val to = (at + by).takeIf { it in order.indices } ?: return null
+    order[at] = order[to].also { order[to] = nodeId }
+    return order
 }
 
 // The herd as it is drawn: a node a host adopted into one of its containers (docs/19) hangs under

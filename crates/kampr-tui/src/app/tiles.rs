@@ -3,7 +3,7 @@
 //! nothing here sends an op.
 
 use super::App;
-use crate::keymap::Dir;
+use crate::keymap::{Dir, Mode};
 use crate::mosaic::{Axis, Divider, Shape};
 use crate::sidebar;
 
@@ -12,11 +12,33 @@ const SIDEBAR_LEAST: u16 = 16;
 const SIDEBAR_MOST: u16 = 80;
 
 impl App {
-    pub(super) fn sidebar_width(&self) -> u16 {
-        self.prefs
-            .sidebar
-            .unwrap_or(sidebar::WIDTH)
-            .clamp(SIDEBAR_LEAST, SIDEBAR_MOST)
+    /// A width the operator dragged to may take half the screen, and the default a third.
+    pub(super) fn sidebar_width(&self, screen: u16) -> u16 {
+        match self.prefs.sidebar {
+            Some(width) => width.clamp(SIDEBAR_LEAST, SIDEBAR_MOST).min(screen / 2),
+            None => sidebar::WIDTH.min(screen / 3),
+        }
+    }
+
+    pub(super) fn toggle_sidebar(&mut self) {
+        match (self.layout.narrow, self.drawer()) {
+            (true, true) => self.shut_drawer(),
+            (true, false) => self.router.enter(Mode::Navigate),
+            (false, _) => self.sidebar_open = !self.sidebar_open,
+        }
+    }
+
+    /// The sidebar over the pane, on a screen too narrow for both. **Read off the mode and never
+    /// kept beside it**: a way out of the navigator that forgot to shut one left the keys going to
+    /// a pane the sidebar was covering.
+    pub(super) fn drawer(&self) -> bool {
+        self.layout.narrow && self.router.mode() == Mode::Navigate
+    }
+
+    pub(super) fn shut_drawer(&mut self) {
+        if self.drawer() {
+            self.router.leave();
+        }
     }
 
     fn shown(&self) -> (Vec<String>, Shape, Option<usize>) {

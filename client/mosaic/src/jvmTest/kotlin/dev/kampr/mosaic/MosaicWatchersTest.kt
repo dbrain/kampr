@@ -22,6 +22,7 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.wire.NodeInfo
@@ -46,7 +47,7 @@ private fun watchPane(id: String, watchers: Int?) = PaneInfo(
     watchers = watchers,
 )
 
-internal object WatchSurfaces : PaneSurfaces {
+internal object WatchSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable
     override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 

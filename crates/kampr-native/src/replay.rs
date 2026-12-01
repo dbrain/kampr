@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 const PREFIX: &str = "screen.";
+const CLEARED: &str = "cleared";
 const KEPT: usize = 2;
 /// A log is trimmed a segment at a time and keeps at least its cap less one segment, so a
 /// checkpoint this often is always retained.
@@ -88,6 +89,26 @@ pub(crate) fn resume(dir: &Path, scrollback: usize) -> io::Result<Resumed> {
         reader,
         origin,
     })
+}
+
+/// The offset the session was last cleared at, which is how an attach that already painted what
+/// went hears of it.
+pub(crate) fn cleared_at(dir: &Path) -> Option<u64> {
+    fs::read_to_string(dir.join(CLEARED)).ok()?.parse().ok()
+}
+
+/// A checkpoint of a screen just cleared, and none left of what it held before.
+pub(crate) fn write_cleared(dir: &Path, offset: u64, bytes: &[u8]) -> io::Result<()> {
+    write(dir, offset, bytes)?;
+    for old in checkpoints(dir).into_iter().filter(|at| *at < offset) {
+        match fs::remove_file(dir.join(name(old))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    let tmp = dir.join(format!("{CLEARED}.tmp"));
+    fs::write(&tmp, offset.to_string())?;
+    fs::rename(&tmp, dir.join(CLEARED))
 }
 
 pub(crate) fn write(dir: &Path, offset: u64, bytes: &[u8]) -> io::Result<()> {

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absolutePadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
+import dev.kampr.shared.model.TILE_WHOLE
+import dev.kampr.shared.model.TileNode
 import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.paneTitle
@@ -72,7 +73,6 @@ internal const val SWITCHER_BAR_TAG = "switcher-bar"
 private val SWITCHER_STRIP = 54.dp
 private val SWITCHER_LANDSCAPE = 48.dp
 private const val SWIPE_PX = 40f
-private val PAIR_GAP = 1.dp
 
 @Composable
 fun MosaicSwitcher(
@@ -327,15 +327,25 @@ private fun SwitcherPair(
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val halves = mosaic.shown
-    val half: @Composable (Int, Modifier) -> Unit = { index, cellModifier ->
-        val paneId = halves[index]
+    val place = pairPlace(landscape)
+    SplitLayout(
+        TileNode.Split(!landscape, TILE_WHOLE / 2, TileNode.Leaf(halves[0]), TileNode.Leaf(halves[1])),
+        ratio = { mosaic.splits.ratio(place, it) },
+        onRatio = { path, ratio -> mosaic.divide(place, path, ratio) },
+        title = { id -> herd.panes.firstOrNull { it.id == id }?.let(::paneTitle) ?: id.substringAfter('/') },
+        modifier = modifier
+            .fillMaxSize()
+            .background(tokens.color.line)
+            .absolutePadding(left = safe.left, right = safe.right),
+        least = PHONE_DRAG_LEAST,
+    ) { paneId, moving ->
         val info = herd.panes.firstOrNull { it.id == paneId }
         val pane = store.pane(paneId)
         val focused = mosaic.focused == paneId
         // Only what ends at the window owes the gesture handle: both halves side by side, the lower
         // one stacked.
-        BottomEdgeHeldBelow(held = !landscape && index == 0) {
-            Box(cellModifier) {
+        BottomEdgeHeldBelow(held = !landscape && paneId == halves[0]) {
+            Box(Modifier.fillMaxSize()) {
                 MosaicCell(
                     pane = pane,
                     info = info,
@@ -348,6 +358,7 @@ private fun SwitcherPair(
                     gone = herd.gone(paneId),
                     place = "cell ${mosaic.panes.indexOf(paneId) + 1} of ${mosaic.panes.size}",
                     onMove = { mosaic.moveBy(paneId, it) },
+                    moving = moving,
                 )
                 if (focused && info.paints) {
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
@@ -355,21 +366,6 @@ private fun SwitcherPair(
                     }
                 }
             }
-        }
-    }
-    val inset = modifier
-        .fillMaxSize()
-        .background(tokens.color.line)
-        .absolutePadding(left = safe.left, right = safe.right)
-    if (landscape) {
-        Row(inset, horizontalArrangement = Arrangement.spacedBy(PAIR_GAP)) {
-            half(0, Modifier.weight(1f).fillMaxHeight())
-            half(1, Modifier.weight(1f).fillMaxHeight())
-        }
-    } else {
-        Column(inset, verticalArrangement = Arrangement.spacedBy(PAIR_GAP)) {
-            half(0, Modifier.weight(1f).fillMaxWidth())
-            half(1, Modifier.weight(1f).fillMaxWidth())
         }
     }
 }

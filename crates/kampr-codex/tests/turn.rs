@@ -136,6 +136,8 @@ async fn a_turn_completes_and_the_thread_remembers_it() {
         &|u| matches!(u, Update::Abilities(a) if a.streams.contains(&Stream::Text)),
     )
     .await;
+    seen.until("the opening over", &|u| matches!(u, Update::Standing))
+        .await;
 
     input(&tx, "Say hello").await;
 

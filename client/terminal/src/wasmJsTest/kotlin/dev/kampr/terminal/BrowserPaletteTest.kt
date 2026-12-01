@@ -15,12 +15,14 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.CommandDeck
+import dev.kampr.shared.ui.CommandHook
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaletteHost
-import dev.kampr.terminal.input.drainInput
 import dev.kampr.terminal.input.focusInput
 import dev.kampr.terminal.view.TerminalView
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -29,6 +31,33 @@ import kotlin.test.assertTrue
 // renews the claim whenever the slot moves, so a Compose field asking for focus never got the keys.
 @OptIn(ExperimentalTestApi::class)
 class BrowserPaletteTest {
+    // The commands listen on the window, ahead of the pane's own input: an IME's keys are the IME's,
+    // and a shell's are the shell's.
+    @Test
+    fun onlyACommandsChordIsTakenFromThePane() = runComposeUiTest {
+        val deck = CommandDeck()
+        val ran = mutableListOf<String>()
+        val pane = StandingPane()
+        setContent {
+            val fonts = KamprFonts(FontFamily.Default, FontFamily.Monospace, FontFamily.Monospace)
+            CompositionLocalProvider(LocalTokens provides KamprTokens(SoftTheme, fonts, typography(fonts, SoftTheme.label, TypeScale.Phone))) {
+                PaletteHost(items = { emptyList() }, onPick = {}, deck = deck) { CommandHook("pane.find") { ran += "find" } }
+            }
+        }
+        waitForIdle()
+        chordKey("c", ctrl = true, meta = false, shift = false)
+        assertEquals("\u0003", pane.typed(), "ctrl+C never reached the pane")
+        composingChord("k")
+        assertEquals(null, deck.palette, "a key an IME is composing with opened the palette")
+        assertFalse(chordKey("F", ctrl = true, meta = false, shift = true), "the browser kept ctrl+shift+F")
+        assertFalse(chordKey("F", ctrl = true, meta = false, shift = true, repeat = true), "the browser kept ctrl+shift+F held")
+        assertEquals(listOf("find"), ran)
+        assertEquals("", pane.typed(), "a command's chord was sent to the pane as well")
+        chordKey("k", ctrl = true, meta = false, shift = false)
+        assertEquals("", deck.palette)
+        pane.leave()
+    }
+
     @Test
     fun ctrlKOverADeskTerminalTakesTheKeyboardAwayFromThePane() = runComposeUiTest {
         pretendDesk()
@@ -56,7 +85,6 @@ class BrowserPaletteTest {
         } finally {
             stopPretending()
             focusInput(false)
-            drainInput()
         }
     }
 }

@@ -80,7 +80,7 @@ class NewSheetNativeTest {
         open(sheet)
         onNodeWithContentDescription(START).performClick()
         waitForIdle()
-        assertEquals(listOf<ManageOp>(ManageOp.NativeCreate(DESKED.id, desk = true)), sheet.sent)
+        assertEquals(listOf<ManageOp>(ManageOp.NativeCreate(DESKED.id)), sheet.sent)
 
         sheet.outcome.value = ServerMsg.Managed(op = "native.create", ok = true, id = "01JNODE/n:01ja")
         waitForIdle()
@@ -98,35 +98,24 @@ class NewSheetNativeTest {
         waitForIdle()
         assertEquals(
             listOf<ManageOp>(
-                ManageOp.NativeCreate(DESKED.id, command = "cargo test && make", cwd = FROM.cwd, desk = true, at = FROM.id),
+                ManageOp.NativeCreate(DESKED.id, command = "cargo test && make", cwd = FROM.cwd),
             ),
             sheet.sent,
         )
     }
 
-    // The operator, on 0.1.119: *"default kampr attached for all sessions unless that breaks
-    // functionality"*. It is beside the pane the sheet was opened from, and off is one tap.
     @Test
-    fun theDeskIsShownByDefaultBesideThePaneTheSheetWasOpenedFrom() = runComposeUiTest {
-        val sheet = NativeSheet(pane = FROM)
-        open(sheet)
-        onNodeWithContentDescription(START).performClick()
-        waitForIdle()
-        assertEquals(
-            listOf<ManageOp>(ManageOp.NativeCreate(DESKED.id, cwd = FROM.cwd, desk = true, at = FROM.id)),
-            sheet.sent,
-        )
-    }
-
-    @Test
-    fun turningTheDeskOffKeepsItOffTheDesk() = runComposeUiTest {
+    fun theDeskIsAskedForAndIsBesideThePaneTheSheetWasOpenedFrom() = runComposeUiTest {
         val sheet = NativeSheet(pane = FROM)
         open(sheet)
         onNodeWithContentDescription(DESK_TOGGLE, substring = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         onNodeWithContentDescription(START).performClick()
         waitForIdle()
-        assertEquals(listOf<ManageOp>(ManageOp.NativeCreate(DESKED.id, cwd = FROM.cwd)), sheet.sent)
+        assertEquals(
+            listOf<ManageOp>(ManageOp.NativeCreate(DESKED.id, cwd = FROM.cwd, desk = true, at = FROM.id)),
+            sheet.sent,
+        )
     }
 
     @Test
