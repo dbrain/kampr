@@ -24,7 +24,7 @@ impl Gate {
         let dir = Harness::home();
         let keeper = dir.path().join("keeper");
         let script = format!(
-            "#!/bin/sh\nwhile [ -e {0}/shut ]; do sleep 0.02; done\n[ -d {0} ] || exit 1\nexec {1} \"$@\"\n",
+            "#!/bin/sh\n[ -e {0}/shut ] && touch {0}/held.$$\nwhile [ -e {0}/shut ]; do sleep 0.02; done\n[ -d {0} ] || exit 1\nexec {1} \"$@\"\n",
             dir.path().display(),
             kampr_testkit::keeper().display()
         );
@@ -35,6 +35,15 @@ impl Gate {
             shut: watch::channel(false).0,
             called: Arc::default(),
         }
+    }
+
+    /// Keepers that have started since the gate shut, and so ops that are under way.
+    fn held(&self) -> usize {
+        let entries = std::fs::read_dir(self.dir.path()).unwrap();
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("held."))
+            .count()
     }
 
     fn times(&self, method: &str) -> usize {
@@ -305,6 +314,15 @@ async fn cut_off_with_ops_waiting(
     ];
     gate.shut();
     client.sends(&ops).await;
+    let deadline = std::time::Instant::now() + SOON;
+    // The native create and the layout's first leaf: a layout starts its leaves one by one.
+    while gate.held() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{cut:?}: the first ops never started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let store = hub.auth.store();
     let now = kampr_auth::now();
     let device = store.device_for_token(&client.token, now).await.unwrap().unwrap();
@@ -494,4 +512,31 @@ async fn no_more_than_so_many_ops_wait_on_one_that_is_slow_on_a_peer() {
     let gate = Gate::new();
     let (mut f, _, peer) = on_a_peer(&gate).await;
     only_so_many_wait(&mut f.client, &gate, &peer).await;
+}
+
+/// The hub writes a run on a peer into its own book, and before it answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_on_a_peer_is_in_the_hubs_book_by_the_time_it_is_answered() {
+    let gate = Gate::new();
+    let (mut f, _, peer) = on_a_peer(&gate).await;
+    for n in 0..10 {
+        let line = format!("echo {n}");
+        let ack = f
+            .client
+            .manage(json!({
+                "op": "fleet.run", "node": peer, "command": line,
+                "cohort": format!("01JCOHORT{n:017}"),
+            }))
+            .await;
+        assert_eq!(ack["ok"], true, "{ack}");
+        let book = kampr_node::book::frame(f.herd.c.h.node.auth.store()).await;
+        assert_eq!(book["recent"][0]["args"], json!([line]), "{book}");
+    }
+    let refused = f
+        .client
+        .manage(json!({ "op": "fleet.run", "node": peer, "command": "echo refused" }))
+        .await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let book = kampr_node::book::frame(f.herd.c.h.node.auth.store()).await;
+    assert_eq!(book["recent"][0]["args"], json!(["echo 9"]), "{book}");
 }

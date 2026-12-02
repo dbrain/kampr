@@ -93,8 +93,9 @@ impl Ticket {
 /// What an op came to in its turn.
 enum Came {
     To(Value),
-    /// Its answer, then what the node writes down about it.
-    Noted(Value, Job),
+    /// A run written into the book before its answer, so a client reading the book on the ack finds
+    /// it there, and told to every socket after it, so the book's frame does not overtake the ack.
+    Booked(Value, Arc<Node>),
     /// The herdr call was made in turn, so two creates cannot race, and only its settling is waited
     /// for, out of the lane. Nor with the socket: what settling tells the node is every client's,
     /// and one hanging up inside the 52-303 ms window (#241) would leave the herd stale for the rest
@@ -140,9 +141,9 @@ impl Lanes {
         turn.send(Box::pin(async move {
             match whole(work).await {
                 Ok(Came::To(ack)) => ticket.answer(Ok(ack)),
-                Ok(Came::Noted(ack, note)) => {
+                Ok(Came::Booked(ack, node)) => {
                     ticket.answer(Ok(ack));
-                    note.await;
+                    node.book_changed();
                 }
                 Ok(Came::Settling(rest)) => ticket.answer_later(rest),
                 Err(refused) => ticket.answer(Err(refused)),
@@ -171,14 +172,14 @@ impl Session {
             let Some(session) = session else {
                 let target = op.at.as_deref().or(op.node.as_deref()).unwrap_or_default();
                 let ack = managing::relayed(&node, target, raw).await?;
-                return Ok(noted(node, op, ack));
+                return Ok(booked(node, &op, ack).await);
             };
             let ran = managing::run(&node, &session, &device.name, &op)
                 .await
                 .map_err(|e| (e.code(), e.to_string()))?;
             Ok(match ran.settle {
                 Some(settle) => Came::Settling(Box::pin(settle_then(node, settle, ran.ack))),
-                None => noted(node, op, ran.ack),
+                None => booked(node, &op, ran.ack).await,
             })
         });
     }
@@ -222,24 +223,19 @@ async fn still_allowed(node: &Node, device: &Device, peer: &str, op: &ManageOp) 
     Err((code, message.into()))
 }
 
-fn noted(node: Arc<Node>, op: ManageOp, ack: Value) -> Came {
-    match op.op == "fleet.run" && ack["ok"] == true {
-        true => Came::Noted(ack, Box::pin(async move { note_fleet_run(&node, &op).await })),
-        false => Came::To(ack),
-    }
-}
-
 /// A `fleet.run` the node accepted, written into this node's book.
 ///
 /// **On this node's book whether the run is local or relayed**, because a fan-out is one op
 /// per host and the operator has one list. Deduplication is what collapses the four ops one
 /// run produces into the one entry; the book is a list of commands, not of runs.
 ///
-/// After the ack rather than before it, so an op the node refused — an empty argv, a missing
-/// cohort — is not written down as a command that ran.
-async fn note_fleet_run(node: &Node, op: &ManageOp) {
-    if crate::book::record_run(node.auth.store(), op, kampr_auth::now()).await {
-        node.book_changed();
+/// Once it has run, so an op the node refused — an empty argv, a missing cohort — is not written
+/// down as a command that ran.
+async fn booked(node: Arc<Node>, op: &ManageOp, ack: Value) -> Came {
+    let run = op.op == "fleet.run" && ack["ok"] == true;
+    match run && crate::book::record_run(node.auth.store(), op, kampr_auth::now()).await {
+        true => Came::Booked(ack, node),
+        false => Came::To(ack),
     }
 }
 
@@ -312,12 +308,8 @@ mod tests {
         let outbox = Arc::new(Outbox::new(64));
         let wire = Arc::new(Wire::new(outbox.clone()));
         let mut lanes = Lanes::default();
-        let note: Job = Box::pin(async { panics::<()>().await.unwrap() });
-
         lanes.run(ticket(&wire, "rename", 1), panics::<Came>());
-        lanes.run(ticket(&wire, "rename", 2), async {
-            Ok(Came::Noted(done(), note))
-        });
+        lanes.run(ticket(&wire, "rename", 2), async { Ok(Came::To(done())) });
         lanes.run(ticket(&wire, "rename", 3), async { Ok(Came::To(done())) });
         for (rid, ok) in [(1, false), (2, true), (3, true)] {
             let ack = ack(&outbox).await;

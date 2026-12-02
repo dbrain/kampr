@@ -377,6 +377,25 @@ async fn a_command_run_again_moves_to_the_top_instead_of_being_listed_twice() {
     );
 }
 
+/// A client reads the book on a run's ack, so the run is in it by then.
+#[tokio::test]
+async fn a_run_is_in_the_book_by_the_time_it_is_answered() {
+    let harness = Harness::start().await;
+    let token = harness.token(Role::Full).await;
+    let mut client = harness.connect(&token).await;
+    client.greeting_book().await;
+    for n in 0..10 {
+        let n = n.to_string();
+        let ack = client.run(&["echo", &n]).await;
+        assert_eq!(ack["ok"], true, "{ack}");
+        let book = kampr_node::book::frame(harness.node.auth.store()).await;
+        assert_eq!(
+            commands(&book, "recent").first(),
+            Some(&vec!["echo".to_string(), n])
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_history_stops_at_five() {
     let harness = Harness::start().await;
