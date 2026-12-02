@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.Density
@@ -23,6 +24,21 @@ import dev.kampr.shared.theme.typography
 import java.io.File
 
 val OUT: File = File("build/artboards")
+
+internal fun terminalFamily(set: String): FontFamily {
+    fun face(style: String, weight: FontWeight, slant: FontStyle = FontStyle.Normal) = Font(
+        "$set-$style",
+        File("../shared/src/commonMain/composeResources/font/terminal${set}_$style.ttf").readBytes(),
+        weight,
+        slant,
+    )
+    return FontFamily(
+        face("regular", FontWeight.W400),
+        face("bold", FontWeight.W700),
+        face("italic", FontWeight.W400, FontStyle.Italic),
+        face("bolditalic", FontWeight.W700, FontStyle.Italic),
+    )
+}
 
 // Compose resources resolve fonts asynchronously and a headless render never waits for that, so
 // the artboards load the same .ttf files straight off disk.

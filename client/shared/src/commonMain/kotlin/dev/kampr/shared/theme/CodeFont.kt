@@ -16,8 +16,10 @@ fun codeFontOf(key: String?): CodeFont = CodeFont.entries.firstOrNull { it.key =
 val LocalCodeFont: ProvidableCompositionLocal<CodeFont> = staticCompositionLocalOf { CodeFont.Theme }
 
 // JetBrains Mono draws `=>` and `!=` as one arrow and one struck equals through contextual
-// alternates, and a diff has to show the characters that were typed. Unquoted, because
-// Skia's parser reads a quoted tag as no feature at all; Android's reads both.
-const val CODE_FEATURES = "calt 0"
+// alternates, which code is read with and a diff must not be: it shows the characters that were
+// typed. Unquoted, because Skia's parser reads a quoted tag as no feature at all; Android's reads both.
+const val AS_TYPED = "calt 0"
 
-fun KamprTokens.code(style: TextStyle): TextStyle = style.copy(fontFamily = fonts.code, fontFeatureSettings = CODE_FEATURES)
+fun KamprTokens.code(style: TextStyle): TextStyle = style.copy(fontFamily = fonts.code, fontFeatureSettings = null)
+
+fun KamprTokens.typed(style: TextStyle): TextStyle = style.copy(fontFamily = fonts.code, fontFeatureSettings = AS_TYPED)

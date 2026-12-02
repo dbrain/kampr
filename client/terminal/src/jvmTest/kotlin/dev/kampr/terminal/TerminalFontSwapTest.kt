@@ -46,21 +46,6 @@ import kotlin.test.assertTrue
 
 private const val PANE = "n/w1:p1"
 
-private fun terminalFamily(set: String): FontFamily {
-    fun face(style: String, weight: FontWeight, slant: FontStyle = FontStyle.Normal) = Font(
-        "$set-$style",
-        File("../shared/src/commonMain/composeResources/font/terminal${set}_$style.ttf").readBytes(),
-        weight,
-        slant,
-    )
-    return FontFamily(
-        face("regular", FontWeight.W400),
-        face("bold", FontWeight.W700),
-        face("italic", FontWeight.W400, FontStyle.Italic),
-        face("bolditalic", FontWeight.W700, FontStyle.Italic),
-    )
-}
-
 private fun tokens(set: String): KamprTokens {
     val fonts = tokensFor(SoftTheme, TypeScale.Desk).fonts.copy(terminal = terminalFamily(set))
     val spec = tokensFor(SoftTheme, TypeScale.Desk, Ground.Dark).spec

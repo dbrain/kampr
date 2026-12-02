@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.BoxEdit
@@ -86,6 +87,7 @@ private const val SETTLE_EVERY = 250L
 
 private const val STOP_AFTER_SEND = 1000L
 private val CARD_INSET = 12.dp
+private const val CHIP_GROUND = 0.16f
 
 // A plain multi-line text box on purpose: the native keyboard's own dictation button then works,
 // which no custom input surface can offer.
@@ -202,7 +204,8 @@ fun Composer(
         onDraft(value.text.toString())
         edited(before, value.text.toString())
     }
-    val unlabelled = remember(named) { HideLabels(named) }
+    val chipInk = tokens.color.accent
+    val chips = remember(named, chipInk) { LabelChips(named, SpanStyle(color = chipInk, background = chipInk.copy(alpha = CHIP_GROUND))) }
     // Outside edits are the box's own, never keys for the pane: a label stands for a file the
     // reply carries, and the box stops being the pane's line while it holds one.
     val edit by rememberUpdatedState(onEdit)
@@ -436,7 +439,7 @@ fun Composer(
                         !enabled -> "read-only device"
                         else -> answering.note ?: "Reply to ${agent ?: "the agent"}…"
                     }
-                    if (unlabelled.shown(typed).isEmpty()) {
+                    if (typed.isEmpty()) {
                         KText(
                             idle,
                             tokens.type.body,
@@ -447,7 +450,7 @@ fun Composer(
                         state = value,
                         enabled = enabled,
                         inputTransformation = report,
-                        outputTransformation = unlabelled,
+                        outputTransformation = chips,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 96.dp)
@@ -473,6 +476,7 @@ fun Composer(
                     Row(
                         Modifier.weight(1f),
                         horizontalArrangement = if (tools?.permission == null) Arrangement.End else Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         tools?.permission?.let { PermissionChip(it, onTool, Modifier.widthIn(max = 150.dp)) }
                         session?.let { SessionChip(it, onTool, Modifier.weight(1f, fill = false)) }

@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kampr.shared.platform.MemoryPrefs
-import dev.kampr.shared.theme.CODE_FEATURES
+import dev.kampr.shared.theme.AS_TYPED
 import dev.kampr.shared.theme.CodeFont
 import dev.kampr.shared.theme.FamilyId
 import dev.kampr.shared.theme.Ground
@@ -47,6 +47,7 @@ import dev.kampr.shared.theme.code
 import dev.kampr.shared.theme.gapsOfForTest
 import dev.kampr.shared.theme.rememberHeld
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.theme.typed
 import dev.kampr.shared.theme.withGlyphFallback
 import dev.kampr.shared.ui.AppearanceScreen
 import kotlinx.coroutines.delay
@@ -223,19 +224,19 @@ class CodeFontChoiceTest {
     }
 
     @Test
-    fun aDiffShowsTheCharactersThatWereTyped() {
+    fun codeJoinsItsLigaturesAndADiffShowsTheCharactersThatWereTyped() {
         val face = family(FamilyId.JetBrainsMono)
         val tokens = tokensFor(themeOf("soft"), TypeScale.Desk, Ground.Dark).let { it.with(it.fonts.copy(code = face)) }
-        val style = tokens.code(TextStyle(fontSize = 40.sp))
-        val raw = style.copy(fontFeatureSettings = null)
-        val span = SpanStyle(fontFamily = face, fontFeatureSettings = CODE_FEATURES)
-        for (typed in listOf("=>", "!=", "->", "===", "<=")) {
-            val apart = pixels { Row { for (c in typed) BasicText(c.toString(), style = raw) } }
-            val joined = pixels { BasicText(typed, style = raw) }
-            assertFalse(joined.contentEquals(apart), "$typed is no ligature in this face, so it proves nothing")
-            assertContentEquals(apart, pixels { BasicText(typed, style = style) }, "$typed is drawn as one glyph")
+        val code = tokens.code(TextStyle(fontSize = 40.sp))
+        val diff = tokens.typed(TextStyle(fontSize = 40.sp))
+        val span = SpanStyle(fontFamily = face, fontFeatureSettings = AS_TYPED)
+        for (typed in listOf("=>", "!=", "->", "===", "<=", ">=")) {
+            val apart = pixels { Row { for (c in typed) BasicText(c.toString(), style = code) } }
+            val joined = pixels { BasicText(typed, style = code) }
+            assertFalse(joined.contentEquals(apart), "$typed is drawn apart in code")
+            assertContentEquals(apart, pixels { BasicText(typed, style = diff) }, "$typed is drawn as one glyph in a diff")
             val inline = buildAnnotatedString { withStyle(span) { append(typed) } }
-            assertContentEquals(apart, pixels { BasicText(inline, style = raw) }, "inline $typed is drawn as one glyph")
+            assertContentEquals(apart, pixels { BasicText(inline, style = code) }, "inline $typed is drawn as one glyph in a diff")
         }
     }
 }

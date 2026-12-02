@@ -24,6 +24,7 @@ import dev.kampr.conversation.ConversationPalette
 import dev.kampr.conversation.rememberConversationPalette
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.code
+import dev.kampr.shared.theme.typed
 import dev.kampr.shared.ui.glyphFallback
 
 data class SideCell(val number: Int, val text: String, val changed: Boolean)
@@ -145,7 +146,7 @@ private fun Half(
 @Composable
 private fun Cell(text: String, ink: Color, modifier: Modifier) {
     val tokens = Kampr.tokens
-    val style = tokens.code(tokens.type.micro).copy(color = ink)
+    val style = tokens.typed(tokens.type.micro).copy(color = ink)
     BasicText(
         AnnotatedString(text.ifEmpty { " " }).glyphFallback(style),
         modifier.padding(horizontal = 4.dp, vertical = 1.dp),

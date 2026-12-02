@@ -38,7 +38,7 @@ import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.platform.LocalReduceMotion
-import dev.kampr.shared.theme.CODE_FEATURES
+import dev.kampr.shared.theme.AS_TYPED
 import dev.kampr.shared.theme.FamilyId
 import dev.kampr.shared.theme.KamprTokens
 import dev.kampr.shared.theme.LocalTokens
@@ -166,7 +166,7 @@ class CodeFontSurfaceTest {
                     waitForIdle()
                     for (text in surface.code) {
                         val styles = laid(text).map { it.layoutInput.style }
-                        if (styles.none { it.fontFamily == next.fonts.code && it.fontFeatureSettings == CODE_FEATURES }) {
+                        if (styles.none { it.fontFamily == next.fonts.code }) {
                             found += "${surface.name}: '$text' is in ${styles.map { it.fontFamily }}"
                         }
                     }
@@ -185,7 +185,24 @@ class CodeFontSurfaceTest {
             assertEquals(jetbrains.fonts.ui, input.style.fontFamily)
             val spans = input.text.spanStyles.filter { it.item.fontFamily == jetbrains.fonts.code }
             assertEquals(listOf(code), spans.map { input.text.text.substring(it.start, it.end) })
-            assertEquals(CODE_FEATURES, spans.single().item.fontFeatureSettings)
+            assertEquals(null, spans.single().item.fontFeatureSettings)
+        }
+    }
+
+    @Test
+    fun codeIsReadWithItsLigaturesAndADiffAsItWasTyped() {
+        val drawn = SURFACES.associate { surface ->
+            var features = emptySet<String?>()
+            runComposeUiTest {
+                setContent { On(jetbrains, surface.draw) }
+                features = laid(surface.code.first()).map { it.layoutInput.style.fontFeatureSettings }.toSet()
+            }
+            surface.name to features
+        }
+        val diffs = setOf("diff card", "unified diff", "side by side diff")
+        for ((name, features) in drawn) {
+            val want = if (name in diffs) AS_TYPED else null
+            assertTrue(want in features && features.all { it == null || it == want }, "$name is drawn with $features")
         }
     }
 

@@ -157,6 +157,15 @@ private fun FileTile(
                 is PendingFile.State.Refused -> "failed" to tokens.color.blocked
                 else -> null
             }
+            attached.label?.let { label ->
+                KText(
+                    tagOf(label),
+                    tokens.type.micro,
+                    tokens.color.accent,
+                    Modifier.align(Alignment.TopStart).padding(3.dp).background(tokens.color.bg, RoundedCornerShape(tokens.radii.sm)).padding(horizontal = 4.dp),
+                    maxLines = 1,
+                )
+            }
             said?.let { (words, tone) ->
                 Box(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth().background(tokens.color.bg).padding(horizontal = 6.dp, vertical = 2.dp),

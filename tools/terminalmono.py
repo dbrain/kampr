@@ -6,9 +6,15 @@
     python3 tools/terminalmono.py --write       # rebuild the four faces in place, then Hack's four
     python3 tools/terminalmono.py --gaps        # regenerate GlyphGaps.kt from the shipped faces
 
-The default face is JetBrains Mono NL 2.304 with the symbols it does not carry added, because a browser
+The default face is JetBrains Mono 2.304 with the symbols it does not carry added, because a browser
 has no system font behind Skia and a FontFamily of loaded fonts resolves to exactly one typeface:
-a codepoint the face lacks is tofu and nothing else can supply it (#66, #270).
+a codepoint the face lacks is tofu and nothing else can supply it (#270).
+
+**It is the ligature cut, not NL** (#720, superseding #66). JetBrains Mono's ligatures keep every
+character's 600 advance: `calt` swaps `>=` for a spacer and a glyph whose ink reaches back over it,
+so a shaped run still puts each character on its own cell. Glyphs are only ever appended, so the
+glyph ids GSUB was compiled against do not move; `--verify` asserts that `calt` survived and that no
+glyph in the face advances anything but 600 or 0.
 
 Two ways in, and the choice matters:
 
@@ -71,7 +77,7 @@ FACES = [
     ("bolditalic", "BoldItalic"),
 ]
 
-BASE = "/usr/share/fonts/TTF/JetBrainsMonoNL-{}.ttf"
+BASE = "/usr/share/fonts/TTF/JetBrainsMono-{}.ttf"
 
 HACK = "/usr/share/fonts/TTF/Hack-{}.ttf"
 
@@ -110,7 +116,7 @@ ALIAS = {
                      # keeps the weight, so a bold pane gets a bold tick
 }
 
-# Everything an agent harness draws that JetBrains Mono NL does not carry and that is not in the
+# Everything an agent harness draws that JetBrains Mono does not carry and that is not in the
 # lattice. Measured: #270.
 CUT_IN = [
     0x21B3, 0x21B9, 0x21C4, 0x21F1, 0x2153, 0x2154, 0x207F, 0x2315, 0x2460, 0x2461, 0x2462,
@@ -261,6 +267,18 @@ def build_hack(face, style, default):
     return font
 
 
+def holds_the_grid(font, face):
+    complaints = []
+    if "GSUB" not in font or "calt" not in {r.FeatureTag for r in font["GSUB"].table.FeatureList.FeatureRecord}:
+        complaints.append(f"{face}: no calt, so no ligature")
+    wide = sorted(name for name, (advance, _) in font["hmtx"].metrics.items() if advance not in (0, ADVANCE))
+    if wide:
+        complaints.append(f"{face}: {len(wide)} glyphs advance neither 0 nor {ADVANCE}, first {wide[:4]}")
+    for complaint in complaints:
+        print("    " + complaint)
+    return len(complaints)
+
+
 def existing_cut_ins(shipped, base):
     return sorted(set(shipped.getBestCmap()) - set(base.getBestCmap()))
 
@@ -290,6 +308,7 @@ def verify():
         for codepoint, a, b in moved[:6]:
             print(f"    U+{codepoint:04X} rebuilt={a} shipped={b}")
         bad += len(missing) + len(moved)
+        bad += holds_the_grid(shipped, face)
         bad += verify_hack(face, style, shipped)
     return bad
 
@@ -459,6 +478,9 @@ def write():
         ):
             if ours != theirs:
                 raise SystemExit(f"{face}: {table} vertical metrics drifted: {ours} != {theirs}")
+
+        if holds_the_grid(font, face):
+            raise SystemExit(f"{face}: the build would not hold the grid")
 
         path = OUT / f"terminalmono_{face}.ttf"
         font.save(path)

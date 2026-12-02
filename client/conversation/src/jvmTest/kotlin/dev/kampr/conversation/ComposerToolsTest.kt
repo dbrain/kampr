@@ -94,6 +94,19 @@ class ComposerToolsTest {
     }
 
     @Test
+    fun theModelSitsOnTheLineOfTheModeAndTheStop() = runComposeUiTest {
+        val store = KamprStore()
+        store.accept(ServerMsg.ConvoControls(PANE_ID, listOf(MODE)))
+        store.accept(Wire.decode("""{"t":"convo.facets","pane":"$PANE_ID","facets":{"model":"Opus 5.5"}}""")!!)
+        setContent { Box({}, tools = assertNotNull(toolsOf(store.pane(PANE_ID)))) }
+        fun middle(said: String) = onNodeWithContentDescription(said, substring = true).getUnclippedBoundsInRoot().let { (it.top + it.bottom) / 2 }
+        val stop = middle(STOP)
+        for (said in listOf("Model, Opus 5.5", "Mode, Full access")) {
+            assertTrue((middle(said) - stop).value in -0.5f..0.5f, "$said stands at ${middle(said)}, the stop at $stop")
+        }
+    }
+
+    @Test
     fun noModelAndNothingButTheModeBehindItIsNoChip() {
         val tasks = ServerMsg.ConvoTasks(PANE_ID, listOf(SEAM_TASKS.last()))
         for (frames in listOf(emptyList(), listOf(tasks))) {

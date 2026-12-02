@@ -98,7 +98,9 @@ hand-roll a glyph atlas, on any platform, including the one where that was faste
   came out of the spike, and one of them measured the wrong font for an entire benchmark run: KMP
   library targets silently omit `compose.components.resources` assets from an APK (#64); resource
   fonts resolve asynchronously and can beat the first cell-metrics probe (#65); and ligatures
-  collapse two cells into one glyph inside a shaped run, so the no-ligature cut is mandatory (#66).
+  were measured collapsing two cells into one glyph inside a shaped run (#66). That last one did not
+  hold up: JetBrains Mono's ligatures keep each character's advance, so the terminal face is the
+  ligature cut again (#720).
   The first was caught by screenshotting, not by the numbers — which is the lesson.
 - **Font resolution is gated on skiko and re-probed on Android.** The stated rule is to gate first
   paint on the font resolving; the Android implementation returns a family synchronously and relies

@@ -89,8 +89,10 @@ private fun faces(id: FamilyId): List<FontFace> = when (id) {
     )
 }
 
-// Probe #66: the ligature cut collapses two cells into one glyph inside a shaped run.
-// JetBrains Mono NL, with the symbols it does not carry added from the Noto families (all
+// Probe #720: JetBrains Mono's ligatures keep every character's 600 advance, so the ligature cut
+// holds the grid inside a shaped run and the face keeps them; a cell drawn on its own (the cursor's,
+// or any cell in per-glyph mode) shows its plain character.
+// JetBrains Mono, with the symbols it does not carry added from the Noto families (all
 // OFL 1.1): a browser has no system font behind Skia, and a FontFamily of loaded fonts resolves
 // to exactly one typeface, so a codepoint the face lacks — U+23F5 and U+273B are both in Claude's
 // own status line — is tofu and nothing else can supply it. Added glyphs take the 600/1000 advance

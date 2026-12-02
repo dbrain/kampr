@@ -121,7 +121,6 @@ class ComposerGalleryTest {
     }
 
     private fun ComposeUiTest.shown() = onNodeWithContentDescription(REPLY).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
-        .replace("​", "")
 
     private fun ComposeUiTest.has(description: String) = onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
 
@@ -151,18 +150,19 @@ class ComposerGalleryTest {
     }
 
     @Test
-    fun aFileIsATileInTheBoxAndItsLabelIsNot() = gallery { desk ->
+    fun aFileIsATileAndTheWordsNameItByTheTagTheTileWears() = gallery { desk ->
         act { desk.attached("shot.png") }
         assertEquals("[image 1: shot.png] ", desk.pane.draft)
-        assertEquals("", shown())
-        onNodeWithText("Reply to claude…").assertExists()
+        assertEquals("[Image #1] ", shown())
+        onNodeWithText("Reply to claude…").assertDoesNotExist()
+        onNodeWithText("Image #1", useUnmergedTree = true).assertExists()
         val tile = onNodeWithContentDescription("Open shot.png").getBoundsInRoot()
         val field = onNodeWithContentDescription(REPLY).getBoundsInRoot()
         assertTrue(tile.bottom <= field.top, "the tile stands above the text")
         onNodeWithContentDescription("Remove shot.png").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         onNodeWithContentDescription(REPLY).performTextInput("look")
         waitForIdle()
-        assertEquals("look", shown())
+        assertEquals("[Image #1] look", shown())
         assertEquals("[image 1: shot.png] look", desk.pane.draft)
         onNodeWithContentDescription("Open shot.png").performClick()
         assertEquals(1, desk.opened.size)
@@ -193,7 +193,8 @@ class ComposerGalleryTest {
         waitForIdle()
         act { desk.attached("first.txt", "text/plain") }
         assertEquals("[file 2: first.txt] before [image 1: second.png] after", desk.pane.draft)
-        assertEquals("before after", shown())
+        assertEquals("[File #2] before [Image #1] after", shown())
+        onNodeWithText("File #2", useUnmergedTree = true).assertExists()
         assertTrue(left("Open first.txt") < left("Open second.png"))
         onNodeWithText("first.txt").assertExists()
         onNodeWithText("TXT").assertExists()
@@ -208,7 +209,7 @@ class ComposerGalleryTest {
     fun removingTheTileRemovesItsLabelAndRemovingTheLabelRemovesTheTile() {
         val ways = listOf<Pair<String, ComposeUiTest.() -> Unit>>(
             "the cross" to { onNodeWithContentDescription("Remove shot.png").performClick() },
-            "backspace" to { backspace(6) },
+            "backspace" to { backspace(7) },
             "the line cut back" to {
                 onNodeWithContentDescription(REPLY).requestFocus()
                 onNodeWithContentDescription(REPLY).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.U) } }
@@ -259,7 +260,8 @@ class ComposerGalleryTest {
     @Test
     fun aTokenThePaneDrewIsItsTileWhereThisClientHoldsThePicture() = gallery { desk ->
         placed(desk)
-        assertEquals("alpha gamma", shown())
+        assertEquals("alpha [Image #1]gamma", shown())
+        onNodeWithText("Image #1", useUnmergedTree = true).assertExists()
         onNodeWithContentDescription("Open shot.png").assertExists()
         send()
         assertEquals(listOf("alpha gamma", "\u001b[D".repeat(5), "\r"), desk.io.typed)
@@ -271,7 +273,7 @@ class ComposerGalleryTest {
         placed(desk)
         act { desk.hear("alpha [Image #1]gamma [Image #2]") }
         waitUntil(timeoutMillis = 5_000) { desk.pane.draft.endsWith("[Image #2]") }
-        assertEquals("alpha gamma [Image #2]", shown())
+        assertEquals("alpha [Image #1]gamma [Image #2]", shown())
         assertEquals(1, onAllNodesWithContentDescription("Open shot.png").fetchSemanticsNodes().size)
     }
 
@@ -317,7 +319,7 @@ class ComposerGalleryTest {
                     assertFalse(has("Open shot.png"), "$away")
                     act { desk.showing.value = PANE_ID }
                     assertEquals(draft, desk.pane.draft)
-                    assertEquals(if (mirrored) "alpha gamma" else "", shown())
+                    assertEquals(if (mirrored) "alpha [Image #1]gamma" else "[Image #1] ", shown())
                     onNodeWithContentDescription("Open shot.png").assertExists()
                 }
             }
@@ -343,7 +345,7 @@ class ComposerGalleryTest {
             desk.store.accept(ServerMsg.ConvoInput(PANE_ID, requireNotNull(first.id), "withdrawn"))
         }
         assertEquals("[image 1: shot.png] look", desk.pane.draft)
-        assertEquals("look", shown())
+        assertEquals("[Image #1] look", shown())
         onNodeWithContentDescription("Open shot.png").assertExists()
         onNodeWithContentDescription("Send this reply", substring = true).performClick()
         waitForIdle()
@@ -366,7 +368,7 @@ class ComposerGalleryTest {
         act { desk.hear("alpha [Image #1]gamma", 21) }
         waitUntil(timeoutMillis = 5_000) { desk.pane.draft == "alpha [Image #1]gamma" }
         waitForIdle()
-        assertEquals("alpha gamma", shown())
+        assertEquals("alpha [Image #1]gamma", shown())
         onNodeWithContentDescription("Open shot.png").assertExists()
     }
 

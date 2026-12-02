@@ -10,7 +10,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import dev.kampr.conversation.md.InlineStyles
 import dev.kampr.conversation.syntax.Token
-import dev.kampr.shared.theme.CODE_FEATURES
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.KamprTokens
 
@@ -76,7 +75,6 @@ fun rememberInlineStyles(palette: ConversationPalette): InlineStyles {
         InlineStyles(
             code = SpanStyle(
                 fontFamily = tokens.fonts.code,
-                fontFeatureSettings = CODE_FEATURES,
                 fontSize = tokens.type.caption.fontSize,
                 background = palette.chipGround,
                 color = tokens.color.text,

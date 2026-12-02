@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.md.markUrls
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.code
+import dev.kampr.shared.theme.typed
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.Surface
@@ -117,7 +118,7 @@ internal fun DiffRow(line: DiffLine, query: String, palette: ConversationPalette
             .markUrls(CODE_LINK)
             .markMatches(query, palette.match)
     }
-    val style = tokens.code(tokens.type.caption).copy(color = ink)
+    val style = tokens.typed(tokens.type.caption).copy(color = ink)
     BasicText(
         text = text.glyphFallback(style),
         modifier = Modifier
