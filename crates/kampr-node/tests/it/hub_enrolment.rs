@@ -9,6 +9,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 
 const KEY: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+const PEER: &str = "5555555555555555555555555555555555555555555555555555555555555555";
 
 /// What the store watch, the hub reads and the dials said, so a failure on a host nobody here
 /// can run says which of them stopped. Global, because the store watch logs from its own thread.
@@ -85,7 +86,11 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
     };
     let (mut link, _) = accepted.unwrap();
 
-    cli.mesh().forget(KEY).await.expect("forgotten").expect("a row");
+    cli.mesh()
+        .forget(KEY, kampr_auth::now())
+        .await
+        .expect("forgotten")
+        .expect("a row");
     let mut buf = [0u8; 4096];
     let closed = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
@@ -101,5 +106,34 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
         "the hub that was left kept its link; the node said:\n{}",
         said(&log)
     );
+
+    for (key, stays) in [(PEER, false), (KEY, true)] {
+        let entry = serde_json::json!({ "id": key, "name": "away", "kind": "peer", "online": false });
+        let entry = serde_json::from_value(entry).expect("a node");
+        node.peers.absent(key, entry, "away is not connected");
+        cli.mesh()
+            .enrol(key, key, "away", MeshRole::Peer, None, kampr_auth::now())
+            .await
+            .expect("a peer row");
+        match stays {
+            true => cli.mesh().revoke(key, kampr_auth::now()).await.expect("revoked"),
+            false => cli
+                .mesh()
+                .forget(key, kampr_auth::now())
+                .await
+                .expect("forgotten"),
+        };
+        let listed = || node.peers.herd().nodes.iter().any(|n| n.id == key);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while listed() != stays || (stays && tokio::time::Instant::now() < deadline) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{key} listed: {}; the node said:\n{}",
+                listed(),
+                said(&log)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     node.shutdown();
 }

@@ -313,7 +313,7 @@ fun PaneScreenMobile(
         // Never more of the window than leaves a reply box standing. The terminal is unaffected:
         // it paints edge to edge and insets its own scrollable content by what it measures.
         val inset = guessed.coerceAtMost((maxHeight - REPLY_ROOM).coerceAtLeast(0.dp))
-        CompositionLocalProvider(LocalPaneChrome provides chrome?.let(::PaneChrome)) {
+        CompositionLocalProvider(LocalPaneChrome provides chrome?.let(::PaneChrome), LocalCovered provides (programsOpen || LocalCovered.current)) {
             when (shown) {
                 PaneView.Conversation -> TopEdgeHeldAbove {
                     surfaces.Conversation(pane, info, Modifier.fillMaxSize().padding(top = inset))
@@ -523,7 +523,10 @@ fun PaneScreenDesktop(
     val named = rememberLastKnown(pane.id, info)
     var programsOpen by remember(pane.id) { mutableStateOf(false) }
     Box(modifier.fillMaxSize().background(tokens.color.surface2)) {
-        CompositionLocalProvider(LocalPaneChrome provides chrome?.let { PaneChrome(it, DESK_FOOT) }) {
+        CompositionLocalProvider(
+            LocalPaneChrome provides chrome?.let { PaneChrome(it, DESK_FOOT) },
+            LocalCovered provides (programsOpen || LocalCovered.current),
+        ) {
             Row(Modifier.fillMaxSize()) {
                 // Split shares the width rather than pinning the terminal to a fixed one: on a
                 // wide monitor a fixed width crops the grid and leaves the other half empty.

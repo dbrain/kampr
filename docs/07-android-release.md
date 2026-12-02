@@ -14,7 +14,7 @@ make android-publish        # bump version, rebuild, upload to kobup, push to de
 |---|---|
 | JDK | 21+ (the build pins `jvmToolchain(21)`; the host JDK may be newer) |
 | Android SDK | `~/Android/sdk`, path in `client/local.properties` (`sdk.dir=`) — never committed |
-| SDK packages | `platforms;android-36`, `build-tools;36.0.0`, `platform-tools` |
+| SDK packages | `platforms;android-37.1` (compileSdk 37, minor 1), `build-tools;36.0.0` (AGP 9.5.3's default), `platform-tools` |
 | Signing | a release keystore, see below |
 | Publishing | `KOBUP_TOKEN`, see below |
 
@@ -35,7 +35,7 @@ helper.
   nothing references by name), Ktor (engine container picked out of a `ServiceLoader`) and Compose
   Multiplatform resources need. Without them the app compiles, installs, and dies the first time it
   decodes a wire frame.
-- **Assets are staged by hand.** CMP 1.11.1 emits no Android assets for a
+- **Assets are staged by hand.** CMP 1.13.0 emits no Android assets for a
   `com.android.kotlin.multiplatform.library` target, so `stageComposeResourceAssets` copies
   `shared/src/commonMain/composeResources` into the APK itself (probe #64). This failed silently
   once already: Android fell back to system sans and a benchmark measured the wrong font.

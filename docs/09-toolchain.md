@@ -10,7 +10,7 @@ machine and useless on a fresh one. A dependency pass stalled for an afternoon o
 
 | | | |
 |---|---|---|
-| Rust | **1.99+** | `rust-version` in the workspace manifest |
+| Rust | **1.100+** | `rust-version` in the workspace manifest |
 | Herdr | **0.9.0+** (protocol 22) | a hard floor, not a preference — see below |
 
 ### Why 0.9.0 is a floor rather than a minimum tested version
@@ -36,12 +36,12 @@ which is [#233](03-probe-log.md) exactly. **Move the binary and the server toget
 | | | |
 |---|---|---|
 | JDK | **21, exactly** | `jvmToolchain(21)` is pinned in every module. Gradle can provision it — see the note on `foojay` below — but the version is not a floor: 26 will not do |
-| Gradle | **9.7.1**, via the wrapper | Never invoke a system `gradle`. A `GRADLE_HOME` on your `PATH` **silently overrides the wrapper**, so every command here goes through `env -u GRADLE_HOME ./gradlew` — which is what the `Makefile` does and why |
-| Kotlin | 2.4.10 | |
-| Compose Multiplatform | 1.11.1 | |
-| AGP | 9.3.1 | |
+| Gradle | **9.9.3**, via the wrapper | Never invoke a system `gradle`. A `GRADLE_HOME` on your `PATH` **silently overrides the wrapper**, so every command here goes through `env -u GRADLE_HOME ./gradlew` — which is what the `Makefile` does and why |
+| Kotlin | 2.4.21 | Compose Multiplatform 1.13 needs 2.4.20 or later for wasm. Warnings are errors, in every module |
+| Compose Multiplatform | 1.13.0 | |
+| AGP | 9.5.3 | |
 
-Gradle 9.7.1 turns toolchain auto-provisioning without a declared repository into a **Gradle 10
+Gradle turns toolchain auto-provisioning without a declared repository into a **Gradle 10
 error**, so `settings.gradle.kts` carries `org.gradle.toolchains.foojay-resolver-convention`.
 
 ### `.env`
@@ -62,12 +62,12 @@ nothing. What has *not* been exercised is a real
 | | | |
 |---|---|---|
 | `cmdline-tools` | **23+** | |
-| SDK platform | **`android-37.0`** | note the name — API 37 platforms are `android-37.0`/`37.1`, **not** plain `android-37` |
+| SDK platform | **`android-37.1`** | Compose Multiplatform 1.13 requires `compileSdk` 37.1. Note the name — API 37 platforms are `android-37.0`/`37.1`, **not** plain `android-37` |
 | Build tools | **37.0.0** | |
 | Platform tools | 37.0.1 | |
 | Emulator | 37.1+ | |
 | System image | `google_apis_playstore;x86_64` API 37 | needed to test the `targetSdk` 37 behaviour below |
-| `compileSdk` / `targetSdk` / `minSdk` | 37 / 37 / 26 | |
+| `compileSdk` / `targetSdk` / `minSdk` | 37.1 / 37 / 26 | |
 
 `minSdk 26` is deliberate: it buys the whole `java.time`/NIO surface with no desugaring, and adaptive
 icons.

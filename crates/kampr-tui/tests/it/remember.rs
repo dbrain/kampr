@@ -1,5 +1,6 @@
 //! What this desk remembers between launches, and the switcher that leans on it.
 
+use crate::press::Press as _;
 use crate::shell::{Fake, node, painted, pane, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::{Client, Event, Role};
@@ -44,7 +45,7 @@ fn launched(client: &Arc<Client>, dir: &std::path::Path) -> App {
 }
 
 fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
-    app.key(KeyEvent::new(code, modifiers));
+    app.press(KeyEvent::new(code, modifiers));
 }
 
 fn goto(app: &mut App) {

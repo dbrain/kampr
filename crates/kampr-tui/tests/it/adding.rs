@@ -1,6 +1,7 @@
 //! The two ways to add beside each machine, and the lines typed on the way to one.
 
 use crate::docker_rows::{host, native, term};
+use crate::press::Press as _;
 use crate::shell::{Conn, Fake, painted, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::{Client, Event, Role};
@@ -79,7 +80,7 @@ fn on_heading(screen: &str, machine: &str, needle: char) -> Option<(u16, u16)> {
 }
 
 fn key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
-    app.key(KeyEvent::new(code, modifiers));
+    app.press(KeyEvent::new(code, modifiers));
 }
 
 fn typed(app: &mut App, text: &str) {

@@ -122,6 +122,19 @@ enum Stage {
 struct Modal {
     title: String,
     stage: Stage,
+    /// The lines of it last drawn: none before it has been, or with no room to. What nobody has seen
+    /// takes no key but esc.
+    room: usize,
+}
+
+impl Modal {
+    fn new(title: impl Into<String>, stage: Stage) -> Self {
+        Self {
+            title: title.into(),
+            stage,
+            room: 0,
+        }
+    }
 }
 
 enum Taken {
@@ -145,8 +158,6 @@ pub struct Matched {
 #[derive(Debug, Default)]
 pub struct Manage {
     open: Option<Modal>,
-    /// There was no room to draw it, and what nobody can see takes no key but esc.
-    unseen: bool,
     matched: Matched,
     /// What the node said it can be *asked to make*, as opposed to what it can do. The kinds and
     /// the sessions both come from here rather than from a list compiled into this client.
@@ -193,10 +204,7 @@ impl Manage {
         match next {
             Next::Send(op) => Some(Prompt { title, op: Some(op) }),
             other => {
-                self.open = Some(Modal {
-                    title: title.clone(),
-                    stage: stage_of(other),
-                });
+                self.open = Some(Modal::new(title.clone(), stage_of(other)));
                 Some(Prompt { title, op: None })
             }
         }
@@ -239,10 +247,7 @@ impl Manage {
             Target::Space => "space",
         }
         .to_string();
-        self.open = Some(Modal {
-            title: title.clone(),
-            stage: stage_of(Next::Pick { title, rows }),
-        });
+        self.open = Some(Modal::new(title.clone(), stage_of(Next::Pick { title, rows })));
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Progress {
@@ -269,10 +274,7 @@ impl Manage {
                     Next::Pick { title, .. } => title.clone(),
                     _ => self.open.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
                 };
-                self.open = Some(Modal {
-                    title,
-                    stage: stage_of(next),
-                });
+                self.open = Some(Modal::new(title, stage_of(next)));
                 Progress::Consumed
             }
         }
@@ -301,7 +303,7 @@ impl Manage {
             // The keys are down the popup's own left column; repeating nine of them here is a
             // footer that runs off the end of the terminal and says less.
             Stage::Pick { .. } => {
-                format!("{head}  up/down choose · a key jumps · enter do it · esc cancel")
+                format!("{head}  up/down choose · enter or its key do it · esc cancel")
             }
             Stage::Ask { .. } => {
                 format!("{head}  type it · enter send · esc cancel")
@@ -312,11 +314,9 @@ impl Manage {
 
     /// The box it drew and the row each choice is on, for the pointer.
     pub fn render(&mut self, buf: &mut Buffer, area: Rect, theme: &Theme) -> Option<(Rect, Vec<Rect>)> {
-        self.unseen = area.width < 8 || area.height < 3;
-        if self.unseen {
-            return None;
-        }
-        self.open.as_mut().map(|modal| popup(modal, buf, area, theme))
+        let modal = self.open.as_mut()?;
+        modal.room = 0;
+        (area.width >= 8 && area.height >= 3).then(|| popup(modal, buf, area, theme))
     }
 
     /// A click on a choice is that choice taken: the `i`th of those drawn.
@@ -364,13 +364,13 @@ impl Manage {
                 // node's sentence rather than one composed here — it is the node that can see the
                 // herd.
                 if failure.code == "workspace_group_close_required" {
-                    self.open = Some(Modal {
-                        title: "close workspace".into(),
-                        stage: Stage::Confirm {
+                    self.open = Some(Modal::new(
+                        "close workspace",
+                        Stage::Confirm {
                             lines: vec![why, "Close the whole group?".into()],
                             op: group_close(&op),
                         },
-                    });
+                    ));
                     return;
                 }
                 if failure.code == WORKTREE_DIRTY {
@@ -452,10 +452,7 @@ impl Manage {
     }
 
     fn stage(&mut self, title: &str, next: Next) {
-        self.open = Some(Modal {
-            title: title.into(),
-            stage: stage_of(next),
-        });
+        self.open = Some(Modal::new(title, stage_of(next)));
     }
 
     pub fn run_kept(&mut self, entry: &BookEntry, herd: &Herd) {
@@ -1097,14 +1094,12 @@ impl Manage {
     }
 
     fn take(&mut self, key: KeyEvent) -> Taken {
-        if self.unseen {
-            return Taken::Stay;
-        }
-        let Some(modal) = self.open.as_mut() else {
+        let Some(modal) = self.open.as_mut().filter(|modal| modal.room > 0) else {
             return Taken::Stay;
         };
+        let room = modal.room;
         match &mut modal.stage {
-            Stage::Pick { rows, at, .. } => {
+            Stage::Pick { rows, at, top } => {
                 if rows.is_empty() {
                     return Taken::Cancel;
                 }
@@ -1121,8 +1116,12 @@ impl Manage {
                     KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                         match rows.iter().position(|r| r.key == Some(c)) {
                             Some(i) => {
+                                let shown = crate::popup::shown(*top, *at, room).contains(&i);
                                 *at = i;
-                                Taken::Next(rows[i].next.clone())
+                                match shown {
+                                    true => Taken::Next(rows[i].next.clone()),
+                                    false => Taken::Stay,
+                                }
                             }
                             None => Taken::Stay,
                         }
@@ -1280,13 +1279,13 @@ impl Manage {
             true => "Claude is busy: moving it now stops what it is doing.".to_string(),
             false => why.to_string(),
         };
-        self.open = Some(Modal {
-            title: "Claude is busy".into(),
-            stage: Stage::Confirm {
+        self.open = Some(Modal::new(
+            "Claude is busy",
+            Stage::Confirm {
                 lines: vec![why, "Stop it and move anyway?".into()],
                 op,
             },
-        });
+        ));
     }
 
     /// **Both halves, when both are true.** An op that is still outstanding is a fact about now,
@@ -1326,13 +1325,18 @@ fn popup(modal: &mut Modal, buf: &mut Buffer, area: Rect, t: &Theme) -> (Rect, V
         height,
     };
     let room = height.saturating_sub(2) as usize;
+    modal.room = room;
     let mut foot = String::new();
     let mut choices = Vec::new();
     if let Stage::Pick { rows, at, top } = &mut modal.stage {
-        *top = (*top).min(*at).max((*at + 1).saturating_sub(room));
+        *top = crate::popup::shown(*top, *at, room).start;
         lines = lines.into_iter().skip(*top).take(room).collect();
         if rows.len() > room {
-            foot = format!(" {} of {} ", *at + 1, rows.len());
+            foot = format!(
+                " {} of {} · a key out of sight is shown first ",
+                *at + 1,
+                rows.len()
+            );
         }
         choices.extend((0..lines.len() as u16).map(|i| Rect {
             x: rect.x + 1,
@@ -1943,7 +1947,7 @@ fn body<'a>(modal: &Modal, width: usize, t: &Theme) -> Vec<Line<'a>> {
     }
 }
 
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(8);
     let mut lines = Vec::new();
     let mut line = String::new();

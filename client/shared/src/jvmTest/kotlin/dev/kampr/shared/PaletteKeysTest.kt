@@ -108,6 +108,7 @@ class PaletteKeysTest {
         host(picked)
         onNodeWithContentDescription(FIELD).performTextInput("magi")
         onNodeWithContentDescription(FIELD).performTextInput("1")
+        waitForIdle()
         assertEquals(listOf<PaletteTarget>(PaletteTarget.OpenPane("01JHUB/w1:p1")), picked)
     }
 

@@ -119,9 +119,11 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
     var query by remember { mutableStateOf(prefill) }
     var selected by remember { mutableStateOf(0) }
     val commands = onlyCommands(query)
+
     // Every command is on the list, since a phone has no other way to browse them; the digits still
     // stop at nine.
-    val shown = remember(items, query) { paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) } }
+    fun rows() = paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) }
+    val shown = remember(items, query) { rows() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) {
         repeat(FOCUS_FRAMES) {
@@ -129,8 +131,18 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
             if (runCatching { focus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
+    // A digit that jumped is still in the field until it is taken back, and a return pressed with it
+    // is not a second pick.
+    var jumped by remember { mutableStateOf(false) }
+    LaunchedEffect(jumped) {
+        if (jumped) {
+            withFrameNanos { }
+            jumped = false
+        }
+    }
+
     fun pick(index: Int) {
-        shown.getOrNull(index)?.let { onPick(it.target) }
+        if (!jumped) rows().getOrNull(index)?.let { onPick(it.target) }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -151,7 +163,7 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
                     when {
                         event.key == Key.Escape -> onDismiss()
                         event.key == Key.Enter || event.key == Key.NumPadEnter -> pick(selected)
-                        event.key == Key.DirectionDown -> selected = (selected + 1).coerceAtMost(shown.lastIndex.coerceAtLeast(0))
+                        event.key == Key.DirectionDown -> selected = (selected + 1).coerceAtMost(rows().lastIndex.coerceAtLeast(0))
                         event.key == Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
                         digit >= 0 && bare && !event.isShiftPressed -> pick(digit)
                         else -> return@onPreviewKeyEvent false
@@ -168,12 +180,13 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
                 style = tokens.type.body,
                 label = "Search panes and places",
                 onSubmit = { pick(selected) },
-                // A browser's textarea and a soft keyboard deliver the digit as text, never as the
+                // A browser's text input and a soft keyboard deliver the digit as text, never as the
                 // key event the handler above listens for, so the jump is read off the edit too.
                 onText = { edited ->
                     val digit = jumpDigit(query, edited)
-                    if (digit != null && digit < shown.size) {
+                    if (digit != null && digit < rows().size) {
                         pick(digit)
+                        jumped = true
                     } else {
                         query = edited
                         selected = 0

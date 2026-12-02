@@ -75,16 +75,20 @@ fn docker(argv: &[&str]) {
     );
 }
 
-/// An image with no shell at all: [`IMAGE`]'s static `nats-server` alone on `scratch`, as
-/// distroless and scratch images are. Removed on the way out.
-pub struct NoShellImage(pub String);
+/// An image built for one test on [`IMAGE`]. Removed on the way out.
+pub struct Image(pub String);
 
-impl NoShellImage {
-    pub fn build() -> Self {
-        let image = Self(format!("kt-noshell-{}", &name()[3..]));
-        let dockerfile = format!(
+impl Image {
+    /// No shell at all: the static `nats-server` alone on `scratch`, as distroless and scratch
+    /// images are.
+    pub fn no_shell() -> Self {
+        Self::build(&format!(
             "FROM {IMAGE} AS src\nFROM scratch\nCOPY --from=src /usr/local/bin/nats-server /nats-server\nENTRYPOINT [\"/nats-server\"]\n"
-        );
+        ))
+    }
+
+    pub fn build(dockerfile: &str) -> Self {
+        let image = Self(format!("kt-image-{}", &name()[3..]));
         let mut build = Command::new("docker")
             .args(["build", "-q", "-t", &image.0, "-"])
             .stdin(std::process::Stdio::piped())
@@ -104,7 +108,7 @@ impl NoShellImage {
     }
 }
 
-impl Drop for NoShellImage {
+impl Drop for Image {
     fn drop(&mut self) {
         let _ = Command::new("docker").args(["rmi", "-f", &self.0]).output();
     }

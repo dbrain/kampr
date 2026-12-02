@@ -70,7 +70,8 @@ pub(super) async fn run(
     for (field, value) in manage::measured(&op.op, &reply) {
         ack[field] = value;
     }
-    for tree in ack["worktrees"].as_array_mut().into_iter().flatten() {
+    let trees = ack.get_mut("worktrees").and_then(Value::as_array_mut);
+    for tree in trees.into_iter().flatten() {
         if let Some(open) = tree["open"].as_str() {
             let owner = if open.starts_with(kampr_native::PREFIX) {
                 &primary

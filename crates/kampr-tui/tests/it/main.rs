@@ -20,6 +20,8 @@ mod pairing;
 mod paste;
 mod pictures;
 mod pointer;
+#[path = "../support/press.rs"]
+mod press;
 mod rebind;
 mod remember;
 mod render_alloc;

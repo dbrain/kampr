@@ -751,7 +751,13 @@ impl Watcher {
         };
         match received {
             Ok(u) => Ok(u),
-            Err(RecvError::Lagged(_)) => Ok(full_update(&self.entry.state.lock().unwrap())),
+            // Nothing queued survives the grid that already holds it: a patch's links are
+            // appended by whoever is sent them, so one sent twice renumbers every link after it.
+            Err(RecvError::Lagged(_)) => {
+                let state = self.entry.state.lock().unwrap();
+                self.rx = self.rx.resubscribe();
+                Ok(full_update(&state))
+            }
             Err(RecvError::Closed) => Err(WatchError::Closed),
         }
     }
@@ -884,7 +890,11 @@ async fn pump(
                     st.links_sent = st.term.grid().links.len();
                     st.cursor_sent = cursor;
                     let _ = tx.send(full_update(&st));
-                } else if !dirty.is_empty() || cursor != st.cursor_sent {
+                } else if !dirty.is_empty()
+                    || cursor != st.cursor_sent
+                    // A joiner's grid carries every link held, so none may be held unsent.
+                    || st.term.grid().links.len() != st.links_sent
+                {
                     let links = &st.term.grid().links;
                     let new_links = links[st.links_sent.min(links.len())..].to_vec();
                     st.links_sent = links.len();

@@ -70,6 +70,8 @@ const TERMINALS: &str = "terminal-sessions";
 pub struct OmpAdapter {
     agent: String,
     root: TranscriptRoot,
+    /// What the temporary directory of the omp being looked for may be.
+    temps: Vec<PathBuf>,
 }
 
 struct Found {
@@ -87,7 +89,23 @@ impl OmpAdapter {
         Self {
             agent: agent.to_string(),
             root,
+            temps: vec![std::env::temp_dir(), PathBuf::from("/tmp")],
         }
+    }
+
+    /// What omp may have named the bucket of a working directory. It goes by its own `TMPDIR`, and
+    /// nothing here says which that was where a session is looked for by its directory alone.
+    fn buckets(&self, cwd: &Path) -> Vec<PathBuf> {
+        let mut named: Vec<PathBuf> = Vec::new();
+        for temp in self.temps.iter().map(Some).chain([None]) {
+            let dir = self
+                .sessions()
+                .join(bucket(self.home(), temp.map(PathBuf::as_path), cwd));
+            if !named.contains(&dir) {
+                named.push(dir);
+            }
+        }
+        named
     }
 
     fn sessions(&self) -> PathBuf {
@@ -365,15 +383,14 @@ impl JournalAdapter for OmpAdapter {
             }
             record.get("cwd").and_then(Value::as_str).map(str::to_string)
         };
-        let named = sessions.join(bucket(self.home(), &std::env::temp_dir(), cwd));
-        if named.is_dir()
-            && let Some(found) = discover::newest_declaring(
-                discover::jsonl_files(&named),
-                cwd,
-                since,
-                discover::Silent::Belongs,
-                declared,
-            )
+        let named = self
+            .buckets(cwd)
+            .iter()
+            .filter(|dir| dir.is_dir())
+            .flat_map(|dir| discover::jsonl_files(dir))
+            .collect();
+        if let Some(found) =
+            discover::newest_declaring(named, cwd, since, discover::Silent::Belongs, declared)
         {
             return Ok(found);
         }
@@ -387,8 +404,8 @@ impl JournalAdapter for OmpAdapter {
 
     fn watched(&self, cwd: Option<&Path>) -> Vec<PathBuf> {
         let sessions = self.sessions();
-        let mut dirs = vec![self.root.path().join(TERMINALS), sessions.clone()];
-        dirs.extend(cwd.map(|cwd| sessions.join(bucket(self.home(), &std::env::temp_dir(), cwd))));
+        let mut dirs = vec![self.root.path().join(TERMINALS), sessions];
+        dirs.extend(cwd.into_iter().flat_map(|cwd| self.buckets(cwd)));
         dirs
     }
 
@@ -793,9 +810,9 @@ fn declared_cwd(transcript: &Path) -> Option<PathBuf> {
 /// omp's own name for a working directory's bucket (`session-paths.ts`): home-relative with the
 /// separators replaced, the temp root the same under a `-tmp` prefix, and everything else the
 /// whole absolute path wrapped in a pair of dashes.
-fn bucket(home: Option<&Path>, temp: &Path, cwd: &Path) -> String {
+fn bucket(home: Option<&Path>, temp: Option<&Path>, cwd: &Path) -> String {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    for (prefix, root) in [("-", home), ("-tmp", Some(temp))] {
+    for (prefix, root) in [("-", home), ("-tmp", temp)] {
         let Some(root) = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.to_path_buf())) else {
             continue;
         };
@@ -1304,11 +1321,14 @@ mod tests {
         let home = Path::new("/home/dbrain");
         let temp = Path::new("/tmp");
         assert_eq!(
-            bucket(Some(home), temp, Path::new("/home/dbrain/dev/kampr")),
+            bucket(Some(home), Some(temp), Path::new("/home/dbrain/dev/kampr")),
             "-dev-kampr"
         );
-        assert_eq!(bucket(Some(home), temp, home), "-");
-        assert_eq!(bucket(Some(home), temp, Path::new("/var/lib/x")), "--var-lib-x--");
+        assert_eq!(bucket(Some(home), Some(temp), home), "-");
+        assert_eq!(
+            bucket(Some(home), Some(temp), Path::new("/var/lib/x")),
+            "--var-lib-x--"
+        );
         // Measured: the bucket omp made for this repo's own scratch project, where `/tmp` is not a
         // link to `/private/tmp` as it is on macOS.
         if Path::new("/tmp").canonicalize().ok().as_deref() != Some(temp) {
@@ -1317,12 +1337,61 @@ mod tests {
         assert_eq!(
             bucket(
                 Some(home),
-                temp,
+                Some(temp),
                 Path::new("/tmp/claude-1000/-home-dbrain-dev-kampr/22464faf/scratchpad/probe/project")
             ),
             "-tmp-claude-1000--home-dbrain-dev-kampr-22464faf-scratchpad-probe-project"
         );
     }
+
+    /// omp goes by the `TMPDIR` of the terminal it was started in, which on a Mac is a directory of
+    /// the login's own and for a node launchd started need not be. A session that has not yet said
+    /// where it is belongs to its bucket and is found by nothing else.
+    #[test]
+    fn a_session_under_a_temporary_directory_is_found_whichever_of_them_omp_goes_by() {
+        let scratch = Scratch::new("temps");
+        let temps = ["here", "shell"].map(|name| {
+            let dir = scratch.0.join(name);
+            std::fs::create_dir_all(dir.join("proj")).expect("a temp");
+            dir
+        });
+        let root = scratch.0.join("home/.omp/agent");
+        std::fs::create_dir_all(&root).expect("a root");
+        let mut adapter = OmpAdapter::new(TranscriptRoot::new(&root).expect("root"));
+        adapter.temps = temps.to_vec();
+        for (n, (at, bucket)) in [
+            (temps[0].join("proj"), "-tmp-proj".to_string()),
+            (temps[1].join("proj"), "-tmp-proj".to_string()),
+            (temps[0].join("proj"), {
+                let cwd = temps[0].join("proj").canonicalize().expect("a directory");
+                format!("--{}--", flatten(cwd.strip_prefix("/").expect("absolute")))
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // omp's own is neither of those this node knows of.
+            if bucket.starts_with("--") {
+                adapter.temps = vec![temps[0].clone()];
+            }
+            let dir = adapter.sessions().join(&bucket);
+            std::fs::create_dir_all(&dir).expect("a bucket");
+            let session = dir.join(format!("{n}_silent.jsonl"));
+            std::fs::write(&session, "{}\n").expect("a session");
+            assert_eq!(
+                adapter.locate_by_cwd(&at, None).expect("found"),
+                session,
+                "{bucket} of {}",
+                at.display()
+            );
+            assert!(
+                adapter.watched(Some(&at)).contains(&dir),
+                "{bucket} is not watched"
+            );
+            std::fs::remove_dir_all(&dir).expect("gone");
+        }
+    }
+
     const BORDER: &str = "────────────────────────────────────────────────────────────";
 
     /// A pi screen the way the measured one reads: the conversation one column in, a blank row,

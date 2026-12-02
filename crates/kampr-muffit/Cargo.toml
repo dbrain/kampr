@@ -19,7 +19,6 @@ time.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
-ulid.workspace = true
 url.workspace = true
 
 [lints]

@@ -1,5 +1,6 @@
 //! `[keys]` in `tui.toml`, and the box that runs a command by name.
 
+use crate::press::Press as _;
 use crate::shell::{Fake, node, painted, pane, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{Client, Event};
@@ -270,7 +271,7 @@ pub(crate) async fn launched(config: &str) -> (App, Arc<Client>, crate::shell::C
 
 fn type_in(app: &mut App, text: &str) {
     for c in text.chars() {
-        app.key(ch(c));
+        app.press(ch(c));
     }
 }
 
@@ -280,13 +281,13 @@ async fn the_help_and_the_footers_say_the_keys_as_they_are_now() {
         "[keys]\nprefix = \"ctrl+a\"\nclose-pane = \"shift+k\"\ndetach = []\nnew-session = \"t\"\nnavigate-mode = \"f2\"\ngo-to = \"shift+s\"\n",
     )
     .await;
-    app.key(ctrl('a'));
+    app.press(ctrl('a'));
     let footer = painted(&mut app, 180, 30);
     assert!(
         footer.contains("PREFIX  esc cancel · ctrl+a send prefix · shift+s go to · : commands · f2 sidebar"),
         "{footer}"
     );
-    app.key(ch('?'));
+    app.press(ch('?'));
     let help = painted(&mut app, 110, 120);
     for want in [
         "the prefix is ctrl+a · ctrl+a ctrl+a",
@@ -307,9 +308,9 @@ async fn the_help_and_the_footers_say_the_keys_as_they_are_now() {
         !help.replace("{ }", "").contains('{'),
         "a key nothing filled in:\n{help}"
     );
-    app.key(key(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(ctrl('a'));
-    app.key(key(KeyCode::F(2), KeyModifiers::NONE));
+    app.press(key(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(ctrl('a'));
+    app.press(key(KeyCode::F(2), KeyModifiers::NONE));
     let navigating = painted(&mut app, 200, 30);
     assert!(
         navigating.contains("1-9 machine · K/J move machine · t new there"),
@@ -325,8 +326,8 @@ async fn a_launch_says_what_keys_asked_for_that_could_not_be_done() {
         screen.contains("tui.toml [keys] · close-pan is not an action · 1 more in the help"),
         "{screen}"
     );
-    app.key(ctrl('b'));
-    app.key(ch('?'));
+    app.press(ctrl('b'));
+    app.press(ch('?'));
     let help = painted(&mut app, 110, 140);
     assert!(help.contains("detach: x is already close-pane"), "{help}");
 }
@@ -334,8 +335,8 @@ async fn a_launch_says_what_keys_asked_for_that_could_not_be_done() {
 #[tokio::test]
 async fn a_command_is_found_by_name_and_run() {
     let (mut app, _client, _conn, _dir) = launched("[keys]\nclose-pane = \"f9\"\n").await;
-    app.key(ctrl('b'));
-    app.key(ch(':'));
+    app.press(ctrl('b'));
+    app.press(ch(':'));
     let listed = painted(&mut app, 120, 30);
     assert!(listed.contains(" run "), "{listed}");
     type_in(&mut app, "closepane");
@@ -344,20 +345,20 @@ async fn a_command_is_found_by_name_and_run() {
         found.contains("close pane") && found.contains("prefix f9"),
         "{found}"
     );
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(app.manage.active(), "it asks, as its key does");
-    app.key(key(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(key(KeyCode::Esc, KeyModifiers::NONE));
 
-    app.key(key(KeyCode::Char('g'), KeyModifiers::ALT));
+    app.press(key(KeyCode::Char('g'), KeyModifiers::ALT));
     type_in(&mut app, ">copy mode");
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.router.mode(), Mode::Copy);
-    app.key(key(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(key(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(key(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(key(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.router.mode(), Mode::Pane);
 
-    app.key(key(KeyCode::Char('g'), KeyModifiers::ALT));
+    app.press(key(KeyCode::Char('g'), KeyModifiers::ALT));
     type_in(&mut app, "> navigate");
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.router.mode(), Mode::Navigate);
 }

@@ -8,6 +8,7 @@
 //! **No real herdr is driven here, and no `manage` op is ever aimed at a live node.** Creating or
 //! closing panes in somebody's session is precisely the side effect this project has rules about.
 
+use crate::press::Press as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures_util::{SinkExt, StreamExt};
 use kampr_client::{Client, Event, Policy, Session, Via};
@@ -268,17 +269,17 @@ fn app(client: &Arc<Client>) -> App {
 const PREFIX: KeyEvent = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
 
 fn tap(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.press(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
 fn ch(app: &mut App, c: char) {
-    app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
 }
 
 /// `prefix` then a shifted letter — herdr's own grammar for the write binds (#289).
 fn shifted(app: &mut App, c: char) {
-    app.key(PREFIX);
-    app.key(KeyEvent::new(
+    app.press(PREFIX);
+    app.press(KeyEvent::new(
         KeyCode::Char(c.to_ascii_uppercase()),
         KeyModifiers::SHIFT,
     ));
@@ -309,7 +310,7 @@ async fn desk(fake: &mut Fake) -> (Arc<Client>, tokio::sync::broadcast::Receiver
 }
 
 fn bare(app: &mut App) {
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(app, 'b');
 }
 
@@ -485,7 +486,7 @@ async fn a_split_says_what_it_does_to_everyone_else_before_it_does_it() {
     let mut fake = Fake::start().await;
     let (_client, _events, mut conn, mut app) = desk(&mut fake).await;
 
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, 'v');
     let asked = painted(&mut app, 110, 24);
     assert!(asked.contains("Split 01JNODE/w1:p1 right?"), "{asked}");
@@ -716,7 +717,7 @@ async fn a_new_tab_lands_with_no_prompt_at_the_workspace_the_pane_is_in() {
     let mut fake = Fake::start().await;
     let (_client, _events, mut conn, mut app) = desk(&mut fake).await;
 
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, 'c');
 
     let sent = conn.op().await;
@@ -785,7 +786,7 @@ async fn every_bound_op_reaches_the_node_addressed_at_the_right_kind_of_id() {
     assert_eq!(rename_ws["at"], "01JNODE/w1");
     assert_eq!(rename_ws["label"], "kampr");
 
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, 'x');
     tap(&mut app, KeyCode::Enter);
     let close_pane = conn.op().await;
@@ -794,7 +795,7 @@ async fn every_bound_op_reaches_the_node_addressed_at_the_right_kind_of_id() {
         (&json!("close"), &json!("01JNODE/w1:p1"))
     );
 
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, '-');
     tap(&mut app, KeyCode::Enter);
     let down = conn.op().await;
@@ -1014,7 +1015,7 @@ async fn a_kampr_session_can_be_started_on_a_node_with_no_herdr_and_its_pane_sho
             !picked.contains("herdbox"),
             "a node with no native sessions was offered:\n{picked}"
         );
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
         shifted(&mut app, 'n');
         ch(&mut app, 'p');
@@ -1719,7 +1720,7 @@ async fn a_search_goes_to_the_node_and_lands_the_operator_on_the_match() {
 
     // Copy mode, which is where herdr puts its own search grammar and where these four keys have
     // always been bound (#290).
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, '[');
     ch(&mut app, '/');
     let typing = painted(&mut app, 100, 20);
@@ -1787,7 +1788,7 @@ async fn a_node_that_cannot_search_is_told_apart_from_one_that_found_nothing() {
     let mut app = app(&client);
     bare(&mut app);
 
-    app.key(PREFIX);
+    app.press(PREFIX);
     ch(&mut app, '[');
     ch(&mut app, '/');
 
@@ -1897,7 +1898,7 @@ async fn a_node_with_herdr_off_is_offered_kampr_sessions_and_nothing_of_herdr() 
             "{herdr} offered on a node with herdr off:\n{menu}"
         );
     }
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
     shifted(&mut app, 'n');
     ch(&mut app, 'p');

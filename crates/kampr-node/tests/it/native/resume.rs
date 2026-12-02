@@ -3,9 +3,10 @@
 
 use super::*;
 
-const REPORT: &str = r#"
-m=$(printf '%s:%s' "pid=$$:time=$(date +%s):argv=$ARGV" "$OSC7577_TOKEN" | sha256sum | cut -d' ' -f1)
-printf '\033]7577;pid=%s:time=%s:argv=%s:mac=%s\033\\' $$ "$(date +%s)" "$ARGV" "$m"
+pub(super) const REPORT: &str = r#"
+t=$(date +%s)
+m=$(printf '%s:%s' "pid=$$:time=$t:argv=$ARGV" "$OSC7577_TOKEN" | sha256sum | cut -d' ' -f1)
+printf '\033]7577;pid=%s:time=%s:argv=%s:mac=%s\033\\' $$ "$t" "$ARGV" "$m"
 exec sleep 600
 "#;
 

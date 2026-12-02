@@ -39,9 +39,10 @@ pub mod switcher;
 pub mod theme;
 
 use app::{App, Options};
-use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEventKind};
+use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEvent, KeyEventKind};
 use futures_util::StreamExt;
 use kampr_client::{Client, Resolved, Session};
+use ratatui::backend::Backend;
 use render::fit::{Chrome, Display, Tty};
 use std::sync::Arc;
 use std::time::Duration;
@@ -235,7 +236,7 @@ async fn drive(
         }
         tokio::select! {
             key = keys.next() => match key {
-                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => app.key(key),
+                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => press(terminal, &mut app, key)?,
                 Some(Ok(Term::Paste(data))) => app.paste(&data),
                 Some(Ok(Term::Resize(_, _))) => app.rethink_fit(),
                 Some(Ok(Term::Mouse(event))) => {
@@ -256,6 +257,20 @@ async fn drive(
             _ = tick.tick() => {}
         }
     }
+}
+
+/// A key as the screen it is pressed on takes it: a terminal resized since the last frame is drawn
+/// again first, so that no row it no longer shows is run.
+pub fn press<B: Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    app: &mut App,
+    key: KeyEvent,
+) -> Result<(), B::Error> {
+    if terminal.size()? != terminal.get_frame().area().as_size() {
+        terminal.draw(|frame| app.draw(frame))?;
+    }
+    app.key(key);
+    Ok(())
 }
 
 pub fn fit(app: &mut App, display: &mut dyn Display) {

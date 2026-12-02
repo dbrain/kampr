@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
+
 plugins {
     base
     alias(libs.plugins.kotlin.multiplatform) apply false
@@ -18,6 +20,9 @@ subprojects {
         version.set(ktlintVersion)
         // Compose's resource generator registers its output as a source set, and it is not ours to style.
         filter { exclude { it.file.path.contains("/build/generated/") } }
+    }
+    tasks.withType<KotlinCompilationTask<*>>().configureEach {
+        compilerOptions.allWarningsAsErrors.set(true)
     }
     plugins.withId("org.jetbrains.kotlin.multiplatform") {
         extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> {

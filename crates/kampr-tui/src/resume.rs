@@ -75,7 +75,7 @@ pub fn window(n: usize, at: usize) -> Range<usize> {
     from..(from + ROWS).min(n)
 }
 
-fn folded(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn folded(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     let mut used = 0;
     for c in text.chars() {

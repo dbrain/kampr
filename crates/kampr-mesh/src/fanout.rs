@@ -136,6 +136,13 @@ impl Subscriber {
         self.queue.lock().unwrap().overrun
     }
 
+    /// For a watcher about to be handed a grid that holds every grid frame queued.
+    pub fn skip_grid(&self) {
+        let mut queue = self.queue.lock().unwrap();
+        queue.drop_grid();
+        queue.events.retain(|queued| !matches!(queued, Queued::Resync(_)));
+    }
+
     fn end(&self) {
         self.queue.lock().unwrap().ended = true;
         self.ready.notify_one();
@@ -175,8 +182,7 @@ impl Subscriber {
 impl Queue {
     fn coalesce(&mut self) {
         let before = self.events.len();
-        self.events
-            .retain(|queued| !matches!(queued, Queued::Event(RemoteEvent::Update(_))));
+        self.drop_grid();
         let dropped = before - self.events.len();
         if dropped == 0 {
             return;
@@ -190,5 +196,10 @@ impl Queue {
             // an event that was already ahead of it.
             None => self.events.push_back(Queued::Resync(dropped)),
         }
+    }
+
+    fn drop_grid(&mut self) {
+        self.events
+            .retain(|queued| !matches!(queued, Queued::Event(RemoteEvent::Update(_))));
     }
 }

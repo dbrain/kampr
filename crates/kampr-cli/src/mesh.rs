@@ -1,9 +1,11 @@
 use crate::report::Local;
+use crate::ssh;
 use anyhow::{Context, Result, bail};
 use kampr_auth::identity::fingerprint_of;
-use kampr_auth::{MeshRole, NodeIdentity};
+use kampr_auth::{MeshNode, MeshRole, NodeIdentity};
 use kampr_mesh::dial::{Hub, mesh_url};
 use kampr_mesh::{Outgoing, Presence};
+use kampr_node::adopt::Ledger;
 use kampr_node::{BUILD, Config};
 use std::path::Path;
 use std::time::Duration;
@@ -166,25 +168,54 @@ pub async fn revoke(config_dir: &Path, state: Option<&Path>, needle: &str) -> Re
         Some(node) => {
             println!("revoked {} ({})", node.name, node.fingerprint());
             println!("A running node drops the link within seconds; a stopped one refuses it next time.");
+            let state = local.config.resolve_state_dir(state);
+            if let Some(host) = ssh::machine(&local.config, &state, &node.pubkey) {
+                println!("It stays in the herd as revoked. To let it back:\n");
+                println!("  kampr ssh remove {}\n  {}", host.name, ssh::added_by(&host));
+            }
+            if let Some(name) = adopted(&state, &node) {
+                println!("{}", readopt(&name));
+            }
             Ok(())
         }
         None => bail!("{}", unresolved(&local, needle).await?),
     }
 }
 
-pub async fn leave(config_dir: &Path, state: Option<&Path>, needle: &str) -> Result<()> {
+pub async fn forget(config_dir: &Path, state: Option<&Path>, needle: &str) -> Result<()> {
     let local = Local::open(config_dir, state).await?;
-    match local.auth.store().mesh().forget(needle).await? {
-        Some(node) => {
-            println!("forgot {} ({})", node.name, node.fingerprint());
-            Ok(())
-        }
-        None => bail!("{}", unresolved(&local, needle).await?),
+    let state = local.config.resolve_state_dir(state);
+    let mesh = local.auth.store().mesh();
+    let Some(node) = mesh.resolve(needle).await? else {
+        bail!("{}", unresolved(&local, needle).await?);
+    };
+    if let Some(host) = ssh::machine(&local.config, &state, &node.pubkey) {
+        return ssh::forget(config_dir, &state, &local, &host, &node).await;
     }
+    mesh.forget(&node.pubkey, kampr_auth::now()).await?;
+    println!("forgot {} ({})", node.name, node.fingerprint());
+    if let Some(name) = adopted(&state, &node) {
+        println!("{}", readopt(&name));
+    }
+    Ok(())
 }
 
-/// Why nothing was cut off. A name is the one thing two nodes can answer to — a peer picks the
-/// name it enrols under, so a machine can take its neighbour's — and naming both is the only
+/// The container `node` is adopted from.
+fn adopted(state: &Path, node: &MeshNode) -> Option<String> {
+    let ledger = Ledger::open(&state.join("docker"));
+    ledger.records().into_iter().map(|r| r.name).find(
+        |name| matches!(NodeIdentity::load(&ledger.key(name)), Ok(Some(k)) if k.public_hex() == node.pubkey),
+    )
+}
+
+fn readopt(name: &str) -> String {
+    format!(
+        "{name} is a container this node adopted, and is not run again until it is released and adopted again."
+    )
+}
+
+/// Why nothing was cut off. Two nodes can answer to one name — a peer picks the name it enrols
+/// under, so a machine can take its neighbour's — and naming both is the only
 /// honest answer: revoking whichever the table reached first would cut off the wrong machine and
 /// report success.
 async fn unresolved(local: &Local, needle: &str) -> Result<String> {
@@ -201,7 +232,7 @@ async fn unresolved(local: &Local, needle: &str) -> Result<String> {
             node.node_id
         ));
     }
-    message.push_str("Name one by its fingerprint or its node id.");
+    message.push_str("Name one by its fingerprint.");
     Ok(message)
 }
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -26,6 +27,7 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.ui.LocalConnectionStatus
+import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
@@ -119,6 +121,7 @@ internal fun ComposeUiTest.phoneTerminal(
     keyboard: SoftwareKeyboardController? = null,
     clipboard: String? = null,
     reduceMotion: Boolean? = null,
+    covered: State<Boolean> = mutableStateOf(false),
 ): MutableState<SafeArea> {
     val bars = mutableStateOf(Phone.BARS)
     setContent {
@@ -129,6 +132,7 @@ internal fun ComposeUiTest.phoneTerminal(
             LocalReduceMotion provides (reduceMotion ?: LocalReduceMotion.current),
             LocalClipboardText provides (clipboard?.let { { it } } ?: LocalClipboardText.current),
             LocalSafeArea provides bars.value,
+            LocalCovered provides covered.value,
             LocalPaneChrome provides PaneChrome(Phone.HEADER),
             // `KamprApp` provides this once above every screen, so a pane composed without it is a
             // pane with no socket — and a view that has no socket claims nothing, which is what a

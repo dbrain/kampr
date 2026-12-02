@@ -2,6 +2,8 @@
 //! The ssh is a script that runs the rest of its argv through a shell, as sshd does, in a home of
 //! its own; what it runs is the real `kampr hosted`.
 
+mod sshd;
+
 use crate::adopted::{grandchild_config, link, reset_where, settles};
 use crate::attachment::Harness;
 use crate::native::Client;
@@ -407,6 +409,141 @@ async fn a_revoked_machine_stays_cut_off_until_it_is_removed_and_added_again() {
         far.add(&far.entry("box", "dan@cut"));
         far.reachable("box", true).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_forgotten_in_the_store_stays_out_across_a_changed_entry_and_a_restart() {
+    let far = Far::start().await;
+    far.machine("lost", |_| {});
+    far.add(&far.entry("box", "dan@lost"));
+    far.reachable("box", true).await;
+    let node = &far.middle.node;
+    let store = node.auth.store();
+    let pubkey = kampr_auth::NodeIdentity::load(&kampr_node::ssh::key(&node.state_dir, "box"))
+        .unwrap()
+        .unwrap()
+        .public_hex();
+    store
+        .mesh()
+        .forget(&pubkey, kampr_auth::now())
+        .await
+        .expect("the store")
+        .expect("a row");
+    let says = |herd: &kampr_node::Node| {
+        herd.herd().node(&far.id("box")).is_some_and(|n| {
+            !n.is_reachable()
+                && n.detail
+                    .as_deref()
+                    .is_some_and(|d| d.contains("forgotten here") && d.contains("kampr ssh add dan@lost"))
+        })
+    };
+    settles("the machine said to be forgotten", || says(node)).await;
+    let asked = far.calls("dan@lost");
+
+    let dir = PathBuf::from(&node.config.config_dir);
+    let link = far.root.path().join("ssh-too");
+    std::os::unix::fs::symlink(far.root.path().join("ssh"), &link).expect("another name for it");
+    let path = Config::path(&dir);
+    let text = std::fs::read_to_string(&path).expect("the config");
+    let was = far.entry("box", "dan@lost").program;
+    std::fs::write(&path, text.replace(&was, &link.display().to_string())).expect("a changed entry");
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    settles("the changed entry's machine said to be forgotten", || says(node)).await;
+
+    node.shutdown();
+    let config = Config::load(&dir).expect("the config");
+    let again = kampr_node::Node::start(config, &node.state_dir)
+        .await
+        .expect("the node again");
+    settles("the machine still forgotten after a restart", || says(&again)).await;
+    assert_eq!(far.calls("dan@lost"), asked, "it was asked again");
+    assert!(store.mesh().node(&pubkey).await.unwrap().is_none());
+    again.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kampr_mesh_forget_lets_a_machine_go_for_good_and_says_how_to_bring_it_back() {
+    let far = Far::start().await;
+    let home = far.machine("let-go", |_| {});
+    far.add(&far.entry("box", "dan@let-go"));
+    far.reachable("box", true).await;
+    let node = &far.middle.node;
+    let dir = PathBuf::from(&node.config.config_dir);
+    let kampr = |args: &[&str]| {
+        let mut command = tokio::process::Command::new(kampr_testkit::kampr());
+        command.args(args).arg("--config-dir").arg(&dir);
+        command.arg("--state-dir").arg(&node.state_dir);
+        command
+    };
+    let forgot = kampr(&["mesh", "forget", "box"])
+        .output()
+        .await
+        .expect("kampr mesh forget");
+    let said = String::from_utf8_lossy(&forgot.stdout).to_string();
+    assert!(forgot.status.success(), "{forgot:?}");
+    let back = said
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("kampr "))
+        .unwrap_or_else(|| panic!("no way back:\n{said}"))
+        .to_string();
+    settles("the machine gone from the top", || far.at_top("box").is_none()).await;
+    let pid = hosted_pid(&home);
+    settles("its child ended", || unsafe { libc::kill(pid as i32, 0) } != 0).await;
+    let asked = far.calls("dan@let-go");
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(far.calls("dan@let-go"), asked, "it was asked again");
+    assert!(far.at_top("box").is_none());
+    let rows = node
+        .auth
+        .store()
+        .mesh()
+        .nodes(kampr_auth::MeshRole::Peer)
+        .await
+        .unwrap();
+    assert!(rows.iter().all(|row| row.name != "box"), "{rows:?}");
+
+    let args: Vec<&str> = back.split_whitespace().collect();
+    let added = kampr(&args).output().await.expect("kampr ssh add");
+    assert!(added.status.success(), "{back}: {added:?}");
+    far.reachable("box", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_revoked_on_the_machine_itself_stays_revoked_there() {
+    let far = Far::start().await;
+    let home = far.machine("guarded", |_| {});
+    far.add(&far.entry("box", "dan@guarded"));
+    far.reachable("box", true).await;
+    let there = kampr_auth::Store::open(&Config::state_db(&home.join(".local/state/kampr/hosted")))
+        .await
+        .expect("the machine's store");
+    let hub = far.middle.node.identity().expect("the hub's key").public_hex();
+    there
+        .mesh()
+        .revoke(&hub, kampr_auth::now())
+        .await
+        .expect("the store")
+        .expect("the hub's row");
+    drop_ssh(&home);
+    settles("the machine said to have revoked its hub", || {
+        far.at_top("box").is_some_and(|n| {
+            !n.is_reachable() && n.detail.as_deref().is_some_and(|d| d.contains("has revoked"))
+        })
+    })
+    .await;
+    let row = there.mesh().node(&hub).await.unwrap().expect("its row");
+    assert!(!row.active(), "{row:?}");
+
+    there
+        .mesh()
+        .forget(&hub, kampr_auth::now())
+        .await
+        .expect("forgotten");
+    let dir = PathBuf::from(&far.middle.node.config.config_dir);
+    assert!(entries::remove(&dir, "box").expect("removed"));
+    settles("the machine gone from the top", || far.at_top("box").is_none()).await;
+    far.add(&far.entry("box", "dan@guarded"));
+    far.reachable("box", true).await;
 }
 
 /// An attempt that takes as long as a link has to stand is still an attempt that failed.

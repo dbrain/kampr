@@ -1,15 +1,15 @@
 [versions]
 kotlin = "2.4.21"
-compose = "1.12.2"
+compose = "1.13.0"
 # The androidx Compose that Compose Multiplatform above resolves to. Only one artifact needs it by
 # name: `ui-test-manifest` has no multiplatform variant, and without it an instrumented Compose test
 # has no Activity to launch into. Check it against `:androidApp:dependencies` when `compose` moves.
-androidxCompose = "1.12.1"
-agp = "9.5.0"
-ktor = "3.6.1"
+androidxCompose = "1.13.0"
+agp = "9.5.3"
+ktor = "3.6.2"
 coroutines = "1.11.0"
-serialization = "1.12.0"
-kotlinx-browser = "0.5.0"
+serialization = "1.13.0"
+kotlinx-browser = "0.6.1"
 androidx-activityCompose = "1.13.0"
 # The dispatcher Compose's BackHandler registers into. Only the test needs it by name: it stands in
 # for the window so a test can press the device back button. Pinned to what `ui-backhandler` resolves.
@@ -17,16 +17,14 @@ navigationevent = "1.1.1"
 # The multiplatform `navigationevent-compose` that Compose Multiplatform above ships beside it.
 compose-navigationevent = "1.1.0"
 android-compileSdk = "37"
+android-compileSdkMinor = "1"
 android-minSdk = "26"
 android-targetSdk = "37"
 androidx-testJunit = "1.3.0"
 androidx-testRunner = "1.7.0"
-# What `ui-test-junit4` drags in transitively is 3.5.0, whose idle sync calls
-# `InputManager.getInstance` and so fails every instrumented test on Android 17.
-androidx-espresso = "3.7.0"
-unifiedpush = "3.3.5"
+unifiedpush = "3.3.6"
 androidx-credentials = "1.6.0"
-androidx-camera = "1.6.2"
+androidx-camera = "1.7.0"
 zxing = "3.5.4"
 ktlint-cli = "1.8.0"
 ktlint-gradle = "14.2.0"
@@ -49,7 +47,6 @@ androidx-activity-compose = { module = "androidx.activity:activity-compose", ver
 navigationevent = { module = "androidx.navigationevent:navigationevent", version.ref = "navigationevent" }
 androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-testJunit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-testRunner" }
-androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "androidx-espresso" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-websockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }

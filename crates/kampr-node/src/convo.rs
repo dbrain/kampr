@@ -879,9 +879,9 @@ pub async fn pump(
                 }
                 _ => {}
             }
-            if let Some(path) = opened.as_deref() {
+            if let Some(writer) = writer(opened.as_deref(), &now) {
                 let facts = hooks.facts(&herd_pane).unwrap_or_default();
-                for update in shells.tick(shells::dir(path), facts).await {
+                for update in shells.tick(writer, facts).await {
                     if !emit(update) {
                         return;
                     }
@@ -947,7 +947,7 @@ pub async fn pump(
             } else {
                 shell_read.ran();
                 let facts = hooks.facts(&herd_pane).unwrap_or_default();
-                for update in shells.read(opened.as_deref().map(shells::dir), facts).await {
+                for update in shells.read(writer(opened.as_deref(), &now), facts).await {
                     if !emit(update) {
                         return;
                     }
@@ -1547,6 +1547,13 @@ fn status_of(herd: &watch::Receiver<Arc<HerdModel>>, global: &str) -> AgentStatu
         .pane(global)
         .map(|p| p.agent_status)
         .unwrap_or_default()
+}
+
+fn writer(transcript: Option<&Path>, now: &Handle) -> Option<shells::Writer> {
+    Some(shells::Writer {
+        transcript: transcript?.to_path_buf(),
+        pid: now.identity.harness.process().map(|p| p.pid),
+    })
 }
 
 fn pane_of(herd: &watch::Receiver<Arc<HerdModel>>, global: &str, look: &Look, local: &str) -> Handle {

@@ -21,6 +21,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.FallbackSurfaces
+import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.PaneCard
 import dev.kampr.shared.ui.PaneRow
@@ -37,9 +38,19 @@ import kotlin.test.assertTrue
 private const val PANE = "01JNODE/n:01ja"
 
 private object Bare : PaneSurfaces by FallbackSurfaces {
-    @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
+    var covered = false
 
-    @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
+    @Composable
+    override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) {
+        covered = LocalCovered.current
+        Box(modifier)
+    }
+
+    @Composable
+    override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) {
+        covered = LocalCovered.current
+        Box(modifier)
+    }
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
 
@@ -72,13 +83,13 @@ private val RECORDS = listOf(
 private enum class Chrome { Portrait, Landscape, Desktop }
 
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.header(info: PaneInfo, layout: Chrome) = setContent {
+private fun ComposeUiTest.header(info: PaneInfo, layout: Chrome, view: PaneView = PaneView.Terminal) = setContent {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides AllowManage) {
         Box(Modifier.fillMaxSize()) {
             val state = PaneState(PANE, StyleTable())
             when (layout) {
-                Chrome.Desktop -> PaneScreenDesktop(state, info, PaneView.Terminal, Bare, false, onView = {})
-                else -> PaneScreenMobile(state, info, PaneView.Terminal, Bare, layout == Chrome.Landscape, false, onBack = {}, onView = {})
+                Chrome.Desktop -> PaneScreenDesktop(state, info, view, Bare, false, onView = {})
+                else -> PaneScreenMobile(state, info, view, Bare, layout == Chrome.Landscape, false, onBack = {}, onView = {})
             }
         }
     }
@@ -166,6 +177,29 @@ class ProgramStatusUiTest {
         onNodeWithContentDescription("This agent is working", substring = true).performTouchInput { longClick() }
         waitForIdle()
         assertEquals(1, count("ci, working, 40%"))
+    }
+
+    // What is typed, pasted and dropped with the list up is not the pane's.
+    @Test
+    fun thePaneStandsDownUnderTheList() {
+        val talks = pane(status = "working", records = RECORDS).copy(converses = true)
+        for (layout in Chrome.entries) {
+            for (view in if (layout == Chrome.Desktop) PaneView.entries else listOf(PaneView.Terminal, PaneView.Conversation)) {
+                runComposeUiTest {
+                    header(talks, layout, view)
+                    waitForIdle()
+                    assertEquals(false, Bare.covered, "$layout $view")
+                    if (layout == Chrome.Portrait) {
+                        onNodeWithContentDescription("This agent is working", substring = true).performTouchInput { longClick() }
+                    } else {
+                        onNodeWithContentDescription("2 programs", substring = true).performClick()
+                    }
+                    waitForIdle()
+                    assertEquals(1, count("ci, working, 40%"), "$layout $view")
+                    assertEquals(true, Bare.covered, "$layout $view still takes the keyboard and the files")
+                }
+            }
+        }
     }
 
     @Test

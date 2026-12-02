@@ -58,11 +58,14 @@ import dev.kampr.shared.model.reflowCols
 import dev.kampr.shared.model.reflowNote
 import dev.kampr.shared.model.watchersPhrase
 import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.LocalDropArea
 import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.platform.PastedFiles
+import dev.kampr.shared.platform.dropArea
 import dev.kampr.shared.platform.filePickAvailable
 import dev.kampr.shared.platform.pickFile
 import dev.kampr.shared.platform.plainTextClip
+import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.terminalPalette
 import dev.kampr.shared.ui.Breakpoint
@@ -338,7 +341,9 @@ fun TerminalView(
     // The same handover as the attach button's, reached by the gesture a desk actually uses. A
     // clipboard with no file on it never gets here, so ctrl+v of ordinary text still goes to the
     // pane the way it always has.
-    PastedFiles(!io.readOnly) { picked ->
+    val covered = LocalCovered.current || view.sheetOpen || view.menuAt != null || session.confirm.held != null
+    val dropped = LocalDropArea.current ?: rememberDropArea()
+    PastedFiles(!io.readOnly, covered, dropped, io.takesDrops) { picked ->
         session.handover = Handover.Going(handoverName(picked))
         session.handover = handoverOf(pane, io, picked)
     }
@@ -417,7 +422,7 @@ fun TerminalView(
         snapshotFlow { pane.revision }.collect { review.sync(reviewSurface()) }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(ground)) {
+    BoxWithConstraints(modifier.fillMaxSize().dropArea(dropped).background(ground)) {
         val density = LocalDensity.current
         val breakpoint = breakpointOf(maxWidth, maxHeight)
         // The key row already stands off the gesture handle, so its measured height is normally
@@ -834,8 +839,6 @@ fun TerminalView(
             }
         }
 
-        val covered = LocalCovered.current
-
         // Bracketed by `InputSink.paste`, so a multi-line paste reaches a shell as one block rather
         // than executing line by line (#9), and inspected by the guard on the way past like
         // anything else that arrives carrying its own Enter. The selection goes first: the read is
@@ -1162,7 +1165,7 @@ fun TerminalView(
         PaneTextInput(
             session = session,
             sink = sink,
-            enabled = !io.readOnly && !covered && !view.sheetOpen && session.confirm.held == null,
+            enabled = !io.readOnly && !covered,
             onChord = { chord ->
                 when (chord) {
                     PaneChord.Copy -> copySelection()

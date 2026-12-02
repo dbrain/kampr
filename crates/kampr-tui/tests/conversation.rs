@@ -12,6 +12,7 @@ use kampr_tui::convo::{Convo, More};
 use kampr_tui::image::Images;
 use kampr_tui::mouse::Click;
 use kampr_tui::theme::PHOSPHOR;
+use press::Press as _;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -39,6 +40,8 @@ mod hints;
 mod pictures;
 #[path = "conversation/popups.rs"]
 mod popups;
+#[path = "support/press.rs"]
+mod press;
 #[path = "conversation/programs.rs"]
 mod programs;
 #[path = "conversation/workers.rs"]
@@ -1111,8 +1114,8 @@ fn app(client: &Arc<Client>) -> App {
 /// view a fresh client picks says so for itself.
 fn showing_conversation(client: &Arc<Client>) -> App {
     let mut app = app(client);
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     app
 }
 
@@ -1145,8 +1148,8 @@ async fn a_pane_opens_on_its_terminal_and_the_conversation_is_one_keystroke_away
     );
     assert!(!opened.contains("six, and they are"), "{opened}");
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     let asked = painted(&mut app, 110, 24);
     assert!(
         asked.contains("six, and they are"),
@@ -1174,7 +1177,7 @@ async fn alt_v_and_the_strips_switch_swap_the_view_both_ways() {
             let strip = screen.lines().next().unwrap_or_default();
             assert!(strip.contains(from), "the strip offers the other view:\n{screen}");
             match by_key {
-                true => app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT)),
+                true => app.press(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT)),
                 false => {
                     let rect = app.layout.swap.expect("the switch");
                     let role = client.state().role;
@@ -1202,14 +1205,14 @@ async fn a_shell_keeps_its_terminal_its_alt_v_and_its_keys() {
     painted(&mut app, 110, 24);
     assert!(app.layout.swap.is_none());
 
-    app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
+    app.press(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
     assert_eq!(conn.sent("input").await["text"], json!("\u{1b}v"));
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     assert_eq!(app.view(PANE), View::Terminal);
     assert!(painted(&mut app, 110, 24).contains("no conversation here"));
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert_eq!(conn.sent("input").await["text"], json!("x"));
 }
 
@@ -1226,7 +1229,7 @@ async fn an_agent_that_exits_back_to_its_shell_gives_the_keys_back_to_the_termin
     conn.greet(json!([entry(PANE, None, "unknown", false)]));
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     assert_eq!(app.view(PANE), View::Terminal);
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert_eq!(conn.sent("input").await["text"], json!("x"));
 }
 
@@ -1277,7 +1280,7 @@ async fn a_blocked_agent_is_one_keystroke_from_its_question_and_its_answer() {
     );
     assert!(screen.contains(" 1 ") && screen.contains("Yes"), "{screen}");
 
-    app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
 
     let answer = conn.sent("answer").await;
     assert_eq!(answer["pane"], json!(PANE));
@@ -1322,7 +1325,7 @@ async fn a_key_the_conversation_consumed_reaches_neither_the_pty_nor_the_ring() 
 
     // The transcript scrolls; the pane's own ring is a different surface and must not move with
     // it, and the agent's PTY must never see the key at all.
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     let after = painted(&mut app, 110, 24);
     assert!(!after.contains("back"), "the pane's ring did not move:\n{after}");
     let frames = conn.heard().await;
@@ -1342,8 +1345,8 @@ async fn a_question_does_not_survive_the_socket_that_carried_it() {
     conn.greet(json!([entry(PANE, Some("claude"), "blocked", true)]));
     pump(&mut app, &mut events, |e| matches!(e, Event::Prefs { .. })).await;
     // After the greet: there is no pane to switch the view of before one has been named.
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     conn.send(json!({
         "t": "pending", "pane": PANE, "question": "Do you want to make this edit?",
         "options": [{ "key": "1", "label": "Yes" }], "source": "screen"
@@ -1369,7 +1372,7 @@ async fn a_question_does_not_survive_the_socket_that_carried_it() {
 
     let again = painted(&mut app, 110, 24);
     assert!(!again.contains("Do you want to make this"), "{again}");
-    app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
     let frames = conn.heard().await;
     assert!(
         !frames.iter().any(|f| f["t"] == json!("answer")),
@@ -1474,8 +1477,8 @@ async fn an_image_does_not_outlive_the_view_that_drew_it() {
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), kitty(&session));
     app.refocus();
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     app.convo.absorb(&page(
         PANE,
         true,
@@ -1503,8 +1506,8 @@ async fn swapping_a_pane_to_its_terminal_takes_its_pictures_with_it() {
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), kitty(&session));
     app.refocus();
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     app.convo.absorb(&page(
         PANE,
         true,
@@ -1514,8 +1517,8 @@ async fn swapping_a_pane_to_its_terminal_takes_its_pictures_with_it() {
     ));
     until_drawn(&mut app).await;
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     assert_eq!(
         app.images.drawn(),
         0,
@@ -1540,8 +1543,8 @@ async fn an_attachment_this_terminal_will_not_draw_says_how_big_it_is_and_offers
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), kitty(&session));
     app.refocus();
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     app.convo.absorb(&page(
         PANE,
         true,
@@ -1597,8 +1600,8 @@ async fn a_path_in_a_tool_call_is_offered_to_a_writer_and_never_to_a_readonly_de
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), kitty(&session));
     app.refocus();
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     let tool = json!([{ "b": "tool", "name": "Read", "state": "done",
                         "summary": "wrote /tmp/hero-mock.png" }]);
     app.convo.absorb(&page(
@@ -1777,7 +1780,7 @@ async fn a_reply_is_composed_in_a_box_and_sent_whole_rather_than_typed_into_the_
     let _ = conn.heard().await;
 
     for c in "ship it".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
     }
     let typing = painted(&mut app, 110, 24);
     assert!(typing.contains("ship it"), "the draft is echoed:\n{typing}");
@@ -1787,7 +1790,7 @@ async fn a_reply_is_composed_in_a_box_and_sent_whole_rather_than_typed_into_the_
         "not one character reached the agent while it was being written: {mid:?}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let sent: Vec<Value> = conn
         .heard()
         .await
@@ -1834,7 +1837,7 @@ async fn an_offered_key_answers_a_question_only_until_the_operator_starts_writin
 
     // An empty box: the question has the keyboard, which is the one thing this client can do that
     // a herdr at the desk cannot.
-    app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
     let answered = conn.heard().await;
     assert!(
         answered
@@ -1844,10 +1847,10 @@ async fn an_offered_key_answers_a_question_only_until_the_operator_starts_writin
     );
 
     // A draft, and now the same key is a character in it and nothing is answered.
-    app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let _ = conn.heard().await;
-    app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
     let typed = conn.heard().await;
     assert!(
         !typed.iter().any(|f| f["t"] == json!("answer")),
@@ -1880,9 +1883,9 @@ async fn a_read_only_device_is_told_the_box_is_not_for_it() {
     let _ = conn.heard().await;
 
     for c in "hello".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
     }
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let frames = conn.heard().await;
     assert!(
         !frames.iter().any(|f| f["t"] == json!("input")),
@@ -1912,7 +1915,7 @@ async fn the_reply_box_is_not_painted_over_by_the_row_the_chrome_borrows() {
         json!([turn("t_1", "assistant", None, md("what shall I do?"))]),
     ));
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     let screen = painted(&mut app, 110, 24);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(
@@ -1987,8 +1990,8 @@ async fn opening_a_launched_conversation_asks_the_node_for_it_and_draws_it_in_pl
             ),
         ]),
     ));
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
 
     let asked = conn.sent("convo.sub").await;
     assert_eq!(asked["pane"], PANE);
@@ -2019,7 +2022,7 @@ async fn opening_a_launched_conversation_asks_the_node_for_it_and_draws_it_in_pl
         "a turn still being written runs forwards:\n{screen}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let screen = painted(&mut app, 80, 20);
     assert!(
         screen.contains("I will look for the call sites"),
@@ -2119,8 +2122,8 @@ async fn the_copy_key_says_what_it_took_and_never_reaches_the_pane() {
     ));
     let _ = painted(&mut app, 80, 20);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
 
     let screen = painted(&mut app, 80, 20);
     assert!(screen.contains("copied"), "{screen}");
@@ -2147,7 +2150,7 @@ fn found(pane: &str, query: &str, total: u32, matches: Value) -> Event {
 
 fn typed(app: &mut App, word: &str) {
     for c in word.chars() {
-        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
     }
 }
 
@@ -2190,10 +2193,10 @@ async fn searching_a_transcript_asks_the_node_rather_than_the_page_the_reader_is
     let client = Arc::new(fake.client());
     let (mut app, mut conn) = searching(&mut fake, &client, true).await;
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     typed(&mut app, "scrollbar");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let asked = conn.sent("convo.find").await;
     assert_eq!(asked["pane"], PANE);
@@ -2218,7 +2221,7 @@ async fn searching_a_transcript_asks_the_node_rather_than_the_page_the_reader_is
         "the hit is already held"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
     let screen = painted(&mut app, 90, 20);
     assert!(screen.contains("2 of 41"), "{screen}");
 
@@ -2227,7 +2230,7 @@ async fn searching_a_transcript_asks_the_node_rather_than_the_page_the_reader_is
     let asked = conn.sent("convo.load").await;
     assert_eq!(asked["before"], "t_1");
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let screen = painted(&mut app, 90, 20);
     assert!(!screen.contains("2 of 41"), "esc puts the search away:\n{screen}");
 }
@@ -2240,10 +2243,10 @@ async fn a_node_that_cannot_search_a_transcript_is_not_asked_and_the_count_says_
     let client = Arc::new(fake.client());
     let (mut app, mut conn) = searching(&mut fake, &client, false).await;
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     typed(&mut app, "the");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let screen = painted(&mut app, 90, 20);
     assert!(screen.contains("so far"), "{screen}");
@@ -2284,8 +2287,8 @@ async fn taking_the_line_left_at_the_desk_moves_the_words_here_before_it_empties
     ));
     app.absorb(&desk(PANE, Some("push the branch when")));
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
 
     let screen = painted(&mut app, 90, 20);
     assert!(
@@ -2313,8 +2316,8 @@ async fn a_harness_with_no_measured_clear_is_not_offered_the_takeover() {
     let mut app = showing_conversation(&client);
     app.absorb(&desk_without_a_clear(PANE, "push the branch when"));
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
 
     assert!(
         conn.heard().await.iter().all(|frame| frame["t"] != "input"),
@@ -2341,8 +2344,8 @@ async fn a_search_inside_a_launched_conversation_stays_inside_it() {
             sub("h1", "explore", "find the call sites")
         )]),
     ));
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('O'), KeyModifiers::SHIFT));
     let _ = conn.sent("convo.sub").await;
     app.absorb(&launched_page(
         PANE,
@@ -2356,10 +2359,10 @@ async fn a_search_inside_a_launched_conversation_stays_inside_it() {
     ));
     let _ = painted(&mut app, 90, 20);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     typed(&mut app, "scrollbar");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let screen = painted(&mut app, 90, 20);
     assert!(screen.contains("so far"), "{screen}");
@@ -2541,8 +2544,8 @@ async fn a_question_that_takes_several_answers_is_committed_from_here_once_somet
     let mut app = app(&client);
     conn.greet(json!([entry(PANE, Some("claude"), "blocked", true)]));
     pump(&mut app, &mut events, |e| matches!(e, Event::Prefs { .. })).await;
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
 
     blocked_on(&mut conn, &mut app, &mut events, multi(false)).await;
     let screen = painted(&mut app, 110, 24);
@@ -2551,7 +2554,7 @@ async fn a_question_that_takes_several_answers_is_committed_from_here_once_somet
         app.layout.chips[0].submit.is_none(),
         "nothing ticked, nothing to commit"
     );
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let frames = conn.heard().await;
     assert_eq!(submits(&frames), 0, "{frames:?}");
     assert!(
@@ -2562,7 +2565,7 @@ async fn a_question_that_takes_several_answers_is_committed_from_here_once_somet
     blocked_on(&mut conn, &mut app, &mut events, multi(true)).await;
     let screen = painted(&mut app, 110, 24);
     assert!(screen.contains("Submit"), "{screen}");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let frames = conn.heard().await;
     assert_eq!(
         frames.iter().find(|f| f["t"] == json!("answer.submit")),
@@ -2584,8 +2587,8 @@ async fn a_question_that_takes_several_answers_is_committed_from_here_once_somet
         "and never for a read-only device"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let frames = conn.heard().await;
     assert_eq!(submits(&frames), 0, "a draft's Enter sends the draft: {frames:?}");
 }
@@ -2745,8 +2748,8 @@ async fn each_hooks_choice_sends_its_own_op_by_key_and_by_click() {
     let mut app = app(&client);
     conn.greet(json!([entry(PANE, Some("claude"), "idle", true)]));
     pump(&mut app, &mut events, |e| matches!(e, Event::Prefs { .. })).await;
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     let absent = hooks("absent", None, true, Some("/home/dbrain/dev/kampr"));
     let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
     let install =
@@ -2766,7 +2769,7 @@ async fn each_hooks_choice_sends_its_own_op_by_key_and_by_click() {
     ];
     for (frame, key, want) in cases {
         offered(&mut conn, &mut app, &mut events, frame.clone()).await;
-        app.key(alt(key));
+        app.press(alt(key));
         assert_eq!(manage_op(conn.sent("manage").await), want, "alt+{key}");
 
         let screen = offered(&mut conn, &mut app, &mut events, frame).await;
@@ -2785,7 +2788,7 @@ async fn each_hooks_choice_sends_its_own_op_by_key_and_by_click() {
     let screen = offered(&mut conn, &mut app, &mut events, absent.clone()).await;
     assert!(screen.contains("Not now"), "{screen}");
     for c in "ip".chars() {
-        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
     }
     assert_eq!(
         app.composer.text(PANE),
@@ -2793,8 +2796,8 @@ async fn each_hooks_choice_sends_its_own_op_by_key_and_by_click() {
         "a bare letter is the box's, offer or none"
     );
     assert!(manage_ops(&conn.heard().await).is_empty());
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(alt('n'));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(alt('n'));
     assert!(
         manage_ops(&conn.heard().await).is_empty(),
         "not now is this client's alone"
@@ -2805,10 +2808,10 @@ async fn each_hooks_choice_sends_its_own_op_by_key_and_by_click() {
         "{later}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
     let reopened = painted(&mut app, 120, 24);
     assert!(
         reopened.contains("Not now") && app.layout.hooks.len() == 4,
@@ -2844,15 +2847,15 @@ async fn a_press_names_the_question_it_answers_and_an_old_node_is_sent_no_id() {
     let mut app = app(&client);
     conn.greet(json!([entry(PANE, Some("claude"), "blocked", true)]));
     pump(&mut app, &mut events, |e| matches!(e, Event::Prefs { .. })).await;
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT));
 
     for id in [Some("q7"), None] {
         let answer = with_id(json!({ "t": "answer", "pane": PANE, "key": "1" }), id);
         let submit = with_id(json!({ "t": "answer.submit", "pane": PANE }), id);
 
         blocked_on(&mut conn, &mut app, &mut events, asked(id, false)).await;
-        app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         assert_eq!(conn.sent("answer").await, answer, "a key, id {id:?}");
 
         let chip = app.layout.chips[0].rects[0];
@@ -2861,7 +2864,7 @@ async fn a_press_names_the_question_it_answers_and_an_old_node_is_sent_no_id() {
         assert_eq!(conn.sent("answer").await, answer, "a click, id {id:?}");
 
         blocked_on(&mut conn, &mut app, &mut events, asked(id, true)).await;
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(conn.sent("answer.submit").await, submit, "enter, id {id:?}");
 
         let chip = app.layout.chips[0].submit.expect("a submit chip");

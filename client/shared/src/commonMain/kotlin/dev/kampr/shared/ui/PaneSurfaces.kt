@@ -70,6 +70,9 @@ interface PaneIo {
 
     val readOnly: Boolean get() = false
 
+    // A mosaic cell without the focus refuses what is typed, and takes a file dropped on it.
+    val takesDrops: Boolean get() = !readOnly
+
     // The device's own setting for the destructive-command check; a pane's `confirm` pref
     // overrides it either way.
     val confirmsByDefault: Boolean get() = false

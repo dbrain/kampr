@@ -81,12 +81,22 @@ impl Hooked {
     }
 
     pub(super) async fn then(after: Option<fn(&Path) -> PathBuf>) -> Self {
+        Self::opened(after, |_| Vec::new()).await
+    }
+
+    /// A Claude with `vars`, as `NAME=value`, in the environment it was started in.
+    pub(super) async fn in_env(vars: impl FnOnce(&Path) -> Vec<String>) -> Self {
+        Self::opened(None, vars).await
+    }
+
+    async fn opened(after: Option<fn(&Path) -> PathBuf>, vars: impl FnOnce(&Path) -> Vec<String>) -> Self {
         let h = Harness::start().await;
         let after = after.map(|write| write(&h.work()));
         let mut client = h.client().await;
         let home = h.home.as_ref().unwrap().path().to_path_buf();
         let inbox = home.join("box");
-        let pane = open_pane(&h, &mut client, &inbox, after.as_deref()).await;
+        let vars = vars(&home);
+        let pane = open_pane(&h, &mut client, &inbox, after.as_deref(), vars).await;
         let cwd = h.work().canonicalize().unwrap().display().to_string();
         Self {
             h,
@@ -101,7 +111,7 @@ impl Hooked {
 
     async fn another(&mut self) -> (String, PathBuf) {
         let inbox = self.home().join(format!("box{}", self.fired + 100));
-        let pane = open_pane(&self.h, &mut self.client, &inbox, None).await;
+        let pane = open_pane(&self.h, &mut self.client, &inbox, None, Vec::new()).await;
         (pane, inbox)
     }
 
@@ -275,14 +285,23 @@ pub(super) fn claude_args(home: &Path, work: &Path, inbox: &Path) -> [String; 6]
     ]
 }
 
-async fn open_pane(h: &Harness, client: &mut Client, inbox: &Path, after: Option<&Path>) -> String {
+async fn open_pane(
+    h: &Harness,
+    client: &mut Client,
+    inbox: &Path,
+    after: Option<&Path>,
+    vars: Vec<String>,
+) -> String {
     let home = h.home.as_ref().unwrap().path().to_path_buf();
     let work = h.work();
     let args = claude_args(&home, &work, inbox);
     // Through `env`, so the node does not see a `claude` of its own launching and pass it the
     // hooks in `--settings`: what these panes are offered is the settings files' alone.
     let argv: Vec<String> = match after {
-        None => std::iter::once("env".to_string()).chain(args).collect(),
+        None => std::iter::once("env".to_string())
+            .chain(vars)
+            .chain(args)
+            .collect(),
         Some(after) => {
             let quoted: Vec<String> = args.iter().map(|a| format!("'{a}'")).collect();
             let line = format!(
@@ -2427,9 +2446,12 @@ pub(super) fn task_dir(c: &Hooked) -> PathBuf {
 }
 
 pub(super) fn tasks_under(work: &Path) -> PathBuf {
+    tasks_in(&std::env::temp_dir(), work)
+}
+
+pub(super) fn tasks_in(temp: &Path, work: &Path) -> PathBuf {
     let cwd = std::fs::canonicalize(work).unwrap();
-    std::env::temp_dir()
-        .join(format!("claude-{}", unsafe { libc::getuid() }))
+    temp.join(format!("claude-{}", unsafe { libc::getuid() }))
         .join(cwd.to_string_lossy().replace('/', "-"))
         .join(SESSION)
         .join("tasks")

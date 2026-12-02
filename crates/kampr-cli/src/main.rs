@@ -441,7 +441,7 @@ async fn run(cli: Cli) -> Result<()> {
                 mesh::revoke(&dirs.config(), dirs.state_override(), &node).await
             }
             MeshAction::Forget { dirs, node } => {
-                mesh::leave(&dirs.config(), dirs.state_override(), &node).await
+                mesh::forget(&dirs.config(), dirs.state_override(), &node).await
             }
         },
         Command::Ssh { action } => match action {

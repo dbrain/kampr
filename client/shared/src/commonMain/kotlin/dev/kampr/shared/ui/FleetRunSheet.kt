@@ -10,17 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.balanced
 import dev.kampr.shared.model.secretish
@@ -59,18 +56,20 @@ internal fun RunSheet(
     onBook: (ManageOp) -> Unit,
 ) {
     val tokens = Kampr.tokens
-    var entry by remember {
-        mutableStateOf(
-            staged?.command.orEmpty().let { TextFieldValue(it, TextRange(it.length)) },
-        )
-    }
-    var naming by remember { mutableStateOf(TextFieldValue(staged?.label.orEmpty())) }
-    val line = entry.text.trim()
-    val closed = balanced(entry.text)
+    val entry = remember { TextFieldState(staged?.command.orEmpty()) }
+    val naming = remember { TextFieldState(staged?.label.orEmpty()) }
+    val typed = entry.text.toString()
+    val line = typed.trim()
+    val closed = balanced(typed)
     val ready = closed && line.isNotEmpty()
     // One argument, because that is what the line is now: the node hands it to a shell whole, and
     // the rule that reads it flattens on whitespace exactly as it always did for `sh -c '…'`.
     val carries = if (ready) secretish(listOf(line)) else null
+
+    fun runTyped(text: String) {
+        val command = text.trim()
+        if (balanced(text) && command.isNotEmpty()) onRun(command)
+    }
 
     fun runNow(command: FleetCommand) {
         val text = command.command.trim()
@@ -78,9 +77,8 @@ internal fun RunSheet(
     }
 
     fun stage(command: FleetCommand) {
-        val text = command.command
-        entry = TextFieldValue(text, TextRange(text.length))
-        naming = TextFieldValue(command.label.orEmpty())
+        entry.setTextAndPlaceCursorAtEnd(command.command)
+        naming.setTextAndPlaceCursorAtEnd(command.label.orEmpty())
     }
 
     val machines = "$hosts machine${if (hosts == 1) "" else "s"}"
@@ -102,9 +100,8 @@ internal fun RunSheet(
         ) {
             KField(
                 hint = "pacman -Syu",
-                value = entry,
-                onSubmit = { if (ready) onRun(line) },
-                onChange = { entry = it },
+                state = entry,
+                onSubmit = ::runTyped,
             )
             // The preview, and it is the command itself rather than a description of it. A person
             // pressing Run on five machines should be able to read the line off this screen — the
@@ -142,9 +139,8 @@ internal fun RunSheet(
                 ) {
                     KField(
                         hint = "Name it (optional)",
-                        value = naming,
+                        state = naming,
                         modifier = Modifier.weight(1f),
-                        onChange = { naming = it },
                     )
                     QuietAction(
                         "Save",
@@ -152,7 +148,7 @@ internal fun RunSheet(
                             // One element, and that element is the whole line: an entry is rendered by
                             // joining `args` with spaces, here and on every older client still on a
                             // phone, so this reads back byte for byte as it was typed.
-                            onBook(ManageOp.FleetSave(args = listOf(line), label = naming.text.trim().ifEmpty { null }))
+                            onBook(ManageOp.FleetSave(args = listOf(entry.text.toString().trim()), label = naming.text.toString().trim().ifEmpty { null }))
                         },
                         Modifier.defaultMinSize(minWidth = 88.dp),
                         style = tokens.type.button,
@@ -194,7 +190,7 @@ internal fun RunSheet(
         }
         SheetActions(
             confirm = "Run on $machines",
-            onConfirm = { if (ready) onRun(line) },
+            onConfirm = { runTyped(entry.text.toString()) },
             onCancel = onCancel,
             enabled = ready,
         )

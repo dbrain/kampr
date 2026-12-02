@@ -23,14 +23,16 @@ import dev.kampr.shared.wire.PaneInfo
 
 // How one machine's list is drawn on each of the three herd layouts. The sidebar's rows are the
 // compact ones and know which pane is open beside them; its controls are a pointer's.
-enum class HerdLook(val rows: Boolean, val gap: Dp, val inset: Dp, val headingTop: Dp, val headingBottom: Dp, val control: Dp) {
-    Portrait(false, 8.dp, 6.dp, 6.dp, 0.dp, HEADING_TOUCH),
-    Landscape(false, 6.dp, 8.dp, 6.dp, 0.dp, HEADING_TOUCH),
-    Sidebar(true, 2.dp, 8.dp, 8.dp, 2.dp, POINTER_TOUCH),
+enum class HerdLook(val rows: Boolean, val gap: Dp, val inset: Dp, val headingTop: Dp, val headingBottom: Dp, val control: Dp, val controlWidth: Dp) {
+    Portrait(false, 8.dp, 6.dp, 6.dp, 0.dp, HEADING_TOUCH, HEADING_WIDTH),
+    Landscape(false, 6.dp, 8.dp, 6.dp, 0.dp, HEADING_TOUCH, HEADING_WIDTH),
+    Sidebar(true, 2.dp, 8.dp, 8.dp, 2.dp, POINTER_TOUCH, POINTER_TOUCH),
 }
 
-// Four controls share a machine's line with its name on a 360 dp phone, so each is under TOUCH.
+// Five controls share a machine's line with its name on a 360 dp phone, so each is under TOUCH, and
+// narrower still than it is tall: the ink is 22 dp and wider boxes read as gaps between buttons.
 private val HEADING_TOUCH: Dp = 40.dp
+private val HEADING_WIDTH: Dp = 32.dp
 
 typealias OnFold = (node: String, fold: Fold, open: Boolean) -> Unit
 

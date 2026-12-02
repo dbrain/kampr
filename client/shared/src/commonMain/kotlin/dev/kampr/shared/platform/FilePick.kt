@@ -32,30 +32,43 @@ expect suspend fun pickUpload(): UploadSource?
 // this page — the one that was missing. Starts whatever on this platform hears a paste, once.
 internal expect fun watchPastes()
 
-private val pasteTargets = Claims<() -> (PickedFile) -> Unit>()
+internal val pasteTargets = Claims<FileTaker>()
 
 // Who a paste happening now is for, or null when nothing on screen takes one. Asked while the
 // paste is happening: its bytes are read later, and the pane on screen by then may be another.
-internal fun pasteTarget(): ((PickedFile) -> Unit)? = pasteTargets.holder?.invoke()
+internal fun pasteTarget(): ((PickedFile) -> Unit)? = pasteTargets.holder?.takeIf { !it.covered() }?.take?.invoke()
 
 // Takes pastes for as long as it is composed and enabled, and finishes the ones it took for as
 // long as it is composed. Files arrive one at a time: several in one clipboard are several calls.
+// Something over the surface refuses what would have come to it, rather than passing it on to the
+// surface beside it.
 @Composable
-fun PastedFiles(enabled: Boolean, onFile: suspend (PickedFile) -> Unit) {
+fun PastedFiles(
+    enabled: Boolean,
+    covered: Boolean = false,
+    area: DropArea? = null,
+    drops: Boolean = enabled,
+    onFile: suspend (PickedFile) -> Unit,
+) {
     val handler by rememberUpdatedState(onFile)
+    val under by rememberUpdatedState(covered)
     val taken = remember { Channel<suspend () -> Unit>(Channel.UNLIMITED) }
     LaunchedEffect(Unit) { for (handOver in taken) handOver() }
-    DisposableEffect(enabled) {
-        val target = {
+    val taker = remember(area) {
+        FileTaker(area, { under }) {
             val then = handler
             val take: (PickedFile) -> Unit = { taken.trySend { then(it) } }
             take
         }
-        if (enabled) {
-            watchPastes()
-            pasteTargets.take(target)
-        }
-        onDispose { pasteTargets.release(target) }
+    }
+    DisposableEffect(taker, enabled) {
+        watchPastes()
+        if (enabled) pasteTargets.take(taker)
+        onDispose { pasteTargets.release(taker) }
+    }
+    DisposableEffect(taker, drops) {
+        if (drops) area?.takers?.take(taker)
+        onDispose { area?.takers?.release(taker) }
     }
 }
 

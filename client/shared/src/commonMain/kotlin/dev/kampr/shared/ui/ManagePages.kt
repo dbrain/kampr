@@ -5,13 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 
@@ -31,9 +28,14 @@ fun ColumnScope.RenamePage(
     onRename: (String?) -> Unit,
 ) {
     val tokens = Kampr.tokens
-    var label by remember(name) { mutableStateOf(TextFieldValue(name)) }
-    val next = label.text.trim().ifEmpty { null }
-    val allowed = next != null || clearable
+    val label = remember(name) { TextFieldState(name) }
+    val allowed = clearable || label.text.isNotBlank()
+
+    fun rename(typed: String) {
+        val next = typed.trim().ifEmpty { null }
+        if (next != null || clearable) onRename(next)
+    }
+
     SheetHeader("Rename $kind", subject, onBack, onDismiss, compact)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         KField(
@@ -41,11 +43,11 @@ fun ColumnScope.RenamePage(
             label,
             style = tokens.type.body,
             label = "New name for this $kind",
-            onSubmit = { if (allowed) onRename(next) },
-        ) { label = it }
+            onSubmit = ::rename,
+        )
         if (clearable) KText("Leave it empty to go back to the name the $kind gives itself.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
     }
-    SheetActions("Rename", { onRename(next) }, onCancel = onBack, enabled = allowed, confirmLabel = "Save the new name for this $kind")
+    SheetActions("Rename", { rename(label.text.toString()) }, onCancel = onBack, enabled = allowed, confirmLabel = "Save the new name for this $kind")
 }
 
 @Composable

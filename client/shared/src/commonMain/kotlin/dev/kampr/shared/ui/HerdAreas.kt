@@ -18,7 +18,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -68,9 +73,25 @@ fun AreaTabs(group: NodeGroup, ctx: HerdRowsCtx) {
     if (areas.size < 2) return
     val tokens = Kampr.tokens
     val shown = ctx.folds.area(group)
-    val least = if (ctx.look.rows) 0.dp else ctx.look.control
-    val shape = RoundedCornerShape(tokens.radii.sm)
-    Row(Modifier.height(ctx.look.control).group(), verticalAlignment = Alignment.CenterVertically) {
+    val least = if (ctx.look.rows) 0.dp else ctx.look.controlWidth
+    val shape = RoundedCornerShape(TAB_INK / 2)
+    val ground = tokens.color.surface
+    val line = tokens.card
+    Row(
+        Modifier
+            .padding(end = 4.dp)
+            .height(ctx.look.control)
+            .group()
+            .drawBehind {
+                val ink = TAB_INK.toPx() + 4.dp.toPx()
+                val top = (size.height - ink) / 2
+                val radius = CornerRadius(ink / 2)
+                drawRoundRect(ground, Offset(0f, top), Size(size.width, ink), radius)
+                if (line.visible) drawRoundRect(line.color, Offset(0f, top), Size(size.width, ink), radius, style = Stroke(line.width.toPx()))
+            }
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         for (area in areas) {
             val active = area == shown
             val count = group.count(area)
@@ -85,12 +106,13 @@ fun AreaTabs(group: NodeGroup, ctx: HerdRowsCtx) {
                 Row(
                     Modifier
                         .height(TAB_INK)
-                        .let { if (active) it.background(tokens.color.accent.copy(alpha = 0.16f), shape) else it }
+                        .widthIn(min = least)
+                        .let { if (active) it.background(tokens.color.raise, shape) else it }
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
                 ) {
-                    val tint = if (active) tokens.color.accent else tokens.color.dim
+                    val tint = if (active) tokens.color.text else tokens.color.mute
                     IconGlyph(areaIcon(area), 12.dp, tint)
                     if (count != null && count > 0) DisableSelection { TwoCells(shortCount(count), tint) }
                 }
@@ -123,7 +145,7 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
     val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt)
     var open by remember(node.id) { mutableStateOf(false) }
     Box {
-        GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp) { open = true }
+        GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth) { open = true }
         if (open) {
             val close = { open = false }
             val rows: @Composable ColumnScope.() -> Unit = {

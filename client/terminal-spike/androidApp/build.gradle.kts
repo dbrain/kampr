@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
-// CMP 1.11.1's resource plugin emits no Android assets for a
+// CMP 1.13.0's resource plugin emits no Android assets for a
 // com.android.kotlin.multiplatform.library target, so the APK stages them itself.
 abstract class StageComposeResources : DefaultTask() {
     @get:InputDirectory
@@ -46,7 +46,11 @@ extensions.getByType(AndroidComponentsExtension::class.java).onVariants { varian
 
 android {
     namespace = "dev.kampr.terminal.spike.app"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.kampr.terminal.spike"

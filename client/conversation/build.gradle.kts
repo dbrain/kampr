@@ -13,9 +13,14 @@ kotlin {
 
     android {
         namespace = "dev.kampr.conversation"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }
+        withHostTest {}
     }
 
     jvm()
@@ -43,7 +48,6 @@ kotlin {
             implementation(libs.kotlinx.browser)
         }
         jvmTest.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.compose.ui.test)
             implementation(libs.navigationevent)
         }

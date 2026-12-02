@@ -13,7 +13,7 @@ const LONGEST: usize = 40;
 const NAME: usize = 8;
 
 /// `None` is a home too long for a session's socket, or one that cannot be written.
-pub(crate) fn runtime(home: &Path, tmp: &Path, boot: &str) -> Option<PathBuf> {
+pub fn runtime(home: &Path, tmp: &Path, boot: &str) -> Option<PathBuf> {
     let boots = home.join(".kampr");
     let dir = boots.join(boot);
     if dir.as_os_str().as_bytes().len() > LONGEST {

@@ -1,10 +1,11 @@
 mod chunked_paste;
+mod lanes;
 pub(crate) mod managing;
 
 use crate::convo::{self, ConvoCtx};
 use crate::herd::Reach;
 use crate::lost::Lost;
-use crate::manage::{ManageOp, Settle};
+use crate::manage::ManageOp;
 use crate::outbox::{Frame, Outbox};
 use crate::pending;
 use crate::state::{BUILD, Node};
@@ -14,7 +15,6 @@ use base64::Engine;
 use kampr_auth::{Device, Entry, Role};
 use kampr_core::PaneRegistry;
 use kampr_core::conversation::{InputState, Reply, Steer, SuggestKind};
-use kampr_core::deadline;
 use kampr_core::provider::Input;
 use kampr_core::registry::{PaneHold, Source, Written};
 use kampr_core::wire::{ClientMsg, ErrorCode, PROTOCOL, PendingSource, ServerMsg};
@@ -280,6 +280,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         sending: HashMap::new(),
         receiving: HashMap::new(),
         pastes: chunked_paste::Pastes::default(),
+        lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
         lines: HashMap::new(),
         origin: ulid::Ulid::generate().to_string(),
@@ -643,6 +644,7 @@ struct Session {
     /// sees the channel close and removes what it had written.
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
     pastes: chunked_paste::Pastes,
+    lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
     /// them. Dropped with the session, which is what aborts the task.
     boot_holds: HashMap<String, BootHoldEntry>,
@@ -758,11 +760,8 @@ impl Session {
     /// A device that is refused used to leave no trace at all — not what it tried, not on what,
     /// not that it tried again (probe #125). The loop rule lives in [`kampr_auth::Refusals`], so
     /// a client retrying forever costs a line per doubling rather than a line per attempt.
-    fn audit_refused(&self, verb: &str, pane: Option<&str>, code: ErrorCode, mut detail: Value) {
-        detail["code"] = serde_json::to_value(code).expect("an error code serialises");
-        self.node
-            .auth
-            .record_refusal(&self.device, &self.peer, verb, pane, detail);
+    fn audit_refused(&self, verb: &str, pane: Option<&str>, code: ErrorCode, detail: Value) {
+        audit_refused(&self.node, &self.device, &self.peer, verb, pane, code, detail);
     }
 
     /// Re-reads this session's device. `false` means the socket must close: the row is gone,
@@ -2690,7 +2689,7 @@ impl Session {
             );
             return;
         }
-        if deadline::slow(&op.op) {
+        if lanes::unordered(&op.op) {
             let (node, device, asked) = (self.node.clone(), self.device.name.clone(), op.clone());
             self.answer_later(op, rid, async move {
                 managing::served(&node, &device, &asked, raw).await
@@ -2804,6 +2803,10 @@ impl Session {
         let session = match target.and_then(|t| self.node.route(t)) {
             Some(session) => session,
             None if target.is_none() => self.node.primary(),
+            None if !lanes::inline(&op.op) => {
+                self.run_in_turn(op, raw, rid, None);
+                return;
+            }
             None => {
                 self.manage_peer(target.unwrap_or_default(), &op, raw, rid).await;
                 return;
@@ -2832,12 +2835,12 @@ impl Session {
         if op.op == "muffit.create" && op.cwd.as_deref().is_none_or(str::is_empty) {
             op.cwd = Some(self.node.config.journal_home().display().to_string());
         }
+        if !lanes::inline(&op.op) {
+            self.run_in_turn(op, raw, rid, Some(session));
+            return;
+        }
         match managing::run(&self.node, &session, &self.device.name, &op).await {
-            Ok(Ran {
-                reply,
-                settle,
-                mut ack,
-            }) => {
+            Ok(Ran { reply, mut ack, .. }) => {
                 self.note_match(&op, &reply);
                 if op.op == "pane.clear"
                     && let Some(local) = op.at.as_deref().and_then(|at| session.local_pane(at))
@@ -2847,13 +2850,7 @@ impl Session {
                 if let Some(rid) = &rid {
                     ack["rid"] = rid.clone();
                 }
-                match settle {
-                    Some(settle) => self.spawn_settle(settle, &op, ack, rid),
-                    None => {
-                        self.wire.send_json(&ack);
-                    }
-                }
-                self.note_fleet_run(&op).await;
+                self.wire.send_json(&ack);
             }
             Err(e) => self.refuse(&op.op, op.at.as_deref(), e.code(), &e.to_string(), rid.as_ref()),
         }
@@ -2890,102 +2887,6 @@ impl Session {
                 .hooks
                 .install(project.as_deref(), op.mode.as_deref().unwrap_or_default()),
         )
-    }
-
-    /// A `fleet.run` the node accepted, written into this node's book.
-    ///
-    /// **On this node's book whether the run is local or relayed**, because a fan-out is one op
-    /// per host and the operator has one list. Deduplication is what collapses the four ops one
-    /// run produces into the one entry; the book is a list of commands, not of runs.
-    ///
-    /// After the ack rather than before it, so an op the node refused — an empty argv, a missing
-    /// cohort — is not written down as a command that ran.
-    async fn note_fleet_run(&self, op: &ManageOp) {
-        if op.op != "fleet.run" {
-            return;
-        }
-        if crate::book::record_run(self.node.auth.store(), op, kampr_auth::now()).await {
-            self.node.book_changed();
-        }
-    }
-
-    /// A session op's ack waits for the host to catch up, and that wait is up to five seconds
-    /// long — but `dispatch` is sequential, so serving it here means this socket answers nothing
-    /// else in the meantime: no input to any other pane, no watch, no caps, because somebody
-    /// stopped a session. The herdr call itself stays inline and in dispatch order, so two
-    /// creates still cannot race; only the waiting moves, and the ack still follows its *own*
-    /// settle.
-    ///
-    /// Acks of different ops may therefore interleave. The wire already allows for that — `rid`
-    /// exists because a hub relays for several clients at once — and the client correlates a
-    /// `managed` by its `op`, never by arrival order.
-    fn spawn_settle(&mut self, settle: Settle, op: &ManageOp, ack: Value, rid: Option<Value>) {
-        let node = self.node.clone();
-        let wire = self.wire.clone();
-        let name = op.op.clone();
-        let at = op.at.clone();
-        let task = tokio::spawn(async move {
-            match settle.wait().await {
-                Ok(()) => {
-                    // A named session is its own node, and the discovery loop would otherwise
-                    // take up to `DISCOVERY_POLL` to notice one appear or go. The ack is what a
-                    // client acts on, so it has to mean the herd already knows — this is the op
-                    // that changed the session set, and it is the only thing in the process that
-                    // knows it did.
-                    //
-                    // **And a reconcile that could not read the host has not made that true.** The
-                    // session list is a spawned process; one that times out under load leaves the
-                    // herd naming a session that has stopped, and nothing else would look again
-                    // for another `DISCOVERY_POLL`. So this retries rather than acking a promise
-                    // it did not keep.
-                    reconcile_hard(&node).await;
-                    wire.send_json(&ack);
-                }
-                Err(e) => refuse_on(
-                    &wire,
-                    &name,
-                    at.as_deref(),
-                    e.code(),
-                    &e.to_string(),
-                    rid.as_ref(),
-                ),
-            }
-        });
-        // **Detached on purpose.** `reconcile` and the `sessions_changed` inside the settle are
-        // node-wide truths, not this socket's: they are what stops every *other* client seeing the
-        // session set the op already changed. Tying the task to the socket that asked would mean a
-        // client hanging up inside the 52-303 ms window (#241) left the herd stale for everyone
-        // until the next discovery poll. The wait is bounded by `SESSION_SETTLE` and the ack lands
-        // in an outbox that is already gone, which costs nothing.
-        drop(task);
-    }
-
-    /// An op that may take longer than a keepalive will wait, so the socket is read meanwhile.
-    fn answer_later(
-        &self,
-        op: ManageOp,
-        rid: Option<Value>,
-        work: impl Future<Output = Result<Value, (ErrorCode, String)>> + Send + 'static,
-    ) {
-        let wire = self.wire.clone();
-        tokio::spawn(async move {
-            match work.await {
-                Ok(mut ack) => {
-                    match &rid {
-                        Some(rid) => ack["rid"] = rid.clone(),
-                        None => {
-                            if let Some(object) = ack.as_object_mut() {
-                                object.remove("rid");
-                            }
-                        }
-                    }
-                    wire.send_json(&ack);
-                }
-                Err((code, message)) => {
-                    refuse_on(&wire, &op.op, op.at.as_deref(), code, &message, rid.as_ref())
-                }
-            }
-        });
     }
 
     fn refuse(&self, op: &str, at: Option<&str>, code: ErrorCode, message: &str, rid: Option<&Value>) {
@@ -3025,14 +2926,10 @@ impl Session {
                 }
             }
         }
-        let ran = reply["ok"] == true;
-        if ran {
+        if reply["ok"] == true {
             self.note_peer_match(target, op, &reply);
         }
         self.wire.send_json(&reply);
-        if ran {
-            self.note_fleet_run(op).await;
-        }
     }
 
     /// Takes ownership of a matched hold the node just took on this client's behalf, and gives one
@@ -3208,26 +3105,17 @@ impl Session {
     }
 }
 
-/// The `managed` ack and the `error` frame that follows it, in the order the protocol names
-/// them, with the caller's correlation token on the ack wherever there is one.
-/// Reconciles until the host actually answers, or until the budget is spent.
-///
-/// Bounded rather than patient: an ack held open for ever is worse than one that arrives with the
-/// herd a poll behind, and `DISCOVERY_POLL` is still the backstop. Four attempts over roughly a
-/// second covers a list that lost one race with a loaded machine, which is the whole of the
-/// failure this exists for.
-async fn reconcile_hard(node: &Node) {
-    const TRIES: usize = 4;
-    const GAP: Duration = Duration::from_millis(250);
-    for attempt in 0..TRIES {
-        if node.sessions.reconcile().await {
-            return;
-        }
-        if attempt + 1 < TRIES {
-            tokio::time::sleep(GAP).await;
-        }
-    }
-    tracing::warn!("could not read the session list after a session op; the herd is a poll behind");
+fn audit_refused(
+    node: &Node,
+    device: &Device,
+    peer: &str,
+    verb: &str,
+    pane: Option<&str>,
+    code: ErrorCode,
+    mut detail: Value,
+) {
+    detail["code"] = serde_json::to_value(code).expect("an error code serialises");
+    node.auth.record_refusal(device, peer, verb, pane, detail);
 }
 
 /// A release, or a `grow` whose view no longer needs more than the pane has on its own — which the
@@ -3240,6 +3128,8 @@ fn let_go_by(op: &ManageOp, reply: &Value) -> bool {
     }
 }
 
+/// The `managed` ack and the `error` frame that follows it, in the order the protocol names
+/// them, with the caller's correlation token on the ack wherever there is one.
 fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: &str, rid: Option<&Value>) {
     let mut ack = json!({ "t": "managed", "op": op, "ok": false,
                           "code": code, "message": message });

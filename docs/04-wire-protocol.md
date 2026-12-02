@@ -2465,10 +2465,8 @@ refuse it, so a client names `ignored` before it asks. `cwd` is any directory of
 a `gone` worktree needs it: there is nothing at its path to ask git in, and removing one takes git's
 record of it away.
 
-The four `worktree.*` ops run git over whole checkouts, so they are answered off the session loop: a
-socket goes on being read while one runs, acks of other ops may come first, and a hub waits two minutes
-for its peer's answer rather than ten seconds. A client waits longer than that and shows the op as under
-way meanwhile.
+The four `worktree.*` ops run git over whole checkouts, so acks of other ops may come first; see
+"Which op is answered when" below.
 
 With `"provider":"herdr"` the list is git's, with `open` a pane of the workspace herdr has open on each.
 herdr removes a worktree by that workspace and closes it (#718), so its own panes do not stand in the
@@ -2817,6 +2815,29 @@ a read-only device's `not_writer`, an unreadable op's `bad_request`, and a targe
 herd does not serve — and each carries the `rid` it was sent with. A refusal that arrived as an
 `error` alone left a client's in-flight state set forever.
 `layout.export` puts the exported tree on its ack as `layout`.
+
+**Which op is answered when.** A socket goes on being read while an op runs, on the node that runs it and on a hub relaying it: keys,
+frames and `ping` do not wait for an ack. `pane.size` and `pane.clear` are answered
+before anything sent after them is read, because what follows is ordered against them: a release names the
+lease the claim before it took, and keys typed after a clear land on the cleared screen. So are the ops
+that are only this node's own files: the fleet book's, `herd.order` and `claude.hooks.*`.
+
+Every other op of one socket runs in the order it was sent, one at a time, in one of four lines: the
+`layout.*` ops, the `docker.start`, `stop`, `restart` and `remove` ops, `docker.kill`, which a stop that is
+taking its time must not hold up, and the rest. Acks of
+ops in different lines may come in any order, so an op whose target another line's op makes or removes is
+sent after that op's ack. The four `worktree.*` ops and `docker.detail`, `shell`, `adopt` and `release` are
+in no line and run beside everything. A `session.*` op's ack follows the host catching up, off its line.
+
+A device is read again when the turn of an op it has waiting comes, and an op of one that has been revoked,
+has expired or has become read-only since is refused with `revoked` or `not_writer` instead of run. A device
+that only hung up has its waiting ops run. A line holds 256 ops behind the one it is running and refuses the
+next with `bad_request`. An op the node broke off part way through is refused the same way, and may have done
+some of it.
+
+A hub waits ten seconds for a peer's answer, and two minutes for `worktree.*`, `layout.apply`,
+`docker.stop`, `restart`, `shell`, `adopt` and `release`; a client waits longer than that and shows the op
+as under way meanwhile.
 
 **`pane.size` puts what it *measured* on its ack**, because `ok` does not answer the question the
 op exists to ask. It claims the PTY, resizes, releases and then looks: on an attached pane the desk

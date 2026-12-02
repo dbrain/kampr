@@ -639,6 +639,12 @@ async fn a_worktree_op_is_waited_on_past_the_usual_deadline() {
         ("worktree.create", true),
         ("worktree.open", true),
         ("worktree.remove", true),
+        ("layout.apply", true),
+        ("docker.stop", true),
+        ("docker.restart", true),
+        ("docker.shell", true),
+        ("docker.adopt", true),
+        ("docker.release", true),
     ] {
         let mut fake = Fake::start().await;
         let client = fake.client();

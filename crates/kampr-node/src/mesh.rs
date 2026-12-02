@@ -180,6 +180,10 @@ pub async fn dial_hubs(node: Weak<Node>) {
                 continue;
             }
         };
+        match node.auth.store().mesh().forgotten().await {
+            Ok(keys) => node.peers.forget_away(&keys),
+            Err(e) => warn!(error = %e, "could not read the forgotten peers"),
+        }
         let wanted: HashMap<String, Hub> = hubs
             .into_iter()
             .filter(|hub| hub.active() && hub.url.is_some())

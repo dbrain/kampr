@@ -1,7 +1,7 @@
 //! What `docker.shell` finds to run in a container, and what it refuses before spawning anything.
 
 use super::*;
-use kampr_testkit::docker::NoShellImage;
+use kampr_testkit::docker::Image;
 
 async fn opened(client: &mut Client, container: &str) -> (Value, String) {
     client.container(container, |e| e["state"] == "running").await;
@@ -69,7 +69,7 @@ async fn a_container_with_no_shell_and_no_debug_image_to_be_had_is_refused_with_
     }
     let h = Harness::start_with(Harness::home(), unpullable_debug_image).await;
     let mut client = h.client().await;
-    let image = NoShellImage::build();
+    let image = Image::no_shell();
     let bare = Container::of(&[&image.0]);
     client.container(&bare.0, |e| e["state"] == "running").await;
 

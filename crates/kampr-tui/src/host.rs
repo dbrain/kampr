@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 pub enum Took {
     Stay,
@@ -41,6 +41,11 @@ pub struct HostMenu {
     read: RefCell<Option<String>>,
     /// `X` was pressed, and the next one dismisses them all.
     sure: bool,
+    /// The key last pressed whose row was out of sight, brought into it in place of the record.
+    look: Option<char>,
+    /// The keys whose rows were last drawn.
+    seen: RefCell<Vec<char>>,
+    picked_seen: Cell<bool>,
 }
 
 pub fn reach(node: &NodeEntry) -> String {
@@ -56,6 +61,20 @@ pub fn reach(node: &NodeEntry) -> String {
     parts.join(" · ")
 }
 
+/// The rows that make something: the key, the word and the note.
+fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
+    [
+        ('n', "New session", "a shell, now", true),
+        ('N', "New…", "a command, an agent, a worktree", true),
+        ('c', "Claude without a terminal", "", offers.claude),
+        ('u', "muffit session", "", offers.muffit),
+    ]
+    .into_iter()
+    .filter(|(.., on)| *on)
+    .map(|(key, what, note, _)| (key, what, note))
+    .collect()
+}
+
 impl HostMenu {
     pub fn new(node: &str) -> Self {
         Self {
@@ -63,6 +82,9 @@ impl HostMenu {
             at: 0,
             read: RefCell::default(),
             sure: false,
+            look: None,
+            seen: RefCell::default(),
+            picked_seen: Cell::new(false),
         }
     }
 
@@ -74,6 +96,14 @@ impl HostMenu {
         self.at = self.at.min(shown.len().saturating_sub(1));
         let picked = shown.get(self.at);
         let sure = std::mem::take(&mut self.sure);
+        self.look = None;
+        if let KeyCode::Char(c) = key.code
+            && entries(offers).iter().any(|(key, ..)| *key == c)
+            && !self.seen.borrow().contains(&c)
+        {
+            self.look = Some(c);
+            return Took::Stay;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('.') | KeyCode::Char('m') => Took::Close,
             KeyCode::Char('n') => Took::Quick,
@@ -88,6 +118,7 @@ impl HostMenu {
                 self.at = (self.at + 1).min(shown.len().saturating_sub(1));
                 Took::Stay
             }
+            KeyCode::Enter | KeyCode::Char('x') if !self.picked_seen.get() => Took::Stay,
             KeyCode::Enter => match picked {
                 Some(r) if r.shell || self.read.borrow().as_ref() == Some(&r.id) => {
                     Took::Resume(r.id.clone())
@@ -121,28 +152,22 @@ impl HostMenu {
                 Style::default().fg(t.dim),
             )),
             Line::default(),
-            Line::from(vec![
-                Span::styled(" n ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
-                Span::styled("New session", Style::default().fg(t.text)),
-                Span::styled("  a shell, now", Style::default().fg(t.mute)),
-            ]),
-            Line::from(vec![
-                Span::styled(" N ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
-                Span::styled("New…", Style::default().fg(t.text)),
-                Span::styled("  a command, an agent, a worktree", Style::default().fg(t.mute)),
-            ]),
         ];
-        for (key, what, on) in [
-            (" c ", "Claude without a terminal", offers.claude),
-            (" u ", "muffit session", offers.muffit),
-        ] {
-            if on {
-                lines.push(Line::from(vec![
-                    Span::styled(key, Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
-                    Span::styled(what, Style::default().fg(t.text)),
-                ]));
+        let first = lines.len();
+        let entries = entries(offers);
+        lines.extend(entries.iter().map(|(key, what, note)| {
+            let mut spans = vec![
+                Span::styled(
+                    format!(" {key} "),
+                    Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(*what, Style::default().fg(t.text)),
+            ];
+            if !note.is_empty() {
+                spans.push(Span::styled(format!("  {note}"), Style::default().fg(t.mute)));
             }
-        }
+            Line::from(spans)
+        }));
         let keys = match offers.records {
             [] => " n new · N more · esc close ".to_string(),
             all if self.sure => format!(" X again dismisses all {} ", all.len()),
@@ -150,7 +175,19 @@ impl HostMenu {
             _ => " enter resume · x dismiss · X dismiss all · r hide · esc close ".to_string(),
         };
         let (width, height) = popup::inside(area);
-        let chosen = self.resumes(offers, width, height, &mut lines, t);
+        let mut chosen = self.resumes(offers, width, height, &mut lines, t);
+        if let Some(i) = entries.iter().position(|(key, ..)| Some(*key) == self.look) {
+            chosen = first + i;
+            lines[chosen] = std::mem::take(&mut lines[chosen]).style(Style::default().bg(t.accent_soft));
+            *self.read.borrow_mut() = None;
+        }
+        self.picked_seen.set(self.look.is_none() && height > 0);
+        let shown = popup::shown(0, chosen, height);
+        let seen = entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| shown.contains(&(first + i)));
+        *self.seen.borrow_mut() = seen.map(|(_, (key, ..))| *key).collect();
         popup::draw(name, &keys, lines, chosen, area, buf, t);
     }
 

@@ -162,7 +162,7 @@ fun NewAction(paneId: String? = null, target: Dp = TOUCH, modifier: Modifier = M
 // Asked of `isReachable` rather than of `online`: a Kampr session needs only the node, so the host
 // this is most use on is the one whose herdr is cold.
 @Composable
-fun QuickSessionAction(node: NodeInfo, target: Dp = TOUCH, modifier: Modifier = Modifier) {
+fun QuickSessionAction(node: NodeInfo, target: Dp = TOUCH, modifier: Modifier = Modifier, width: Dp = target) {
     val manage = LocalManage.current
     if (!manage.enabled || !node.isReachable) return
     GlyphAction(
@@ -172,6 +172,7 @@ fun QuickSessionAction(node: NodeInfo, target: Dp = TOUCH, modifier: Modifier = 
         target,
         modifier,
         chip = 22.dp,
+        width = width,
     ) { manage.quickSession(node.id) }
 }
 

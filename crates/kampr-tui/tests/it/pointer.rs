@@ -4,6 +4,7 @@
 //! (#292), so nothing here asks a node whether a click means anything: the chrome is the
 //! client's own, and a pane is driven only when the operator armed it.
 
+use crate::press::Press as _;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -652,8 +653,8 @@ async fn arming_a_pane_writes_the_toggle_to_prefs_and_the_status_line_says_so() 
     }));
     until(&mut events, |e| matches!(e, Event::Grid { .. }).then_some(())).await;
 
-    app.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(key(KeyCode::Char('m'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(key(KeyCode::Char('m'), KeyModifiers::NONE));
     assert!(app.mouse.passes_through("01JNODE/w1:p1"));
     let frames = conn.heard().await;
     // A merge, so arming the mouse does not forget the pane's view (`null` would remove a key).
@@ -792,12 +793,12 @@ async fn a_click_in_a_panned_pane_names_the_cell_the_program_drew_there() {
     let mut app = App::new(client.clone(), Options::default(), Images::default());
     app.refocus();
 
-    app.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(key(KeyCode::Char('m'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(key(KeyCode::Char('m'), KeyModifiers::NONE));
     // A 46-column terminal cannot show 60 columns, so rung 3 crops and the operator pans.
     painted(&mut app, 46, 12);
-    app.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(key(KeyCode::Right, KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(key(KeyCode::Right, KeyModifiers::NONE));
     painted(&mut app, 46, 12);
     let _ = conn.heard().await;
 
@@ -860,9 +861,9 @@ async fn a_drag_over_the_grid_copies_it_and_paints_what_was_taken() {
     assert_ne!(painted_bg, plain_bg, "the selection is drawn");
 
     // And `prefix [ y` copies the same range rather than the whole screen.
-    app.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(key(KeyCode::Char('['), KeyModifiers::NONE));
-    app.key(key(KeyCode::Char('y'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(key(KeyCode::Char('['), KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('y'), KeyModifiers::NONE));
     let after = painted(&mut app, 46, 12);
     assert!(after.contains("copied 5 characters"), "{after}");
 }
@@ -925,8 +926,8 @@ async fn a_blocked_agents_option_chip_answers_it_and_the_herd_view_opens_a_pane(
     app.refocus();
     // The chips are the conversation's surface. A pane opens on its terminal now, where a prompt
     // is answered by typing the key into the PTY exactly as it is at the desk.
-    app.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(key(KeyCode::Char('V'), KeyModifiers::SHIFT));
+    app.press(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(key(KeyCode::Char('V'), KeyModifiers::SHIFT));
     conn.send(json!({
         "t": "pending", "pane": "01JNODE/w1:p1", "question": "Do you want to make this edit?",
         "options": [{ "key": "1", "label": "Yes" }, { "key": "2", "label": "No" }],
@@ -1386,7 +1387,7 @@ async fn a_right_click_opens_the_manage_menu_for_the_pane_it_landed_on() {
     );
 
     // The op is the clicked pane's, not the focused one's — the whole point of the gesture.
-    app.key(key(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('c'), KeyModifiers::NONE));
     let confirm = painted(&mut app, 110, 24);
     assert!(
         confirm.contains("Close this pane?") && confirm.contains("01JNODE/w1:p2"),
@@ -1396,7 +1397,7 @@ async fn a_right_click_opens_the_manage_menu_for_the_pane_it_landed_on() {
         ops(&conn.heard().await).is_empty(),
         "nothing left the client before the confirmation"
     );
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     let sent = conn.heard().await;
     let ops = ops(&sent);
     assert_eq!(ops.len(), 1, "one op, once: {sent:?}");
@@ -1424,8 +1425,8 @@ async fn a_right_click_on_the_tab_strip_and_on_the_sidebar_ask_about_those_inste
         tabs.contains("new tab") && tabs.contains("rename") && tabs.contains("close"),
         "the tab's own menu:\n{tabs}"
     );
-    app.key(key(KeyCode::Char('c'), KeyModifiers::NONE));
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     let sent = conn.heard().await;
     let sent = ops(&sent);
     assert_eq!(sent[0]["op"], "close");
@@ -1447,8 +1448,8 @@ async fn a_right_click_on_the_tab_strip_and_on_the_sidebar_ask_about_those_inste
         spaces.contains("workspace needs a name"),
         "the spaces list asks about the workspace:\n{spaces}"
     );
-    app.key(key(KeyCode::Char('c'), KeyModifiers::NONE));
-    app.key(key(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(key(KeyCode::Char('c'), KeyModifiers::NONE));
+    app.press(key(KeyCode::Enter, KeyModifiers::NONE));
     let sent = conn.heard().await;
     let sent = ops(&sent);
     assert_eq!(sent[0]["at"], "01JNODE/w1", "a workspace id");

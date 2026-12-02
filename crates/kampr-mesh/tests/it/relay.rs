@@ -645,6 +645,26 @@ async fn a_revoked_peer_loses_the_link_it_already_had() {
     );
 }
 
+#[tokio::test]
+async fn a_forgotten_peer_loses_its_link_and_its_place_in_the_herd() {
+    let peers = peers_ticking(Duration::from_millis(50));
+    let store = store().await;
+    let mut laptop = join(&peers, &store, KEY, "01JA", "laptop").await;
+    laptop.send(herd("01JA", &["w1:p1"])).await;
+    settle(&peers, |h| !h.panes.is_empty()).await;
+
+    store
+        .mesh()
+        .forget(KEY, kampr_auth::now())
+        .await
+        .expect("the store")
+        .expect("the enrolled node");
+
+    settle(&peers, |h| h.nodes.is_empty() && h.panes.is_empty()).await;
+    assert!(laptop.hung_up().await, "a forgotten peer kept its socket");
+    assert!(peers.links().is_empty());
+}
+
 /// Unanswered pings were retained for four rounds and then forgotten, so a peer that stopped
 /// answering entirely was never disconnected — it kept its place in the herd, its panes, and the
 /// last round trip it ever measured.
@@ -785,6 +805,50 @@ async fn a_watcher_that_overruns_the_fan_out_loses_grid_frames_and_never_a_turn(
         updates <= 16,
         "the fan-out stopped coalescing grid frames and delivered {updates} of them",
     );
+}
+
+/// What a client holds for the pane: a reset replaces its table and a patch appends to it.
+fn take_links(table: &mut Vec<String>, update: &PaneUpdate) {
+    match update {
+        PaneUpdate::Reset { links, .. } => table.clone_from(links),
+        PaneUpdate::Patch { new_links, .. } => table.extend(new_links.iter().cloned()),
+    }
+}
+
+#[tokio::test]
+async fn a_grid_taken_from_the_shadow_holds_what_was_queued_behind_it() {
+    for asked in [false, true] {
+        let peers = peers();
+        let store = store().await;
+        let mut peer = join(&peers, &store, KEY, "01JA", "laptop").await;
+        peer.send(herd("01JA", &["w1:p1"])).await;
+        settle(&peers, |h| !h.panes.is_empty()).await;
+        let mut watcher = peers.watch("01JA/w1:p1", false).expect("a live peer");
+        peer.request_but_ping().await;
+        peer.send(reset("01JA/w1:p1", "first")).await;
+        // Past the fan-out's depth unless the watcher is to ask for the grid itself, and then as
+        // far again short of it.
+        let count = if asked { 6 } else { 12 };
+        for n in 0..count {
+            let mut patch = patch("01JA/w1:p1", 1, &format!("a{n}"));
+            patch["links"] = json!([format!("https://{n}")]);
+            peer.send(patch).await;
+        }
+        peer.send(herd("01JA", &["w1:p1", "w1:p2"])).await;
+        settle(&peers, |h| h.panes.len() == 2).await;
+
+        let mut table = Vec::new();
+        if asked {
+            take_links(&mut table, &watcher.resync().expect("a grid"));
+        }
+        while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(250), watcher.recv()).await {
+            if let RemoteEvent::Update(update) = event {
+                take_links(&mut table, &update);
+            }
+        }
+        let want: Vec<String> = (0..count).map(|n| format!("https://{n}")).collect();
+        assert_eq!(table, want, "asked for: {asked}");
+    }
 }
 
 /// The floor beneath that rule. A frame that may not be dropped is a frame the hub has to hold, so

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import dev.kampr.shared.ui.Claims
 import dev.kampr.shared.ui.LateAlt
 import dev.kampr.terminal.PaneSession
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 
 // What the buffer is *for*, beyond never being empty: a soft keyboard reads the line back out of
@@ -66,6 +67,9 @@ private const val PAD_FLOOR = 16
 private const val PAD_CEILING = 1024
 
 private val PAD = " ".repeat(PAD_LENGTH)
+
+// Longer than Android takes to slide the keyboard off.
+private const val HIDE_SETTLES = 600L
 
 private val softKeyboard = Claims<FocusRequester>()
 
@@ -120,8 +124,16 @@ fun FieldTextInput(
             runCatching { focus.requestFocus() }
             keyboard?.show()
         } else if (softKeyboard.holder == null) {
+            session.standDownKeyboard()
             keyboard?.hide()
         }
+    }
+    // A hide that was taken back may never be said to have fallen, and the next fall is then the
+    // operator's own.
+    LaunchedEffect(wanted) {
+        if (!wanted) return@LaunchedEffect
+        delay(HIDE_SETTLES)
+        session.keyboardSettled()
     }
 
     LaunchedEffect(state) {

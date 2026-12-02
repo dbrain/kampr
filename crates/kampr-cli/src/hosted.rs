@@ -11,7 +11,7 @@ use crate::service;
 use alone::Alone;
 use anyhow::Result;
 use kampr_node::child::hosted::{REFUSED, greeting};
-use kampr_node::child::{PeerStdio, serve_parent, settle};
+use kampr_node::child::{PeerStdio, Refusal, serve_parent, settle};
 use kampr_node::config::Config;
 use kampr_node::ssh::Answer;
 use kampr_node::{BUILD, Node, hooks};
@@ -38,7 +38,10 @@ pub fn run(dirs: &Dirs, check: bool) -> Result<()> {
     let spec = PeerStdio::decode(line.trim())?;
     let served = runtime.block_on(serve(dirs, &spec, link));
     if let Err(e) = &served {
-        eprintln!("kampr: {e:#}");
+        match e.downcast_ref::<Refusal>() {
+            Some(refusal) => eprintln!("{REFUSED}{refusal}"),
+            None => eprintln!("kampr: {e:#}"),
+        }
     }
     // The blocking read of stdin cannot be cancelled, and dropping the runtime would wait on it.
     std::process::exit(i32::from(served.is_err()))

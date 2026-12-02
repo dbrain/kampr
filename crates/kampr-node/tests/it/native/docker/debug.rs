@@ -2,7 +2,7 @@
 //! network. Left out of `make test-fast`, since the debug image may have to be pulled.
 
 use super::*;
-use kampr_testkit::docker::NoShellImage;
+use kampr_testkit::docker::Image;
 use std::process::Command;
 
 fn sidecars(container_id: &str) -> Vec<String> {
@@ -40,7 +40,7 @@ async fn a_container_with_no_shell_gets_a_debug_sidecar_that_goes_when_its_pane_
     let Some((_h, mut client)) = docker_node().await else {
         return;
     };
-    let image = NoShellImage::build();
+    let image = Image::no_shell();
     let bare = Container::of(&["--user", "1000", &image.0]);
     let entry = client.container(&bare.0, |e| e["state"] == "running").await;
     let full_id = entry["id"].as_str().unwrap().to_string();

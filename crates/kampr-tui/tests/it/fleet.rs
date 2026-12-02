@@ -1,5 +1,6 @@
 //! The fleet board's own ops: stop and forget a run, and the book of commands the node remembers.
 
+use crate::press::Press as _;
 use crate::shell::{Conn, Fake, app, node, painted, pane, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{Client, Event};
@@ -46,8 +47,8 @@ impl Board {
         conn.send(book);
         until(&mut events, |e| matches!(e, Event::Book).then_some(())).await;
         let mut app = app(&client);
-        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-        app.key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.press(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
         painted(&mut app, 120, 30);
         conn.heard().await;
         Self {
@@ -66,7 +67,7 @@ impl Board {
     }
 
     fn hit(&mut self, code: KeyCode) {
-        self.app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        self.app.press(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
     fn words(&mut self, words: &str) {

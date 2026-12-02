@@ -1,4 +1,4 @@
-use super::PeerStdio;
+use super::{PeerStdio, Refusal};
 use crate::config::Config;
 use crate::state::Node;
 use anyhow::{Context, Result, anyhow};
@@ -73,6 +73,15 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    let mesh = node.auth.store().mesh();
+    // Ahead of the handshake, after which the host takes its link for one that stands.
+    if let Some(row) = mesh.node(hub_key).await?.filter(|row| !row.active()) {
+        let why = format!(
+            "this machine has revoked {}; `kampr mesh forget` it in {} to let it back",
+            row.name, node.config.config_dir
+        );
+        return Err(Refusal { why, settled: true }.into());
+    }
     let identity = node.identity()?;
     let mut link = kampr_mesh::stdio::link(reader, writer);
     let hub = tokio::time::timeout(
@@ -81,18 +90,15 @@ where
     )
     .await
     .map_err(|_| anyhow!("the host never finished the handshake"))??;
-    node.auth
-        .store()
-        .mesh()
-        .enrol(
-            &hub.key,
-            &hub.node_id,
-            &hub.node_name,
-            MeshRole::Hub,
-            None,
-            kampr_auth::now(),
-        )
-        .await?;
+    mesh.enrol(
+        &hub.key,
+        &hub.node_id,
+        &hub.node_name,
+        MeshRole::Hub,
+        None,
+        kampr_auth::now(),
+    )
+    .await?;
     info!(host = %hub.node_name, "serving the host over stdio");
     let heard = link.incoming.heard();
     let (out, incoming) = link.split();

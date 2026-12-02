@@ -7,6 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+use std::ops::Range;
 
 const WIDTH: u16 = 72;
 
@@ -36,6 +37,13 @@ pub fn inside(area: Rect) -> (usize, usize) {
     )
 }
 
+/// The lines a list `room` tall shows when it last began at `top` and has to show `at`. A key whose
+/// line is not one of them only brings it there: a row nobody can see is never run.
+pub fn shown(top: usize, at: usize, room: usize) -> Range<usize> {
+    let top = top.min(at).max((at + 1).saturating_sub(room));
+    top..top.saturating_add(room)
+}
+
 /// Scrolled to show line `at`, the one being written or chosen.
 pub fn draw(
     title: &str,
@@ -54,7 +62,7 @@ pub fn draw(
         width,
         height,
     };
-    let top = (at + 1).saturating_sub(height.saturating_sub(2) as usize);
+    let top = shown(0, at, height.saturating_sub(2).into()).start;
     Clear.render(rect, buf);
     Paragraph::new(lines.split_off(top.min(lines.len())))
         .block(

@@ -239,11 +239,13 @@ fun Composer(
     // which is the shape this box spends most of its life in. The send button beside it keeps the
     // pill, because a circle is what it is meant to be at any size.
     val field = RoundedCornerShape(tokens.radii.lg)
+
     // A file still on its way has no path yet, so a reply sent now would go without it.
-    val ready = enabled &&
+    fun sendable(text: CharSequence) = enabled &&
         answering.enabled &&
-        (typed.isNotBlank() || files.any { it.state is PendingFile.State.Ready }) &&
+        (text.isNotBlank() || files.any { it.state is PendingFile.State.Ready }) &&
         files.none { it.state == PendingFile.State.Sending }
+    val ready = sendable(typed)
     val hard = LocalHardKeyboard.current
     val replyFocus = remember { FocusRequester() }
     CommandHook("reply.focus", enabled) { replyFocus.requestFocus() }
@@ -263,21 +265,17 @@ fun Composer(
         settling = true
     }
 
-    fun submit() {
-        if (!ready) return
+    // Read as it is sent: the words may have come in with the return behind them, undrawn as yet.
+    fun send(through: (String) -> Unit) {
+        val text = value.text.toString()
+        if (!sendable(text)) return
         settle()
-        onSend(typed.trimEnd())
+        through(text.trimEnd())
         value.clearText()
         onDraft("")
     }
 
-    fun submitNow() {
-        if (!ready || onSendNow == null) return
-        settle()
-        onSendNow(typed.trimEnd())
-        value.clearText()
-        onDraft("")
-    }
+    fun submit() = send(onSend)
 
     // Written rather than passed through, because the field does not agree with itself about it:
     // shift and return inserts a line on its own and alt and return inserts nothing at all. Doing
@@ -384,7 +382,7 @@ fun Composer(
         val why = if (enabled) answering.note else null
         val stops = onStop != null && !(empty && settling)
         if (onStop != null && stops) StopButton(onStop, enabled = answering.enabled, state = why)
-        if (onSendNow != null && !empty) SendNowButton({ submitNow() }, ready, why)
+        if (onSendNow != null && !empty) SendNowButton({ send(onSendNow) }, ready, why)
         if (!empty || !stops) {
             SendButton(sending, if (midTurn == MidTurn.Queued && !empty) "Queue" else null, { submit() }, ready, why)
         }

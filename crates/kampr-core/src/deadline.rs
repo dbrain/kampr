@@ -5,10 +5,20 @@ use std::time::Duration;
 /// Deleting a checkout with a large `target/` in it, or writing one out, outlasts every other op.
 pub const SLOW: Duration = Duration::from_secs(120);
 
-/// Whether an op runs git over a working tree, and so is answered off the loop that read it.
+/// Whether an op runs git over a working tree, starts a session for every leaf of a layout, or waits
+/// on a container to stop, a shell for one to be pulled or a node to be put in one.
 pub fn slow(op: &str) -> bool {
     matches!(
         op,
-        "worktree.list" | "worktree.create" | "worktree.open" | "worktree.remove"
+        "worktree.list"
+            | "worktree.create"
+            | "worktree.open"
+            | "worktree.remove"
+            | "layout.apply"
+            | "docker.stop"
+            | "docker.restart"
+            | "docker.shell"
+            | "docker.adopt"
+            | "docker.release"
     )
 }

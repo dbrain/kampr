@@ -3,7 +3,7 @@ use crate::handshake::Accepted;
 use crate::shadow::{History, Shadow, StyleTable};
 use crate::transport::{Incoming, Outgoing};
 use base64::Engine;
-use kampr_auth::Store;
+use kampr_auth::{CutOff, Store};
 use kampr_core::registry::PaneUpdate;
 use kampr_core::scrollback::ScrollbackDoc;
 use kampr_core::wire::{Cursor, ErrorCode, HerdDelta, NodeEntry, PaneEntry, RowRuns, Styles};
@@ -446,6 +446,25 @@ impl Peers {
         }
     }
 
+    /// [`Self::forget`] for each of `keys` that is not a node this one hosts, which says itself
+    /// why it is cut off.
+    pub fn forget_away(&self, keys: &[String]) {
+        let own = self.config.own_node_id.as_deref();
+        let hosted = |away: &Remembered| {
+            away.nodes
+                .iter()
+                .any(|n| own.is_some() && n.parent.as_deref() == own)
+        };
+        let mut remembered = self.remembered.lock().unwrap();
+        let before = remembered.len();
+        remembered.retain(|key, away| !keys.contains(key) || hosted(away));
+        let forgotten = remembered.len() < before;
+        drop(remembered);
+        if forgotten {
+            self.publish();
+        }
+    }
+
     /// Serves one authenticated mesh link until it ends. Every failure inside is this link's
     /// alone: it detaches, its nodes go offline, and the rest of the herd never notices.
     pub async fn serve<O: Outgoing, I: Incoming>(self: &Arc<Self>, accepted: Accepted, out: O, incoming: I) {
@@ -515,6 +534,7 @@ impl Peers {
             closed: Arc::new(tokio::sync::Notify::new()),
             closed_reason: Mutex::new(None),
             superseded: AtomicBool::new(false),
+            forgotten: AtomicBool::new(false),
             gone: AtomicBool::new(false),
         });
         // A key is a node's identity, so a second link holding the same one is that node dialling
@@ -613,7 +633,8 @@ impl Peers {
         link.pastes.lock().unwrap().clear();
         // A superseded link is the same node's previous socket, and its successor is already
         // serving: remembering it would list that node twice, once offline for ever.
-        if !link.superseded.load(Ordering::Relaxed) {
+        let forgotten = link.forgotten.load(Ordering::Relaxed) && link.hosted.parent.is_none();
+        if !link.superseded.load(Ordering::Relaxed) && !forgotten {
             self.remembered.lock().unwrap().insert(
                 link.pubkey.clone(),
                 Remembered {
@@ -893,6 +914,8 @@ pub struct PeerLink {
     /// and a peer that simply stops talking never goes through it.
     gone: AtomicBool,
     superseded: AtomicBool,
+    /// Its row was deleted, so nothing of it is kept in the herd once the link ends.
+    forgotten: AtomicBool,
 }
 
 impl PeerLink {
@@ -1211,8 +1234,8 @@ impl PeerLink {
             *pane.label.lock().unwrap() = label;
             pane.fanout.label(label);
         }
-        drop(shadow);
-        drop(styles);
+        // Under the shadow's lock, as a joiner subscribes: a grid that already holds an update
+        // is never followed by it, whose links would be appended a second time.
         pane.emit(RemoteEvent::Update(update));
     }
 
@@ -1221,13 +1244,8 @@ impl PeerLink {
         let rows: Vec<RowRuns> = from_value(message.get("rows"));
         let links: Vec<String> = from_value(message.get("links"));
         let styles = self.state.lock().unwrap();
-        let update = pane
-            .shadow
-            .lock()
-            .unwrap()
-            .patch(&rows, cursor(message), links, &styles.styles);
-        drop(styles);
-        if let Some(update) = update {
+        let mut shadow = pane.shadow.lock().unwrap();
+        if let Some(update) = shadow.patch(&rows, cursor(message), links, &styles.styles) {
             pane.emit(RemoteEvent::Update(update));
         }
     }
@@ -1334,8 +1352,10 @@ async fn keepalive(link: Arc<PeerLink>, interval: Duration, store: Store) {
     let mut wedged = 0u64;
     loop {
         ticker.tick().await;
-        if revoked(&store, &link.pubkey).await {
-            link.close("revoked");
+        if let Some(cut_off) = cut_off(&store, &link.pubkey).await {
+            link.forgotten
+                .store(cut_off == CutOff::Forgotten, Ordering::Relaxed);
+            link.close(&cut_off.to_string());
             return;
         }
         n += 1;
@@ -1382,12 +1402,13 @@ async fn keepalive(link: Arc<PeerLink>, interval: Duration, store: Store) {
 /// A row that is *gone* counts as revoked — `kampr mesh forget` is the same decision spelled
 /// differently — but a database that cannot be read counts as nothing, because dropping every
 /// mesh link on a transient sqlite error is worse than asking again on the next tick.
-async fn revoked(store: &Store, pubkey: &str) -> bool {
+async fn cut_off(store: &Store, pubkey: &str) -> Option<CutOff> {
     match store.mesh().node(pubkey).await {
-        Ok(node) => !node.is_some_and(|node| node.active()),
+        Ok(Some(node)) => (!node.active()).then_some(CutOff::Revoked),
+        Ok(None) => Some(CutOff::Forgotten),
         Err(e) => {
             warn!(error = %e, "could not check whether a peer is still enrolled");
-            false
+            None
         }
     }
 }
@@ -1631,14 +1652,19 @@ impl RemoteWatcher {
         }
     }
 
-    /// The full grid the hub holds, for a client whose queue had to be purged. [`Self::reflow`]
-    /// is its label from here on.
+    /// The full grid the hub holds, for a client whose queue had to be purged, in place of the grid
+    /// frames still queued here. [`Self::reflow`] is its label from here on.
     pub fn resync(&mut self) -> Option<PaneUpdate> {
         let shadow = self.pane.shadow.lock().unwrap();
         if self.pane.view {
             self.label = *self.pane.label.lock().unwrap();
         }
-        shadow.is_ready().then(|| shadow.full())
+        if !shadow.is_ready() {
+            return None;
+        }
+        self.subscriber.skip_grid();
+        self.ready = true;
+        Some(shadow.full())
     }
 }
 
@@ -1679,6 +1705,7 @@ mod tests {
             closed: Arc::new(tokio::sync::Notify::new()),
             closed_reason: Mutex::new(None),
             superseded: AtomicBool::new(false),
+            forgotten: AtomicBool::new(false),
             gone: AtomicBool::new(false),
         })
     }
@@ -1762,6 +1789,12 @@ mod tests {
             ("worktree.create", deadline::SLOW),
             ("worktree.open", deadline::SLOW),
             ("worktree.remove", deadline::SLOW),
+            ("layout.apply", deadline::SLOW),
+            ("docker.stop", deadline::SLOW),
+            ("docker.restart", deadline::SLOW),
+            ("docker.shell", deadline::SLOW),
+            ("docker.adopt", deadline::SLOW),
+            ("docker.release", deadline::SLOW),
         ] {
             let (requests, _rx) = mpsc::channel(1);
             let link = link(requests);
@@ -1773,6 +1806,47 @@ mod tests {
             assert!(matches!(error, RelayError::NoAnswer), "{error}");
             assert_eq!(began.elapsed(), waited, "{op}");
             assert!(link.manages.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_watcher_that_joins_while_patches_land_is_given_each_hyperlink_once() {
+        let pane = "01JA/w1:p1";
+        for _ in 0..20 {
+            let (requests, _rx) = mpsc::channel(4096);
+            let link = link(requests);
+            let _first = link.watch(pane, false, 1 << 14).expect("a watcher");
+            link.grid_reset(&json!({ "pane": pane, "cols": 8, "rows": 2 }));
+            let patching = {
+                let link = link.clone();
+                std::thread::spawn(move || {
+                    for n in 0..200 {
+                        link.grid_patch(&json!({ "pane": pane, "links": [format!("https://{n}")] }));
+                    }
+                })
+            };
+            let mut joined = Vec::new();
+            while !patching.is_finished() {
+                joined.push(link.watch(pane, false, 1 << 14).expect("a watcher"));
+            }
+            patching.join().expect("the patches");
+            let want: Vec<String> = (0..200).map(|n| format!("https://{n}")).collect();
+            for mut watcher in joined {
+                let mut table = Vec::new();
+                let first = watcher.initial();
+                let rest =
+                    std::iter::from_fn(|| futures_util::FutureExt::now_or_never(watcher.recv()).flatten());
+                for event in first.into_iter().chain(rest) {
+                    match event {
+                        RemoteEvent::Update(PaneUpdate::Reset { links, .. }) => table.clone_from(&links),
+                        RemoteEvent::Update(PaneUpdate::Patch { new_links, .. }) => {
+                            table.extend(new_links.iter().cloned());
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+                assert!(table == want, "a joiner holds {table:?}");
+            }
         }
     }
 

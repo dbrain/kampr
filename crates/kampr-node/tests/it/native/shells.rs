@@ -1,7 +1,7 @@
 //! The shells an interactive Claude leaves running: who is told they ended, and what opening one
 //! reads (docs/20).
 
-use super::hooks::{Hooked, claude_args, fire_at, task_dir, tasks_under};
+use super::hooks::{Hooked, claude_args, fire_at, task_dir, tasks_in, tasks_under};
 use super::*;
 
 const TAIL: usize = 256 * 1024;
@@ -571,4 +571,92 @@ async fn a_peers_shell_is_told_and_opened_through_the_hub() {
     client.send(follow).await;
     assert_eq!(output(client, "b1").await["ended"]["ok"], true);
     assert_eq!(refused(client), None);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Temp {
+    Vars(&'static [&'static str]),
+    Settings,
+    Linked,
+    /// Under the node's own, where the environment says nothing of it.
+    Node,
+}
+
+/// Claude's own rule, read out of 2.1.330: `CLAUDE_CODE_TMPDIR`, or where `os.tmpdir()` is for
+/// the process it is, which on a Mac is not where it is for a node launchd started. Both readers of
+/// the files follow it: a foreground command's, and a background one a client opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_task_files_are_found_where_that_claude_keeps_its_temporary_files() {
+    let found: Vec<_> = [
+        Temp::Vars(&["CLAUDE_CODE_TMPDIR=mine", "TMPDIR=other"]),
+        Temp::Vars(&["TMPDIR=mine", "TMP=other"]),
+        Temp::Vars(&["TMPDIR=", "TMP=mine", "TEMP=other"]),
+        Temp::Vars(&["TMPDIR=", "TMP=", "TEMP=mine"]),
+        Temp::Settings,
+        Temp::Linked,
+        Temp::Node,
+    ]
+    .into_iter()
+    .map(|temp| tokio::spawn(task_files_found(temp)))
+    .collect();
+    for case in found {
+        case.await.unwrap();
+    }
+}
+
+async fn task_files_found(temp: Temp) {
+    let mut c = Hooked::in_env(|home| {
+        let at = |name: &str| home.join(name).display().to_string();
+        for name in ["mine", "other"] {
+            std::fs::create_dir(home.join(name)).unwrap();
+        }
+        match temp {
+            Temp::Vars(vars) => vars
+                .iter()
+                .map(|var| match var.split_once('=').unwrap() {
+                    (_, "") => var.to_string(),
+                    (key, dir) => format!("{key}={}", at(dir)),
+                })
+                .collect(),
+            Temp::Settings => {
+                let settings = json!({ "env": { "CLAUDE_CODE_TMPDIR": at("mine") } });
+                std::fs::create_dir_all(home.join(".claude")).unwrap();
+                std::fs::write(home.join(".claude/settings.json"), settings.to_string()).unwrap();
+                vec![format!("CLAUDE_CODE_TMPDIR={}", at("other"))]
+            }
+            Temp::Linked => {
+                std::os::unix::fs::symlink(home.join("mine"), home.join("link")).unwrap();
+                vec![format!("TMPDIR={}", at("link"))]
+            }
+            Temp::Node => vec![format!("TMPDIR={}", at("other"))],
+        }
+    })
+    .await;
+    let root = match temp {
+        Temp::Node => std::env::temp_dir(),
+        _ => c.home().join("mine"),
+    };
+    let dir = tasks_in(&root, &c.h.work());
+    std::fs::create_dir_all(&dir).unwrap();
+    c.watch(true).await;
+
+    fired(&mut c, stop(&["b1"])).await;
+    append(&dir.join("b1.output"), "behind\n");
+    follow(&mut c, "b1").await;
+    assert_eq!(output(&mut c.client, "b1").await["text"], "behind\n", "{temp:?}");
+
+    fired(
+        &mut c,
+        json!({
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": { "command": "make" }, "tool_use_id": "t1",
+        }),
+    )
+    .await;
+    append(&dir.join("bfront.output"), "in front\n");
+    assert_eq!(
+        output(&mut c.client, "t1").await["text"],
+        "in front\n",
+        "{temp:?}"
+    );
 }

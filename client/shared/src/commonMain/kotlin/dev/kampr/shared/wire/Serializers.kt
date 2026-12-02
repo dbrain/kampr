@@ -274,7 +274,7 @@ object TroubleFixSerializer : KSerializer<TroubleFix> {
             el is JsonObject -> {
                 val entry = el.entries.firstOrNull() ?: throw kotlinx.serialization.SerializationException("Empty trouble fix")
                 if (entry.key != "wait") throw kotlinx.serialization.SerializationException("Unknown trouble fix ${entry.key}")
-                TroubleFix.Wait(entry.value?.jsonObject?.get("until")?.jsonPrimitive?.contentOrNull.orEmpty())
+                TroubleFix.Wait(entry.value.jsonObject["until"]?.jsonPrimitive?.contentOrNull.orEmpty())
             }
 
             else -> throw kotlinx.serialization.SerializationException("Unreadable trouble fix $el")

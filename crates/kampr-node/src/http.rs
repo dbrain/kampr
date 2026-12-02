@@ -45,7 +45,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 /// the page is open and the glyph stays tofu.
 const CSP: &str = "default-src 'self'; \
      script-src 'self' 'wasm-unsafe-eval'; \
-     style-src 'self' 'sha256-2DtT88WYuzB8DiHdoLqEYkONEwxf9gqsOdTY44QuLA4='; \
+     style-src 'self' 'sha256-Hm/tualSbYtFIS/krGDX1T6/lqsNMaVM5uCgDTlC8o4='; \
      img-src 'self' data: blob:; \
      media-src 'self'; \
      font-src 'self' data: https://fonts.gstatic.com; \

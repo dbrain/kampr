@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -109,7 +111,7 @@ fun NewSheet(
     // Workspace, Tab and Worktree are one form each for both halves of the menu; this is which half
     // opened it, and so whether the op names herdr.
     var viaHerdr by remember { mutableStateOf(false) }
-    var workspaceCommand by remember { mutableStateOf(TextFieldValue()) }
+    val workspaceCommand = remember { TextFieldState() }
     // Kampr's side first wherever the machine keeps sessions; herdr's only where that is all it has.
     var herdrSide by remember(node.id) { mutableStateOf(node.herdrOn && node.native != true) }
     var pick by remember(node.id) { mutableStateOf(if (herdrSide) Pick.Workspace else Pick.Native) }
@@ -117,27 +119,27 @@ fun NewSheet(
     var ratio by remember { mutableStateOf(0.5) }
     var kind by remember { mutableStateOf<String?>(null) }
     var allKinds by remember { mutableStateOf(false) }
-    var label by remember { mutableStateOf(TextFieldValue()) }
-    var cwd by remember(pane?.cwd) { mutableStateOf(TextFieldValue(pane?.cwd.orEmpty())) }
-    var branch by remember { mutableStateOf(TextFieldValue()) }
-    var base by remember { mutableStateOf(TextFieldValue()) }
-    var sessionName by remember { mutableStateOf(TextFieldValue()) }
-    var nativeCommand by remember { mutableStateOf(TextFieldValue()) }
+    val label = remember { TextFieldState() }
+    val cwd = remember(pane?.cwd) { TextFieldState(pane?.cwd.orEmpty()) }
+    val branch = remember { TextFieldState() }
+    val base = remember { TextFieldState() }
+    val sessionName = remember { TextFieldState() }
+    val nativeCommand = remember { TextFieldState() }
     // On the desk a session is a herdr workspace as well, so it is asked for.
     var nativeDesk by remember { mutableStateOf(false) }
-    var muffitPrompt by remember { mutableStateOf(TextFieldValue()) }
+    val muffitPrompt = remember { TextFieldState() }
     var muffitTerminal by remember { mutableStateOf(true) }
-    var claudePrompt by remember { mutableStateOf(TextFieldValue()) }
+    val claudePrompt = remember { TextFieldState() }
     var stored by remember(node.id) { mutableStateOf<List<StoredConversation>?>(null) }
     var resumableAsks by remember { mutableIntStateOf(0) }
     var resumableRefusal by remember(node.id) { mutableStateOf<String?>(null) }
-    var worktreePath by remember { mutableStateOf(TextFieldValue()) }
+    val worktreePath = remember { TextFieldState() }
     var existingWorktree by remember { mutableStateOf(false) }
     val worktrees = remember(node.id) { WorktreeList() }
     var agentBeside by remember(node.id) { mutableStateOf(false) }
     var agentPane by remember(node.id) { mutableStateOf<String?>(null) }
-    var agentName by remember { mutableStateOf(TextFieldValue()) }
-    var agentFlags by remember { mutableStateOf(TextFieldValue()) }
+    val agentName = remember { TextFieldState() }
+    val agentFlags = remember { TextFieldState() }
     var keepFlags by remember { mutableStateOf(true) }
     val env = remember { mutableStateListOf<Pair<String, String>>() }
     var inFlight by remember { mutableStateOf<String?>(null) }
@@ -157,7 +159,7 @@ fun NewSheet(
     }
     LaunchedEffect(kind) {
         val chosen = kind ?: return@LaunchedEffect
-        agentFlags = TextFieldValue(agentArgs.get(chosen))
+        agentFlags.setTextAndPlaceCursorAtEnd(agentArgs.get(chosen))
         keepFlags = true
     }
 
@@ -194,7 +196,7 @@ fun NewSheet(
             !ack.ok -> refusal = ack.message ?: ack.code
 
             ack.op.startsWith("session.") -> {
-                sessionName = TextFieldValue()
+                sessionName.clearText()
                 onRefreshCaps()
             }
 
@@ -215,7 +217,7 @@ fun NewSheet(
     }
 
     // The list is for the directory typed, so it is asked again once typing settles there.
-    val resumeIn = cwd.text.trim().ifEmpty { null }
+    val resumeIn = cwd.text.toString().trim().ifEmpty { null }
     // A reconnect asks again: an ask that went out as the socket dropped is never answered.
     val live = LocalConnectionStatus.current is ConnectionStatus.Live
     LaunchedEffect(step == Step.Claude, resumeIn, live) {
@@ -248,8 +250,17 @@ fun NewSheet(
     val workspaceId = pane?.workspaceKey
     val provider = PROVIDER_HERDR.takeIf { viaHerdr }
     val kamprPane = pane?.takeIf { it.isNative }
-    val trimmedCwd = cwd.text.trim().ifEmpty { null }
-    val trimmedLabel = label.text.trim().ifEmpty { null }
+
+    // Read as the button is pressed, which can be in the same batch of input as the last key.
+    fun typed(field: TextFieldState): String? = field.text.toString().trim().ifEmpty { null }
+
+    // Offered while there is something to act on, and acting on what there is when it is pressed.
+    fun needing(read: () -> String?, act: (String) -> Unit): (() -> Unit)? = if (read() == null) {
+        null
+    } else {
+        { read()?.let(act) }
+    }
+
     // A kept session is not in a herdr container, so there is nothing of its to split beside.
     val deskAt = pane?.takeUnless { it.isNative }?.id
 
@@ -259,9 +270,9 @@ fun NewSheet(
             run(
                 ManageOp.NativeCreate(
                     nodeId,
-                    command = nativeCommand.text.trim().ifEmpty { null },
-                    cwd = trimmedCwd,
-                    label = trimmedLabel,
+                    command = typed(nativeCommand),
+                    cwd = typed(cwd),
+                    label = typed(label),
                     desk = desk,
                     at = deskAt.takeIf { desk },
                 ),
@@ -276,14 +287,14 @@ fun NewSheet(
             Pick.Native -> "Start Kampr session" to startNative
 
             Pick.Workspace -> "Create workspace" to {
-                run(ManageOp.WorkspaceCreate(nodeId, cwd = trimmedCwd, provider = PROVIDER_HERDR))
+                run(ManageOp.WorkspaceCreate(nodeId, cwd = typed(cwd), provider = PROVIDER_HERDR))
             }
 
             Pick.Split -> "Split ${direction.wire}" to (
                 pane?.let { p ->
                     {
                         splitting = p.id to direction
-                        run(ManageOp.PaneSplit(p.id, direction, ratio, trimmedCwd))
+                        run(ManageOp.PaneSplit(p.id, direction, ratio, typed(cwd)))
                     }
                 }
                 )
@@ -292,14 +303,14 @@ fun NewSheet(
                 if (agentTarget != null && kind != null) {
                     {
                         val chosen = kind!!
-                        val typed = agentFlags.text.trim()
-                        agentArgs.remember(chosen, if (keepFlags) typed.ifEmpty { null } else null)
+                        val flags = typed(agentFlags)
+                        agentArgs.remember(chosen, flags.takeIf { keepFlags })
                         run(
                             ManageOp.AgentStart(
                                 kind = chosen,
                                 at = agentTarget.id,
-                                name = agentName.text.trim().ifEmpty { null },
-                                args = parseArgs(typed),
+                                name = typed(agentName),
+                                args = parseArgs(flags.orEmpty()),
                                 provider = PROVIDER_HERDR,
                             ),
                         )
@@ -321,50 +332,43 @@ fun NewSheet(
         Step.Workspace -> "Create workspace" to {
             run(
                 if (viaHerdr) {
-                    ManageOp.WorkspaceCreate(nodeId, trimmedLabel, trimmedCwd, env.filter { it.first.isNotBlank() }.toMap(), provider = PROVIDER_HERDR)
+                    ManageOp.WorkspaceCreate(nodeId, typed(label), typed(cwd), env.filter { it.first.isNotBlank() }.toMap(), provider = PROVIDER_HERDR)
                 } else {
-                    ManageOp.WorkspaceCreate(nodeId, trimmedLabel, trimmedCwd, command = workspaceCommand.text.trim().ifEmpty { null })
+                    ManageOp.WorkspaceCreate(nodeId, typed(label), typed(cwd), command = typed(workspaceCommand))
                 },
             )
         }
 
         Step.Tab -> "Create tab" to (
             workspaceId?.takeIf { (kamprPane != null) == !viaHerdr }?.let { at ->
-                { run(ManageOp.TabCreate(at, trimmedLabel, trimmedCwd, provider)) }
+                { run(ManageOp.TabCreate(at, typed(label), typed(cwd), provider)) }
             }
             )
 
         Step.Worktree -> if (existingWorktree) {
             "Open worktree" to (
-                worktreePath.text.trim().ifEmpty { null }?.let { path ->
-                    { run(ManageOp.WorktreeOpen(nodeId, path, trimmedCwd, trimmedLabel, provider)) }
-                }
+                needing({ typed(worktreePath) }) { run(ManageOp.WorktreeOpen(nodeId, it, typed(cwd), typed(label), provider)) }
                 )
         } else {
             "Create worktree" to (
-                branch.text.trim().ifEmpty { null }?.let { b ->
-                    { run(ManageOp.WorktreeCreate(nodeId, b, base.text.trim().ifEmpty { null }, trimmedCwd, trimmedLabel, provider)) }
-                }
+                needing({ typed(branch) }) { run(ManageOp.WorktreeCreate(nodeId, it, typed(base), typed(cwd), typed(label), provider)) }
                 )
         }
 
         Step.Session -> "Start session" to (
-            sessionName.text.trim().takeIf { SESSION_NAME.matches(it) }?.let { n ->
-                { run(ManageOp.SessionCreate(nodeId, n)) }
-            }
+            needing({ typed(sessionName)?.takeIf(SESSION_NAME::matches) }) { run(ManageOp.SessionCreate(nodeId, it)) }
             )
 
         Step.Native -> "Start Kampr session" to startNative
 
         Step.Claude -> "Start conversation" to {
-            run(ManageOp.ClaudeCreate(nodeId, trimmedCwd, claudePrompt.text.trim().ifEmpty { null }))
+            run(ManageOp.ClaudeCreate(nodeId, typed(cwd), typed(claudePrompt)))
         }
 
         Step.Muffit -> {
-            val prompt = muffitPrompt.text.trim().ifEmpty { null }
-            val start: () -> Unit = { run(ManageOp.MuffitCreate(nodeId, prompt, trimmedCwd, muffitTerminal)) }
+            val start: () -> Unit = { run(ManageOp.MuffitCreate(nodeId, typed(muffitPrompt), typed(cwd), muffitTerminal)) }
             // A TUI opens on nothing; a session in the background is only its first message.
-            "Start muffit session" to start.takeIf { prompt != null || muffitTerminal }
+            "Start muffit session" to if (muffitTerminal) start else needing({ typed(muffitPrompt) }) { start() }
         }
 
         // The rows are the action: picking one is the whole step, and a button under them would
@@ -469,9 +473,7 @@ fun NewSheet(
                             pick = Pick.Agent
                         },
                         agentName = agentName,
-                        onAgentName = { agentName = it },
                         agentFlags = agentFlags,
-                        onAgentFlags = { agentFlags = it },
                         keepFlags = keepFlags,
                         onKeepFlags = { keepFlags = it },
                     )
@@ -523,8 +525,8 @@ fun NewSheet(
                     }
 
                     Step.Workspace -> Fields {
-                        LabelledField("Label", "kampr", label) { label = it }
-                        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd) { cwd = it }
+                        LabelledField("Label", "kampr", label)
+                        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd)
                         if (viaHerdr) {
                             EnvEditor(
                                 env,
@@ -534,14 +536,14 @@ fun NewSheet(
                             )
                             Note("A workspace, its directory and its variables in one call — a Claude session in this worktree with these variables is one action, not a script.")
                         } else {
-                            LabelledField("Command", "the login shell", workspaceCommand) { workspaceCommand = it }
+                            LabelledField("Command", "the login shell", workspaceCommand)
                             Note("A named group of Kampr sessions on ${node.name}, starting with one in this directory. Its tabs and splits are kept by Kampr.")
                         }
                     }
 
                     Step.Tab -> Fields {
-                        LabelledField("Label", "tests", label) { label = it }
-                        LabelledField("Directory", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd) { cwd = it }
+                        LabelledField("Label", "tests", label)
+                        LabelledField("Directory", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd)
                         Note(
                             if (workspaceId == null) {
                                 "Open a pane in a workspace first — a tab is created inside one."
@@ -560,13 +562,13 @@ fun NewSheet(
                         )
                         if (existingWorktree) {
                             if (lists) {
-                                LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd) { cwd = it }
+                                LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd)
                                 WorktreeRows(
                                     worktrees,
                                     asked = resumeIn != null,
                                     onOpen = { tree ->
                                         when (val open = tree.open) {
-                                            null -> run(ManageOp.WorktreeOpen(nodeId, tree.path, trimmedCwd, trimmedLabel, provider))
+                                            null -> run(ManageOp.WorktreeOpen(nodeId, tree.path, typed(cwd), typed(label), provider))
 
                                             else -> {
                                                 onCreated(open)
@@ -577,13 +579,13 @@ fun NewSheet(
                                     removable = ManageOp.WorktreeRemove.OP in node.ops,
                                 )
                             }
-                            LabelledField("Path", "/home/dbrain/dev/kampr-feat-x", worktreePath) { worktreePath = it }
+                            LabelledField("Path", "/home/dbrain/dev/kampr-feat-x", worktreePath)
                         } else {
-                            LabelledField("Branch", "feat/mesh-auth", branch) { branch = it }
-                            LabelledField("Base", "main", base) { base = it }
-                            LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd) { cwd = it }
+                            LabelledField("Branch", "feat/mesh-auth", branch)
+                            LabelledField("Base", "main", base)
+                            LabelledField("Repository", pane?.cwd ?: "/home/dbrain/dev/kampr", cwd)
                         }
-                        if (!ownWorkspace) LabelledField("Label", "mesh-auth", label) { label = it }
+                        if (!ownWorkspace) LabelledField("Label", "mesh-auth", label)
                         Note(
                             when {
                                 viaHerdr -> "Herdr's own git support: a worktree for the branch, and a workspace opened on it."
@@ -595,11 +597,8 @@ fun NewSheet(
 
                     Step.Native -> NativeSessionFields(
                         command = nativeCommand,
-                        onCommand = { nativeCommand = it },
                         cwd = cwd,
-                        onCwd = { cwd = it },
                         label = label,
-                        onLabel = { label = it },
                         desk = nativeDesk.takeIf { node.hasDesk },
                         onDesk = { nativeDesk = it },
                         beside = pane?.takeUnless { it.isNative }?.let(::paneTitle),
@@ -607,9 +606,7 @@ fun NewSheet(
 
                     Step.Claude -> ClaudeFields(
                         cwd = cwd,
-                        onCwd = { cwd = it },
                         prompt = claudePrompt,
-                        onPrompt = { claudePrompt = it },
                         stored = stored,
                         refusal = resumableRefusal,
                         nodeName = node.name,
@@ -617,8 +614,8 @@ fun NewSheet(
                     )
 
                     Step.Muffit -> Fields {
-                        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd) { cwd = it }
-                        LabelledField("First prompt", "tidy the parser", muffitPrompt) { muffitPrompt = it }
+                        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd)
+                        LabelledField("First prompt", "tidy the parser", muffitPrompt)
                         Toggle(
                             muffitTerminal,
                             "In a terminal",
@@ -634,8 +631,8 @@ fun NewSheet(
                     }
 
                     Step.Session -> Fields {
-                        LabelledField("Name", "agents", sessionName) { sessionName = it }
-                        if (sessionName.text.isNotEmpty() && !SESSION_NAME.matches(sessionName.text.trim())) {
+                        LabelledField("Name", "agents", sessionName)
+                        if (sessionName.text.isNotEmpty() && !SESSION_NAME.matches(sessionName.text.toString().trim())) {
                             Note("Letters, digits, - and _ only, up to 64 — the name becomes a directory and a command line.")
                         }
                         SessionList(caps?.sessions.orEmpty()) { run(ManageOp.SessionStop(nodeId, it)) }
@@ -736,16 +733,14 @@ private fun Menu(
     agentTarget: PaneInfo?,
     agentPane: String?,
     onAgentPane: (String) -> Unit,
-    agentName: TextFieldValue,
-    onAgentName: (TextFieldValue) -> Unit,
-    agentFlags: TextFieldValue,
-    onAgentFlags: (TextFieldValue) -> Unit,
+    agentName: TextFieldState,
+    agentFlags: TextFieldState,
     keepFlags: Boolean,
     onKeepFlags: (Boolean) -> Unit,
 ) {
     val compact = breakpoint == Breakpoint.Landscape
     val agent = AgentPick(
-        kinds, allKinds, kind, agentName, onAgentName, agentFlags, onAgentFlags, keepFlags,
+        kinds, allKinds, kind, agentName, agentFlags, keepFlags,
         onKeepFlags, onKind, onMoreKinds, node.name, agentPanes, agentTarget, agentPane, onAgentPane,
     )
     val extras = Extras(pane, pick, direction, ratio, sessions, { onStep(it, true) }, onPick, onDirection, onRatio)
@@ -787,10 +782,8 @@ private class AgentPick(
     val kinds: List<String>,
     val allKinds: Boolean,
     val kind: String?,
-    val name: TextFieldValue,
-    val onName: (TextFieldValue) -> Unit,
-    val flags: TextFieldValue,
-    val onFlags: (TextFieldValue) -> Unit,
+    val name: TextFieldState,
+    val flags: TextFieldState,
     val keep: Boolean,
     val onKeep: (Boolean) -> Unit,
     val onKind: (String) -> Unit,
@@ -1043,7 +1036,7 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
                 }
                 val chosen = agent.kind
                 if (agent.target != null && pick == Pick.Agent && chosen != null) {
-                    KField("Name it, or take the harness's own", agent.name, onChange = agent.onName)
+                    KField("Name it, or take the harness's own", agent.name)
                     AgentLaunch(chosen, agent)
                 }
                 KText(
@@ -1119,14 +1112,13 @@ private fun PanePick(agent: AgentPick) {
 @Composable
 private fun AgentLaunch(kind: String, agent: AgentPick) {
     val tokens = Kampr.tokens
-    val argv = parseArgs(agent.flags.text)
+    val argv = parseArgs(agent.flags.text.toString())
     val line = commandLine(kind, argv)
     val risky = argv.filter(::bypassesSafety)
     KField(
         "--flags for $kind",
         agent.flags,
         label = "Arguments for $kind",
-        onChange = agent.onFlags,
     )
     Row(
         Modifier.fillMaxWidth(),

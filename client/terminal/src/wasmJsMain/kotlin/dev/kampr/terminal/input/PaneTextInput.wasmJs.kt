@@ -321,7 +321,7 @@ internal fun focusInput(open: Boolean, yieldToText: Boolean = false) {
 // per-frame renewal held every desk tab with a pane open at the display's refresh rate.
 //
 // Standing down for a live text field is what keeps the composer usable: Compose's own text input
-// is a real `<textarea>` in this DOM, inside the shadow root `ComposeViewport` builds, where
+// is a real contenteditable in this DOM, inside the shadow root `ComposeViewport` builds, where
 // `document.activeElement` names only the host — so the walk goes down through shadow roots to
 // the element that really holds the focus. An editable element holding the focus is always someone
 // who needs the keys more than the pane does. Everything else — a button, the body, nothing at

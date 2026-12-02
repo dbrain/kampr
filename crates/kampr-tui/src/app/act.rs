@@ -193,6 +193,20 @@ impl App {
         }
     }
 
+    /// The chips last drawn for the question `pane` is asking now.
+    fn chips(&self, pane: &str) -> Option<&super::chrome::Chips> {
+        let asking = self.convo.pending(pane)?;
+        let chips = self.layout.chips.iter().find(|chips| chips.pane == pane)?;
+        (chips.id == asking.id).then_some(chips)
+    }
+
+    fn drawn_option(&self, pane: &str, key: &str) -> bool {
+        self.chips(pane).is_some_and(|chips| {
+            let mut drawn = chips.options.iter().zip(&chips.rects);
+            drawn.any(|(option, rect)| option.key == key && !rect.is_empty())
+        })
+    }
+
     /// The conversation surface gets the keyboard before the pane does, and this is the order it
     /// hands it on in: a pending prompt, then the transcript's own scrolling, then the reply box.
     ///
@@ -216,18 +230,29 @@ impl App {
             && let KeyCode::Char(c) = key.code
             && let Some(offered) = self.convo.answer(&pane, c)
         {
-            let id = self.convo.pending(&pane).and_then(|p| p.id.clone());
-            self.press(&pane, &offered, id);
+            match self.drawn_option(&pane, &offered) {
+                true => {
+                    let id = self.convo.pending(&pane).and_then(|p| p.id.clone());
+                    self.press(&pane, &offered, id);
+                }
+                false => self.note("that answer is not on screen here"),
+            }
             return true;
         }
         if worker.is_none()
             && self.composer.idle(&pane)
             && key.code == KeyCode::Enter
             && key.modifiers.is_empty()
-            && self.convo.pending(&pane).is_some_and(|p| p.multi)
+            && let Some((id, ticked)) = self
+                .convo
+                .pending(&pane)
+                .filter(|p| p.multi)
+                .map(|p| (p.id.clone(), p.options.iter().any(|o| o.chosen)))
         {
-            let id = self.convo.pending(&pane).and_then(|p| p.id.clone());
-            self.submit(&pane, id.as_deref());
+            match ticked && self.chips(&pane).is_none_or(|chips| chips.submit.is_none()) {
+                true => self.note("submit is not on screen here"),
+                false => self.submit(&pane, id.as_deref()),
+            }
             return true;
         }
         if key.modifiers == KeyModifiers::ALT
@@ -245,7 +270,15 @@ impl App {
             && let KeyCode::Char(c) = key.code
             && let Some(choice) = self.convo.hook_key(&pane, c, role)
         {
-            self.hooks(&pane, choice.act);
+            let drawn = self
+                .layout
+                .hooks
+                .iter()
+                .any(|(at, shown, rect)| *at == pane && shown.key == choice.key && !rect.is_empty());
+            match drawn {
+                true => self.hooks(&pane, choice.act),
+                false => self.note("that choice is not on screen here"),
+            }
             return true;
         }
         // **Back out of a launched conversation before the box gets the key.** A draft the

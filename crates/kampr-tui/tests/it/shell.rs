@@ -4,6 +4,7 @@
 //! counterpart for the chrome is a node that says exactly what that document says a node may
 //! say — and a fixed-size backend that renders what the operator would have seen.
 
+use crate::press::Press as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures_util::{SinkExt, StreamExt};
 use kampr_client::{Client, Event, Policy, Session, Via};
@@ -332,9 +333,9 @@ async fn a_machine_with_no_herdr_serving_native_sessions_is_not_drawn_offline() 
     assert!(!spaces.contains("herdr"), "{screen}");
     assert!(spaces.contains("○ kept"), "{screen}");
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE));
     let menu = painted(&mut app, 110, 22);
     assert!(menu.contains("this machine"), "{menu}");
     assert!(!menu.contains("No such file"), "{menu}");
@@ -458,7 +459,7 @@ async fn two_panes_from_two_hosts_stand_side_by_side() {
 
     // prefix+w opens the navigator, which is modal and takes no prefix (#289), and `space` puts
     // the highlighted pane beside the one already on screen.
-    let press = |app: &mut App, key: KeyEvent| app.key(key);
+    let press = |app: &mut App, key: KeyEvent| app.press(key);
     press(&mut app, KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     press(&mut app, KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     // spaces · comingclean · pane · workbox · pane — three steps to the peer's pane, because a node
@@ -511,10 +512,10 @@ async fn resize_mode_moves_kamprs_own_split_and_never_the_pane() {
     };
     let before = border(&even);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
     for _ in 0..4 {
-        app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE));
     }
     let wider = painted(&mut app, 120, 12);
     assert!(
@@ -551,8 +552,8 @@ async fn the_herd_view_is_one_binding_away_and_puts_blocked_first() {
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
     let screen = painted(&mut app, 120, 20);
 
     let flagged = screen
@@ -589,8 +590,8 @@ async fn the_navigator_walks_the_sidebar_and_leaves_the_panes_on_screen() {
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     let screen = painted(&mut app, 120, 20);
 
     assert!(
@@ -729,8 +730,8 @@ async fn the_help_panel_reaches_its_last_row_on_a_terminal_too_short_to_hold_it(
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
     let opened = painted(&mut app, 100, 20);
     assert!(
         opened.contains("the prefix is ctrl+b"),
@@ -746,14 +747,14 @@ async fn the_help_panel_reaches_its_last_row_on_a_terminal_too_short_to_hold_it(
     );
 
     // Any key at all used to dismiss it, so it could not be paged even once it had pages.
-    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
     let bottom = painted(&mut app, 100, 20);
     assert!(
         bottom.contains("kampr connect"),
         "and the tail is reachable, which is where the answer to \"how do I pair\" lives:\n{bottom}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(
         !painted(&mut app, 100, 20).contains("the prefix is ctrl+b"),
         "esc closes it"
@@ -802,13 +803,13 @@ async fn the_navigator_brings_the_sidebar_back_rather_than_walking_one_nobody_ca
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
     let hidden = painted(&mut app, 120, 20);
     assert!(!hidden.contains("spaces"), "the sidebar is away:\n{hidden}");
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     let opened = painted(&mut app, 120, 20);
     assert!(
         opened.contains("spaces"),
@@ -862,7 +863,7 @@ async fn on_a_narrow_screen_a_tap_opens_the_sidebar_over_the_pane_and_a_row_clos
     painted(&mut app, 45, 20);
     assert_eq!(app.layout.sidebar.width, 45);
     assert!(app.layout.panes.is_empty(), "nothing under it takes a tap");
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert!(inputs(&conn.heard().await).is_empty());
 
     let (_, row) = app
@@ -876,7 +877,7 @@ async fn on_a_narrow_screen_a_tap_opens_the_sidebar_over_the_pane_and_a_row_clos
     painted(&mut app, 45, 20);
     assert_eq!(app.focused(), Some("01JNODE/w1:p2"));
     assert_eq!(app.layout.sidebar.width, 0);
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert_eq!(
         inputs(&conn.heard().await).len(),
         1,
@@ -885,7 +886,7 @@ async fn on_a_narrow_screen_a_tap_opens_the_sidebar_over_the_pane_and_a_row_clos
 
     let button = app.layout.drawer.expect("still offered");
     tap(&mut app, &client, button);
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     painted(&mut app, 45, 20);
     assert_eq!(app.layout.sidebar.width, 0, "esc puts it away");
 }
@@ -896,8 +897,8 @@ async fn a_hidden_sidebar_is_a_click_away_on_a_wide_screen() {
     let mut fake = Fake::start().await;
     let (client, _conn, mut app) = one_shell(&mut fake).await;
     assert!(app.layout.drawer.is_none(), "not offered beside the list itself");
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
     painted(&mut app, 120, 20);
     assert_eq!(app.layout.sidebar.width, 0);
     let button = app.layout.drawer.expect("offered");
@@ -921,8 +922,8 @@ async fn a_terminal_too_narrow_for_a_sidebar_navigates_it_over_the_pane() {
     let mut app = app(&client);
 
     painted(&mut app, 50, 20);
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     let screen = painted(&mut app, 50, 20);
     assert!(screen.contains("NAVIGATE"), "the mode is open:\n{screen}");
     assert_eq!(app.layout.sidebar.width, 50, "{screen}");
@@ -1056,14 +1057,14 @@ async fn the_prefix_footer_borrows_the_pane_s_last_row_and_hands_it_straight_bac
         "{before}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     let held = painted(&mut app, 60, 12);
     assert!(
         held.lines().nth(11).is_some_and(|l| l.contains("PREFIX")),
         "the footer paints over the pane's own last row:\n{held}"
     );
 
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let after = painted(&mut app, 60, 12);
     assert!(
         after.lines().nth(11).is_some_and(|l| l.starts_with("row10")),
@@ -1227,8 +1228,8 @@ async fn a_pane_that_grows_while_scrolled_up_keeps_the_row_under_the_eye_fixed()
 
     // One page up: the anchored rows are the ones the window sits on. The bottom row is the
     // borrowed status line while a scroll is held, so the anchor is read from the window itself.
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
     let held = painted(&mut app, 60, 12);
     assert!(
         held.lines().nth(1).is_some_and(|l| l.starts_with("hist10")),
@@ -1254,8 +1255,8 @@ async fn a_pane_that_grows_while_scrolled_up_keeps_the_row_under_the_eye_fixed()
 
     // Scrolling down pages the rest of the surface, and the tail is reachable.
     for _ in 0..2 {
-        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-        app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.press(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     }
     let down = painted(&mut app, 60, 12);
     assert!(
@@ -1531,9 +1532,9 @@ async fn the_sidebar_lists_each_pane_once_and_its_order_is_a_control() {
     );
     assert_eq!(priority.matches("fix the wheel").count(), 1, "{priority}");
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let back = sidebar_of(&painted(&mut app, 120, 24));
     let (quiet_at, stuck_at) = order(&back);
     assert!(
@@ -1576,36 +1577,36 @@ async fn prefix_g_finds_a_pane_on_any_node_by_a_few_letters() {
     let start = app.focused().map(str::to_string);
     let typed = |app: &mut App, text: &str| {
         for c in text.chars() {
-            app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
     };
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
     typed(&mut app, "backfl");
     let screen = painted(&mut app, 120, 24);
     assert!(screen.contains("backfl"), "the query is on screen:\n{screen}");
     assert!(screen.contains("backfill the events"), "{screen}");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.focused(), Some("01JWORKBOX/w7:p2"));
     let after = painted(&mut app, 120, 24);
     assert!(!after.contains("backfl▏"), "enter closes it:\n{after}");
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
     typed(&mut app, "workbox");
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
         app.focused(),
         Some("01JWORKBOX/w7:p3"),
         "the machine's name matches too, and down picks the next match"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
     typed(&mut app, "tidy");
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.focused(), Some("01JWORKBOX/w7:p3"), "esc goes nowhere");
     assert_ne!(start.as_deref(), Some("01JWORKBOX/w7:p3"));
 }
@@ -1676,11 +1677,11 @@ async fn a_tab_too_big_for_a_small_terminal_is_flattened_to_a_strip() {
     );
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
-    app.key(crossterm::event::KeyEvent::new(
+    app.press(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('b'),
         crossterm::event::KeyModifiers::CONTROL,
     ));
-    app.key(crossterm::event::KeyEvent::new(
+    app.press(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('b'),
         crossterm::event::KeyModifiers::NONE,
     ));
@@ -1717,7 +1718,7 @@ async fn the_go_to_chord_opens_and_shuts_the_switcher_and_never_reaches_the_pane
         let mut fake = Fake::start().await;
         let (_client, mut conn, mut app) = one_shell(&mut fake).await;
         app.router.keys.goto = bound.map(kampr_tui::keys::Chord::of);
-        app.key(goto);
+        app.press(goto);
         assert_eq!(painted(&mut app, 120, 20).contains("┌ go to "), opens);
         assert_eq!(
             inputs(&conn.heard().await).is_empty(),
@@ -1730,7 +1731,7 @@ async fn the_go_to_chord_opens_and_shuts_the_switcher_and_never_reaches_the_pane
                 painted(&mut app, 120, 20).contains("herd▏"),
                 "a paste is the query's"
             );
-            app.key(goto);
+            app.press(goto);
             assert!(!painted(&mut app, 120, 20).contains("┌ go to "));
             assert!(
                 conn.heard()
@@ -1754,9 +1755,9 @@ async fn a_paste_goes_to_the_prompt_that_has_the_keyboard_and_never_past_it() {
     ] {
         let mut fake = Fake::start().await;
         let (_client, mut conn, mut app) = one_shell(&mut fake).await;
-        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
         for c in &opens {
-            app.key(KeyEvent::new(KeyCode::Char(*c), KeyModifiers::NONE));
+            app.press(KeyEvent::new(KeyCode::Char(*c), KeyModifiers::NONE));
         }
         let heard = conn.heard().await;
         assert!(inputs(&heard).is_empty(), "{opens:?} opens a prompt: {heard:?}");
@@ -1779,10 +1780,10 @@ async fn a_key_on_the_herd_or_fleet_screen_is_that_screens_and_esc_goes_back() {
     for open in ['H', 'F'] {
         let mut fake = Fake::start().await;
         let (_client, mut conn, mut app) = one_shell(&mut fake).await;
-        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-        app.key(KeyEvent::new(KeyCode::Char(open), KeyModifiers::SHIFT));
-        app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.press(KeyEvent::new(KeyCode::Char(open), KeyModifiers::SHIFT));
+        app.press(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         app.paste("rm -rf build");
         let screen = painted(&mut app, 120, 20);
         assert!(
@@ -1796,7 +1797,7 @@ async fn a_key_on_the_herd_or_fleet_screen_is_that_screens_and_esc_goes_back() {
                 .all(|f| f["t"] != "input" && f["t"] != "paste"),
             "shift+{open}"
         );
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.press(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!painted(&mut app, 120, 20).contains("esc back"));
     }
 }
@@ -1809,14 +1810,14 @@ async fn the_herd_screen_scrolls_to_its_cursor_and_enter_opens_the_pane_under_it
         .collect();
     let (client, _conn) = greeted(&mut fake, json!(panes)).await;
     let mut app = app(&client);
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
     painted(&mut app, 120, 12);
     assert!(app.layout.herd.iter().all(|(pane, _)| pane != "01JNODE/w1:p30"));
-    app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
     painted(&mut app, 120, 12);
     assert!(app.layout.herd.iter().any(|(pane, _)| pane == "01JNODE/w1:p30"));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.focused(), Some("01JNODE/w1:p30"));
 }
 
@@ -1877,9 +1878,9 @@ async fn a_digit_in_the_navigator_goes_to_that_machine() {
     );
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = app(&client);
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
     let screen = painted(&mut app, 120, 20);
     let at = app.picked_row().expect("the navigator is open");
     assert!(

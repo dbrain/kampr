@@ -5,15 +5,57 @@ use ratatui::text::{Line, Span};
 use super::{HookChoice, clip, keyed};
 use crate::theme::Theme;
 
+/// The line of the strip it is on, its column and its width.
+pub(super) type Chip = (u16, u16, u16);
+
 /// The strip, and where each option's key chip landed so a click can answer it.
 #[derive(Default)]
 pub(super) struct Strip {
     pub(super) lines: Vec<Line<'static>>,
-    pub(super) chips: Vec<(u16, u16)>,
-    pub(super) submit: Option<(u16, u16)>,
-    /// Which of [`Self::lines`] the chips were laid on. A row rather than a constant because the
-    /// desk line stands above the prompt and moves it.
-    pub(super) chip_row: u16,
+    pub(super) chips: Vec<Chip>,
+    pub(super) submit: Option<Chip>,
+}
+
+/// Chips laid beside each other, onto another line where the next would be cut by the edge: an option
+/// nobody can see is one no key may answer.
+struct Laid {
+    rows: Vec<Vec<Span<'static>>>,
+    x: u16,
+    width: u16,
+    ground: Style,
+}
+
+impl Laid {
+    fn new(width: u16, ground: Style) -> Self {
+        Self {
+            rows: vec![vec![Span::styled(" ", ground)]],
+            x: 1,
+            width,
+            ground,
+        }
+    }
+
+    /// Spaces that end `label` may run off the edge, and a label longer than a whole line is clipped.
+    fn chip(&mut self, key: String, label: &str, style: Style, text: Style) -> Chip {
+        let wide = |s: &str| Span::raw(s).width() as u16;
+        let key_wide = wide(&key);
+        let label = clip(label, self.width.saturating_sub(1 + key_wide).into());
+        if self.x > 1 && self.x + key_wide + wide(label.trim_end()) > self.width {
+            self.rows.push(vec![Span::styled(" ", self.ground)]);
+            self.x = 1;
+        }
+        let at = (self.rows.len() as u16 - 1, self.x, key_wide);
+        self.x += key_wide + wide(&label);
+        self.push(key, style);
+        self.push(label, text);
+        at
+    }
+
+    fn push(&mut self, text: String, style: Style) {
+        if let Some(row) = self.rows.last_mut() {
+            row.push(Span::styled(text, style));
+        }
+    }
 }
 
 /// A line the operator left at the pane's own keyboard. Dim rather than alarming: it is context for
@@ -47,8 +89,9 @@ pub(super) fn hooking(
         "stale" => " claude hooks · stale ",
         _ => " claude hooks ",
     };
-    let wide = |label: &str| (" alt+x ".len() + label.chars().count() + 3) as u16;
-    let room = width.saturating_sub(said.chars().count() as u16);
+    let columns = |s: &str| Span::raw(s).width() as u16;
+    let wide = |label: &str| columns(" alt+x ") + columns(label) + 3;
+    let room = width.saturating_sub(columns(said));
     let fits = |text: fn(&HookChoice) -> &str| offer.iter().map(|c| wide(text(c))).sum::<u16>() <= room;
     let whole = fits(|c| &c.label);
     // The chips share one `alt+` once even the short ones do not fit beside each other.
@@ -61,7 +104,7 @@ pub(super) fn hooking(
         said.to_string(),
         Style::default().fg(theme.on_accent).bg(theme.working),
     )];
-    let mut x = said.chars().count() as u16 + 1;
+    let mut x = columns(said) + 1;
     spans.push(Span::styled(
         " ".to_string(),
         Style::default().bg(theme.blocked_bg),
@@ -74,7 +117,7 @@ pub(super) fn hooking(
         };
         let key = format!("{held}{} ", choice.key);
         let label = format!(" {label}  ");
-        let chip = (key.chars().count() + label.chars().count()) as u16;
+        let chip = columns(&key) + columns(&label);
         if x + chip > width {
             break;
         }
@@ -95,8 +138,7 @@ pub(super) fn hooking(
     (Line::from(spans), chips)
 }
 
-/// The context, where there is one, stands between the question and its keys; [`Strip::chip_row`]
-/// carries out which line the chips landed on.
+/// The context, where there is one, stands between the question and its keys.
 pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<&str>) -> Strip {
     let Some(question) = pending.question.as_deref() else {
         return Strip::default();
@@ -130,24 +172,14 @@ pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<
     }
     // Only the keys the node offered. It decides whether a submit key follows, per harness —
     // claude selects on the bare digit, codex needs an Enter (#43) — so nothing is synthesised.
-    let mut spans = vec![Span::styled(
-        " ".to_string(),
-        Style::default().bg(theme.blocked_bg),
-    )];
+    let ground = Style::default().bg(theme.blocked_bg);
+    let key_style = Style::default()
+        .fg(theme.on_accent)
+        .bg(theme.accent)
+        .add_modifier(Modifier::BOLD);
+    let mut laid = Laid::new(width, ground);
     let mut chips = Vec::new();
-    let mut x = 1u16;
     for option in &pending.options {
-        let key = format!(" {} ", option.key);
-        let chip = key.chars().count() as u16;
-        chips.push((x, chip));
-        x += chip;
-        spans.push(Span::styled(
-            key,
-            Style::default()
-                .fg(theme.on_accent)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
         // A tick is drawn rather than left implicit: on a question that takes several answers the
         // node strips the checkbox out of the label to publish `chosen`, and a reader who cannot
         // see which are ticked cannot tell what pressing again would do.
@@ -157,10 +189,11 @@ pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<
             (true, false) => format!(" ☐ {}{typed}  ", option.label),
             _ => format!(" {}{typed}  ", option.label),
         };
-        x += label.chars().count() as u16;
-        spans.push(Span::styled(
-            label,
-            Style::default().fg(theme.text).bg(theme.blocked_bg),
+        chips.push(laid.chip(
+            format!(" {} ", option.key),
+            &label,
+            key_style,
+            ground.fg(theme.text),
         ));
     }
     if pending.options.is_empty() {
@@ -170,10 +203,7 @@ pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<
             "hook" => keyed("answer at the terminal", swap),
             _ => "no keys were offered".to_string(),
         };
-        spans.push(Span::styled(
-            said,
-            Style::default().fg(theme.dim).bg(theme.blocked_bg),
-        ));
+        laid.push(said, ground.fg(theme.dim));
     }
     // A press on a question taking several answers ticks a box and does not answer it, so the
     // commit is its own chip, and it is only offered once there is something to commit.
@@ -181,34 +211,19 @@ pub(super) fn prompt(pending: &Pending, theme: &Theme, width: u16, swap: Option<
     if pending.multi {
         match pending.options.iter().any(|o| o.chosen) {
             true => {
-                let chip = " enter ";
-                let wide = (chip.chars().count() + " Submit".chars().count()) as u16;
-                submit = Some((x, wide));
-                spans.push(Span::styled(
-                    chip.to_string(),
-                    Style::default()
-                        .fg(theme.on_accent)
-                        .bg(theme.accent)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                spans.push(Span::styled(
-                    " Submit".to_string(),
-                    Style::default().fg(theme.text).bg(theme.blocked_bg),
-                ));
+                let (row, x, key) = laid.chip(" enter ".into(), " Submit", key_style, ground.fg(theme.text));
+                submit = Some((row, x, key + " Submit".len() as u16));
             }
-            false => spans.push(Span::styled(
-                "· tick one, then enter submits".to_string(),
-                Style::default().fg(theme.mute).bg(theme.blocked_bg),
-            )),
+            false => laid.push("· tick one, then enter submits".into(), ground.fg(theme.mute)),
         }
     }
-    let chip_row = lines.len() as u16;
-    lines.push(Line::from(spans));
+    let first = lines.len() as u16;
+    lines.extend(laid.rows.into_iter().map(Line::from));
+    let below = |(row, x, wide): Chip| (first + row, x, wide);
     Strip {
         lines,
-        chips,
-        submit,
-        chip_row,
+        chips: chips.into_iter().map(below).collect(),
+        submit: submit.map(below),
     }
 }
 

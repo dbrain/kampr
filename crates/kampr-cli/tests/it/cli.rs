@@ -42,6 +42,10 @@ impl Cli {
         }
     }
 
+    pub(crate) fn state_dir(&self) -> &Path {
+        &self.state
+    }
+
     pub(crate) fn keep_root(&self) -> &Path {
         self.keep.path()
     }

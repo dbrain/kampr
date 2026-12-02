@@ -1,7 +1,7 @@
 use super::{PeerStdio, Reach, Refusal, hosted};
 use crate::state::Node;
 use anyhow::{Context, Result, anyhow, bail};
-use kampr_auth::{Entry, MeshRole, NodeIdentity};
+use kampr_auth::{Entry, NodeIdentity};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::PathBuf;
@@ -298,19 +298,11 @@ impl Run {
             .ok_or_else(|| anyhow!("the host node has stopped"))?;
         let pubkey = self.identity.public_hex();
         let mesh = node.auth.store().mesh();
-        if mesh.node(&pubkey).await?.is_some_and(|row| !row.active()) {
-            let why = format!("revoked here; {}", self.spec.reinstated);
+        let (id, name) = (&self.spec.node_id, &self.spec.node_name);
+        if let Err(cut_off) = mesh.enrol_hosted(&pubkey, id, name, kampr_auth::now()).await? {
+            let why = format!("{cut_off} here; {}", self.spec.reinstated);
             return Err(Refusal { why, settled: true }.into());
         }
-        mesh.enrol(
-            &pubkey,
-            &self.spec.node_id,
-            &self.spec.node_name,
-            MeshRole::Peer,
-            None,
-            kampr_auth::now(),
-        )
-        .await?;
         let secret = std::fs::read_to_string(&self.spec.key)
             .with_context(|| format!("reading {}", self.spec.key.display()))?;
         let carried = PeerStdio {

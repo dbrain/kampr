@@ -1,7 +1,10 @@
 use crate::repo;
 
 /// Files whose sessions live under the root of a harness in another file, which stops them.
-const ELSEWHERE: &[&str] = &["crates/kampr-node/tests/it/headless.rs"];
+const ELSEWHERE: &[&str] = &[
+    "crates/kampr-node/tests/it/headless.rs",
+    "crates/kampr-node/tests/it/native/ops_held.rs",
+];
 
 /// A keeper is detached, so one no test stops runs until the machine reboots.
 #[test]

@@ -1041,7 +1041,7 @@ impl Convo {
             .as_ref()
             .map(|p| prompt(p, theme, area.width, self.swap_keys.as_deref()))
             .unwrap_or_default();
-        strip.chip_row += lines.len() as u16;
+        let above = lines.len() as u16;
         lines.append(&mut strip.lines);
         strip.lines = lines;
         let rows = (strip.lines.len() as u16).min(area.height);
@@ -1067,7 +1067,7 @@ impl Convo {
         held.lay(body.width, theme, role.writes(), launch_keys.as_deref());
         let mut marks = held.paint(buf, body, pane, images, role);
         let chips = strip.chips;
-        for (row, line) in strip.lines.into_iter().enumerate() {
+        for (row, line) in strip.lines.into_iter().enumerate().take(rows.into()) {
             let y = below + row as u16;
             fill(buf, area.x, y, area.width, theme.blocked_bg);
             buf.set_line(area.x, y, &line, area.width);
@@ -1078,11 +1078,10 @@ impl Convo {
             width,
             height: 1,
         };
-        // The chips are on one known line of the strip, which is only on screen if there was room.
-        if rows > strip.chip_row {
-            marks.options = chips.into_iter().map(|chip| at(strip.chip_row, chip)).collect();
-            marks.submit = strip.submit.map(|chip| at(strip.chip_row, chip));
-        }
+        // Empty where the line it is on, or the column, is past the last there is.
+        let chip = |(row, x, width): strip::Chip| at(above + row, (x, width)).intersection(area);
+        marks.options = chips.into_iter().map(chip).collect();
+        marks.submit = strip.submit.map(chip).filter(|rect| !rect.is_empty());
         if let Some(row) = hook_row.filter(|row| rows > *row) {
             marks.hooks = offer
                 .into_iter()

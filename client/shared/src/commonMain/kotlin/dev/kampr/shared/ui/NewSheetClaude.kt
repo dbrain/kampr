@@ -3,9 +3,9 @@ package dev.kampr.shared.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.StoredConversation
@@ -19,10 +19,8 @@ internal val RESUMABLE_SETTLE = 300.milliseconds
 // the conversation; and the conversations on disk there, any of which `claude.resume` continues.
 @Composable
 internal fun ClaudeFields(
-    cwd: TextFieldValue,
-    onCwd: (TextFieldValue) -> Unit,
-    prompt: TextFieldValue,
-    onPrompt: (TextFieldValue) -> Unit,
+    cwd: TextFieldState,
+    prompt: TextFieldState,
     stored: List<StoredConversation>?,
     refusal: String?,
     nodeName: String,
@@ -30,8 +28,8 @@ internal fun ClaudeFields(
 ) {
     val tokens = Kampr.tokens
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd, onChange = onCwd)
-        LabelledField("First prompt", "optional", prompt, onChange = onPrompt)
+        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd)
+        LabelledField("First prompt", "optional", prompt)
         KText(
             "Claude on $nodeName with no terminal: a conversation whose questions are answered here. Its billing guards are checked before a word is sent.",
             tokens.type.captionSmall,

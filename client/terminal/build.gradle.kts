@@ -13,9 +13,14 @@ kotlin {
 
     android {
         namespace = "dev.kampr.terminal"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_21) }
+        withHostTest { isReturnDefaultValues = true }
     }
 
     jvm()
@@ -40,7 +45,6 @@ kotlin {
             implementation(kotlin("test"))
         }
         jvmTest.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.compose.ui.test)
             implementation(libs.kotlinx.coroutines.core)
         }

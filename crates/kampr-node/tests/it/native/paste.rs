@@ -59,5 +59,12 @@ async fn typing_held_behind_a_paste_is_bounded() {
         answer["refused"], "too much was typed while it was on its way",
         "{answer}"
     );
-    client.shows(&id, "line 1099").await;
+    client
+        .until_within("the last line typed", std::time::Duration::from_secs(60), |c| {
+            c.screen(&id)
+                .iter()
+                .any(|r| r.contains("line 1099"))
+                .then_some(())
+        })
+        .await;
 }

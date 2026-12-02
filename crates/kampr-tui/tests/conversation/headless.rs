@@ -42,7 +42,7 @@ pub(super) async fn ready(
 }
 
 pub(super) fn key(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.press(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
 pub(super) fn press(app: &mut App, c: char) {
@@ -61,7 +61,7 @@ pub(super) async fn answered(conn: &Conn, app: &mut App, ack: Value) {
 }
 
 pub(super) fn host_menu(app: &mut App) {
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     press(app, 'w');
     press(app, '.');
 }
@@ -310,8 +310,8 @@ async fn programs_to_resume_after_a_reboot_are_asked_for_listed_and_resumed_or_d
         "asked once per socket, not on every herd frame"
     );
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
     let herd = painted(&mut app, 120, 30);
     assert!(herd.contains("resume after reboot"), "{herd}");
     assert!(herd.contains("nvim -S /home/u/s.vim"), "{herd}");
@@ -359,8 +359,8 @@ async fn offering(conn: &mut Conn, app: &mut App, n: usize) {
 }
 
 fn herd_screen(app: &mut App) {
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
 }
 
 #[tokio::test]
@@ -384,12 +384,19 @@ async fn a_long_list_to_resume_is_three_rows_and_a_command_runs_only_once_it_was
     assert!(herd.contains("5 more"), "{herd}");
 
     host_menu(&mut app);
-    key(&mut app, KeyCode::Enter);
-    assert!(manages(&conn.heard().await).is_empty(), "ran before it was drawn");
-    let small = painted(&mut app, 100, 4);
+    for code in [KeyCode::Enter, KeyCode::Char('x'), KeyCode::Char('n')] {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert!(
+            manages(&conn.heard().await).is_empty(),
+            "{code:?} ran before anything was drawn"
+        );
+    }
+    painted(&mut app, 100, 40);
+    key(&mut app, KeyCode::Up);
+    let small = painted(&mut app, 100, 6);
     key(&mut app, KeyCode::Enter);
     assert!(manages(&conn.heard().await).is_empty(), "ran half read:\n{small}");
-    assert!(painted(&mut app, 100, 4).contains("command"), "and said why");
+    assert!(painted(&mut app, 100, 6).contains("command"), "and said why");
 
     let menu = painted(&mut app, 100, 40);
     assert!(
@@ -401,10 +408,9 @@ async fn a_long_list_to_resume_is_three_rows_and_a_command_runs_only_once_it_was
         "only the one picked is whole:\n{menu}"
     );
     assert!(menu.matches('x').count() >= 90, "{menu}");
-    for _ in 0..4 {
-        key(&mut app, KeyCode::Down);
+    for code in [[KeyCode::Down; 4].as_slice(), &[KeyCode::Enter]].concat() {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
-    key(&mut app, KeyCode::Enter);
     assert!(
         manages(&conn.heard().await).is_empty(),
         "the one drawn is not the one picked"
@@ -523,8 +529,8 @@ async fn a_lost_shell_is_listed_by_name_place_and_age_and_a_crash_is_asked_about
               "cwd": "/srv/app", "workspace": "My API", "ended": ended }] }),
     )
     .await;
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
     let herd = painted(&mut app, 120, 30);
     assert!(
         herd.contains("build box · My API · /srv/app · shell, ended 3h ago"),

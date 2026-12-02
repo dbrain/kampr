@@ -13,6 +13,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
 
+mod keeper;
+#[cfg(test)]
+mod tests;
+
+use keeper::KeeperWatch;
+
 const SCROLLBACK_ROWS: usize = 10_000;
 const LIVE_DEPTH: usize = 512;
 const CHUNK: usize = 64 * 1024;
@@ -26,8 +32,6 @@ const LOOK: Duration = Duration::from_millis(50);
 /// takes the terminal back.
 const CHASE_STEP: Duration = Duration::from_millis(10);
 const CHASE_FOR: Duration = Duration::from_secs(1);
-/// A keeper systemd restarts is back within one second and takes the terminal up again.
-const RETAKEN: Duration = Duration::from_secs(4);
 const CLAIMED: Duration = Duration::from_secs(2);
 /// Claude's and codex's spinners repaint several times a second, so a working harness never goes
 /// this long without output; a prompt that is only blinking its cursor writes nothing at all.
@@ -55,6 +59,7 @@ pub(crate) struct Live {
     resume: Option<Resume>,
     closing: Arc<AtomicBool>,
     intake: Mutex<Option<Arc<Intake>>>,
+    keepers: KeeperWatch,
 }
 
 #[derive(Default)]
@@ -142,6 +147,17 @@ impl Live {
         token: Option<kampr_core::resume::Token>,
         closing: Arc<AtomicBool>,
     ) -> Arc<Self> {
+        Self::start_watching(dir, topology, resume, token, closing, KeeperWatch::default())
+    }
+
+    fn start_watching(
+        dir: SessionDir,
+        topology: watch::Sender<u64>,
+        resume: Option<Resume>,
+        token: Option<kampr_core::resume::Token>,
+        closing: Arc<AtomicBool>,
+        keepers: KeeperWatch,
+    ) -> Arc<Self> {
         let (cols, rows) = size_of(&dir);
         let holder = dir.size().map_or_else(|| "spawn".to_string(), |s| s.holder);
         let typed_at_report = read_at(&dir);
@@ -176,6 +192,7 @@ impl Live {
             intake: Mutex::new(intake),
             resume,
             closing,
+            keepers,
         });
         let tail = live.clone();
         std::thread::Builder::new()
@@ -515,7 +532,7 @@ impl Live {
                         activity.look = Some(now);
                     }
                     if kept && let Some((pid, _)) = keeper.take() {
-                        self.activity.lock().unwrap().orphan = Some((pid, now + RETAKEN));
+                        self.activity.lock().unwrap().orphan = Some((pid, now + self.keepers.retaken));
                     }
                 }
                 Err(e) => {
@@ -550,39 +567,45 @@ impl Live {
         }
     }
 
-    /// One that died before it was watched has nobody to say so.
+    /// One that died before it was watched has nobody to say so, nor has one that is still listed and
+    /// cannot be watched any more.
     fn watch_keeper(&self) -> Option<(u32, kampr_watch::Exit)> {
         let pid = self.dir.keeper()?.keeper;
-        if self.dir.kept()
-            && let Some(exit) = kampr_watch::Exit::open(pid).ok().flatten()
-        {
+        if self.dead_already(pid) {
+            return None;
+        }
+        let kept = (self.keepers.kept)(&self.dir);
+        if kept && let Some(exit) = (self.keepers.open)(pid) {
             return Some((pid, exit));
         }
-        let typed = self.master.lock().unwrap().is_some();
-        if typed && self.dir.alive() && !self.dir.kept() {
+        if kept || (self.master.lock().unwrap().is_some() && self.dir.alive()) {
             let mut activity = self.activity.lock().unwrap();
-            activity.orphan.get_or_insert((pid, Instant::now() + RETAKEN));
+            activity
+                .orphan
+                .get_or_insert((pid, Instant::now() + self.keepers.retaken));
         }
         None
+    }
+
+    /// Its end has been announced, and would be again at once by one a Mac still lists.
+    fn dead_already(&self, pid: u32) -> bool {
+        let activity = self.activity.lock().unwrap();
+        activity.orphan.is_some_and(|(dead, _)| dead == pid)
     }
 
     /// With its keeper gone for good nothing reads what the program writes, and the master this
     /// node typed through is all that keeps its terminal from hanging up.
     fn let_go_of_an_orphan(&self) {
-        let dead = {
+        {
             let mut activity = self.activity.lock().unwrap();
-            let Some((dead, _)) = activity.orphan.filter(|(_, at)| *at <= Instant::now()) else {
+            if !activity.orphan.is_some_and(|(_, at)| at <= Instant::now()) {
                 return;
-            };
-            activity.orphan = None;
-            dead
-        };
-        // It is either a successor, whose end is watched in its turn, or the one that died, which a
-        // Mac lists as running for as long as its exit takes.
-        if self.dir.kept() {
-            if self.dir.keeper().is_some_and(|k| k.keeper == dead) {
-                self.activity.lock().unwrap().orphan = Some((dead, Instant::now() + RETAKEN));
             }
+            activity.orphan = None;
+        }
+        // It is either a successor or the one that died, which a Mac lists as running for as long as
+        // its exit takes, and the clock's next turn watches the one and gives the other longer.
+        if (self.keepers.kept)(&self.dir) {
             return;
         }
         *self.master.lock().unwrap() = None;

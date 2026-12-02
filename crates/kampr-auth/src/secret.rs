@@ -187,6 +187,20 @@ mod tests {
         );
     }
 
+    // Recovery codes and join codes outlive an upgrade in the store as these digests, so a KDF
+    // library that answered differently would strand every one of them. Read from argon2 0.5.3.
+    #[tokio::test]
+    async fn a_stored_code_digest_survives_a_kdf_upgrade() {
+        assert_eq!(
+            pairing_digest("ABCD2345".into()).await.unwrap(),
+            "c4253ed78beb518ecca3bbfbb98b8ca3ffc3adcfabfb82959bec12028e5cad09"
+        );
+        assert_eq!(
+            recovery_digest("ABCD2345".into()).await.unwrap(),
+            "b291d7a3ebd3e49a47b42ed0339ecb2f25d0f79575e13befba3373126706c53c"
+        );
+    }
+
     #[test]
     fn digest_is_stable_and_not_the_secret() {
         assert_eq!(digest("kmp_abc"), digest("kmp_abc"));

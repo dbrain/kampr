@@ -3,9 +3,9 @@ package dev.kampr.shared.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 
@@ -13,21 +13,18 @@ import dev.kampr.shared.theme.Kampr
 // is offered only where the machine has one.
 @Composable
 internal fun NativeSessionFields(
-    command: TextFieldValue,
-    onCommand: (TextFieldValue) -> Unit,
-    cwd: TextFieldValue,
-    onCwd: (TextFieldValue) -> Unit,
-    label: TextFieldValue,
-    onLabel: (TextFieldValue) -> Unit,
+    command: TextFieldState,
+    cwd: TextFieldState,
+    label: TextFieldState,
     desk: Boolean?,
     onDesk: (Boolean) -> Unit,
     beside: String?,
 ) {
     val tokens = Kampr.tokens
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        LabelledField("Command", "the login shell", command, onChange = onCommand)
-        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd, onChange = onCwd)
-        LabelledField("Label", "build", label, onChange = onLabel)
+        LabelledField("Command", "the login shell", command)
+        LabelledField("Directory", "/home/dbrain/dev/kampr", cwd)
+        LabelledField("Label", "build", label)
         if (desk != null) {
             Toggle(
                 desk,

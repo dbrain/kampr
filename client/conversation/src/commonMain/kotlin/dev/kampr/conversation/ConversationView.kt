@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
@@ -44,7 +45,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.files.LocalHeldBytes
@@ -59,10 +59,13 @@ import dev.kampr.shared.model.newSendId
 import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.wallClockMillis
+import dev.kampr.shared.platform.LocalDropArea
 import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.platform.PastedFiles
+import dev.kampr.shared.platform.dropArea
 import dev.kampr.shared.platform.filePickAvailable
 import dev.kampr.shared.platform.pickFile
+import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.CommandHook
@@ -70,10 +73,12 @@ import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalConnectionStatus
+import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalMosaicCell
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
+import dev.kampr.shared.ui.OnTyped
 import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.Surface
@@ -369,7 +374,9 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         pane.pending?.question == null
     val typing by rememberUpdatedState(mirroring)
     // A worker's box takes no files, and one pasted into it is not the pane's own.
-    PastedFiles(!io.readOnly) { picked -> if (opened.isEmpty()) attach(pane, io, picked, typing) }
+    val dropped = LocalDropArea.current ?: rememberDropArea()
+    val covered = LocalCovered.current || sessionOpen || usageOpen || taskSheet != null || opened.isNotEmpty()
+    PastedFiles(!io.readOnly, covered, dropped, io.takesDrops) { picked -> attach(pane, io, picked, typing) }
     val held = LocalHeldBytes.current
     val openPlace = LocalOpenPlace.current
 
@@ -590,7 +597,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     }
 
     CompositionLocalProvider(LocalOpenSub provides openSub) {
-        BoxWithConstraints(modifier) {
+        BoxWithConstraints(modifier.dropArea(dropped)) {
             SideEffect { breakpoint = breakpointOf(maxWidth, maxHeight) }
             // The reply box keeps its room over the line above it: a rotated phone with its keys up has
             // none to spare. Beside a question the line has less, so its answers stay on the screen.
@@ -1122,7 +1129,8 @@ private fun SearchBar(
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier) {
     val tokens = Kampr.tokens
-    var value by remember { mutableStateOf(TextFieldValue(query)) }
+    val field = remember { TextFieldState(query) }
+    OnTyped(field) { _, now -> onQuery(now) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val pill = RoundedCornerShape(tokens.radii.sm)
@@ -1132,13 +1140,9 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modi
             .edge(tokens.card, pill)
             .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
-        if (value.text.isEmpty()) KText("search the transcript", tokens.type.caption, tokens.color.mute)
+        if (field.text.isEmpty()) KText("search the transcript", tokens.type.caption, tokens.color.mute)
         BasicTextField(
-            value = value,
-            onValueChange = {
-                value = it
-                onQuery(it.text)
-            },
+            state = field,
             modifier = Modifier.fillMaxWidth().focusRequester(focus).named("Search the transcript"),
             textStyle = tokens.type.caption.copy(color = tokens.color.text),
             cursorBrush = SolidColor(tokens.color.accent),

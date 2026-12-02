@@ -9,6 +9,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+mod dir;
+
+use dir::TaskDir;
+
 /// The most of one file that is sent at once: its tail.
 const TAIL: u64 = 256 * 1024;
 
@@ -17,18 +21,15 @@ const OPEN: usize = 8;
 
 const GONE: &str = "its output is gone";
 
-/// Where Claude writes them: `<tmp>/claude-<uid>/<cwd-slug>/<session>/tasks`, never beside the
-/// transcript (#649, #310), whose parent names the `<cwd-slug>` and whose stem is the `<session>`.
-pub(super) fn dir(transcript: &Path) -> PathBuf {
-    std::env::temp_dir()
-        .join(format!("claude-{}", rustix::process::getuid().as_raw()))
-        .join(transcript.parent().and_then(Path::file_name).unwrap_or_default())
-        .join(transcript.file_stem().unwrap_or_default())
-        .join("tasks")
+/// The transcript the files go with, and the Claude writing both.
+pub(super) struct Writer {
+    pub transcript: PathBuf,
+    pub pid: Option<u32>,
 }
 
 #[derive(Default)]
 pub(super) struct Shells {
+    dir: TaskDir,
     /// A foreground command's file, by its stem: streamed unasked under the call it runs for.
     bound: HashMap<String, Bound>,
     opened: Vec<Opened>,
@@ -68,9 +69,10 @@ impl Shells {
     }
 
     /// What the shells a reader opened have grown by, and the end of those that have one.
-    pub async fn read(&mut self, dir: Option<PathBuf>, facts: Facts) -> Vec<Update> {
+    pub async fn read(&mut self, writer: Option<Writer>, facts: Facts) -> Vec<Update> {
         self.off(move |shells| {
-            let Shells { bound, opened } = shells;
+            let Shells { dir, bound, opened } = shells;
+            let dir = writer.map(|w| dir.find(&w.transcript, w.pid));
             let mut said = Vec::new();
             opened.retain_mut(|one| {
                 let running = bound
@@ -88,8 +90,12 @@ impl Shells {
 
     /// The foreground commands' files. One is taken up for the one tool in flight it was written
     /// after (#649), and let go when that tool comes back.
-    pub async fn tick(&mut self, dir: PathBuf, facts: Facts) -> Vec<Update> {
-        self.off(move |shells| shells.look(&dir, &facts)).await
+    pub async fn tick(&mut self, writer: Writer, facts: Facts) -> Vec<Update> {
+        self.off(move |shells| {
+            let dir = shells.dir.find(&writer.transcript, writer.pid);
+            shells.look(&dir, &facts)
+        })
+        .await
     }
 
     async fn off(&mut self, read: impl FnOnce(&mut Self) -> Vec<Update> + Send + 'static) -> Vec<Update> {

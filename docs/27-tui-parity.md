@@ -127,3 +127,9 @@ confirm sentence. Host menu (navigate mode `.`): `c` Claude without a terminal (
 `enter`, then a first prompt and `enter`, or `↓` to a stored conversation and `enter`), `↑`/`↓`
 over the records to resume (three at a time, the picked one's command in full under them), `enter`
 resume, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.
+
+A key never runs a row that is out of sight. In a menu, a host menu or the go-to box taller than the
+screen, a letter or digit whose row is scrolled away brings it into view and marks it, and the same key
+again runs it. No key runs a row before the menu has been drawn. A question's options take a second
+line where they do not fit on one, and a key answers only an option, a submit or a hooks choice that
+is on screen.

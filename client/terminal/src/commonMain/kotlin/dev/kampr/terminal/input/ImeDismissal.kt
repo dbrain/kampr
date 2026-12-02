@@ -17,7 +17,7 @@ fun ImeDismissal(session: PaneSession) {
     val up = LocalSafeArea.current.ime > 0.dp
     val wasUp = remember { mutableStateOf(false) }
     LaunchedEffect(up) {
-        if (wasUp.value && !up) session.closeKeyboard()
+        if (wasUp.value && !up) session.keyboardFell()
         wasUp.value = up
     }
 }

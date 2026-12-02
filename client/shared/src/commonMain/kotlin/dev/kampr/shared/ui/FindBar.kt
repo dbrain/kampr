@@ -51,7 +51,7 @@ fun FindSheet(
                     modifier = Modifier.weight(1f),
                     style = tokens.type.body,
                     label = "What to look for in this pane's whole scrollback",
-                    onSubmit = { onSearch(query) },
+                    onSubmit = onSearch,
                     onText = { query = it },
                 )
                 CommandButton("Search", { onSearch(query) }, KamprIcons.search, primary = true, label = "Search this pane's whole scrollback")

@@ -1,6 +1,7 @@
 //! Worktrees, a pane cleared, and where a Kampr session stands: offered only by a node that takes
 //! the op, and sent addressed at what the operator picked.
 
+use crate::press::Press as _;
 use crate::shell::{Conn, Fake, painted, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{Client, Event};
@@ -42,12 +43,12 @@ pub(crate) async fn desk(ops: Value) -> (Arc<Client>, Conn, App) {
 }
 
 pub(crate) fn key(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.press(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
 fn menu(app: &mut App) -> String {
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT));
     painted(app, W, H)
 }
 

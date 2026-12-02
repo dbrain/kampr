@@ -56,18 +56,18 @@ pub(crate) fn target_dir() -> PathBuf {
 /// are uplifted to, so the test binary's path says only which profile (and triple) to look in.
 fn artifact_dir(exe: &Path, target: &Path) -> PathBuf {
     let dir = exe.parent().expect("a build directory");
-    let profile = if dir.ends_with("deps") {
-        dir.parent().unwrap_or(dir)
-    } else {
-        dir
-    };
-    match profile
+    match dir
         .ancestors()
         .find(|d| d.join("CACHEDIR.TAG").is_file())
-        .and_then(|root| profile.strip_prefix(root).ok())
+        .and_then(|root| dir.strip_prefix(root).ok())
     {
-        Some(rel) => target.join(rel),
-        None => profile.to_path_buf(),
+        Some(rel) => target.join(
+            rel.iter()
+                .take_while(|part| *part != "deps" && *part != "build")
+                .collect::<PathBuf>(),
+        ),
+        None if dir.ends_with("deps") => dir.parent().unwrap_or(dir).to_path_buf(),
+        None => dir.to_path_buf(),
     }
 }
 
@@ -106,6 +106,12 @@ mod tests {
             (target.join("debug/deps/it-0123"), "debug"),
             (build.join("debug/deps/it-0123"), "debug"),
             (build.join("release/deps/it-0123"), "release"),
+            (target.join("debug/build/kampr-node/0123/out/it-0123"), "debug"),
+            (build.join("release/build/kampr-node/0123/out/it-0123"), "release"),
+            (
+                build.join("x86_64-unknown-linux-musl/debug/build/kampr-node/0123/out/it-0123"),
+                "x86_64-unknown-linux-musl/debug",
+            ),
             (
                 build.join("x86_64-unknown-linux-musl/debug/deps/it-0123"),
                 "x86_64-unknown-linux-musl/debug",

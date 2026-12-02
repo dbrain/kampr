@@ -55,6 +55,7 @@ class EnvEditorTest {
     fun a_variable_value_comes_out_in_the_order_it_was_typed() = runComposeUiTest {
         val rows = rows("PATH" to "")
         for (ch in "/usr/bin") onNodeWithContentDescription("Value of PATH").performTextInput(ch.toString())
+        waitForIdle()
         assertEquals("/usr/bin", rows[0].second)
     }
 
@@ -77,6 +78,7 @@ class EnvEditorTest {
         val rows = rows("PTH" to "")
         onNodeWithContentDescription(NAME).performTextInputSelection(TextRange(1))
         onNodeWithContentDescription(NAME).performTextInput("A")
+        waitForIdle()
         assertEquals("PATH", rows[0].first)
     }
 }

@@ -336,11 +336,12 @@ fun GlyphAction(
     target: Dp,
     modifier: Modifier = Modifier,
     chip: Dp = 28.dp,
+    width: Dp = target,
     onClick: () -> Unit,
 ) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.sm)
-    Box(modifier.size(target).action(label, onClick), contentAlignment = Alignment.Center) {
+    Box(modifier.size(width, target).action(label, onClick), contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(chip).background(tokens.color.raise, shape).edge(tokens.card, shape),
             contentAlignment = Alignment.Center,

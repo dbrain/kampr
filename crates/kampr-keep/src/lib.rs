@@ -1,5 +1,5 @@
-#[cfg(any(target_os = "macos", test))]
-mod boot;
+#[doc(hidden)]
+pub mod boot;
 mod ctl;
 mod dir;
 mod keeper;

@@ -342,7 +342,7 @@ fun NodeHeader(group: NodeGroup, ctx: HerdRowsCtx, padding: PaddingValues) {
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             AreaTabs(group, ctx)
-            QuickSessionAction(node, ctx.look.control)
+            QuickSessionAction(node, ctx.look.control, width = ctx.look.controlWidth)
             NodeOverflow(group, ctx)
         }
     }

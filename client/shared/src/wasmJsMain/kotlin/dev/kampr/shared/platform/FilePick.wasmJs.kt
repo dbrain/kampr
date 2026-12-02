@@ -2,6 +2,7 @@ package dev.kampr.shared.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.serialization.json.Json
@@ -67,7 +68,7 @@ private fun jsPick(): Promise<JsString?> = js(
 // They are capture-phase listeners so that they see the event before Compose's own, and a paste
 // loses its default **only** when it carried files — a file copied in a file manager also puts its
 // name on the clipboard as text, and pasting that name into the reply box is not what the operator
-// asked for. Nothing here stops propagation: a clipboard carrying both is still Compose's to read.
+// asked for. A paste's propagation is not stopped: a clipboard carrying both is still Compose's to read.
 private var watching = false
 
 internal actual fun watchPastes() {
@@ -77,12 +78,13 @@ internal actual fun watchPastes() {
         if (carriesFiles(event)) pasteTarget()?.let { take -> takeFiles(event, take) }
     }, true)
     window.addEventListener("dragover", { event ->
-        if (carriesFiles(event)) refuseDefault(event, if (pasteTarget() == null) "none" else "copy")
+        if (carriesFiles(event)) answerDrag(event, if (draggedOver(placeOf(event))) "copy" else "none")
     }, true)
+    window.addEventListener("dragleave", { event -> if (leavesThePage(event)) dragLeft() }, true)
     window.addEventListener("drop", { event ->
         if (carriesFiles(event)) {
             event.preventDefault()
-            pasteTarget()?.let { take -> takeFiles(event, take) }
+            droppedAt(placeOf(event))?.let { take -> takeFiles(event, take) }
         }
     }, true)
 }
@@ -90,6 +92,35 @@ internal actual fun watchPastes() {
 private fun takeFiles(event: Event, take: (PickedFile) -> Unit) {
     if (readFiles(event) { answer -> pickedFrom(answer)?.let(take) }) event.preventDefault()
 }
+
+private external interface Place : JsAny {
+    val x: Double
+    val y: Double
+}
+
+private fun placeOf(event: Event): Offset? = canvasPlace(event)?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+
+// In the pixels Compose lays out in, which are the canvas's own: its box is in the page's, so the
+// two together are the display's scale, the browser's zoom and whatever the page does to the canvas.
+private fun canvasPlace(event: Event): Place? = js(
+    """
+    (function () {
+      var canvas = null;
+      event.composedPath().some(function (at) {
+        canvas = at.tagName === 'CANVAS' ? at : at.querySelector && at.querySelector('canvas');
+        return canvas;
+      });
+      var box = canvas && canvas.getBoundingClientRect();
+      if (!box || !box.width || !box.height) return null;
+      return {
+        x: (event.clientX - box.left) * canvas.width / box.width,
+        y: (event.clientY - box.top) * canvas.height / box.height
+      };
+    })()
+    """,
+)
+
+private fun leavesThePage(event: Event): Boolean = js("!event.relatedTarget")
 
 private fun carriesFiles(event: Event): Boolean = js(
     """
@@ -100,8 +131,10 @@ private fun carriesFiles(event: Event): Boolean = js(
     """,
 )
 
-private fun refuseDefault(event: Event, effect: String) {
-    js("(function () { event.preventDefault(); event.dataTransfer.dropEffect = effect; })()")
+// Compose answers every drag over its canvas with "move", and the last word is what the browser
+// shows: a drag it says it will move is one the page cannot refuse.
+private fun answerDrag(event: Event, effect: String) {
+    js("(function () { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = effect; })()")
 }
 
 private fun readFiles(event: Event, done: (String) -> Unit): Boolean = js(

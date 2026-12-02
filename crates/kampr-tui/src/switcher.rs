@@ -6,6 +6,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+use std::cell::Cell;
+use std::ops::Range;
 
 const MAX_SHOWN: usize = 12;
 const COMMANDS: &str = ">";
@@ -38,6 +40,8 @@ pub struct Item {
 pub struct Switcher {
     query: Option<Field>,
     at: usize,
+    /// The rows there were to draw items on: none before it has been drawn, when no key picks one.
+    room: Cell<usize>,
 }
 
 pub enum Went {
@@ -50,6 +54,7 @@ impl Switcher {
     pub fn open(&mut self) {
         self.query = Some(Field::default());
         self.at = 0;
+        self.room.set(0);
     }
 
     /// The same box, already past the `>` that turns it over to the commands.
@@ -82,7 +87,7 @@ impl Switcher {
     }
 
     pub fn key(&mut self, key: KeyEvent, items: &[Item]) -> Went {
-        let Some(query) = self.query.as_mut() else {
+        let Some(query) = self.query.as_ref() else {
             return Went::Stayed;
         };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -94,16 +99,25 @@ impl Switcher {
         {
             let n = c as usize - '1' as usize;
             let picked = matches(query.text(), items).get(n).map(|item| item.to.clone());
-            if picked.is_some() {
-                self.query = None;
-            }
-            return picked.map_or(Went::Stayed, Went::To);
+            let shown = self.shown().contains(&n);
+            return match picked {
+                Some(to) if shown => {
+                    self.query = None;
+                    Went::To(to)
+                }
+                Some(_) => {
+                    self.at = n;
+                    Went::Stayed
+                }
+                None => Went::Stayed,
+            };
         }
         match key.code {
             KeyCode::Esc => {
                 self.query = None;
                 return Went::Closed;
             }
+            KeyCode::Enter if self.room.get() == 0 => return Went::Stayed,
             KeyCode::Enter => {
                 let picked = matches(query.text(), items)
                     .get(self.at)
@@ -116,16 +130,22 @@ impl Switcher {
             KeyCode::Down | KeyCode::Tab => self.at += 1,
             KeyCode::Char('n') if ctrl => self.at += 1,
             _ => {
-                let before = query.text().to_string();
-                query.key(key);
-                if query.text() != before {
-                    self.at = 0;
+                if let Some(query) = self.query.as_mut() {
+                    let before = query.text().to_string();
+                    query.key(key);
+                    if query.text() != before {
+                        self.at = 0;
+                    }
                 }
             }
         }
-        let found = matches(query.text(), items).len();
-        self.at = self.at.min(found.saturating_sub(1));
+        let query = self.query.as_ref().map_or("", Field::text);
+        self.at = self.at.min(matches(query, items).len().saturating_sub(1));
         Went::Stayed
+    }
+
+    fn shown(&self) -> Range<usize> {
+        crate::popup::shown(0, self.at, self.room.get().min(MAX_SHOWN))
     }
 
     /// The box it drew and the row each item is on, for the pointer.
@@ -139,11 +159,13 @@ impl Switcher {
         let query = self.query.as_ref()?;
         let found = matches(query.text(), items);
         let width = area.width.saturating_sub(4).min(72);
-        let shown = found.len().clamp(1, MAX_SHOWN);
-        let height = (shown as u16 + 3).min(area.height);
-        if width < 20 || height < 4 {
+        let drawn = width >= 20 && area.height >= 4;
+        self.room.set(if drawn { area.height as usize - 3 } else { 0 });
+        if !drawn {
             return None;
         }
+        let shown = self.shown();
+        let height = found.len().clamp(1, shown.len()) as u16 + 3;
         let popup = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + area.height.saturating_sub(height) / 3,
@@ -151,7 +173,6 @@ impl Switcher {
             height,
         };
         let inner = width.saturating_sub(2) as usize;
-        let top = self.at.saturating_sub(shown - 1);
         let mut rows = Vec::new();
         let mut lines = vec![Line::from(vec![
             Span::styled(" › ", Style::default().fg(t.accent).bg(t.surface)),
@@ -169,7 +190,7 @@ impl Switcher {
                 Style::default().fg(t.mute).bg(t.surface),
             )));
         }
-        for (i, item) in found.iter().enumerate().skip(top).take(shown) {
+        for (i, item) in found.iter().enumerate().skip(shown.start).take(shown.len()) {
             let ground = match i == self.at {
                 true => t.accent_soft,
                 false => t.surface,

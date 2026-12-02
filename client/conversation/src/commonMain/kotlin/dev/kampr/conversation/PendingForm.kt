@@ -38,7 +38,7 @@ internal fun PendingForm(
     val tokens = Kampr.tokens
     val texts = remember(fields) { mutableStateMapOf<String, String>() }
     val check = formCheck(fields, texts)
-    val send = { check.values?.takeIf { enabled }?.let(onSend) ?: Unit }
+    val send = { formCheck(fields, texts).values?.takeIf { enabled }?.let(onSend) ?: Unit }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         // The fields scroll and the Send under them does not: a form taller than the card it is in
         // would otherwise scroll its own Send out of sight.
@@ -59,7 +59,7 @@ internal fun PendingForm(
                                 hint = typeHint(field),
                                 text = texts[field.name].orEmpty(),
                                 label = "Form field: ${field.label}",
-                                onSubmit = send,
+                                onSubmit = { send() },
                             ) { texts[field.name] = it }
                         }
                     } else {

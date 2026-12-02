@@ -10,16 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.endpointFrom
@@ -50,15 +47,16 @@ fun ConnectPanel(
     modifier: Modifier = Modifier,
 ) {
     val tokens = Kampr.tokens
-    var address by rememberSaveable(current?.baseUrl, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(current?.baseUrl.orEmpty())) }
+    val address = rememberSaveable(current?.baseUrl, saver = TextFieldState.Saver) { TextFieldState(current?.baseUrl.orEmpty()) }
     // Deliberately empty rather than pre-filled with the stored token: a blank code means "keep
     // the enrolment I already have", which is what editing the address alone must not throw away.
     // A code carried in on a scanned link is the one exception — it is what the scan was for.
-    var code by rememberSaveable(offeredCode, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(offeredCode.orEmpty())) }
+    val code = rememberSaveable(offeredCode, saver = TextFieldState.Saver) { TextFieldState(offeredCode.orEmpty()) }
 
-    val target = endpointFrom(address.text, code.text)
+    val aimed = { endpointFrom(address.text.toString(), code.text.toString()) }
+    val target = aimed()
     val dial = {
-        endpointFrom(address.text, code.text)?.let(onConnect)
+        aimed()?.let(onConnect)
         Unit
     }
 
@@ -80,14 +78,14 @@ fun ConnectPanel(
                 address,
                 label = "Node address",
                 keyboard = ADDRESS_KEYS,
-                onSubmit = dial,
-            ) { address = it }
+                onSubmit = { dial() },
+            )
             // The scheme is inferred from the shape of the host, so it is printed back rather
             // than applied silently: a wrong guess has to be one the operator can see.
-            if (target != null && target.baseUrl != address.text.trim()) {
+            if (target != null && target.baseUrl != address.text.toString().trim()) {
                 KText("Connects to ${target.baseUrl}", tokens.type.meta, tokens.color.mute)
             }
-            RecentAddresses(recent) { address = TextFieldValue(it, TextRange(it.length)) }
+            RecentAddresses(recent) { address.setTextAndPlaceCursorAtEnd(it) }
             // The code is eight characters and the node is what fixed the number, so a field
             // holding a whole one has nothing left to ask: it dials. Edge-triggered on the edit,
             // never on the value — a complete code that arrived off the camera is armed, not
@@ -97,12 +95,9 @@ fun ConnectPanel(
                 code,
                 label = "Pairing code, only when pairing",
                 keyboard = CODE_KEYS,
-                onSubmit = dial,
-            ) { edited ->
-                val whole = !pairingCodeComplete(code.text) && pairingCodeComplete(edited.text)
-                code = edited
-                if (whole) endpointFrom(address.text, edited.text)?.let(onConnect)
-            }
+                onSubmit = { dial() },
+            )
+            OnTyped(code) { was, now -> if (!pairingCodeComplete(was) && pairingCodeComplete(now)) dial() }
             if (error != null) {
                 Row(
                     Modifier
@@ -134,7 +129,7 @@ fun ConnectPanel(
                 if (onPasskey != null) {
                     QuietAction(
                         "Use a passkey",
-                        { target?.let { onPasskey(it.copy(token = null)) } },
+                        { aimed()?.let { onPasskey(it.copy(token = null)) } },
                         Modifier.weight(1f),
                         tokens.type.button,
                         vertical = 12.dp,
@@ -144,7 +139,7 @@ fun ConnectPanel(
                 }
                 PrimaryAction(
                     "Connect",
-                    { target?.let(onConnect) },
+                    dial,
                     Modifier.weight(1f),
                     tokens.type.button,
                     12.dp,

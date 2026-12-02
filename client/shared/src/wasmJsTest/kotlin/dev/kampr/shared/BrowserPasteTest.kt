@@ -113,10 +113,11 @@ private class Panes(scope: TestScope, keyed: Boolean) {
     var shown by mutableStateOf(emptyList<Pair<String, Boolean>>())
     val got = mutableListOf<Pair<String, PickedFile>>()
     var busy: CompletableDeferred<Unit>? = null
+    var covered by mutableStateOf(emptySet<String>())
     private val page = HandDrivenPage(scope) {
         shown.forEachIndexed { at, (name, takes) ->
             key(if (keyed) name else at) {
-                PastedFiles(takes) {
+                PastedFiles(takes, name in covered) {
                     got += name to it
                     busy?.await()
                 }
@@ -257,6 +258,40 @@ class BrowserPasteTest {
         wait(READ_MS)
         show("b" to true)
         assertEquals(emptyList(), arrived())
+    }
+
+    // The surface beside it is not what the sheet was over, and is not where the paste was meant.
+    @Test
+    fun aPasteAtACoveredPaneIsNeitherItsNorItsNeighbours() = onAPage {
+        show("a" to true, "b" to true)
+        covered = setOf("b")
+        settle()
+        assertFalse(pasteFiles("x.png", "image/png", "ten"), "a paste nothing takes was swallowed")
+        assertTrue(dropFile("y.txt"), "the browser was left to open the file over Kampr")
+        assertEquals(emptyList(), arrived())
+        covered = emptySet()
+        settle()
+        assertTrue(pasteFiles("x.png", "image/png", "eleven"))
+        assertEquals(listOf("b x.png"), arrived())
+    }
+
+    // Covering a pane is not letting go of what it had already been given.
+    @Test
+    fun aFilePastedBeforeTheSheetCameUpStillArrives() = onAPage {
+        show("a" to true)
+        assertTrue(pasteFiles("x.png", "image/png", "twelve"))
+        covered = setOf("a")
+        settle()
+        assertEquals(listOf("a x.png"), arrived())
+    }
+
+    // A sheet with a place of its own for files, over a pane that has stood down.
+    @Test
+    fun aSheetThatTakesFilesTakesThemOverACoveredPane() = onAPage {
+        covered = setOf("pane")
+        show("pane" to true, "sheet" to true)
+        assertTrue(pasteFiles("x.png", "image/png", "thirteen"))
+        assertEquals(listOf("sheet x.png"), arrived())
     }
 
     @Test

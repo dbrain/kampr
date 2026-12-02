@@ -4,12 +4,13 @@ dir = "target/nextest"
 # Every test in these modules spawns or drives a real `herdr`. Keep the list in step with
 # `crates/kampr-testkit/tests/guards/herdr_tests.rs`, which fails when a test outside it calls
 # `kampr_testkit::herdr_on_path`. `kampr-keep::systemd` starts transient units in the user's
-# systemd manager instead, `native::adopt` builds a static `kampr` for a container and fetches a published release, and
+# systemd manager instead, `native::adopt` builds a static `kampr` for a container and fetches a published release,
+# `ssh::sshd` builds one for a machine whose sshd it fetches, and
 # `native::docker::debug` and `kampr-docker`'s `pull` may fetch an image from a registry.
 [profile.default]
 default-filter = """
 not (
-    (binary_id(kampr-node::it) & test(/^(live|mesh|native::adopt|native::docker::debug)::/))
+    (binary_id(kampr-node::it) & test(/^(live|mesh|native::adopt|native::docker::debug|ssh::sshd)::/))
   | (binary_id(kampr-docker::it) & test(/^pull::/))
   | (binary_id(kampr-core::it) & test(/^events::/))
   | (binary_id(kampr-cli::it) & test(/^doctor_live::/))

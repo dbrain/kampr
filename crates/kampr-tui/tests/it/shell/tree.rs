@@ -2,6 +2,7 @@
 //! sessions split from one another — and kampr's own count tiling only where there is no tree.
 
 use super::{Fake, app, node, painted, pane, until};
+use crate::press::Press as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::Event;
 use kampr_tui::app::App;
@@ -68,11 +69,11 @@ async fn becomes(app: &mut App, want: &Boxes, why: &str) {
 }
 
 fn press(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.press(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
 fn prefixed(app: &mut App, c: char) {
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     press(app, KeyCode::Char(c));
 }
 
@@ -186,8 +187,8 @@ async fn a_native_session_splits_beside_itself_without_herdrs_warning_from_every
     let ways: [(&str, Ask); 3] = [
         ("prefix -", |app| prefixed(app, '-')),
         ("manage menu", |app| {
-            app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
-            app.key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT));
+            app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+            app.press(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT));
             press(app, KeyCode::Char('s'));
             press(app, KeyCode::Char('d'));
         }),

@@ -25,7 +25,7 @@ pub use audit::{AuditLog, Entry, Refusals};
 pub use book::{FLEET_RECENT, FleetBook, FleetCommand};
 pub use files::private_dir;
 pub use identity::{IdentityError, NodeIdentity};
-pub use mesh::{Mesh, MeshNode, MeshRole};
+pub use mesh::{CutOff, Mesh, MeshNode, MeshRole};
 pub use passkey::{Client, PasskeyError, Passkeys};
 pub use push::{ALL_PANES, ASSUMED_PAYLOAD_VERSION, NewPushSubscription, PushRule, PushSubscription};
 pub use ratelimit::{Policy as RatePolicy, RateLimiter};

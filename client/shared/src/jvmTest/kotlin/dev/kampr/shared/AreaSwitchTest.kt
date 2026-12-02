@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.DpRect
@@ -76,7 +79,7 @@ private fun Herded(layout: HerdLook, folds: Folds = Folds(), onArea: OnArea = { 
 }
 
 private val SEGMENTS = listOf("Terminals", "Containers, 2 running", "Background sessions, 1")
-private val CONTROLS = SEGMENTS + listOf("More for workstation")
+private val CONTROLS = SEGMENTS + listOf("New Kampr session on workstation", "More for workstation")
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.bounds(label: String): DpRect = onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
@@ -98,7 +101,7 @@ class AreaSwitchTest {
             drawn(layout, width) {
                 val spots = CONTROLS.map { it to bounds(it) }
                 for ((label, at) in spots) {
-                    assertTrue(at.width >= 40.dp && at.height >= 40.dp, "$layout: $label is ${at.width} x ${at.height}")
+                    assertTrue(at.width >= 32.dp && at.height >= 40.dp, "$layout: $label is ${at.width} x ${at.height}")
                 }
                 for ((left, right) in spots.zipWithNext()) {
                     assertTrue(left.second.right <= right.second.left, "$layout: ${left.first} runs into ${right.first}")
@@ -115,6 +118,44 @@ class AreaSwitchTest {
                 assertEquals(1, spots.map { it.top to it.bottom }.distinct().size, "$layout: $spots")
             }
         }
+    }
+
+    @Test
+    fun theSegmentsAndTheControlsAfterThemSitClose() {
+        for ((layout, width) in listOf(HerdLook.Portrait to 360, HerdLook.Landscape to 800, HerdLook.Sidebar to 296)) {
+            drawn(layout, width) {
+                val segments = SEGMENTS.map { bounds(it) }
+                for ((left, right) in segments.zipWithNext()) assertEquals(left.right, right.left, "$layout: the switch is in pieces")
+                assertTrue(segments.first().width <= 34.dp, "$layout: an icon alone takes ${segments.first().width}")
+                val (add, more) = CONTROLS.takeLast(2).map { bounds(it) }
+                val apart = (more.left + more.right) / 2 - (add.left + add.right) / 2
+                assertTrue(apart <= 32.dp, "$layout: + and … are $apart apart")
+            }
+        }
+    }
+
+    // The picked segment is a pill on a ground that runs under all of them, which is what says one switch.
+    @Test
+    fun theSegmentsShareOneGround() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalTokens provides phoneTokens()) {
+                Box(Modifier.size(360.dp, 800.dp)) { Herded(HerdLook.Portrait, Folds().showing("A", Area.Containers)) }
+            }
+        }
+        val pixels = onRoot().captureToImage().toPixelMap()
+        val outside = with(density) {
+            val at = bounds(SEGMENTS[0])
+            pixels[(at.left - 8.dp).roundToPx(), ((at.top + at.bottom) / 2 - 9.dp).roundToPx()]
+        }
+        val (first, picked, last) = SEGMENTS.map {
+            with(density) {
+                val at = bounds(it)
+                pixels[(at.right - 10.dp).roundToPx(), ((at.top + at.bottom) / 2 - 9.dp).roundToPx()]
+            }
+        }
+        assertEquals(first, last)
+        assertTrue(first != outside, "an unpicked segment has no ground of its own")
+        assertTrue(picked != first, "the picked segment is not raised")
     }
 
     @Test

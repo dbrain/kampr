@@ -6,8 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-libc.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

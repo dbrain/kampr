@@ -76,6 +76,22 @@ class PaneSession(val paneId: String, val clock: TimeSource = TimeSource.Monoton
         keyboardOpen = false
     }
 
+    // Set while the keyboard is away because Kampr put it away.
+    private var stoodDown = false
+
+    fun standDownKeyboard() {
+        stoodDown = true
+    }
+
+    fun keyboardSettled() {
+        stoodDown = false
+    }
+
+    // The fall is all the system says, so whose it was is what `stoodDown` remembers.
+    fun keyboardFell() {
+        if (!stoodDown) closeKeyboard()
+    }
+
     fun toggleKeyboard() {
         if (keyboardOpen) closeKeyboard() else openKeyboard()
     }

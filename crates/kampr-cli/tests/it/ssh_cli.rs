@@ -255,3 +255,77 @@ fn a_login_refused_outright_says_what_key_is_needed() {
         said(&refused)
     );
 }
+
+#[test]
+fn forgetting_a_machine_takes_its_entry_and_revoking_one_says_how_it_comes_back() {
+    let far = Far::new();
+    far.home("box");
+    assert!(far.add("dan@box", &["--name", "shed"]).status.success());
+    let state = far.cli.state_dir();
+    let key = kampr_node::ssh::key(state, "shed");
+    let pubkey = kampr_auth::NodeIdentity::load_or_create(&key)
+        .unwrap()
+        .public_hex();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let store = runtime
+        .block_on(kampr_auth::Store::open(&kampr_node::Config::state_db(state)))
+        .unwrap();
+    runtime
+        .block_on(store.mesh().enrol(
+            &pubkey,
+            "01J-c-ssh-shed",
+            "shed",
+            kampr_auth::MeshRole::Peer,
+            None,
+            1,
+        ))
+        .unwrap();
+
+    let revoked = far.cli.run(&["mesh", "revoke", "shed"]);
+    assert!(
+        revoked.status.success() && said(&revoked).contains("kampr ssh add dan@box --name shed --path "),
+        "{}",
+        said(&revoked)
+    );
+    assert!(far.list().contains("shed"), "{}", far.list());
+
+    let forgot = far.cli.run(&["mesh", "forget", "shed"]);
+    assert!(
+        forgot.status.success()
+            && said(&forgot).contains("no longer run over ssh")
+            && said(&forgot).contains("kampr ssh add dan@box --name shed --path "),
+        "{}",
+        said(&forgot)
+    );
+    assert!(far.list().contains("no machines"), "{}", far.list());
+    assert!(!key.exists(), "its key is still here");
+    assert!(runtime.block_on(store.mesh().node(&pubkey)).unwrap().is_none());
+    assert!(!far.cli.run(&["mesh", "forget", "shed"]).status.success());
+
+    let ledger = kampr_node::adopt::Ledger::open(&state.join("docker"));
+    ledger
+        .remember(kampr_node::adopt::Record {
+            name: "db".into(),
+            node_id: "01J-c-db".into(),
+        })
+        .unwrap();
+    let held = kampr_auth::NodeIdentity::load_or_create(&ledger.key("db")).unwrap();
+    runtime
+        .block_on(store.mesh().enrol(
+            &held.public_hex(),
+            "01J-c-db",
+            "db",
+            kampr_auth::MeshRole::Peer,
+            None,
+            1,
+        ))
+        .unwrap();
+    for gesture in ["revoke", "forget"] {
+        let out = far.cli.run(&["mesh", gesture, "db"]);
+        assert!(
+            out.status.success() && said(&out).contains("until it is released and adopted again"),
+            "{}",
+            said(&out)
+        );
+    }
+}

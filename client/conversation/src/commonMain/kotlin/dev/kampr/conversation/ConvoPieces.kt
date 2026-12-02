@@ -534,9 +534,9 @@ private fun ControlRow(
                 text,
                 Modifier.fillMaxWidth(),
                 label = "New value for ${control.label}",
-                onSubmit = {
-                    if (text.isNotBlank()) {
-                        onPick(valueElement(control, text))
+                onSubmit = { typed ->
+                    if (typed.isNotBlank()) {
+                        onPick(valueElement(control, typed))
                         editing = false
                     }
                 },

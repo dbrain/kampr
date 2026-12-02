@@ -20,7 +20,7 @@ CSP = (
     "default-src 'self'; "
     "script-src 'self' 'wasm-unsafe-eval'; "
     # Compose Multiplatform injects one :host stylesheet into its shadow root at runtime.
-    "style-src 'self' 'sha256-2DtT88WYuzB8DiHdoLqEYkONEwxf9gqsOdTY44QuLA4='; "
+    "style-src 'self' 'sha256-Hm/tualSbYtFIS/krGDX1T6/lqsNMaVM5uCgDTlC8o4='; "
     "img-src 'self' data: blob:; "
     "media-src 'self'; "
     "font-src 'self'; "

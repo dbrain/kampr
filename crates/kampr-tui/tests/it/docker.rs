@@ -2,6 +2,7 @@
 //! detail panel, the host menu, the switcher, and the shell a `docker.shell` ack names.
 
 use crate::docker_rows::{container, host, native, term};
+use crate::press::Press as _;
 use crate::shell::{Conn, Fake, painted, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::{Client, Event, Role};
@@ -57,7 +58,7 @@ fn launched(client: &Arc<Client>, dir: &std::path::Path) -> App {
 }
 
 fn key(app: &mut App, code: KeyCode) {
-    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.press(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
 fn ch(app: &mut App, c: char) {
@@ -65,7 +66,7 @@ fn ch(app: &mut App, c: char) {
 }
 
 fn navigate(app: &mut App) {
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     ch(app, 'w');
 }
 
@@ -649,7 +650,7 @@ async fn the_switcher_finds_a_container_and_opens_its_panel() {
     let mut app = launched(&client, dir.path());
     ops(&mut conn).await;
     for query in ["nginx", "shop", "frontdoor", "comingclean"] {
-        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
         ch(&mut app, 'g');
         for c in query.chars() {
             ch(&mut app, c);
@@ -664,7 +665,7 @@ async fn the_switcher_finds_a_container_and_opens_its_panel() {
         key(&mut app, KeyCode::Esc);
     }
 
-    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     ch(&mut app, 'g');
     for c in "nginx".chars() {
         ch(&mut app, c);

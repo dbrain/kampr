@@ -9,7 +9,7 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
-// CMP 1.11.1 emits no Android assets for a com.android.kotlin.multiplatform.library
+// CMP 1.13.0 emits no Android assets for a com.android.kotlin.multiplatform.library
 // target, so the APK stages :shared's composeResources itself (probe #64).
 abstract class StageComposeResources : DefaultTask() {
     @get:InputDirectory
@@ -115,7 +115,11 @@ val releaseKeyPassword = configValue("kamprReleaseKeyPassword", "KAMPR_RELEASE_K
 
 android {
     namespace = "dev.kampr.app"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.kampr.app"
@@ -238,7 +242,6 @@ dependencies {
     implementation(libs.compose.foundation)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.espresso.core)
     // The one question about a paste on Android that no host test can reach: whether the platform
     // routes a real clipboard image to `contentReceiver` (#369). It needs a device and a Compose
     // tree, so it needs the instrumented harness.

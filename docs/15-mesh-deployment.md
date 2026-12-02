@@ -334,9 +334,16 @@ the name it enrols under, so two can answer to `laptop` — and rather than cut 
 table reached first, `revoke` prints both and cuts off neither. Name one by its fingerprint when it
 does.
 
-A machine run over ssh, or an adopted container, stays revoked and its row says so: `kampr ssh remove`
-and `kampr ssh add`, or release and adopt, lets it back with a new key. `forget` is not a way to cut
-one off: with no row left to say it was revoked, the node that runs it enrols it again.
+A forgotten peer leaves the herd, and comes back only with a join code.
+
+A machine run over ssh, or an adopted container, is enrolled by the node that runs it, so that node
+remembers what was done to its key: revoked or forgotten, it is not run again, across restarts and
+reconnects. `kampr mesh forget` on a machine run over ssh also drops its `[[ssh]]` entry and prints the
+`kampr ssh add` that brings it back; a revoked one stays listed as revoked until `kampr ssh remove` and
+`kampr ssh add`. A container that was revoked or forgotten comes back by releasing it and adopting it
+again. Either comes back with a new key. On the machine itself, `kampr mesh revoke` on the hub (with
+`--config-dir` and `--state-dir` at its `hosted/` directories) keeps the hub out until `kampr mesh forget`
+there.
 
 From the other side, a peer can cut the hub off too: the hub holds a device row on each peer
 (`mesh:…`, visible in that peer's device list), and revoking it refuses the hub even though its key

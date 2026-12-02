@@ -87,7 +87,7 @@ checked in this repository, not a full audit.
 | The reply as it is written | `text_delta` | `MessageDisplay` paragraphs | Built on the hook (W11) |
 | That Claude is thinking | `system/thinking_tokens` estimates; the block's text is empty (#644) | Not probed | |
 | Each tool call and its result | `assistant`, `user` | Transcript | Built |
-| **A shell's output while it runs** | `get_task_output` after `task_started`, or the file from the first line (#647) | `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output` (#649) | A foreground shell streams under its call; a background one is read when it is opened (`convo/shells.rs`) |
+| **A shell's output while it runs** | `get_task_output` after `task_started`, or the file from the first line (#647) | `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output` (#649), `<tmp>` being that Claude's `CLAUDE_CODE_TMPDIR`, else its `TMPDIR`, `TMP`, `TEMP` or `/tmp` | A foreground shell streams under its call; a background one is read when it is opened (`convo/shells.rs`) |
 | **A subagent's conversation** | `parent_tool_use_id` lines, prose with `--forward-subagent-text` (#650) | `subagents/agent-<id>.jsonl`, written continuously (W2) | W2 reads the file; the strip is a list, with no way from it into the agent's output |
 | A subagent's own shell | A task with `parent_task_id` (#650) | Not probed | |
 | What is running now | `background_tasks_changed`, the whole list each time (#648) | Transcript launches and `<task-notification>` (#418) | Built (W2b) |

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -223,6 +224,18 @@ class CopyingFromAPaneTest {
             "a Copy that can copy nothing was offered anyway",
         )
         onNodeWithContentDescription(ALL).assertExists()
+    }
+
+    // The menu has the keyboard while it is up, so it is the keyboard's to put away.
+    @Test
+    fun theMenuIsClosedByEscapeAndTheEscapeIsNotThePanes() = runComposeUiTest {
+        val rig = terminal()
+        rightClickTheGrid()
+        assertTrue(rig.session.view.menuAt != null, "the right-click opened nothing")
+        onRoot().performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertNull(rig.session.view.menuAt, "the menu stayed up after Escape")
+        assertEquals("", rig.io.typed, "what was pressed at the menu went to the pane")
     }
 
     // Absent rather than present-and-refusing, which is what the selection pill already does with

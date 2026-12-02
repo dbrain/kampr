@@ -334,35 +334,47 @@ async fn a_child_that_ends_leaves_its_sessions_running_and_a_supervised_one_come
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_revoked_child_says_so_and_comes_back_only_under_a_key_of_its_own() {
-    let mut chain = Chain::start().await;
-    chain.child.take().expect("a child").stop().await;
-    let supervise = |chain: &Chain| {
-        kampr_node::child::supervise(&chain.middle.node, chain.spec(), || async { Ok(true) })
-            .expect("a child")
-    };
-    let child = supervise(&chain);
-    let store = chain.middle.node.auth.store();
-    settles("the child up", || child.state() == ChildState::Up).await;
-    store
-        .mesh()
-        .revoke(child.pubkey(), kampr_auth::now())
-        .await
-        .expect("revoked");
-    let why = child.failures();
-    settles("the child said to be revoked", || {
-        why.borrow().as_deref() == Some("revoked here; adopt it again")
-    })
-    .await;
-    child.kick();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(child.pid(), None, "it was run again");
-    let row = store.mesh().node(child.pubkey()).await.unwrap().expect("a row");
-    assert!(!row.active(), "{row:?}");
+async fn a_child_cut_off_says_so_and_comes_back_only_under_a_key_of_its_own() {
+    for (forgotten, said) in [
+        (false, "revoked here; adopt it again"),
+        (true, "forgotten here; adopt it again"),
+    ] {
+        let mut chain = Chain::start().await;
+        chain.child.take().expect("a child").stop().await;
+        let supervise = |chain: &Chain| {
+            kampr_node::child::supervise(&chain.middle.node, chain.spec(), || async { Ok(true) })
+                .expect("a child")
+        };
+        let child = supervise(&chain);
+        let store = chain.middle.node.auth.store();
+        settles("the child up", || child.state() == ChildState::Up).await;
+        let key = child.pubkey().to_string();
+        match forgotten {
+            true => store.mesh().forget(&key, kampr_auth::now()).await,
+            false => store.mesh().revoke(&key, kampr_auth::now()).await,
+        }
+        .expect("the store")
+        .expect("a row");
+        let why = child.failures();
+        settles(said, || why.borrow().as_deref() == Some(said)).await;
+        child.kick();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(child.pid(), None, "it was run again");
+        let active = |row: Option<kampr_auth::MeshNode>| row.is_some_and(|row| row.active());
+        assert!(!active(store.mesh().node(&key).await.unwrap()), "{said}");
 
-    child.release(&chain.middle.node).await.expect("released");
-    std::fs::remove_file(chain.spec().key).expect("its key");
-    let again = supervise(&chain);
-    settles("a child of another key", || again.state() == ChildState::Up).await;
-    chain.reachable_at_top(true).await;
+        // As a node starting on the same state.
+        child.stop().await;
+        let child = supervise(&chain);
+        let why = child.failures();
+        settles(said, || why.borrow().as_deref() == Some(said)).await;
+        assert!(!active(store.mesh().node(&key).await.unwrap()), "{said}");
+
+        child.release(&chain.middle.node).await.expect("released");
+        std::fs::remove_file(chain.spec().key).expect("its key");
+        let again = supervise(&chain);
+        settles("a child of another key", || again.state() == ChildState::Up).await;
+        chain.reachable_at_top(true).await;
+        again.stop().await;
+    }
 }

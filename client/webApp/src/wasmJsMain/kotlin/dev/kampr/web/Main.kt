@@ -1,9 +1,9 @@
 package dev.kampr.web
 
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import dev.kampr.conversation.ConversationSurfaces
 import dev.kampr.mosaic.MosaicSurfaces
+import dev.kampr.shared.platform.keepTrailingBreaks
 import dev.kampr.shared.ui.DeepLink
 import dev.kampr.shared.ui.KamprApp
 import dev.kampr.terminal.TerminalSurfaces
@@ -40,7 +40,6 @@ private fun forgetFragment() {
 private val surfaces = ConversationSurfaces(TerminalSurfaces())
 private val mosaic = MosaicSurfaces()
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun main() {
     val bench = query("bench") != null
     keyTracing = query("keytrace") != null
@@ -53,6 +52,7 @@ fun main() {
         fragment("pair"),
     )
     forgetFragment()
+    keepTrailingBreaks()
     ComposeViewport(document.body!!) {
         if (bench) TerminalBenchApp() else KamprApp(surfaces, deepLink, mosaic)
     }

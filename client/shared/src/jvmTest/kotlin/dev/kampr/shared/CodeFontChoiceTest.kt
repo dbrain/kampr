@@ -135,22 +135,22 @@ class CodeFontChoiceTest {
         }
         fun settled(faces: List<String>) = waitUntil(timeoutMillis = 10_000) { drawn?.code?.faces() == faces }
         settled(PLEX)
-        assertSame(drawn!!.mono, drawn!!.code, "the default loaded faces of its own")
-        val body = drawn!!.ui
+        assertSame(drawn!!.mono, drawn.code, "the default loaded faces of its own")
+        val body = drawn.ui
         font = CodeFont.JetBrainsMono
         settled(JETBRAINS)
-        assertEquals(PLEX, drawn!!.mono.faces(), "the theme's labels changed face with the code")
-        assertEquals(body, drawn!!.ui)
-        assertTrue(drawn!!.codeGaps.holds(0x20B4), "the gaps are not the picked face's")
-        assertFalse(drawn!!.monoGaps.holds(0x20B4))
+        assertEquals(PLEX, drawn.mono.faces(), "the theme's labels changed face with the code")
+        assertEquals(body, drawn.ui)
+        assertTrue(drawn.codeGaps.holds(0x20B4), "the gaps are not the picked face's")
+        assertFalse(drawn.monoGaps.holds(0x20B4))
         theme = "phosphor"
-        waitUntil(timeoutMillis = 10_000) { drawn!!.mono.faces() == JETBRAINS }
+        waitUntil(timeoutMillis = 10_000) { drawn.mono.faces() == JETBRAINS }
         font = CodeFont.IbmPlexMono
         settled(PLEX)
-        assertFalse(drawn!!.codeGaps.holds(0x20B4))
+        assertFalse(drawn.codeGaps.holds(0x20B4))
         font = CodeFont.Theme
         settled(JETBRAINS)
-        assertSame(drawn!!.mono, drawn!!.code)
+        assertSame(drawn.mono, drawn.code)
     }
 
     @Test

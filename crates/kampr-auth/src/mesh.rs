@@ -28,6 +28,22 @@ impl MeshRole {
     }
 }
 
+/// What an operator did to a key that keeps it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutOff {
+    Revoked,
+    Forgotten,
+}
+
+impl std::fmt::Display for CutOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Revoked => "revoked",
+            Self::Forgotten => "forgotten",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MeshNode {
     /// Hex ed25519 verifying key. The credential, and the primary key: a node that regenerates
@@ -157,6 +173,11 @@ impl Mesh<'_> {
         url: Option<&str>,
         now: i64,
     ) -> Result<MeshNode> {
+        let mut tx = self.store.pool().begin().await?;
+        sqlx::query("DELETE FROM mesh_forgotten WHERE pubkey = ?")
+            .bind(pubkey)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT INTO mesh_nodes (pubkey, node_id, name, role, url, created_at)
              VALUES (?, ?, ?, ?, ?, ?)
@@ -170,9 +191,48 @@ impl Mesh<'_> {
         .bind(role.as_str())
         .bind(url)
         .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(self.node(pubkey).await?.expect("the row just written"))
+    }
+
+    /// [`Self::enrol`] for a node this one runs, which nobody handed a join code: what an operator
+    /// revoked or forgot stays so. In one statement, because they do it from another process.
+    pub async fn enrol_hosted(
+        &self,
+        pubkey: &str,
+        node_id: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<std::result::Result<(), CutOff>> {
+        let enrolled = sqlx::query(
+            "INSERT INTO mesh_nodes (pubkey, node_id, name, role, created_at)
+             SELECT ?1, ?2, ?3, 'peer', ?4
+             WHERE NOT EXISTS (SELECT 1 FROM mesh_forgotten WHERE pubkey = ?1)
+             ON CONFLICT(pubkey) DO UPDATE SET node_id = excluded.node_id, name = excluded.name
+             WHERE revoked_at IS NULL",
+        )
+        .bind(pubkey)
+        .bind(node_id)
+        .bind(name)
+        .bind(now)
         .execute(self.store.pool())
         .await?;
-        Ok(self.node(pubkey).await?.expect("the row just written"))
+        if enrolled.rows_affected() > 0 {
+            return Ok(Ok(()));
+        }
+        Ok(Err(match self.node(pubkey).await? {
+            Some(_) => CutOff::Revoked,
+            None => CutOff::Forgotten,
+        }))
+    }
+
+    pub async fn forgotten(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query("SELECT pubkey FROM mesh_forgotten")
+            .fetch_all(self.store.pool())
+            .await?;
+        Ok(rows.into_iter().map(|row| row.get("pubkey")).collect())
     }
 
     pub async fn node(&self, pubkey: &str) -> Result<Option<MeshNode>> {
@@ -206,14 +266,21 @@ impl Mesh<'_> {
         self.node(&node.pubkey).await
     }
 
-    pub async fn forget(&self, needle: &str) -> Result<Option<MeshNode>> {
+    pub async fn forget(&self, needle: &str, now: i64) -> Result<Option<MeshNode>> {
         let Some(node) = self.resolve(needle).await? else {
             return Ok(None);
         };
+        let mut tx = self.store.pool().begin().await?;
+        sqlx::query("INSERT OR REPLACE INTO mesh_forgotten (pubkey, forgotten_at) VALUES (?, ?)")
+            .bind(&node.pubkey)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM mesh_nodes WHERE pubkey = ?")
             .bind(&node.pubkey)
-            .execute(self.store.pool())
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(Some(node))
     }
 
@@ -234,24 +301,25 @@ impl Mesh<'_> {
 
     /// The one row a destructive gesture may act on.
     ///
-    /// The credential and the node id are unique and are matched exactly. A **name** is the one
-    /// needle two rows can answer to — a peer picks the name it enrols under, so a machine can
-    /// take its neighbour's — and it names a node only while exactly one answers to it. Taking
-    /// the first match in table order is how `kampr mesh revoke laptop` cuts off the laptop that
-    /// was not meant and reports success.
+    /// The credential is unique and is matched exactly. A **node id** is held by one active row, and
+    /// by every revoked one whose machine was added again under a new key: it names the active row,
+    /// or the only row there is. A **name** is a needle two active rows can answer to — a peer picks
+    /// the name it enrols under, so a machine can take its neighbour's — and it names a node only
+    /// while exactly one answers to it. Taking the first match in table order is how `kampr mesh
+    /// revoke laptop` cuts off the laptop that was not meant and reports success.
     pub async fn resolve(&self, needle: &str) -> Result<Option<MeshNode>> {
         let rows = self.matching(needle).await?;
         let needle = needle.trim();
         if let Some(node) = rows
             .iter()
-            .find(|n| n.pubkey == needle || n.fingerprint() == needle || n.node_id == needle)
+            .find(|n| n.pubkey == needle || n.fingerprint() == needle)
         {
             return Ok(Some(node.clone()));
         }
-        match rows.len() {
-            1 => Ok(rows.into_iter().next()),
-            _ => Ok(None),
-        }
+        let active = rows.iter().filter(|n| n.node_id == needle && n.active());
+        let all = [active.collect::<Vec<_>>(), rows.iter().collect()];
+        let found = all.into_iter().find(|rows| !rows.is_empty());
+        Ok(found.filter(|rows| rows.len() == 1).map(|rows| rows[0].clone()))
     }
 
     pub async fn touch(&self, pubkey: &str, now: i64) -> Result<()> {
@@ -423,6 +491,65 @@ mod tests {
             OTHER
         );
         assert_eq!(mesh.revoke("01JA", 300).await.unwrap().unwrap().pubkey, KEY);
+    }
+
+    /// A machine removed and added again over ssh keeps its node id under a new key, and the revoked
+    /// row of the old one stays.
+    #[tokio::test]
+    async fn a_node_id_names_the_active_key_that_holds_it_whichever_row_came_first() {
+        for (first, second) in [(KEY, OTHER), (OTHER, KEY)] {
+            for forget in [false, true] {
+                let store = store().await;
+                let mesh = store.mesh();
+                for key in [first, second] {
+                    mesh.revoke(first, 150).await.unwrap();
+                    mesh.enrol(key, "01JA", "laptop", MeshRole::Peer, None, 100)
+                        .await
+                        .unwrap();
+                }
+                let acted = match forget {
+                    true => mesh.forget("01JA", 200).await.unwrap(),
+                    false => mesh.revoke("01JA", 200).await.unwrap(),
+                };
+                assert_eq!(acted.expect("one active row").pubkey, second, "forget {forget}");
+                let old = mesh.node(first).await.unwrap().expect("the old row, untouched");
+                assert_eq!(old.revoked_at, Some(150));
+                let now = mesh.node(second).await.unwrap();
+                match forget {
+                    true => assert!(now.is_none()),
+                    false => assert_eq!(now.unwrap().revoked_at, Some(200)),
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_node_id_that_names_no_one_row_acts_on_none() {
+        for active in [true, false] {
+            let store = store().await;
+            let mesh = store.mesh();
+            for key in [KEY, OTHER] {
+                mesh.enrol(key, "01JA", "laptop", MeshRole::Peer, None, 100)
+                    .await
+                    .unwrap();
+                if !active {
+                    mesh.revoke(key, 150).await.unwrap();
+                }
+            }
+            assert!(
+                mesh.revoke("01JA", 200).await.unwrap().is_none(),
+                "active {active}"
+            );
+            assert!(
+                mesh.forget("01JA", 200).await.unwrap().is_none(),
+                "active {active}"
+            );
+            assert_eq!(mesh.matching("01JA").await.unwrap().len(), 2);
+
+            assert_eq!(mesh.forget(OTHER, 200).await.unwrap().unwrap().pubkey, OTHER);
+            let last = mesh.forget("01JA", 200).await.unwrap();
+            assert_eq!(last.expect("the only row left").pubkey, KEY);
+        }
     }
 
     #[tokio::test]

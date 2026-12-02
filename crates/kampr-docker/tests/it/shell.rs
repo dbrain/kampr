@@ -2,7 +2,7 @@
 
 use super::available;
 use kampr_docker::Client;
-use kampr_testkit::docker::{Container, NoShellImage};
+use kampr_testkit::docker::{Container, Image};
 
 fn client() -> Client {
     Client::new(kampr_docker::socket::resolve(
@@ -24,7 +24,7 @@ async fn the_first_shell_a_container_has_is_the_one_found() {
     }
     let alpine = Container::run(&["--", "ln -s /nowhere /bin/bash; sleep 600"]);
     let debian = Container::of(&["--entrypoint", "sleep", "postgres:18.6", "600"]);
-    let image = NoShellImage::build();
+    let image = Image::no_shell();
     let bare = Container::of(&[&image.0]);
     for _ in 0..50 {
         if alpine.status() == "running"

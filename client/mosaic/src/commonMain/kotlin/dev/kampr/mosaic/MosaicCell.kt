@@ -55,6 +55,9 @@ import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.serves
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.model.watchersTag
+import dev.kampr.shared.platform.LocalDropArea
+import dev.kampr.shared.platform.dropArea
+import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.GlyphAction
@@ -150,6 +153,7 @@ fun MosaicCell(
     val offline = node != null && !node.serves(info)
     val held = drag?.held == pane.id
     val presence = rememberWatchPresence(pane.id, info)
+    val dropped = rememberDropArea(onFocus)
 
     DisposableEffect(drag, pane.id) { onDispose { drag?.forget(pane.id) } }
 
@@ -162,6 +166,7 @@ fun MosaicCell(
             // grid's, exactly as it is on the pane screen, and the header carries the touch
             // affordance. The cell claims no `onLongClick` of its own, which is the opt-out.
             .paneActions(pane.id)
+            .dropArea(dropped)
             // A drag needs to know where the cells actually landed, and only the layout does.
             .onGloballyPositioned {
                 val rect = it.boundsInWindow()
@@ -195,6 +200,7 @@ fun MosaicCell(
             LocalPaneIo provides io,
             LocalPaneChrome provides PaneChrome(header),
             LocalMosaicCell provides true,
+            LocalDropArea provides dropped,
         ) {
             Box(Modifier.fillMaxSize().heldSize(moving)) {
                 if (info.paints) {

@@ -770,6 +770,82 @@ async fn new_hyperlinks_ride_a_patch_as_a_delta_in_arrival_order() {
     assert_eq!(v["rows"][0]["runs"][0]["l"], 1);
 }
 
+/// The table a client holds: replaced by a reset, appended to by a patch.
+fn take_links(table: &mut Vec<String>, update: &PaneUpdate) {
+    match update {
+        PaneUpdate::Reset { links, .. } => table.clone_from(links),
+        PaneUpdate::Patch { new_links, .. } => table.extend(new_links.iter().cloned()),
+    }
+}
+
+async fn linked(feed: &mpsc::Sender<PaneEvent>, n: usize, text: &str) {
+    feed.send(PaneEvent::Bytes {
+        full: n == 0,
+        bytes: format!("\x1b[1;1H\x1b]8;;https://{n}\x1b\\{text}\x1b]8;;\x1b\\").into_bytes(),
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_watcher_that_fell_behind_is_given_each_hyperlink_once() {
+    let p = Arc::new(Scripted::default());
+    let reg = PaneRegistry::with_config(
+        p.clone(),
+        RegistryConfig {
+            broadcast_capacity: 4,
+            ..RegistryConfig::default()
+        },
+    );
+    let mut behind = reg.watch("p").await.unwrap();
+    let feed = p.feed("p").await;
+    feed.send(PaneEvent::Reset { cols: 40, rows: 3 }).await.unwrap();
+    for n in 0..20 {
+        linked(&feed, n, &format!("link-{n}")).await;
+    }
+    while reg.screen("p").is_none_or(|s| s.rows[0] != "link-19") {
+        tokio::task::yield_now().await;
+    }
+    let (mut table, mut on_top) = (Vec::new(), None);
+    while let Ok(update) = tokio::time::timeout(Duration::from_millis(100), behind.recv()).await {
+        let update = update.unwrap();
+        take_links(&mut table, &update);
+        on_top = update.rows().iter().find(|r| r.row == 0).map(|r| r.cells[0].link);
+    }
+    let want: Vec<String> = (0..20).map(|n| format!("https://{n}")).collect();
+    assert_eq!(table, want);
+    assert_eq!(on_top, Some(Some(19)));
+}
+
+#[tokio::test]
+async fn a_watcher_that_joins_between_a_hyperlink_and_its_text_is_given_it_once() {
+    let (p, reg) = setup().await;
+    let mut first = reg.watch("p").await.unwrap();
+    let feed = p.feed("p").await;
+    feed.send(PaneEvent::Reset { cols: 40, rows: 3 }).await.unwrap();
+    linked(&feed, 0, "zero").await;
+    let (mut firsts, mut seconds) = (Vec::new(), Vec::new());
+    take_links(&mut firsts, &next(&mut first).await);
+    let mut frames = reg.frames("p").unwrap();
+    frames.seen();
+    feed.send(PaneEvent::Bytes {
+        full: false,
+        bytes: b"\x1b]8;;https://1\x1b\\".to_vec(),
+    })
+    .await
+    .unwrap();
+    frames.changed().await;
+    let mut second = reg.watch("p").await.unwrap();
+    take_links(&mut seconds, second.initial());
+    linked(&feed, 2, "two").await;
+    for (watcher, table) in [(&mut first, &mut firsts), (&mut second, &mut seconds)] {
+        while let Ok(update) = tokio::time::timeout(Duration::from_millis(100), watcher.recv()).await {
+            take_links(table, &update.unwrap());
+        }
+        assert_eq!(*table, ["https://0", "https://1", "https://2"]);
+    }
+}
+
 #[test]
 fn the_cadence_is_derived_from_the_measured_row_rate() {
     let policy = HistoryPolicy::default();

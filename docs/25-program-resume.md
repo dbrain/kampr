@@ -195,7 +195,8 @@ running, is offered in the same group under the same verbs, as `<session id>/she
   lost session's pane goes, its screen being in the new one. A resumed *program* starts with an empty
   screen, so the session it died in stays, not offered again, until it is forgotten.
 - **`auto` runs only what a boot or a dead keeper took** (`standing::gone`). A program a signal killed
-  is offered and never run unasked: running it may be what killed it.
+  is offered and never run unasked: running it may be what killed it. Once a reboot has taken its
+  session's directory as well, nothing tells it from what the reboot killed, and `auto` runs it.
 - **Going.** A dismissal, a close or a `native.forget` deletes the file. What no session stands behind is
   kept 30 days, the newest 64.
 - A session with a program offered is not offered as a shell as well, and spending its last program

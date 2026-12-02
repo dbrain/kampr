@@ -80,7 +80,7 @@ async fn the_pane_menu_lists_a_programs_records_under_their_parents() {
         app.manage
             .context(Target::Pane, &state.herd, "01JNODE/w1:p1", &caps, state.role);
     }
-    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+    app.press(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
     let screen = painted(&mut app, 140, 30);
     let at = |needle: &str| row_of(&screen, needle);
     assert!(

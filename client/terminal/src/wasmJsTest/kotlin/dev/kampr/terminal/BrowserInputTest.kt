@@ -136,9 +136,9 @@ private fun framesAskedFor(): Int = js("globalThis.__kamprFramesAsked || 0")
 
 private const val TURN_MS = 20L
 
-// A rival for the one focus slot the page has. A `textarea` is the shape Compose's own text input
-// takes in this DOM, so it is what the conversation composer looks like from here; a `button` is
-// every other focusable thing on the page.
+// A rival for the one focus slot the page has. A `textarea` is a text field that is not Compose's,
+// which is a contenteditable in a shadow root (`putShadowRival`); a `button` is every other
+// focusable thing on the page.
 private fun putRival(tag: String) {
     js(
         """
@@ -162,7 +162,8 @@ private fun putShadowRival() {
             var old = globalThis.__kamprRival;
             if (old && old.parentNode) old.parentNode.removeChild(old);
             var host = document.createElement('div');
-            var field = document.createElement('textarea');
+            var field = document.createElement('div');
+            field.setAttribute('contenteditable', 'true');
             host.attachShadow({ mode: 'open' }).appendChild(field);
             document.body.appendChild(host);
             globalThis.__kamprRival = host;
@@ -323,7 +324,7 @@ class BrowserInputTest {
         focusInput(false)
     }
 
-    // Compose's text input is a `textarea` inside the shadow root `ComposeViewport` builds, and
+    // Compose's text input is a contenteditable inside the shadow root `ComposeViewport` builds, and
     // `document.activeElement` stops at the shadow host: a reclaim that trusted it saw a `DIV`,
     // called the composer "not typing" and took the keyboard, so the operator's words reached the
     // terminal. Measured against a rival that does not fight back, as Compose's does.

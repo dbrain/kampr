@@ -20,6 +20,7 @@ import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LocalSheetWide
 import dev.kampr.shared.ui.MenuRow
 import dev.kampr.shared.ui.edge
+import dev.kampr.shared.ui.modal
 
 private val MENU_WIDTH = 200.dp
 
@@ -54,6 +55,7 @@ internal fun GridMenu(
         Column(
             Modifier
                 .atPixels(at.x, at.y)
+                .modal(onDismiss)
                 .width(MENU_WIDTH)
                 .background(tokens.color.raise, RoundedCornerShape(tokens.radii.md))
                 .edge(tokens.card, RoundedCornerShape(tokens.radii.md))

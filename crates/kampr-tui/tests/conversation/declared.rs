@@ -554,3 +554,53 @@ async fn a_terminals_enter_carries_the_messages_id_and_a_refused_one_says_why() 
         assert_eq!(app.composer.text(PANE), "", "{state}");
     }
 }
+
+#[tokio::test]
+async fn the_row_picked_in_a_sheet_taller_than_the_screen_is_on_it() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    let tasks: Vec<Value> = (0..30)
+        .map(|n| json!({ "id": format!("t{n}"), "kind": "shell", "title": format!("job {n}. {}", "and more ".repeat(20)), "backgrounded": false, "state": "running" }))
+        .collect();
+    let options: Vec<Value> = (0..30)
+        .map(|n| json!({ "value": format!("m{n}"), "label": format!("model {n}.") }))
+        .collect();
+    let frames = vec![
+        abilities(json!({ "steer": ["stoptask"], "streams": ["taskoutput"], "controls": true })),
+        json!({ "t": "convo.tasks", "pane": PANE, "tasks": tasks }),
+        json!({ "t": "convo.controls", "pane": PANE, "controls": [
+            { "id": "model", "label": "Model", "kind": "choice", "value": "m0", "options": options,
+              "confirm": "It bills differently." }], "actions": [] }),
+    ];
+    told(&conn, &mut app, &mut events, frames).await;
+    alt(&mut app, 't');
+    for n in 0..30 {
+        let screen = painted(&mut app, 110, 14);
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains('▸') && l.contains(&format!("job {n}."))),
+            "{n}:\n{screen}"
+        );
+        hit(&mut app, KeyCode::Down);
+    }
+    press(&mut app, 'x');
+    assert_eq!(of(&conn.heard().await, "convo.steer")[0]["text"], "t29");
+    hit(&mut app, KeyCode::Esc);
+    alt(&mut app, 's');
+    hit(&mut app, KeyCode::Enter);
+    for n in 0..30 {
+        let screen = painted(&mut app, 110, 14);
+        assert!(screen.contains(&format!("● model {n}.")), "{n}:\n{screen}");
+        hit(&mut app, KeyCode::Down);
+    }
+    hit(&mut app, KeyCode::Enter);
+    let screen = painted(&mut app, 110, 6);
+    assert!(
+        screen.contains("It bills differently.") && screen.contains("y yes"),
+        "{screen}"
+    );
+}

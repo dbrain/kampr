@@ -2,6 +2,9 @@
 
 use super::declared::{Held, task_name};
 use crate::field::Field;
+use crate::popup;
+use crate::resume::folded;
+use crate::sidebar::elide;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::convo::Control;
@@ -11,10 +14,8 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 use serde_json::{Map, Value, json};
 
-const WIDTH: u16 = 76;
 /// Steers that say nothing without words: a rename is a name, an aside is a question.
 const WORDED: [Steer; 2] = [Steer::Rename, Steer::Aside];
 /// Steers with a home of their own: stop is `alt+k`, and stopping a task is the tasks sheet's `x`.
@@ -272,13 +273,15 @@ impl Sheet {
     }
 
     pub fn render(&self, held: &Held, area: Rect, buf: &mut Buffer, t: &Theme) {
-        let width = area.width.min(WIDTH);
+        let (width, _) = popup::inside(area);
         let mut lines = Vec::new();
+        // The line to keep in sight.
+        let mut at = 0;
         let dim = Style::default().fg(t.dim);
         if self.kind == Kind::Session {
             let facts = held.facts();
             if !facts.is_empty() {
-                lines.push(Line::from(Span::styled(facts.join(" · "), dim)));
+                lines.extend(wrapped(&facts.join(" · "), width, dim));
                 lines.push(Line::default());
             }
         }
@@ -286,17 +289,16 @@ impl Sheet {
             Stage::Output(id) => {
                 let out = held.output.get(id).cloned().unwrap_or_default();
                 if let Some(note) = out.note() {
-                    lines.push(Line::from(Span::styled(note, dim)));
+                    lines.extend(wrapped(note, width, dim));
                 }
                 let first = out.lines.len().saturating_sub(20);
-                lines.extend(out.lines[first..].iter().map(|l| Line::from(l.clone())));
+                let shown = out.lines[first..].iter();
+                lines.extend(shown.flat_map(|l| folded(l, width)).map(Line::from));
                 if let Some(end) = &out.ended {
                     let word = if end.ok { "ended" } else { "failed" };
                     let why = end.summary.as_ref().map(|s| format!(": {s}")).unwrap_or_default();
-                    lines.push(Line::from(Span::styled(
-                        format!("{word}{why}"),
-                        Style::default().fg(if end.ok { t.done } else { t.blocked }),
-                    )));
+                    let style = Style::default().fg(if end.ok { t.done } else { t.blocked });
+                    lines.extend(wrapped(&format!("{word}{why}"), width, style));
                 }
                 if !held.abilities.stream(Stream::TaskOutput) {
                     lines.push(Line::from(Span::styled(
@@ -304,6 +306,7 @@ impl Sheet {
                         dim,
                     )));
                 }
+                at = lines.len().saturating_sub(1);
             }
             stage => {
                 for (i, row) in self.rows(held).iter().enumerate() {
@@ -313,17 +316,31 @@ impl Sheet {
                         true => Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
                         false => Style::default().fg(t.text),
                     };
+                    if picked {
+                        at = lines.len();
+                    }
                     let (label, note) = row_text(row, held);
+                    let label = elide(&format!("{mark}{label}"), width);
+                    let room = width.saturating_sub(Span::raw(&label).width());
                     lines.push(Line::from(vec![
-                        Span::styled(format!("{mark}{label}"), style),
-                        Span::styled(format!("  {note}"), dim),
+                        Span::styled(label, style),
+                        Span::styled(elide(&format!("  {note}"), room), dim),
                     ]));
                     if picked
-                        && let (Stage::Choose { control, at }, Row::Control(i)) = (stage, row)
+                        && let (
+                            Stage::Choose {
+                                control,
+                                at: at_option,
+                            },
+                            Row::Control(i),
+                        ) = (stage, row)
                         && control == i
                     {
                         for (n, o) in held.controls[*i].options.iter().enumerate() {
-                            let mark = if n == *at { "    ● " } else { "    ○ " };
+                            if n == *at_option {
+                                at = lines.len();
+                            }
+                            let mark = if n == *at_option { "    ● " } else { "    ○ " };
                             let detail = o.detail.clone().map(|d| format!("  {d}")).unwrap_or_default();
                             lines.push(Line::from(vec![
                                 Span::styled(format!("{mark}{}", o.label), Style::default().fg(t.text)),
@@ -345,52 +362,36 @@ impl Sheet {
                     }
                     Stage::Confirm { sentence, .. } => {
                         lines.push(Line::default());
-                        lines.push(Line::from(Span::styled(
-                            sentence.clone(),
-                            Style::default().fg(t.working),
-                        )));
+                        lines.extend(wrapped(sentence, width, Style::default().fg(t.working)));
                         lines.push(Line::from(Span::styled("y yes · n no", dim)));
                     }
                     _ => {}
+                }
+                if matches!(stage, Stage::Line { .. } | Stage::Confirm { .. }) {
+                    at = lines.len() - 1;
                 }
             }
         }
         if let Some(acted) = &self.acted {
             lines.push(Line::default());
-            lines.extend(
-                acted
-                    .lines()
-                    .map(|said| Line::from(Span::styled(said.to_string(), Style::default().fg(t.done)))),
-            );
+            let style = Style::default().fg(t.done);
+            lines.extend(acted.lines().flat_map(|said| wrapped(said, width, style)));
         }
-        let height = (lines.len() as u16 + 2).min(area.height);
-        let rect = Rect {
-            x: area.x + (area.width - width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 3,
-            width,
-            height,
-        };
         let (title, keys) = match (self.kind, &self.stage) {
-            (_, Stage::Output(_)) => (" output ", " esc back "),
-            (Kind::Session, _) => (" session ", " ↑↓ move · enter change or run · esc close "),
-            (Kind::Tasks, _) => (" tasks ", " ↑↓ move · enter open · x stop · esc close "),
+            (_, Stage::Output(_)) => ("output", " esc back "),
+            (Kind::Session, _) => ("session", " ↑↓ move · enter change or run · esc close "),
+            (Kind::Tasks, _) => ("tasks", " ↑↓ move · enter open · x stop · esc close "),
         };
-        Clear.render(rect, buf);
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(t.accent))
-                    .title(Span::styled(
-                        title,
-                        Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                    ))
-                    .title_bottom(Span::styled(keys, Style::default().fg(t.mute))),
-            )
-            .style(Style::default().bg(t.surface))
-            .render(rect, buf);
+        popup::draw(title, keys, lines, at, area, buf, t);
     }
+}
+
+fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    let lines = crate::manage::wrap(text, width);
+    lines
+        .into_iter()
+        .map(|line| Line::from(Span::styled(line, style)))
+        .collect()
 }
 
 fn row_text(row: &Row, held: &Held) -> (String, String) {

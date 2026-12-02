@@ -35,7 +35,7 @@ internal fun PendingWords(
 ) {
     var words by rememberSaveable(option.key, option.label) { mutableStateOf("") }
     val ready = enabled && words.isNotBlank()
-    val send = { if (ready) onSend(words.trim()) }
+    val send = { typed: String -> if (enabled && typed.isNotBlank()) onSend(typed.trim()) }
     val focus = remember { FocusRequester() }
     Column(
         Modifier
@@ -56,7 +56,7 @@ internal fun PendingWords(
             QuietAction("Cancel", onCancel, Modifier.weight(1f), label = "Put the answer away")
             PrimaryAction(
                 "Send",
-                send,
+                { send(words) },
                 Modifier.weight(1f),
                 Kampr.tokens.type.buttonSmall,
                 9.dp,

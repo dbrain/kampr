@@ -202,7 +202,7 @@ impl Shadow {
         &mut self,
         rows: &[RowRuns],
         cursor: Cursor,
-        new_links: Vec<String>,
+        mut new_links: Vec<String>,
         styles: &StyleTable,
     ) -> Option<PaneUpdate> {
         if !self.ready {
@@ -212,8 +212,8 @@ impl Shadow {
         // Truncated rather than refused: a link id past the table resolves to no URI, which costs
         // an OSC 8 target its Open strip, and closing a peer's whole link over a hyperlink would
         // cost every pane on it.
+        new_links.truncate(MAX_LINKS.saturating_sub(self.links.len()));
         self.links.extend(new_links.iter().cloned());
-        self.links.truncate(MAX_LINKS);
         let changed: Vec<RowDiff> = rows
             .iter()
             .filter_map(|row| {
@@ -488,6 +488,21 @@ mod tests {
         };
         assert_eq!(links.as_ref(), &["https://kampr.dev".to_string()]);
         assert_eq!(shadow.full().rows()[1].cells[0].fg, Color::Indexed(9));
+    }
+
+    #[test]
+    fn a_patch_hands_on_only_the_links_a_joiner_would_be_given() {
+        let mut shadow = Shadow::default();
+        let styles = table();
+        let held = vec!["https://x".to_string(); MAX_LINKS - 1];
+        shadow.reset(5, 2, &[], Cursor::default(), held, &styles);
+        let links = vec!["https://kept".to_string(), "https://past".to_string()];
+        let patch = shadow.patch(&[], Cursor::default(), links, &styles).unwrap();
+        let PaneUpdate::Patch { new_links, .. } = patch else {
+            panic!("a patch");
+        };
+        assert_eq!(*new_links, ["https://kept"]);
+        assert_eq!(shadow.links().len(), MAX_LINKS);
     }
 
     /// A hub re-encodes what it decodes, so anything `decode_row` throws away is thrown away for
