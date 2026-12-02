@@ -596,16 +596,19 @@ impl Live {
     /// With its keeper gone for good nothing reads what the program writes, and the master this
     /// node typed through is all that keeps its terminal from hanging up.
     fn let_go_of_an_orphan(&self) {
-        {
+        let dead = {
             let mut activity = self.activity.lock().unwrap();
-            if !activity.orphan.is_some_and(|(_, at)| at <= Instant::now()) {
+            let Some((dead, _)) = activity.orphan.filter(|(_, at)| *at <= Instant::now()) else {
                 return;
-            }
+            };
             activity.orphan = None;
-        }
-        // It is either a successor or the one that died, which a Mac lists as running for as long as
-        // its exit takes, and the clock's next turn watches the one and gives the other longer.
+            dead
+        };
+        // It is either a successor, which the clock's next turn watches, or the one that died, which
+        // a Mac lists as running for as long as its exit takes. That one is given longer here and not
+        // by the next turn: unlisted in between, it would be looked for by nobody.
         if (self.keepers.kept)(&self.dir) {
+            self.activity.lock().unwrap().orphan = Some((dead, Instant::now() + self.keepers.retaken));
             return;
         }
         *self.master.lock().unwrap() = None;

@@ -228,3 +228,40 @@ fn a_keeper_with_a_successor_is_not_let_go_of_until_that_one_dies() {
     until("the terminal to hang up", || kept.hung_up());
     live.stop();
 }
+
+/// Listed until asked `asks` more times once `armed`, and unlisted from then on: what a Mac does at
+/// whatever moment of the clock's turn the exit completes.
+fn unlisted_after(
+    asks: usize,
+    armed: &Arc<AtomicBool>,
+) -> impl Fn(&SessionDir) -> bool + Send + Sync + 'static {
+    let (armed, left) = (armed.clone(), AtomicUsize::new(asks));
+    move |_| {
+        !armed.load(Ordering::SeqCst)
+            || left
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+    }
+}
+
+/// Whichever look of the clock's saw it listed last, the end is told.
+#[test]
+fn a_keeper_unlisted_between_two_looks_is_let_go_of() {
+    for asks in 1..=4 {
+        let kept = Kept::new();
+        let armed = Arc::new(AtomicBool::new(false));
+        let live = kept.live(watching(unlisted_after(asks, &armed), really_open));
+        kept.kill_keeper();
+        std::thread::sleep(WORKING + PATIENCE);
+        assert!(kept.hung_up());
+        let mut told = kept.told.subscribe();
+        told.mark_unchanged();
+        armed.store(true, Ordering::SeqCst);
+        let end = Instant::now() + SOON;
+        while !told.has_changed().unwrap() {
+            assert!(Instant::now() < end, "never told, unlisted after {asks} looks");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        live.stop();
+    }
+}

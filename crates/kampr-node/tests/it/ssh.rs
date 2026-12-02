@@ -150,6 +150,13 @@ fn hosted_pid(home: &Path) -> i64 {
 
 /// A dropped link, seen from this side: the ssh process is gone.
 fn drop_ssh(home: &Path) {
+    // Anywhere else `sh -c` stands between the fake ssh and kampr, and dash (Ubuntu's /bin/sh) forks
+    // rather than execs it, so the kill misses the process holding the link.
+    let host = home.file_name().and_then(|h| h.to_str());
+    assert!(
+        matches!(host, Some("dropped" | "frozen")),
+        "{host:?} is not a machine whose link a kill drops"
+    );
     let pids = std::fs::read_to_string(home.join("ssh.pid")).expect("the ssh's pids");
     for pid in pids.lines() {
         unsafe { libc::kill(pid.parse().expect("a pid"), libc::SIGKILL) };
@@ -511,8 +518,8 @@ async fn kampr_mesh_forget_lets_a_machine_go_for_good_and_says_how_to_bring_it_b
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_revoked_on_the_machine_itself_stays_revoked_there() {
     let far = Far::start().await;
-    let home = far.machine("guarded", |_| {});
-    far.add(&far.entry("box", "dan@guarded"));
+    let home = far.machine("dropped", |_| {});
+    far.add(&far.entry("box", "dan@dropped"));
     far.reachable("box", true).await;
     let there = kampr_auth::Store::open(&Config::state_db(&home.join(".local/state/kampr/hosted")))
         .await
@@ -542,7 +549,7 @@ async fn a_hub_revoked_on_the_machine_itself_stays_revoked_there() {
     let dir = PathBuf::from(&far.middle.node.config.config_dir);
     assert!(entries::remove(&dir, "box").expect("removed"));
     settles("the machine gone from the top", || far.at_top("box").is_none()).await;
-    far.add(&far.entry("box", "dan@guarded"));
+    far.add(&far.entry("box", "dan@dropped"));
     far.reachable("box", true).await;
 }
 
