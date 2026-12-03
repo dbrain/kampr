@@ -131,11 +131,13 @@ class LinkSurfaceTest {
             Themed { Box(Modifier.width(358.dp)) { TurnView(turn, "", emptyList(), {}, Modifier.fillMaxWidth()) } }
         }
         val laid = mutableListOf<TextLayoutResult>()
-        onNodeWithText("look at", substring = true)
-            .fetchSemanticsNode()
-            .config[SemanticsActions.GetTextLayoutResult]
-            .action!!
-            .invoke(laid)
+        assertTrue(
+            onNodeWithText("look at", substring = true)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action!!
+                .invoke(laid),
+        )
         val layout = laid.single()
         assertTrue(layout.lineCount > 1, "a 300-character URL was laid out on one line")
         assertTrue(

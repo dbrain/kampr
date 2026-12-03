@@ -121,7 +121,7 @@ fun FieldTextInput(
     }
     LaunchedEffect(session.focusRequests, wanted) {
         if (wanted) {
-            runCatching { focus.requestFocus() }
+            val _ = runCatching { focus.requestFocus() }
             keyboard?.show()
         } else if (softKeyboard.holder == null) {
             session.standDownKeyboard()

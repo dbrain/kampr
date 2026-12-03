@@ -131,7 +131,7 @@ class FieldTextInputTest {
         val insert = onNodeWithTag(TAG).fetchSemanticsNode()
             .config[SemanticsActions.InsertTextAtCursor].action!!
         runOnUiThread {
-            insert(AnnotatedString("1"))
+            assertTrue(insert(AnnotatedString("1")))
             insert(AnnotatedString("9"))
         }
         waitForIdle()
@@ -143,7 +143,7 @@ class FieldTextInputTest {
         val io = field()
         val insert = onNodeWithTag(TAG).fetchSemanticsNode()
             .config[SemanticsActions.InsertTextAtCursor].action!!
-        runOnUiThread { for (ch in "192.168.1.1") insert(AnnotatedString(ch.toString())) }
+        runOnUiThread { for (ch in "192.168.1.1") assertTrue(insert(AnnotatedString(ch.toString()))) }
         waitForIdle()
         assertEquals("192.168.1.1", io.all)
     }

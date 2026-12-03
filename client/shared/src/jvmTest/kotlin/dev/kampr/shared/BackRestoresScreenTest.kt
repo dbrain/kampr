@@ -83,7 +83,7 @@ private val VERTICAL = SemanticsMatcher("scrolls vertically") { node ->
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.scrolled(): Float = onNode(VERTICAL).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
-private fun SemanticsNodeInteraction.scrollBy(px: Float) = performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, px) }
+private fun SemanticsNodeInteraction.scrollBy(px: Float) = performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, px)) }
 
 // The report: going deeper and coming back with the system back left the screen underneath as if
 // it had never been seen. Pressed through the app's own scaffold and its own back handler, since a

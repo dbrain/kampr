@@ -43,7 +43,7 @@ val generateBootCss = tasks.register("generateBootCss") {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(27)
 
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {

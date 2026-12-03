@@ -84,7 +84,7 @@ class KFieldTest {
                 }
                 mainClock.advanceTimeBy(100)
                 val insert = onNodeWithContentDescription(FIELD).fetchSemanticsNode().config[SemanticsActions.InsertTextAtCursor].action!!
-                type = { insert(AnnotatedString(it)) }
+                type = { assertTrue(insert(AnnotatedString(it))) }
                 runOnUiThread {
                     type("!")
                     left = frames
@@ -112,7 +112,7 @@ class KFieldTest {
         onNodeWithContentDescription(FIELD).performTextInput("y")
         val actions = onNodeWithContentDescription(FIELD).fetchSemanticsNode().config
         runOnIdle {
-            actions[SemanticsActions.InsertTextAtCursor].action!!(AnnotatedString("es"))
+            assertTrue(actions[SemanticsActions.InsertTextAtCursor].action!!(AnnotatedString("es")))
             actions[SemanticsActions.OnImeAction].action!!()
         }
         assertEquals("yes", sent)

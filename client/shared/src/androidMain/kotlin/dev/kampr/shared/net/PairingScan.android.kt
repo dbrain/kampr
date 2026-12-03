@@ -221,7 +221,7 @@ private fun CameraPreview(owner: LifecycleOwner, onScanned: (String) -> Unit) {
                         view.post { onScanned(text) }
                     }
                 }
-                runCatching {
+                val _ = runCatching {
                     provider.unbindAll()
                     provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 }
@@ -231,7 +231,7 @@ private fun CameraPreview(owner: LifecycleOwner, onScanned: (String) -> Unit) {
     )
     DisposableEffect(context) {
         onDispose {
-            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            val _ = runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
             analysisExecutor.shutdown()
         }
     }

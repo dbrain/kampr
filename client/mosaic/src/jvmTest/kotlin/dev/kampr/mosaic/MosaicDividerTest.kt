@@ -156,7 +156,7 @@ class MosaicDividerTest {
                 bar.requestFocus()
                 bar.performKeyInput { pressKey(Key.Enter) }
             },
-            { bar.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Reset this divider" }.action() },
+            { assertTrue(bar.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Reset this divider" }.action()) },
         )
         resets.forEachIndexed { at, reset ->
             fixture.mosaic.divide(place, "", 620)
@@ -180,7 +180,7 @@ class MosaicDividerTest {
         }
         waitForIdle()
         assertEquals(524f, width(IDS[0]), 3f)
-        bar.performSemanticsAction(SemanticsActions.SetProgress) { it(70f) }
+        bar.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(70f)) }
         waitForIdle()
         assertEquals(700f, width(IDS[0]), 3f)
     }

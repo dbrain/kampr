@@ -407,7 +407,9 @@ class KamprStore {
             is ServerMsg.Pasted -> paneStates[msg.pane]?.let { pane -> pane.files.answered(msg)?.let(pane.mirror::placed) }
 
             is ServerMsg.Managed -> {
-                if (msg.op.startsWith("claude.hooks.")) paneStates.values.any { it.hooks.acked(msg) }
+                if (msg.op.startsWith("claude.hooks.")) {
+                    val _ = paneStates.values.any { it.hooks.acked(msg) }
+                }
                 _managed.value = msg
                 _acks.tryEmit(msg)
             }

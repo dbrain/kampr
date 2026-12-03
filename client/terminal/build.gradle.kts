@@ -9,7 +9,7 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(27)
 
     android {
         namespace = "dev.kampr.terminal"

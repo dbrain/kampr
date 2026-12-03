@@ -82,7 +82,7 @@ private class JvmVoice(url: String) : Voice {
 
     override fun release() {
         released = true
-        runCatching { clip?.close() }
+        val _ = runCatching { clip?.close() }
     }
 
     override val playing: Boolean get() = clip?.isRunning ?: (wanted && !failed)

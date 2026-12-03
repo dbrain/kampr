@@ -112,6 +112,24 @@ class MosaicPairTest {
         assertEquals(listOf(CLAUDE), mosaic.shown)
     }
 
+    // One pane paired is one half; the next pane in fills the other rather than looking for a
+    // second half that was never there.
+    @Test
+    fun aPaneAddedToALonePairedPaneTakesTheOtherHalf() {
+        val alone = { mosaic.arrange(listOf(CLAUDE), stacked = false) }
+        for ((name, grow) in listOf<Pair<String, () -> Unit>>(
+            "add" to { mosaic.add(CODEX) },
+            "arrange" to { mosaic.arrange(listOf(CLAUDE, CODEX), stacked = false) },
+        )) {
+            mosaic.pair(true)
+            alone()
+            assertEquals(listOf(CLAUDE), mosaic.shown, name)
+            grow()
+            assertEquals(setOf(CLAUDE, CODEX), mosaic.shown.toSet(), name)
+            assertEquals(CODEX, mosaic.focused, name)
+        }
+    }
+
     @Test
     fun removingTheFocusedHalfFocusesTheOtherAndRefills() {
         mosaic.pair(true)

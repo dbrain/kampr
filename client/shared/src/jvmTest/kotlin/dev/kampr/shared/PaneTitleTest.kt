@@ -92,7 +92,7 @@ private fun ComposeUiTest.header(case: Header) {
 private fun SemanticsNodeInteraction.assertNotCut(where: String) {
     val node = fetchSemanticsNode()
     val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-    node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(out)
+    assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(out))
     val wanted = out.first().multiParagraph.maxIntrinsicWidth
     val given = node.boundsInRoot.width
     assertTrue(

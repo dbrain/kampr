@@ -66,7 +66,7 @@ private class AndroidVoice(url: String) : Voice {
         if (released || failed) return
         wanted = true
         if (!prepared) return
-        runCatching {
+        val _ = runCatching {
             if (player.currentPosition >= player.duration) player.seekTo(0)
             player.start()
         }
@@ -74,7 +74,9 @@ private class AndroidVoice(url: String) : Voice {
 
     override fun pause() {
         wanted = false
-        if (prepared && !released) runCatching { player.pause() }
+        if (prepared && !released) {
+            val _ = runCatching { player.pause() }
+        }
     }
 
     override fun seek(ms: Long) {
@@ -83,13 +85,13 @@ private class AndroidVoice(url: String) : Voice {
             pendingSeek = ms
             return
         }
-        runCatching { player.seekTo(ms.toInt()) }
+        val _ = runCatching { player.seekTo(ms.toInt()) }
     }
 
     override fun release() {
         if (released) return
         released = true
-        runCatching { player.release() }
+        val _ = runCatching { player.release() }
     }
 
     // A press still waiting on the stream is reported as playing, or the poll would put the play

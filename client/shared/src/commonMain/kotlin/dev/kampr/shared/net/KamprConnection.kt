@@ -305,7 +305,7 @@ class KamprConnection(
                 pump.cancel()
                 discardTyping(queue)
                 abandonPastes()
-                runCatching { close() }
+                val _ = runCatching { close() }
             }
         }
     }

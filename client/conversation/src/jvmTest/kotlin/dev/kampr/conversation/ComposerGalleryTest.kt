@@ -249,7 +249,7 @@ class ComposerGalleryTest {
         mainClock.autoAdvance = false
         val field = onNodeWithContentDescription(REPLY).fetchSemanticsNode().config[SemanticsActions.SetText]
         runOnUiThread {
-            field.action?.invoke(AnnotatedString("alpha gamma"))
+            assertEquals(true, field.action?.invoke(AnnotatedString("alpha gamma")))
             remove.action?.invoke()
         }
         mainClock.autoAdvance = true

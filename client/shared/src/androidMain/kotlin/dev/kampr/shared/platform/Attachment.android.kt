@@ -59,9 +59,9 @@ private class Landing(
     }
 
     fun abort() {
-        runCatching { out.close() }
-        runCatching { pending?.let { context.contentResolver.delete(it, null, null) } }
-        runCatching { file?.delete() }
+        val _ = runCatching { out.close() }
+        val _ = runCatching { pending?.let { context.contentResolver.delete(it, null, null) } }
+        val _ = runCatching { file?.delete() }
     }
 
     companion object {
@@ -80,7 +80,7 @@ private class Landing(
                 val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull() ?: return null
                 val out = runCatching { resolver.openOutputStream(uri) }.getOrNull()
                 if (out == null) {
-                    runCatching { resolver.delete(uri, null, null) }
+                    val _ = runCatching { resolver.delete(uri, null, null) }
                     return null
                 }
                 return Landing(out, "Downloads/$name", context, uri, null)

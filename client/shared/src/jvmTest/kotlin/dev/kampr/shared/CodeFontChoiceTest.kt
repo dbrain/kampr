@@ -77,8 +77,10 @@ private fun pixels(content: @Composable () -> Unit): ByteArray = onSceneThread {
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.laid(text: String): TextLayoutResult {
     val laid = mutableListOf<TextLayoutResult>()
-    onNodeWithText(text, substring = true, useUnmergedTree = true)
-        .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(laid)
+    assertTrue(
+        onNodeWithText(text, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(laid),
+    )
     return laid.single()
 }
 

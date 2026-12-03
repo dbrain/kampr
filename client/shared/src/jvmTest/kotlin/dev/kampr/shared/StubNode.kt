@@ -50,19 +50,23 @@ internal class StubNode(private val greeting: String = HELLO) {
     }
 
     private fun unclaimed(): ServerSocket {
-        repeat(100) { runCatching { return ServerSocket(Random.nextInt(20_000, 32_768)) } }
+        repeat(100) { val _ = runCatching { return ServerSocket(Random.nextInt(20_000, 32_768)) } }
         error("no free port below the ephemeral range")
     }
 
     // Pushes one server frame to every connected client. `hello` goes out on accept; anything
     // a test wants to arrive *later* goes through here.
     fun push(text: String) {
-        for (client in clients) runCatching { send(client.getOutputStream(), text) }
+        for (client in clients) {
+            val _ = runCatching { send(client.getOutputStream(), text) }
+        }
     }
 
     fun stop() {
         stopListening()
-        for (client in clients) runCatching { client.close() }
+        for (client in clients) {
+            val _ = runCatching { client.close() }
+        }
         clients.clear()
     }
 

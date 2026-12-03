@@ -282,7 +282,7 @@ class GridReviewTest {
         setContent { Themed(io) { TerminalView(gridPane(), PaneSession(GRID_PANE), io) } }
 
         val grid = onNodeWithContentDescription("Terminal grid", substring = true)
-        grid.customAction("Review this pane row by row").action()
+        assertTrue(grid.customAction("Review this pane row by row").action())
         waitForIdle()
 
         for (name in listOf(
@@ -310,8 +310,10 @@ class GridReviewTest {
             onAllNodesWithContentDescription(LINES.last()).fetchSemanticsNodes().isNotEmpty()
         }
 
-        onNodeWithContentDescription("Terminal grid", substring = true)
-            .customAction("Review this pane row by row").action()
+        assertTrue(
+            onNodeWithContentDescription("Terminal grid", substring = true)
+                .customAction("Review this pane row by row").action(),
+        )
         waitForIdle()
         onAllNodesWithContentDescription(LINES.last()).assertCountEquals(0)
 
@@ -326,8 +328,10 @@ class GridReviewTest {
     fun steppingUpFromTheTopSaysWhereTheRecordStopsAndWhy() = runComposeUiTest {
         val io = GridIo(conversation = false)
         setContent { Themed(io) { TerminalView(scrolledPane(complete = false, capped = true, fromTop = 1200), PaneSession(GRID_PANE), io) } }
-        onNodeWithContentDescription("Terminal grid", substring = true)
-            .customAction("Review this pane row by row").action()
+        assertTrue(
+            onNodeWithContentDescription("Terminal grid", substring = true)
+                .customAction("Review this pane row by row").action(),
+        )
         waitForIdle()
         repeat(30) {
             onNodeWithContentDescription("Read the previous row", substring = true)

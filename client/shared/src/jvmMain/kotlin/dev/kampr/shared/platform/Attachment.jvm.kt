@@ -18,7 +18,7 @@ actual fun openDownload(name: String, mime: String?): DownloadSink? {
         override suspend fun write(chunk: ByteArray, length: Int) = withContext(Dispatchers.IO) { out.write(chunk, 0, length) }
         override suspend fun finish(): String? = withContext(Dispatchers.IO) { runCatching { out.close() }.map { file.path }.getOrNull() }
         override suspend fun abort() = withContext(Dispatchers.IO) {
-            runCatching { out.close() }
+            val _ = runCatching { out.close() }
             file.delete()
             Unit
         }

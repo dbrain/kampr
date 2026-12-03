@@ -316,7 +316,7 @@ class KeyboardScreenTest {
     }
 
     private fun ComposeUiTest.press(label: String) {
-        onNodeWithContentDescription(label).apply { runCatching { performScrollTo() } }.performClick()
+        onNodeWithContentDescription(label).apply { val _ = runCatching { performScrollTo() } }.performClick()
         waitForIdle()
     }
 

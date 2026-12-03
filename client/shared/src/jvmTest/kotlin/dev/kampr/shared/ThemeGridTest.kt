@@ -61,7 +61,7 @@ private fun SemanticsNodeInteractionsProvider.cards(): List<DpRect> {
 private fun SemanticsNodeInteractionsProvider.ellipsised(text: String): Boolean = onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().any { node ->
     val laid = mutableListOf<TextLayoutResult>()
     if (!node.config.contains(SemanticsActions.GetTextLayoutResult)) return@any false
-    node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+    assertEquals(true, node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid))
     laid.any { it.multiParagraph.didExceedMaxLines }
 }
 
@@ -71,7 +71,7 @@ private fun SemanticsNodeInteractionsProvider.creditsOnOneLine(): Boolean = AllT
         .fetchSemanticsNodes().all { node ->
             val laid = mutableListOf<TextLayoutResult>()
             if (!node.config.contains(SemanticsActions.GetTextLayoutResult)) return@all true
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+            assertEquals(true, node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid))
             laid.all { it.lineCount <= 1 }
         }
 }

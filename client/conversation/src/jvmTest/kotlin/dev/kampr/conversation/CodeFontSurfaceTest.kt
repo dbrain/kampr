@@ -137,7 +137,7 @@ private fun ComposeUiTest.laid(text: String): List<TextLayoutResult> {
     waitUntilAtLeastOneExists(hasText(text, substring = true), 5_000)
     return onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
         val into = mutableListOf<TextLayoutResult>()
-        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(into)
+        val _ = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(into)
         into.singleOrNull()
     }
 }

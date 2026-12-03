@@ -49,6 +49,8 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private val OUT = File("build/artboards/sources")
 
@@ -333,13 +335,16 @@ class ConversationSourcesArtboardTest {
         val running = ServerMsg.ConvoState(PANE_ID, "running")
         val press = { label: String ->
             { test: ComposeUiTest ->
-                test.onAllNodesWithContentDescription(label, substring = true)
-                    .fetchSemanticsNodes()
-                    .firstOrNull()
-                    ?.config
-                    ?.get(SemanticsActions.OnClick)
-                    ?.action
-                    ?.invoke()
+                assertEquals(
+                    true,
+                    test.onAllNodesWithContentDescription(label, substring = true)
+                        .fetchSemanticsNodes()
+                        .firstOrNull()
+                        ?.config
+                        ?.get(SemanticsActions.OnClick)
+                        ?.action
+                        ?.invoke(),
+                )
                 Unit
             }
         }
@@ -393,7 +398,7 @@ class ConversationSourcesArtboardTest {
                 store.accept(ServerMsg.ConvoState(PANE_ID, "running"))
                 store.accept(ServerMsg.ConvoTasks(PANE_ID, running))
                 shoot("muffit-working-open-$name", frame, act = {
-                    onAllNodesWithContentDescription("Show the activity").fetchSemanticsNodes().first().config[SemanticsActions.OnClick].action?.invoke()
+                    assertEquals(true, onAllNodesWithContentDescription("Show the activity").fetchSemanticsNodes().first().config[SemanticsActions.OnClick].action?.invoke())
                 }) {
                     ConversationView(store.pane(PANE_ID), demoInfo(agent = "muffit", status = "working", converses = true), Modifier.fillMaxSize())
                 }
@@ -441,8 +446,10 @@ class ConversationSourcesArtboardTest {
                     override val readOnly = scene == "readonly"
                 }
                 val open: ComposeUiTest.() -> Unit = {
-                    onAllNodesWithContentDescription("Open the conversation with Explore — Check Phosphor and Warm")
-                        .fetchSemanticsNodes().first().config[SemanticsActions.OnClick].action!!.invoke()
+                    assertTrue(
+                        onAllNodesWithContentDescription("Open the conversation with Explore — Check Phosphor and Warm")
+                            .fetchSemanticsNodes().first().config[SemanticsActions.OnClick].action!!.invoke(),
+                    )
                 }
                 shoot("worker-$scene", frame, act = open) {
                     CompositionLocalProvider(LocalPaneIo provides io) {

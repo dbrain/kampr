@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.AnnotatedString
+import kotlin.test.assertTrue
 
 // One batch of input: nothing recomposes between the words and the press that acts on them.
 @OptIn(ExperimentalTestApi::class)
@@ -17,7 +18,7 @@ internal fun ComposeUiTest.typeAndPress(field: String, words: String, press: Str
     val type = checkNotNull(actions(field)[SemanticsActions.InsertTextAtCursor].action)
     val act = checkNotNull(actions(press).let { if (press == field) it[SemanticsActions.OnImeAction] else it[SemanticsActions.OnClick] }.action)
     runOnIdle {
-        type(AnnotatedString(words))
+        assertTrue(type(AnnotatedString(words)))
         act()
     }
     waitForIdle()

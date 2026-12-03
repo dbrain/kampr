@@ -70,12 +70,14 @@ class MosaicReorderTest {
         setContent { Screen(fixture) }
 
         val grip = onNodeWithContentDescription("Reorder kampr", substring = true)
-        grip.customAction("Move this pane later").action()
+        assertTrue(grip.customAction("Move this pane later").action())
         waitForIdle()
         assertEquals(listOf(CODEX, CLAUDE, SUNGROW, DOGE), fixture.mosaic.panes)
 
-        onNodeWithContentDescription("Reorder kampr", substring = true)
-            .customAction("Move this pane earlier").action()
+        assertTrue(
+            onNodeWithContentDescription("Reorder kampr", substring = true)
+                .customAction("Move this pane earlier").action(),
+        )
         waitForIdle()
         assertEquals(listOf(CLAUDE, CODEX, SUNGROW, DOGE), fixture.mosaic.panes)
     }
@@ -118,8 +120,10 @@ class MosaicReorderTest {
         }
         onAllNodesWithContentDescription("Save this layout on this device").assertCountEquals(0)
 
-        onNodeWithContentDescription("Show kampr", substring = true)
-            .customAction("Move this pane later").action()
+        assertTrue(
+            onNodeWithContentDescription("Show kampr", substring = true)
+                .customAction("Move this pane later").action(),
+        )
         waitForIdle()
         assertEquals(CODEX, fixture.mosaic.panes.first())
         onNodeWithContentDescription("Save this layout on this device").assertExists()

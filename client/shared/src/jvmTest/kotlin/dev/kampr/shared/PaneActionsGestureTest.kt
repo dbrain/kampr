@@ -272,7 +272,7 @@ class PaneActionsGestureTest {
                     .config
                     .getOrElseNullable(SemanticsActions.OnLongClick) { null }
                 assertTrue(action != null, "${place.said} offers no OnLongClick to a screen reader")
-                action.action?.invoke()
+                assertEquals(true, action.action?.invoke())
                 waitForIdle()
                 assertEquals(
                     listOf(LISTED.id),

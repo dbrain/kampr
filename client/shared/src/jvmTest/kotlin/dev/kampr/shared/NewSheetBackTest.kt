@@ -85,7 +85,7 @@ class NewSheetBackTest {
         val window = SystemBackWindow()
         sheet(window, height = 420.dp)
         val menu = onNode(VERTICAL)
-        menu.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+        menu.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 10_000f)) }
         waitForIdle()
         val before = onNode(VERTICAL).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         assertTrue(before > 0f, "the menu scrolled")

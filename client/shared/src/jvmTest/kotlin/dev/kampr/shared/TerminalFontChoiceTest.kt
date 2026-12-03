@@ -93,8 +93,10 @@ class TerminalFontChoiceTest {
         assertEquals(TerminalFont.entries.toList(), picked)
         onNodeWithContentDescription("A sample of the terminal in Hack").assertIsDisplayed()
         val laid = mutableListOf<TextLayoutResult>()
-        onNodeWithText("cargo test", substring = true, useUnmergedTree = true)
-            .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(laid)
+        assertTrue(
+            onNodeWithText("cargo test", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(laid),
+        )
         assertEquals(tokens.fonts.terminal, laid.single().layoutInput.style.fontFamily)
     }
 

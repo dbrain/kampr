@@ -71,7 +71,9 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
         stacked = false
         // A saved layout was made from panes in a herd, so they count as seen: one that closed
         // while the app was away goes on the first herd that can say so.
-        for (pane in panes) seen.getOrPut(pane) { null }
+        for (pane in panes) {
+            val _ = seen.getOrPut(pane) { null }
+        }
         halves = emptyList()
         land(panes.firstOrNull())
     }
@@ -138,7 +140,7 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
     }
 
     private fun halvesFor(next: String, previous: String?): List<String> {
-        val slots = halves.ifEmpty { listOf(null, null) }.map { id -> id?.takeIf { it in panes } }.toMutableList()
+        val slots = MutableList(2) { halves.getOrNull(it)?.takeIf { id -> id in panes } }
         if (next !in slots) slots[slots.indexOf(null).takeIf { it >= 0 } ?: slots.indexOfFirst { it != previous }] = next
         val empty = slots.indexOf(null)
         if (empty >= 0) slots[empty] = neighbour(next) ?: return listOf(next)

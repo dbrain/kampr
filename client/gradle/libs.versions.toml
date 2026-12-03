@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 compose = "1.13.0"
 # The androidx Compose that Compose Multiplatform above resolves to. Only one artifact needs it by
 # name: `ui-test-manifest` has no multiplatform variant, and without it an instrumented Compose test
@@ -26,6 +26,7 @@ unifiedpush = "3.3.6"
 androidx-credentials = "1.6.0"
 androidx-camera = "1.7.0"
 zxing = "3.5.4"
+dbus-java = "5.2.2"
 ktlint-cli = "1.8.0"
 ktlint-gradle = "14.2.0"
 
@@ -61,6 +62,8 @@ androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.r
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "androidx-camera" }
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "androidx-camera" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
+dbus-java-transport-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

@@ -207,7 +207,7 @@ class SoundSurfaceTest {
         onNodeWithContentDescription("Play clip.wav").performClick()
         waitUntilAtLeastOneExists(hasText("0:00 / 45:00"), 5_000)
 
-        onNodeWithContentDescription("Position in clip.wav").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        onNodeWithContentDescription("Position in clip.wav").performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(0.5f)) }
         waitUntilAtLeastOneExists(hasText("22:30 / 45:00"), 5_000)
         assertEquals(45 * 30_000L, decoder.latest?.positionMs)
     }
