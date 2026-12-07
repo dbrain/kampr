@@ -2,7 +2,6 @@ package dev.kampr.shared.net
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -107,18 +106,22 @@ class AuthApi(
     // Ktor does not throw on a non-2xx, so without this a revocation the node refused — or never
     // routed — reports success and the device stays in the list, still connected.
     suspend fun revoke(id: String): Boolean = runCatching {
-        client.post("${endpoint.httpBase}/api/devices/$id/revoke") { auth() }.status.isSuccess()
+        client.post("${endpoint.httpBase}/api/devices/$id/revoke") { authorized(endpoint) }.status.isSuccess()
     }.getOrDefault(false)
 
     suspend fun renew(id: String): Boolean = runCatching {
-        client.post("${endpoint.httpBase}/api/devices/$id/renew") { auth() }.status.isSuccess()
+        client.post("${endpoint.httpBase}/api/devices/$id/renew") { authorized(endpoint) }.status.isSuccess()
+    }.getOrDefault(false)
+
+    suspend fun logout(): Boolean = runCatching {
+        client.post("${endpoint.httpBase}/auth/logout") { authorized(endpoint) }.status.isSuccess()
     }.getOrDefault(false)
 
     // A code minted by an already-enrolled device is armed by construction, so the browser wizard
     // can print one that redeems as it stands. A code printed at a console cannot: `kampr setup`
     // is a herdr popup and a read-only device sees every frame of it.
     suspend fun pairingCode(): String? = runCatching {
-        val response = client.post("${endpoint.httpBase}/api/pair") { auth() }
+        val response = client.post("${endpoint.httpBase}/api/pair") { authorized(endpoint) }
         if (!response.status.isSuccess()) {
             null
         } else {
@@ -132,6 +135,7 @@ class AuthApi(
     // sent an operator hunting for a typo in a code that was correct.
     suspend fun pair(code: String, deviceName: String? = null): Pairing = runCatching {
         val response = client.post("${endpoint.httpBase}/auth/pair") {
+            gated(endpoint)
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(RedeemRequest.serializer(), RedeemRequest(code, deviceName)))
         }
@@ -150,11 +154,7 @@ class AuthApi(
     }.getOrDefault(Pairing.Unreachable)
 
     private suspend fun <T> get(path: String, parse: (String) -> T): T? = runCatching {
-        val response = client.get("${endpoint.httpBase}$path") { auth() }
+        val response = client.get("${endpoint.httpBase}$path") { authorized(endpoint) }
         if (response.status.isSuccess()) parse(response.bodyAsText()) else null
     }.getOrNull()
-
-    private fun io.ktor.client.request.HttpRequestBuilder.auth() {
-        endpoint.token?.let { header("Authorization", "Bearer $it") }
-    }
 }

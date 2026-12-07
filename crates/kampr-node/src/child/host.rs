@@ -391,7 +391,7 @@ impl Run {
         let accepted = tokio::select! {
             accepted = tokio::time::timeout(
                 HANDSHAKE_TIMEOUT,
-                kampr_mesh::accept(&mut link, &identity, &presence, node.auth.store(), kampr_auth::now()),
+                kampr_mesh::accept(&mut link, &identity, &presence, node.auth.store(), kampr_auth::now(), || true),
             ) => accepted.map_err(|_| anyhow!("the child never finished the handshake"))??,
             () = asked_to_stop(&mut self.stopping) => return Ok(()),
         };

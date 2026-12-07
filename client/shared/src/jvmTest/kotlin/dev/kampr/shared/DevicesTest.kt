@@ -63,10 +63,12 @@ private fun screen(
     devices: List<DeviceRecord>,
     onRevoke: (String) -> Unit = {},
     onRenew: (String) -> Unit = {},
+    currentId: String? = null,
+    onSignOut: () -> Unit = {},
 ): @Composable () -> Unit = {
     Themed {
         Box(Modifier.size(420.dp, 900.dp)) {
-            DevicesScreen(devices, currentId = null, now = NOW, onBack = {}, onRevoke = onRevoke, onRenew = onRenew)
+            DevicesScreen(devices, currentId = currentId, now = NOW, onBack = {}, onRevoke = onRevoke, onRenew = onRenew, onSignOut = onSignOut)
         }
     }
 }
@@ -110,6 +112,21 @@ class DevicesTest {
         setContent(screen(listOf(silent)))
         waitForIdle()
         onNodeWithContentDescription("Revoke laptop", substring = true).assertExists()
+    }
+
+    // Signing out cannot be undone from the phone either: coming back needs a code from the console
+    // or a passkey, so it asks first, the same as Revoke.
+    @Test
+    fun thisDeviceCanSignOutOnceItHasSaidSo() = runComposeUiTest {
+        var signedOut = 0
+        setContent(screen(listOf(PHONE, LAPSED), currentId = "d1", onSignOut = { signedOut++ }))
+        waitForIdle()
+        onNodeWithContentDescription("Sign out of this node", substring = true).performClick()
+        waitForIdle()
+        assertEquals(0, signedOut, "one tap signed out without asking")
+        onNodeWithContentDescription("Sign out now", substring = true).performClick()
+        waitForIdle()
+        assertEquals(1, signedOut)
     }
 
     // Revoked is not expired: one is a decision somebody made and the other is a clock running

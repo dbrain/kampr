@@ -11,14 +11,60 @@ pub type WsOut = ws::WsOut<yawc::MaybeTlsStream<TcpStream>>;
 pub type WsIn = ws::WsIn<yawc::MaybeTlsStream<TcpStream>>;
 
 /// A hub this node dials out to.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Hub {
     pub url: String,
     pub name: String,
-    /// The hub's public key, pinned at join. `None` only on the very first connection, when the
-    /// join code is the credential and the operator is looking at the fingerprint.
+    /// The hub's public key pinned at join, or the fingerprint the operator gave the join itself;
+    /// either is checked before this node signs anything. `None` only on a first connection
+    /// taken on trust, when the operator is looking at the fingerprint.
     pub key: Option<String>,
     pub join: Option<String>,
+    /// Sent as [`GATE_HEADER`] on the upgrade, for a hub behind a proxy that refuses anything
+    /// without it.
+    pub gate: Option<String>,
+    /// The operator asked for cleartext to an address [`cleartext_allowed`] refuses.
+    pub insecure: bool,
+}
+
+pub const GATE_HEADER: &str = "X-Kampr-Gate";
+
+/// The secret out of an unlock link (`https://<host>/_gate/<secret>`), or the secret itself.
+pub fn gate_secret(input: &str) -> String {
+    let input = input.trim();
+    input
+        .split_once("/_gate/")
+        .map_or(input, |(_, secret)| secret)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Whether `ws://` to this mesh URL stays on a network the operator owns. A mesh link has no
+/// integrity of its own past the handshake, so anybody on the path of a cleartext one can write
+/// `input` into this node's terminals.
+pub fn cleartext_allowed(url: &str) -> bool {
+    use std::net::IpAddr;
+    let private = |ip: IpAddr| match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64)
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    };
+    match url::Url::parse(url).ok().as_ref().and_then(url::Url::host) {
+        Some(url::Host::Ipv4(v4)) => private(IpAddr::V4(v4)),
+        Some(url::Host::Ipv6(v6)) => private(v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4)),
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
+        }
+        None => false,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +94,11 @@ pub enum DialError {
     Connect(String, String),
     #[error(transparent)]
     Handshake(#[from] HandshakeError),
+    #[error(
+        "refusing cleartext to {0}: it is not a private address, and anybody on the path could type \
+         into this node's terminals. Use https, or pass --insecure to join over ws:// anyway"
+    )]
+    Cleartext(String),
 }
 
 /// `wss://host/mesh` from whatever the operator typed. An `https://` origin is the same host with
@@ -76,14 +127,21 @@ pub async fn dial(
     timeout: Duration,
 ) -> Result<(HubIdentity, WsOut, WsIn), DialError> {
     let url = mesh_url(&hub.url);
-    let (mut link, _) = ws::split(open(&url, timeout).await?);
+    if url.starts_with("ws://") && !hub.insecure && !cleartext_allowed(&url) {
+        return Err(DialError::Cleartext(url));
+    }
+    let (mut link, _) = ws::split(open(&url, hub.gate.as_deref(), timeout).await?);
     let hub_identity = greet(&mut link, identity, me, hub.join.as_deref(), hub.key.as_deref()).await?;
     let (out, incoming) = link.split();
     Ok((hub_identity, out, incoming))
 }
 
-async fn open(url: &str, timeout: Duration) -> Result<ClientSocket, DialError> {
-    ws::connect(url, HttpRequestBuilder::new(), crate::MAX_MESSAGE_BYTES, timeout)
+async fn open(url: &str, gate: Option<&str>, timeout: Duration) -> Result<ClientSocket, DialError> {
+    let request = match gate {
+        Some(secret) => HttpRequestBuilder::new().header(GATE_HEADER, secret),
+        None => HttpRequestBuilder::new(),
+    };
+    ws::connect(url, request, crate::MAX_MESSAGE_BYTES, timeout)
         .await
         .map_err(|e| DialError::Connect(url.to_string(), e.to_string()))
 }
@@ -150,12 +208,127 @@ mod tests {
                 .expect("upgrade");
             (offered, socket)
         });
-        let _socket = open(&format!("ws://{addr}/mesh"), Duration::from_secs(5))
+        let _socket = open(&format!("ws://{addr}/mesh"), None, Duration::from_secs(5))
             .await
             .expect("a hub that declines still links");
         let (offered, _) = hub.await.expect("the hub");
         let offered = offered.unwrap_or_default();
         assert!(offered.starts_with("permessage-deflate"), "offered {offered:?}");
+    }
+
+    async fn upgrade_headers(hub: Hub) -> (Result<(HubIdentity, WsOut, WsIn), DialError>, Option<String>) {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let fake = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut gate = None;
+            #[allow(clippy::result_large_err)]
+            let read = |request: &Request, response: Response| {
+                gate = request
+                    .headers()
+                    .get(GATE_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                Ok(response)
+            };
+            let socket = tokio_tungstenite::accept_hdr_async(tcp, read)
+                .await
+                .expect("upgrade");
+            drop(socket);
+            gate
+        });
+        let dir = tempfile::tempdir().expect("a dir");
+        let identity = NodeIdentity::load_or_create(&dir.path().join("node.key")).expect("a key");
+        let me = Presence {
+            node_id: "01JPEER".into(),
+            node_name: "peer".into(),
+            build: "0.1.0".into(),
+        };
+        let hub = Hub {
+            url: format!("http://{addr}"),
+            ..hub
+        };
+        let dialled = dial(&hub, &identity, &me, Duration::from_secs(5)).await;
+        (dialled, fake.await.expect("the fake hub"))
+    }
+
+    #[tokio::test]
+    async fn a_gated_hub_is_sent_its_secret_on_the_upgrade() {
+        let gated = Hub {
+            gate: Some(gate_secret("https://kampr.example.com/_gate/s3cret")),
+            ..Hub::default()
+        };
+        assert_eq!(upgrade_headers(gated).await.1.as_deref(), Some("s3cret"));
+        assert_eq!(upgrade_headers(Hub::default()).await.1, None);
+    }
+
+    #[test]
+    fn a_gate_is_given_as_its_secret_or_its_unlock_link() {
+        for input in [
+            "s3cret",
+            " s3cret\n",
+            "https://kampr.example.com/_gate/s3cret",
+            "https://kampr.example.com/_gate/s3cret/",
+        ] {
+            assert_eq!(gate_secret(input), "s3cret", "{input:?}");
+        }
+    }
+
+    #[test]
+    fn cleartext_stays_on_networks_the_operator_owns() {
+        for (url, allowed) in [
+            ("ws://127.0.0.1:8790/mesh", true),
+            ("ws://localhost:8790/mesh", true),
+            ("ws://10.1.2.3/mesh", true),
+            ("ws://172.16.0.1/mesh", true),
+            ("ws://192.168.1.6:8790/mesh", true),
+            ("ws://100.64.0.1/mesh", true),
+            ("ws://100.127.255.254/mesh", true),
+            ("ws://169.254.1.1/mesh", true),
+            ("ws://[::1]:8790/mesh", true),
+            ("ws://[fd12:3456::1]/mesh", true),
+            ("ws://[fe80::1]/mesh", true),
+            ("ws://[::ffff:192.168.1.6]/mesh", true),
+            ("ws://pleader.local/mesh", true),
+            ("ws://8.8.8.8/mesh", false),
+            ("ws://100.128.0.1/mesh", false),
+            ("ws://172.32.0.1/mesh", false),
+            ("ws://[2001:db8::1]/mesh", false),
+            ("ws://[::ffff:8.8.8.8]/mesh", false),
+            ("ws://kampr.example.com/mesh", false),
+            ("ws://local/mesh", false),
+            ("ws://evil.local.example.com/mesh", false),
+        ] {
+            assert_eq!(cleartext_allowed(url), allowed, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cleartext_to_a_public_address_is_refused_unless_the_operator_asked_for_it() {
+        let dir = tempfile::tempdir().expect("a dir");
+        let identity = NodeIdentity::load_or_create(&dir.path().join("node.key")).expect("a key");
+        let me = Presence {
+            node_id: "01JPEER".into(),
+            node_name: "peer".into(),
+            build: "0.1.0".into(),
+        };
+        let public = Hub {
+            url: "http://192.0.2.1:9".into(),
+            ..Hub::default()
+        };
+        let refused = dial(&public, &identity, &me, Duration::from_millis(200)).await;
+        assert!(
+            matches!(refused, Err(DialError::Cleartext(_))),
+            "{:?}",
+            refused.err()
+        );
+        let insecure = Hub {
+            insecure: true,
+            ..public
+        };
+        let tried = dial(&insecure, &identity, &me, Duration::from_millis(200)).await;
+        assert!(matches!(tried, Err(DialError::Connect(..))), "{:?}", tried.err());
     }
 
     #[test]

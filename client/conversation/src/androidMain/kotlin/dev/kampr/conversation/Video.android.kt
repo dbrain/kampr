@@ -21,13 +21,13 @@ actual val deviceFilms: Films = object : Films {
     // `VideoView` streams the URL itself, ranges and all, and `MediaController` is the platform's
     // own play, pause and seek bar over it.
     @Composable
-    override fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier) {
+    override fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier) {
         val failed by rememberUpdatedState(onFailed)
         AndroidView(
             factory = { context ->
                 VideoView(context).apply {
                     setMediaController(MediaController(context).also { it.setAnchorView(this) })
-                    setVideoURI(Uri.parse(url))
+                    setVideoURI(Uri.parse(url), headers)
                     setOnPreparedListener { start() }
                     // Handled, so the platform's own "Can't play this video" dialog stays away and
                     // the viewer's note and its Try again stand in for it.

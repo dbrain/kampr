@@ -4,7 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 
 object KamprAndroid {
-    internal var context: Context? = null
+    var context: Context? = null
+        private set
 
     fun attach(context: Context) {
         this.context = context.applicationContext

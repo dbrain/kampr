@@ -21,6 +21,8 @@ internal class StubNode(private val greeting: String = HELLO) {
     // only that one is up. `status` going back to Live cannot tell those apart.
     val accepted = AtomicInteger(0)
 
+    val upgrades = CopyOnWriteArrayList<List<String>>()
+
     // A node that is still holding the TCP connection open and has stopped answering: what a phone
     // comes back to after the OS froze the process. Nothing errors, nothing closes.
     @Volatile
@@ -119,6 +121,7 @@ internal class StubNode(private val greeting: String = HELLO) {
             if (byte < 0) return null
             header.append(byte.toChar())
         }
+        upgrades += header.lines()
         return header.lines()
             .firstOrNull { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
             ?.substringAfter(':')?.trim()

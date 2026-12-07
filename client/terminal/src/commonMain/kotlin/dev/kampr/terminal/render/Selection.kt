@@ -9,6 +9,7 @@ import dev.kampr.shared.model.glyphUnits
 import dev.kampr.shared.model.lookupFor
 import dev.kampr.shared.model.resolvePath
 import dev.kampr.shared.net.filePathOf
+import dev.kampr.shared.util.safeUrl
 
 data class GridPoint(val row: Int, val col: Int) : Comparable<GridPoint> {
     override fun compareTo(other: GridPoint): Int = if (row != other.row) row - other.row else col - other.col
@@ -218,7 +219,14 @@ enum class TargetKind { Link, Url, Path, File }
 // lets the grid wash the cells that were hit rather than leaving the operator to guess which of
 // forty paths on screen the affordance belongs to. Empty when nothing measured it — a declared
 // OSC 8 link is found by cell, not by string, and carries its span separately.
-data class Target(val text: String, val kind: TargetKind, val range: IntRange = IntRange.EMPTY, val lookup: Lookup? = null)
+data class Target(val text: String, val kind: TargetKind, val range: IntRange = IntRange.EMPTY, val lookup: Lookup? = null) {
+    val opens: Boolean
+        get() = when (kind) {
+            TargetKind.Path -> false
+            TargetKind.File -> true
+            TargetKind.Link, TargetKind.Url -> safeUrl(text) != null
+        }
+}
 
 private fun breaks(c: Char): Boolean = c.isWhitespace() || c in BREAKS
 

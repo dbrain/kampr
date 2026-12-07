@@ -1,7 +1,6 @@
 use crate::report::Local;
 use crate::ssh;
 use anyhow::{Context, Result, bail};
-use kampr_auth::identity::fingerprint_of;
 use kampr_auth::{MeshNode, MeshRole, NodeIdentity};
 use kampr_mesh::dial::{Hub, mesh_url};
 use kampr_mesh::{Outgoing, Presence};
@@ -34,6 +33,13 @@ pub async fn invite(config_dir: &Path, state: Option<&Path>) -> Result<()> {
     mesh.expire_invites(now).await?;
     let code = mesh.invite(now, now + ttl).await?;
     let url = local.config.origin();
+    if url.starts_with("http://") {
+        eprintln!(
+            "warning: {url} is cleartext. A peer joining over it can be typed into by anybody on the \
+             path, and refuses a public address unless joined with --insecure. Serve https to join \
+             from outside this network."
+        );
+    }
 
     println!("Join code for a node, valid {} minutes, one node:", ttl / 60);
     println!();
@@ -56,23 +62,28 @@ pub struct Join {
     pub code: String,
     pub expect: Option<String>,
     pub name: Option<String>,
+    pub gate: Option<String>,
+    pub insecure: bool,
 }
 
 /// Dials the hub once, in the foreground, so the operator sees the answer rather than a log line.
 ///
 /// The hub's key is pinned on success and every later connection is refused if it changes. When
-/// `--fingerprint` is given the pin is confirmed *before* this node signs anything.
+/// `--fingerprint` is given it is checked *before* this node signs anything.
 pub async fn join(config_dir: &Path, state: Option<&Path>, options: Join) -> Result<()> {
     let local = Local::open(config_dir, state).await?;
     let identity = NodeIdentity::load_or_create(&Config::node_key_path(config_dir))?;
     let url = mesh_url(&options.hub);
     println!("dialling {url} …");
 
+    let gate = options.gate.as_deref().map(kampr_mesh::dial::gate_secret);
     let hub = Hub {
         url: options.hub.clone(),
         name: options.name.clone().unwrap_or_else(|| "hub".into()),
-        key: None,
+        key: options.expect.clone(),
         join: Some(options.code),
+        gate: gate.clone(),
+        insecure: options.insecure,
     };
     let presence = Presence {
         node_id: local.config.node_id.clone(),
@@ -83,30 +94,21 @@ pub async fn join(config_dir: &Path, state: Option<&Path>, options: Join) -> Res
         kampr_mesh::dial(&hub, &identity, &presence, Duration::from_secs(15))
             .await
             .context("joining the hub")?;
-    if let Some(expected) = &options.expect
-        && !matches(expected, &hub_identity.key)
-    {
-        bail!(
-            "the node at {url} has fingerprint {} — expected {expected}. Nothing was enrolled.",
-            hub_identity.fingerprint()
-        );
-    }
     // The link closes here on purpose: `kampr serve` is what keeps one up, and it dials from the
     // row this writes rather than from anything held in this process.
     out.close().await;
 
-    local
-        .auth
-        .store()
-        .mesh()
-        .enrol(
-            &hub_identity.key,
-            &hub_identity.node_id,
-            &options.name.unwrap_or(hub_identity.node_name.clone()),
-            MeshRole::Hub,
-            Some(&url),
-            kampr_auth::now(),
-        )
+    let mesh = local.auth.store().mesh();
+    mesh.enrol(
+        &hub_identity.key,
+        &hub_identity.node_id,
+        &options.name.unwrap_or(hub_identity.node_name.clone()),
+        MeshRole::Hub,
+        Some(&url),
+        kampr_auth::now(),
+    )
+    .await?;
+    mesh.dial_with(&hub_identity.key, gate.as_deref(), options.insecure)
         .await?;
 
     println!();
@@ -234,10 +236,4 @@ async fn unresolved(local: &Local, needle: &str) -> Result<String> {
     }
     message.push_str("Name one by its fingerprint.");
     Ok(message)
-}
-
-/// A fingerprint an operator read off another screen, compared however they wrote it down.
-fn matches(expected: &str, key: &str) -> bool {
-    let normalise = |s: &str| s.trim().to_lowercase().replace('-', "");
-    normalise(expected) == normalise(&fingerprint_of(key)) || normalise(expected) == normalise(key)
 }

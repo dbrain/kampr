@@ -54,10 +54,10 @@ Then, in `config.toml`:
 [server]
 bind = "127.0.0.1:8790"
 origin = "https://kampr.example.com"
-# Opt-in, never inferred. Set this ONLY when the node is unreachable except through the proxy:
-# X-Forwarded-For is trivially forgeable by anyone who can reach the node directly, and a forged
-# one hands an attacker a fresh rate-limit bucket per guess.
-trust_proxy = true
+# Opt-in, never inferred: the addresses the proxy connects from, and nothing else. The node reads
+# X-Forwarded-For only from these. Anyone else who can reach the node could forge it, and a
+# forged one hands an attacker a fresh rate-limit bucket per guess.
+trust_proxy = ["127.0.0.1"]
 
 [mesh]
 # The hub role, and the one line here the hub cannot skip. Off by default — enrolment decides who
@@ -368,8 +368,11 @@ about 4 KB rather than a replay.
 
 The mesh does not require any of the above. `kampr mesh join --hub http://192.168.1.24:8790` works
 on a LAN, dials `ws://`, and is authenticated exactly the same way — the ed25519 handshake does not
-care what carried it. What you lose is confidentiality: without TLS the link is in clear, so the
-hub should be on a network you trust. The node's own persistent "unencrypted" banner already says
+care what carried it. What you lose is confidentiality **and integrity**: the handshake proves who
+opened the link, but nothing signs the frames after it, so anyone on the path can read the herd and
+inject `input` into its panes. The hub should be on a network you trust. That is why `mesh join`
+and the node refuse `ws://` to anything but a loopback, private (RFC 1918, CGNAT, ULA) or `.local`
+address unless you pass `--insecure`. The node's own persistent "unencrypted" banner already says
 so for browsers, and the same reasoning applies here.
 
 ## 7. Threat notes
@@ -393,7 +396,7 @@ so for browsers, and the same reasoning applies here.
 
   `ExitOnForwardFailure` is what makes the retry honest: without it ssh stays connected having
   silently failed to bind the remote port, and the proxy 502s at a tunnel that looks up. `--bind
-  127.0.0.1` and `trust_proxy = true` stay exactly as §1 describes, because the far end of the
+  127.0.0.1` and `trust_proxy = ["127.0.0.1"]` stay exactly as §1 describes, because the far end of the
   tunnel *is* loopback on the node's host. Note that `kampr doctor`'s `tls` check will say "only a
   proxy on this machine can reach it", which is true of the tunnel's mouth rather than of the
   proxy — and its `origin` check covers the whole chain, tunnel included, because it fetches
@@ -401,8 +404,123 @@ so for browsers, and the same reasoning applies here.
 - **Mesh authentication is not encryption.** The ed25519 handshake proves *who*, and TLS provides
   *secrecy*. On a link where you do not trust the transport, do not rely on the handshake to hide
   anything.
-- **`trust_proxy` is a promise you are making**, not a fact the node can check. It says "the only
-  way to reach me is through the proxy". If that stops being true, turn it off.
+- **`trust_proxy` is a promise you are making**, not a fact the node can check. It says "a
+  connection from these addresses is the proxy". If one of them stops being only the proxy, take it
+  out.
 - **A join code is a credential for ten minutes.** It enrols exactly one node and dies. A leaked
   code that is still live enrols an attacker's node as a *peer*, which means the hub can watch its
   panes — not the other way round. Revoke it and re-invite.
+
+## 8. Exposing to the internet
+
+Everything above puts the node's own authentication on the internet: a stranger can reach
+`/auth/pair`, `/mesh`, the passkey ceremony and the static app, and each of those is a lever
+(docs/08 §7.7). Two ways to take them away.
+
+**A VPN is the lower-exposure choice.** Tailscale, WireGuard or anything like it keeps every port off
+the internet, and nothing below is needed. Use the gate when a VPN is not an option, such as a work
+laptop you may not install one on.
+
+### The gate
+
+The gate is a lock in Caddy, in front of Kampr and independent of it. Caddy answers 404 to any
+request that does not carry a 256-bit secret, so a stranger never reaches a Kampr route at all.
+Someone who steals a Kampr token still needs the gate secret. The secret travels two ways:
+
+- **as a header**, `X-Kampr-Gate`, from the Android app and from mesh peers. A WebSocket sends it
+  once, on the upgrade;
+- **as a cookie**, `kampr_gate`, from browsers, which cannot put a header on a WebSocket. Opening
+  the unlock link `https://kampr.example.com/_gate/<secret>` once sets it for a year and redirects
+  to `/`. The cookie is `Secure; HttpOnly; SameSite=Lax`.
+
+Caddy strips both before proxying, so the node never sees the secret.
+
+**The gate keeps out the internet, not the office.** It is a bearer secret. A corporate proxy that
+inspects TLS sees it, just as it sees everything else you do over that connection, your Kampr
+token included. Even so, it is the only option here that needs nothing installed on the laptop.
+
+### Setting it up
+
+On the hub:
+
+```bash
+kampr gate
+```
+
+This creates the secret if there is none, keeps it in `<config dir>/gate` (0600), and prints
+everything below with your origin and upstream filled in. `--upstream host:port` names the
+node's address as Caddy reaches it, when the bind address is not that.
+
+- **The unlock link**, as text and as a QR code. Open it once in every browser and on every phone. It
+  is the secret, so share it like a password. The site block keeps the unlock request out of Caddy's
+  access log, but a `log` that records request headers also records `X-Kampr-Gate`: give it a
+  `format filter` that deletes `request>headers>X-Kampr-Gate`. Caddy already redacts `Cookie`.
+- **The global options block**, which goes at the very top of the Caddyfile:
+
+  ```caddyfile
+  {
+  	servers {
+  		timeouts {
+  			read_header 10s
+  		}
+  	}
+  }
+  ```
+
+  Without it, a client that sends its headers one byte at a time holds a connection open forever.
+  There is deliberately no `read_body`: Caddy applies it to the whole request, so it would cut
+  every upload that takes longer. The node gives up on a body that stops arriving by itself.
+- **The site block.** It holds no secret: Caddy reads `{$KAMPR_GATE}` from its environment when it
+  loads the Caddyfile. If that variable is unset, Caddy refuses to load the Caddyfile at all, so a
+  container started without it serves nothing rather than gating on an empty secret.
+- **The `.env` line** `KAMPR_GATE=<secret>`, for the `.env` beside `docker-compose.yml`, and the
+  compose fragment that hands it to the Caddy service:
+
+  ```yaml
+  services:
+    caddy:
+      env_file: .env
+  ```
+
+Then `docker compose up -d caddy`. Kampr never touches the Caddy host or its container.
+
+**Rotation** is `kampr gate rotate`. It writes a new secret and prints the new `.env` line. Then
+recreate the container with `docker compose up -d caddy`. A reload is not enough, because a
+container's environment is fixed when it starts. After that, every device and every mesh peer needs
+the new unlock link.
+
+### `trust_proxy` with Caddy on another machine
+
+`trust_proxy` is a list of the addresses the proxy connects from. When Caddy runs in Docker on
+another machine, the node sees the **Docker host's LAN address**, not the container's, so that is
+what goes in the list:
+
+```toml
+[server]
+trust_proxy = ["192.168.1.6"]
+```
+
+Anything else that can reach the node's port can forge `X-Forwarded-For`, so list only Caddy's
+host. `kampr doctor` prints the address it saw on the last proxied request.
+
+**Two proxies in a row** (a public Caddy hopping to a private one, say) both go in the list. Each
+appends the address it was reached from, and the node reads the header from the right, skipping
+every address the list names; the first one it does not name is the client. The inner proxy must
+itself trust the outer one (Caddy's `trusted_proxies`), or it replaces the header instead of
+extending it and every internet client arrives as the outer proxy.
+
+### The mesh over the internet
+
+- **`/mesh` only on the hub.** A peer dials out, so it needs no public route of its own.
+- **Over `wss://`, with `--fingerprint`.** Without a fingerprint, the hub's key is pinned on trust at
+  first sight. Over the internet, read the fingerprint off `kampr mesh invite` and pass it:
+
+  ```bash
+  kampr mesh join --hub https://kampr.example.com --code … --fingerprint … \
+      --gate https://kampr.example.com/_gate/<secret>
+  ```
+
+  `--gate` takes the secret or the unlock link, and the peer sends it on every dial.
+- **`KAMPR_REQUIRE_SIGNATURE=1`** when you install on a host outside your network. The installer
+  then refuses to proceed unless `cosign` is present and the release signature checks. By default, a
+  missing `cosign` is reported, not fatal.

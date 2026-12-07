@@ -19,10 +19,10 @@ interface Films {
     // Asked of the device's own decoder before anything is offered, as for a recording.
     fun canPlay(mime: String?): Boolean
 
-    // Played from the node's stream ticket, a URL that needs no header. `onFailed` is the player
-    // giving up on it, which a ticket the node no longer holds makes it do.
+    // Played from the node's stream ticket, with `headers` as for a recording. `onFailed` is the
+    // player giving up on it, which a ticket the node no longer holds makes it do.
     @Composable
-    fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier)
+    fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier)
 }
 
 expect val deviceFilms: Films

@@ -105,6 +105,7 @@ impl Node {
             own_node_id: Some(config.node_id.clone()),
             ..PeersConfig::default()
         });
+        peers.bind(auth.store().mesh().bindings().await?);
 
         let (herd, _) = watch::channel(Arc::new(HerdModel::default()));
         let reads = Arc::new(crate::reads::Reads::load(state_dir.join("reads.json")));
@@ -265,8 +266,13 @@ impl Node {
 
     /// Republished at once rather than at the next rebuild, which can be thirty seconds away: the
     /// phone's notification is what is waiting on it.
-    pub fn mark_read(&self, pane: &str, at: Option<String>) {
-        self.reads.mark(pane, at);
+    pub async fn mark_read(&self, pane: &str, at: Option<String>) {
+        let reads = self.reads.clone();
+        let marked = pane.to_string();
+        if let Err(e) = tokio::task::spawn_blocking(move || reads.mark(&marked, at)).await {
+            tracing::warn!(error = %e, "could not mark a finish read");
+            return;
+        }
         let mut model = HerdModel::clone(&self.herd.borrow());
         self.reads.overlay(&mut model);
         self.herd.send_replace(Arc::new(model));

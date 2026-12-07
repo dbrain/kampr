@@ -284,8 +284,9 @@ Then in `~/.config/kampr/config.toml` on the hub:
 [server]
 bind = "127.0.0.1:8790"
 origin = "https://kampr.example.com"
-# Opt-in, never inferred. Set this ONLY when the node is unreachable except through the proxy.
-trust_proxy = true
+# The address the proxy connects from; X-Forwarded-For is believed from nothing else.
+# `kampr doctor` names the address the node last saw a proxied request arrive from.
+trust_proxy = ["127.0.0.1"]
 
 [mesh]
 accept = true    # REQUIRED on the hub. Off by default, and `kampr mesh invite` refuses without it.

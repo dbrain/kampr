@@ -65,8 +65,8 @@ a real certificate on a LAN-only hostname — no port forwarding, no exposure, n
   LAN bind that must be asked for, a persistent unencrypted banner, and a **30-day expiry that forces
   a deliberate decision to keep going**. Above it, a passkey is phishing-resistant and revocable, so
   its tokens do not expire.
-- **Header trust is opt-in and is never the credential.** `trust_proxy` governs whether
-  `X-Forwarded-*` is believed, and it reads the **hop the proxy appended** — the right-most entry —
+- **Header trust is opt-in and is never the credential.** `trust_proxy` lists the proxy addresses
+  whose `X-Forwarded-*` is believed, and it reads the **hop the proxy appended** — the right-most entry —
   because reading the client-supplied head is what made the rate limiter forgeable by the traffic it
   exists to limit.
 - **The tier is derived from the configured origin, never from the request.** A request cannot tell

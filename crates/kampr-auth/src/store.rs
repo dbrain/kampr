@@ -103,6 +103,24 @@ pub const PAIRING_ATTEMPT_LIMIT: i64 = 10;
 /// and a device that can name a pane id can otherwise write rows until the disk is full.
 pub const MAX_PANE_PREFS: i64 = 256;
 
+const MAX_DEVICE_NAME: usize = 64;
+
+/// What a device is called in every list an operator reads: one line of printable text.
+pub fn device_name(raw: &str) -> String {
+    let printable: String = raw
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        })
+        .collect();
+    let name: String = printable.trim().chars().take(MAX_DEVICE_NAME).collect();
+    match name.trim_end() {
+        "" => "device".to_string(),
+        name => name.to_string(),
+    }
+}
+
 /// Devices, tokens, passkeys and per-pane preferences.
 ///
 /// This never lives in a plugin root: a GitHub-installed plugin root is a managed checkout that
@@ -201,12 +219,13 @@ impl Store {
         origin: Option<&str>,
     ) -> Result<Device> {
         let id = hex::encode(secret::random_bytes(8)?);
+        let name = device_name(name);
         sqlx::query(
             "INSERT INTO devices (id, name, role, created_at, expires_at, user_agent, origin)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
-        .bind(name)
+        .bind(&name)
         .bind(role.as_str())
         .bind(now)
         .bind(expires_at)
@@ -216,7 +235,7 @@ impl Store {
         .await?;
         Ok(Device {
             id,
-            name: name.to_string(),
+            name,
             role,
             created_at: now,
             last_seen_at: None,
@@ -251,6 +270,42 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(device_from_row).filter(|d| d.active(now)))
+    }
+
+    /// Carries a live token forward to `until` once its expiry has come closer than `below`, so a
+    /// token in use is written at most once per half term rather than on every request.
+    pub async fn slide_token(&self, token: &str, until: i64, below: i64) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE tokens SET expires_at = ?
+             WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at < ?)",
+        )
+        .bind(until)
+        .bind(secret::digest(token))
+        .bind(below)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    pub async fn revoke_token(&self, token: &str, now: i64) -> Result<bool> {
+        let done = sqlx::query("UPDATE tokens SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL")
+            .bind(now)
+            .bind(secret::digest(token))
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    pub async fn revoke_other_tokens(&self, device_id: &str, keep: &str, now: i64) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE tokens SET revoked_at = ? WHERE device_id = ? AND hash != ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(device_id)
+        .bind(secret::digest(keep))
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     pub async fn touch_device(&self, device_id: &str, now: i64) -> Result<()> {
@@ -295,7 +350,12 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    pub async fn extend_device(&self, id: &str, expires_at: Option<i64>) -> Result<Extension> {
+    pub async fn extend_device(
+        &self,
+        id: &str,
+        expires_at: Option<i64>,
+        tokens_expire_at: Option<i64>,
+    ) -> Result<Extension> {
         let mut tx = self.pool.begin().await?;
         let found = sqlx::query("UPDATE devices SET expires_at = ? WHERE id = ?")
             .bind(expires_at)
@@ -310,7 +370,7 @@ impl Store {
         // token left behind is the exact defect this fixes.
         let tokens =
             sqlx::query("UPDATE tokens SET expires_at = ? WHERE device_id = ? AND revoked_at IS NULL")
-                .bind(expires_at)
+                .bind(tokens_expire_at)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?
@@ -357,7 +417,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// Single use: the row is marked spent in the same statement that claims it, so two devices
+    /// Single use: the statement that finds the row is the one that spends it, so two devices
     /// racing on one code cannot both win.
     ///
     /// A miss charges every outstanding code an attempt. That is deliberately blunt — a wrong
@@ -366,35 +426,25 @@ impl Store {
     /// counting at all costs them the code.
     pub async fn claim_pairing(&self, code: &str, now: i64) -> Result<Option<Role>> {
         let hash = secret::pairing_digest(secret::normalise_code(code)).await?;
-        let mut tx = self.pool.begin().await?;
-        let row = sqlx::query(
-            "SELECT role FROM pairings
-             WHERE hash = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
-               AND armed_until IS NOT NULL AND armed_until > ?",
+        let claimed = sqlx::query(
+            "UPDATE pairings SET used_at = ?1
+             WHERE hash = ?2 AND used_at IS NULL AND expires_at > ?1 AND attempts < ?3
+               AND armed_until > ?1
+             RETURNING role",
         )
+        .bind(now)
         .bind(&hash)
-        .bind(now)
         .bind(PAIRING_ATTEMPT_LIMIT)
-        .bind(now)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&self.pool)
         .await?;
-        let Some(row) = row else {
-            sqlx::query(
-                "UPDATE pairings SET attempts = attempts + 1 WHERE used_at IS NULL AND expires_at > ?",
-            )
+        if let Some(row) = claimed {
+            return Ok(row.get::<String, _>("role").parse().ok());
+        }
+        sqlx::query("UPDATE pairings SET attempts = attempts + 1 WHERE used_at IS NULL AND expires_at > ?")
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&self.pool)
             .await?;
-            tx.commit().await?;
-            return Ok(None);
-        };
-        sqlx::query("UPDATE pairings SET used_at = ? WHERE hash = ?")
-            .bind(now)
-            .bind(&hash)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(row.get::<String, _>("role").parse().ok())
+        Ok(None)
     }
 
     pub async fn pending_pairings(&self, now: i64) -> Result<u32> {
@@ -674,7 +724,10 @@ mod tests {
         let token = s.mint_token(&d.id, NOW, Some(NOW + 10)).await.unwrap();
         assert_eq!(s.device_for_token(&token, NOW + 11).await.unwrap(), None);
 
-        let extended = s.extend_device(&d.id, Some(NOW + 100)).await.unwrap();
+        let extended = s
+            .extend_device(&d.id, Some(NOW + 100), Some(NOW + 100))
+            .await
+            .unwrap();
         assert!(extended.found);
         assert_eq!(extended.tokens, 1);
         assert_eq!(
@@ -703,7 +756,10 @@ mod tests {
             .await
             .unwrap();
 
-        let extended = s.extend_device(&d.id, Some(NOW + 100)).await.unwrap();
+        let extended = s
+            .extend_device(&d.id, Some(NOW + 100), Some(NOW + 100))
+            .await
+            .unwrap();
         assert_eq!(extended.tokens, 2);
         assert!(s.device_for_token(&first, NOW + 11).await.unwrap().is_some());
         assert!(s.device_for_token(&second, NOW + 11).await.unwrap().is_some());
@@ -722,7 +778,7 @@ mod tests {
             .await
             .unwrap();
         let token = s.mint_token(&d.id, NOW, None).await.unwrap();
-        assert_eq!(s.extend_device(&d.id, None).await.unwrap().tokens, 1);
+        assert_eq!(s.extend_device(&d.id, None, None).await.unwrap().tokens, 1);
         assert_eq!(s.device(&d.id).await.unwrap().unwrap().expires_at, None);
         assert!(
             s.device_for_token(&token, NOW + 10_000_000)
@@ -735,7 +791,10 @@ mod tests {
     #[tokio::test]
     async fn extending_a_device_that_is_not_there_extends_nothing() {
         let s = store().await;
-        let missing = s.extend_device("nope", Some(NOW + 100)).await.unwrap();
+        let missing = s
+            .extend_device("nope", Some(NOW + 100), Some(NOW + 100))
+            .await
+            .unwrap();
         assert!(!missing.found);
         assert_eq!(missing.tokens, 0);
     }

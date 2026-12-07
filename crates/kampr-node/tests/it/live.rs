@@ -1226,7 +1226,11 @@ async fn a_demotion_and_an_expiry_both_land_on_the_open_socket() {
     h.node
         .auth
         .store()
-        .extend_device(&device.id, Some(kampr_auth::now() - 1))
+        .extend_device(
+            &device.id,
+            Some(kampr_auth::now() - 1),
+            Some(kampr_auth::now() - 1),
+        )
         .await
         .unwrap();
     assert!(
@@ -1372,7 +1376,8 @@ async fn a_refused_write_is_audited_and_a_retry_loop_does_not_flood_the_log() {
 /// bucket per request — which is exactly what the limiter exists to stop.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forged_forwarded_for_buys_no_fresh_rate_limit_bucket() {
-    let h = harness!("xff", |c: &mut Config| c.server.trust_proxy = true);
+    let h = harness!("xff", |c: &mut Config| c.server.trust_proxy =
+        vec!["127.0.0.1".parse().unwrap()]);
     let mut refused = 0;
     for n in 0..12u8 {
         let (status, _) = post_as(
@@ -2266,11 +2271,11 @@ async fn a_node_nobody_asked_leaves_the_desk_exactly_as_it_found_it() {
 }
 
 /// A forged `X-Forwarded-For` must not hand an attacker a fresh rate-limit bucket per guess. The
-/// header is believed only when `trust_proxy` is set, and it is never inferred.
+/// header is believed only from an address `trust_proxy` lists, and none is ever inferred.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forged_forwarded_header_does_not_buy_a_fresh_rate_limit_bucket() {
     let h = harness!("proxy");
-    assert!(!h.node.config.server.trust_proxy, "never inferred");
+    assert!(h.node.config.server.trust_proxy.is_empty(), "never inferred");
 
     let mut limited = false;
     for n in 0..24 {

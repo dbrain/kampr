@@ -73,6 +73,10 @@ async fn join(peers: &Arc<Peers>, store: &Store, pubkey: &str, node_id: &str, na
         .enrol(pubkey, node_id, name, MeshRole::Peer, None, kampr_auth::now())
         .await
         .expect("an enrolment");
+    serve(peers, store, node)
+}
+
+fn serve(peers: &Arc<Peers>, store: &Store, node: kampr_auth::MeshNode) -> Peer {
     let (hub_side, peer_side) = pair();
     let (out, incoming) = hub_side.split();
     let accepted = Accepted {
@@ -554,7 +558,22 @@ async fn a_second_link_claiming_a_live_node_id_is_refused() {
     laptop.send(herd("01JA", &["w1:p1"])).await;
     settle(&peers, |h| !h.panes.is_empty()).await;
 
-    let mut impostor = join(&peers, &store, OTHER, "01JA", "also the laptop").await;
+    // The store binds an id to one active key, so a second link holding it is one whose row was
+    // read before that binding moved: what `Peers` has to refuse on its own.
+    let mut taken = store
+        .mesh()
+        .enrol(
+            OTHER,
+            "01JB",
+            "also the laptop",
+            MeshRole::Peer,
+            None,
+            kampr_auth::now(),
+        )
+        .await
+        .expect("an enrolment");
+    taken.node_id = "01JA".into();
+    let mut impostor = serve(&peers, &store, taken);
     assert!(
         impostor.hung_up().await,
         "the hub served two links for one node id"

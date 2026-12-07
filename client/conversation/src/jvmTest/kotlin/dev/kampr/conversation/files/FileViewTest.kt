@@ -309,6 +309,19 @@ class FileViewTest {
     }
 
     @Test
+    fun aGatedNodesFilmIsAskedForWithTheGate() = runComposeUiTest {
+        val node = object : PaneIo by FileNode(mapOf("att-film" to AttachmentBytes.Ok(ByteArray(64) { it.toByte() }, "video/mp4"))) {
+            override suspend fun streamUrl(paneId: String, id: String): String = streamOf(id)
+            override val streamHeaders = mapOf("X-Kampr-Gate" to "s3cret")
+        }
+        val projector = Projector()
+        val att = Attachment(id = "att-film", kind = "file", mime = "video/mp4", name = "demo.mp4")
+        setContent { Stage(node, Stack(recordPlace(PANE, att)), films = projector) }
+        waitUntilAtLeastOneExists(hasContentDescription("Playing demo.mp4"), 5_000)
+        assertEquals(mapOf("X-Kampr-Gate" to "s3cret"), projector.sent)
+    }
+
+    @Test
     fun aFilmThisDeviceCannotPlayIsOfferedAsADownload() = runComposeUiTest {
         val node = FileNode(mapOf(fileAttachmentId(FILM) to AttachmentBytes.Ok(ByteArray(64) { it.toByte() }, "video/quicktime")))
         setContent { Stage(node, Stack(filePlace(PANE, FILM))) }

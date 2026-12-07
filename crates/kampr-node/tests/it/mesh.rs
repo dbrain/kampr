@@ -392,6 +392,7 @@ async fn join(peer_home: &Home, peer_name: &str, node_id: &str, hub_origin: &str
         name: "hub".into(),
         key: None,
         join: Some(code.to_string()),
+        ..Hub::default()
     };
     let presence = Presence {
         node_id: node_id.to_string(),
@@ -643,6 +644,7 @@ async fn a_node_the_hub_never_enrolled_is_refused() {
             name: "hub".into(),
             key: None,
             join: None,
+            ..Hub::default()
         },
         &identity,
         &presence,
@@ -661,6 +663,7 @@ async fn a_node_the_hub_never_enrolled_is_refused() {
             name: "hub".into(),
             key: None,
             join: Some("ZZZZ-ZZZZ".into()),
+            ..Hub::default()
         },
         &identity,
         &presence,
@@ -747,6 +750,7 @@ async fn a_peer_cannot_take_over_another_peers_node_id() {
                 name: "hub".into(),
                 key: None,
                 join,
+                ..Hub::default()
             },
             &home.identity(),
             &Presence {
@@ -852,6 +856,297 @@ async fn a_peer_cannot_take_over_another_peers_node_id() {
     hub.stop();
 }
 
+/// The case the live-link check cannot see: the laptop is enrolled and *down*, which it always is
+/// for a moment after the hub restarts, and a neighbour advertises it. Its advertisement was the
+/// fallback route for the laptop's panes, so a client typing into the laptop typed into the
+/// neighbour.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_may_not_take_an_enrolled_node_id_while_that_node_is_down() {
+    let hub_home = Home::new();
+    let mut hub = Running::hub(&hub_home, "front").await;
+    let owner_home = Home::new();
+    let mut owner = Scripted::join(&hub, &owner_home, "01JOWNER", "laptop").await;
+    owner
+        .advertise(&[("01JOWNER", "laptop")], &["01JOWNER/w1:p1"])
+        .await;
+    let impostor_home = Home::new();
+    drop(Scripted::join(&hub, &impostor_home, "01JIMPOSTOR", "impostor").await);
+    mesh_settles(&hub, 10, |peers| peers.link_for("01JOWNER/w1:p1").is_some()).await;
+    drop(owner);
+    mesh_settles(&hub, 15, |peers| peers.links().is_empty()).await;
+
+    for restarted in [false, true] {
+        if restarted {
+            hub.stop();
+            hub = Running::hub(&hub_home, "front").await;
+        }
+        let mut impostor = Scripted::dial(&hub, &impostor_home, "01JIMPOSTOR", "impostor", None).await;
+        impostor
+            .advertise(
+                &[("01JIMPOSTOR", "impostor"), ("01JOWNER", "laptop")],
+                &["01JIMPOSTOR/w1:p1", "01JOWNER/w1:p1"],
+            )
+            .await;
+        mesh_settles(&hub, 10, |peers| {
+            peers.herd().panes.iter().any(|p| p.id == "01JIMPOSTOR/w1:p1")
+        })
+        .await;
+        assert!(
+            hub.node.peers.link_for("01JOWNER/w1:p1").is_none(),
+            "restarted {restarted}: the laptop's pane routes to the neighbour that advertised it",
+        );
+        assert!(
+            !hub.node
+                .peers
+                .herd()
+                .nodes
+                .iter()
+                .any(|n| n.id == "01JOWNER" && n.online),
+            "restarted {restarted}: the laptop is listed online on the neighbour's word",
+        );
+
+        let mut client = hub.connect().await;
+        send(
+            &mut client,
+            json!({ "t": "input", "pane": "01JOWNER/w1:p1", "text": "IMPOSTOR-READS-THIS" }),
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if let Some(asked) = impostor.next_within(Duration::from_millis(500)).await {
+                assert_ne!(
+                    asked["t"], "input",
+                    "restarted {restarted}: a client's keystrokes for the laptop reached the neighbour",
+                );
+            }
+        }
+        drop(impostor);
+        mesh_settles(&hub, 15, |peers| peers.links().is_empty()).await;
+    }
+
+    hub.stop();
+}
+
+/// `kampr mesh join --fingerprint` is the operator saying which hub they mean, and a node that
+/// signed first and compared after had already handed whatever answered there a signature over a
+/// transcript naming it, and spent the join code on it. The hub enrolling the peer is the proof a
+/// signature reached it: it enrols nothing before one verifies.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_that_names_the_wrong_fingerprint_signs_nothing() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let mesh = hub.node.auth.store().mesh();
+    let now = kampr_auth::now();
+    let wrong = kampr_auth::identity::fingerprint_of(&Home::new().identity().public_hex());
+    let right = hub_home.identity().fingerprint();
+    let peer_home = Home::new();
+    let node_id = peer_home.settle("laptop");
+    let presence = Presence {
+        node_id: node_id.clone(),
+        node_name: "laptop".into(),
+        build: BUILD.to_string(),
+    };
+
+    let code = mesh.invite(now, now + 600).await.expect("a join code");
+    let refused = kampr_mesh::dial(
+        &Hub {
+            url: hub.origin.clone(),
+            name: "hub".into(),
+            key: Some(wrong.clone()),
+            join: Some(code.clone()),
+            ..Hub::default()
+        },
+        &peer_home.identity(),
+        &presence,
+        Duration::from_secs(10),
+    )
+    .await
+    .err()
+    .expect("a hub with another fingerprint was joined");
+    assert!(refused.to_string().contains("expected"), "{refused}");
+    if let Some(binary) = kampr_binary() {
+        let out = tokio::process::Command::new(binary)
+            .args(["mesh", "join", "--config-dir"])
+            .arg(peer_home.config())
+            .arg("--state-dir")
+            .arg(peer_home.state())
+            .args(["--hub", &hub.origin, "--code", &code, "--fingerprint", &wrong])
+            .output()
+            .await
+            .expect("running kampr mesh join");
+        assert!(!out.status.success(), "kampr mesh join took the wrong hub");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        mesh.nodes(MeshRole::Peer).await.expect("the peers").is_empty(),
+        "the peer signed for a hub it had been told was the wrong one",
+    );
+    assert_eq!(
+        mesh.pending_invites(kampr_auth::now()).await.expect("the codes"),
+        1,
+        "the join code was spent on the wrong hub",
+    );
+
+    kampr_mesh::dial(
+        &Hub {
+            url: hub.origin.clone(),
+            name: "hub".into(),
+            key: Some(right),
+            join: Some(code),
+            ..Hub::default()
+        },
+        &peer_home.identity(),
+        &presence,
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("the fingerprint the hub has was refused");
+    hub.stop();
+}
+
+/// A proxy that refuses an upgrade without the gate header, as the Caddy `kampr gate` prints does.
+struct Bouncer {
+    origin: String,
+    turned_away: Arc<AtomicUsize>,
+}
+
+impl Bouncer {
+    async fn in_front_of(origin: &str, secret: &str) -> Self {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let target = origin
+            .strip_prefix("http://")
+            .expect("an http origin")
+            .to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let turned_away = Arc::new(AtomicUsize::new(0));
+        let wanted = format!("x-kampr-gate: {secret}\r\n");
+        tokio::spawn({
+            let turned_away = turned_away.clone();
+            async move {
+                while let Ok((mut client, _)) = listener.accept().await {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && client.read(&mut byte).await.is_ok_and(|n| n == 1) {
+                        head.push(byte[0]);
+                    }
+                    if !String::from_utf8_lossy(&head)
+                        .to_ascii_lowercase()
+                        .contains(&wanted)
+                    {
+                        turned_away.fetch_add(1, Ordering::SeqCst);
+                        let _ = client
+                            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                            .await;
+                        continue;
+                    }
+                    let Ok(mut server) = tokio::net::TcpStream::connect(&target).await else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if server.write_all(&head).await.is_ok() {
+                            let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                        }
+                    });
+                }
+            }
+        });
+        Self {
+            origin: format!("http://127.0.0.1:{port}"),
+            turned_away,
+        }
+    }
+}
+
+/// A hub behind `kampr gate` answers nothing that lacks the secret, so a peer that joined with
+/// `--gate` has to keep sending it on every dial `kampr serve` makes from the row, not only on the
+/// join.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_joined_through_a_gate_dials_through_it_from_then_on() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let bouncer = Bouncer::in_front_of(&hub.origin, "s3cret").await;
+    let peer_home = Home::new();
+    let node_id = peer_home.settle("laptop");
+    let now = kampr_auth::now();
+    let code = hub
+        .node
+        .auth
+        .store()
+        .mesh()
+        .invite(now, now + 600)
+        .await
+        .expect("a join code");
+    let presence = Presence {
+        node_id: node_id.clone(),
+        node_name: "laptop".into(),
+        build: BUILD.to_string(),
+    };
+    let through = |gate: Option<&str>| Hub {
+        url: bouncer.origin.clone(),
+        name: "hub".into(),
+        join: Some(code.clone()),
+        gate: gate.map(str::to_string),
+        ..Hub::default()
+    };
+
+    assert!(
+        kampr_mesh::dial(
+            &through(None),
+            &peer_home.identity(),
+            &presence,
+            Duration::from_secs(10)
+        )
+        .await
+        .is_err(),
+        "the gate let a dial without its secret through",
+    );
+    let unlock = format!("{}/_gate/s3cret", bouncer.origin);
+    let (joined, _out, _in) = kampr_mesh::dial(
+        &through(Some(&kampr_mesh::dial::gate_secret(&unlock))),
+        &peer_home.identity(),
+        &presence,
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("the join through the gate");
+    let store = kampr_auth::Store::open(&Config::state_db(&peer_home.state()))
+        .await
+        .expect("the peer store");
+    let mesh = store.mesh();
+    mesh.enrol(
+        &joined.key,
+        &joined.node_id,
+        "hub",
+        MeshRole::Hub,
+        Some(&mesh_url(&bouncer.origin)),
+        kampr_auth::now(),
+    )
+    .await
+    .expect("the hub row");
+    mesh.dial_with(&joined.key, Some("s3cret"), false)
+        .await
+        .expect("the gate on the row");
+    mesh_settles(&hub, 15, |peers| peers.links().is_empty()).await;
+
+    let refused = bouncer.turned_away.load(Ordering::SeqCst);
+    let peer = Running::hub(&peer_home, "laptop").await;
+    mesh_settles(&hub, 20, |peers| {
+        peers.links().iter().any(|l| l.node_id == node_id)
+    })
+    .await;
+    assert_eq!(
+        bouncer.turned_away.load(Ordering::SeqCst),
+        refused,
+        "kampr serve dialled the gated hub without its secret",
+    );
+
+    peer.stop();
+    hub.stop();
+}
+
 /// A peer that speaks for itself, over the socket and the handshake a real one uses.
 ///
 /// Everything beneath the script is the hub's own path: the dial, the mutual challenge, the
@@ -884,6 +1179,7 @@ impl Scripted {
                 name: "hub".into(),
                 key: None,
                 join: code,
+                ..Hub::default()
             },
             &home.identity(),
             &Presence {

@@ -187,12 +187,16 @@ fn nonce() -> Result<String, HandshakeError> {
 /// Verifies the peer's signature *before* looking at enrolment, and proves its own key only after
 /// it has decided to accept — so a stranger neither learns whether a key would have been accepted
 /// nor collects a hub signature over a transcript it chose.
+///
+/// `admit` is asked only about a key that is not enrolled here, so a stranger throttling an
+/// address costs the enrolled nodes behind it nothing.
 pub async fn accept<O: Outgoing, I: Incoming>(
     link: &mut Link<O, I>,
     identity: &NodeIdentity,
     me: &Presence,
     store: &Store,
     now: i64,
+    admit: impl FnOnce() -> bool,
 ) -> Result<Accepted, HandshakeError> {
     let hello = match link.recv::<PeerMsg>().await? {
         PeerMsg::Hello(hello) => hello,
@@ -258,6 +262,9 @@ pub async fn accept<O: Outgoing, I: Incoming>(
     let mesh = store.mesh();
     let known = mesh.node(&hello.key).await?;
     let enrolled_row = known.as_ref().filter(|node| node.active());
+    if enrolled_row.is_none() && !admit() {
+        return refuse(link, "rate_limited", "too many attempts; try again shortly").await;
+    }
 
     // Everything from here to the enrolment is about the node *id*, which is what a hub routes
     // watches, keystrokes and manage traffic on and which nothing in the handshake proves: it is
@@ -339,6 +346,14 @@ pub async fn accept<O: Outgoing, I: Incoming>(
     })
 }
 
+/// A pinned key, or a fingerprint an operator read off another screen and wrote down however
+/// they wrote it.
+pub fn pinned(expected: &str, key: &str) -> bool {
+    let normalise = |s: &str| s.trim().to_lowercase().replace('-', "");
+    let expected = normalise(expected);
+    expected == normalise(key) || expected == normalise(&fingerprint_of(key))
+}
+
 /// The peer's half. Refuses to serve anything until the hub has proved itself against the key
 /// this node pinned when it joined — an operator who confirmed a fingerprint once is not asked to
 /// trust the address again.
@@ -400,14 +415,17 @@ async fn attempt<O: Outgoing, I: Incoming>(
         ));
     }
     if let Some(expected) = expect
-        && expected != challenge.key
+        && !pinned(expected, &challenge.key)
     {
+        let expected = match expected.len() == challenge.key.len() {
+            true => fingerprint_of(expected),
+            false => expected.to_string(),
+        };
         return Err(HandshakeError::refused(
             "wrong_hub",
             &format!(
-                "the node answering there has key {} — expected {}",
+                "the node answering there has fingerprint {} — expected {expected}",
                 fingerprint_of(&challenge.key),
-                fingerprint_of(expected)
             ),
         ));
     }
@@ -500,7 +518,7 @@ mod tests {
         Result<HubIdentity, HandshakeError>,
     ) {
         let (mut a, mut b) = pair();
-        let hub_side = accept(&mut a, &hub.identity, &hub.me, store, 1_000);
+        let hub_side = accept(&mut a, &hub.identity, &hub.me, store, 1_000, || true);
         let peer_side = greet(
             &mut b,
             &peer.identity,
@@ -643,7 +661,7 @@ mod tests {
             ("01JOK".to_string(), "lap\ntop".to_string()),
         ] {
             let (mut a, mut b) = pair();
-            let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 1_000);
+            let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 1_000, || true);
             let claim = async {
                 b.send(&PeerMsg::Hello(Hello {
                     protocol: MESH_PROTOCOL,
@@ -683,7 +701,7 @@ mod tests {
         // The thief presents the enrolled node's key with its own private half — the only thing a
         // key on a wire is worth on its own.
         let (mut a, mut b) = pair();
-        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 3_000);
+        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 3_000, || true);
         let forged = async {
             b.send(&PeerMsg::Hello(Hello {
                 protocol: MESH_PROTOCOL,
@@ -793,7 +811,7 @@ mod tests {
 
         // Replay: the same peer hello and the same signature, against a fresh hub nonce.
         let (mut a, mut b) = pair();
-        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 4_000);
+        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 4_000, || true);
         let replay = async {
             let stale = "22".repeat(32);
             b.send(&PeerMsg::Hello(Hello {
@@ -842,7 +860,7 @@ mod tests {
     async fn a_version_this_hub_does_not_speak_is_refused_before_anything_else() {
         let (hub, store) = (node("hub"), store().await);
         let (mut a, mut b) = pair();
-        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 1_000);
+        let hub_side = accept(&mut a, &hub.identity, &hub.me, &store, 1_000, || true);
         let future = async {
             b.send(&PeerMsg::Hello(Hello {
                 protocol: MESH_PROTOCOL + 1,

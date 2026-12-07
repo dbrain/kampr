@@ -1,6 +1,8 @@
 use crate::assetlinks;
 use crate::assets;
 use crate::attach;
+use crate::forwarded;
+use crate::serving::{self, Serving};
 use crate::session;
 use crate::state::{BUILD, Node};
 use anyhow::{Context, Result};
@@ -16,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use kampr_auth::{AuthError, Delivery, Device, Role};
+use kampr_core::local_node::Cleartext;
 use kampr_core::wire::ErrorCode;
 use kampr_mesh::ws::{IncomingUpgrade, ServerSocket};
 use serde::Deserialize;
@@ -123,6 +126,7 @@ pub fn router(node: Arc<Node>) -> Router {
         .route("/api/push/unsubscribe", post(push_unsubscribe))
         .route("/api/push/rules", post(push_rule))
         .route("/auth/pair", post(redeem_pairing))
+        .route("/auth/logout", post(sign_out))
         .route("/auth/webauthn/register/start", post(register_start))
         .route("/auth/webauthn/register/finish", post(register_finish))
         .route("/auth/webauthn/authenticate/start", post(authenticate_start))
@@ -144,6 +148,10 @@ pub fn router(node: Arc<Node>) -> Router {
         .layer(secured(X_FRAME_OPTIONS, "DENY"))
         .layer(secured(REFERRER_POLICY, "no-referrer"))
         .layer(tower::util::option_layer(hsts))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(forwarded::Seen::new(&node.state_dir)),
+            forwarded::record,
+        ))
         .with_state(node)
 }
 
@@ -181,9 +189,20 @@ pub async fn serve(node: Arc<Node>) -> Result<()> {
 
 async fn listen(node: Arc<Node>) -> Result<()> {
     let addr = node.config.bind_addr().context("server.bind")?;
+    match node.config.server.cleartext() {
+        Cleartext::Refuse(why) => anyhow::bail!(why),
+        Cleartext::Warn(why) => tracing::warn!("{why}"),
+        Cleartext::Fine => {}
+    }
+    serving::raise_open_files();
     let app = router(node.clone());
-    if node.config.server.tls.enabled {
-        return serve_tls(node, addr, app).await;
+    let tls = &node.config.server.tls;
+    if tls.enabled {
+        let acceptor = serving::tls_acceptor(tls.cert.as_ref(), tls.key.as_ref())?;
+        let listener = bind(addr).with_context(|| format!("binding {addr}"))?;
+        return serving::serve_tls(listener, app, Serving::default(), acceptor)
+            .await
+            .context("serving https");
     }
     let listener = bind(addr).with_context(|| format!("binding {addr}"))?;
     serve_on(listener, app).await
@@ -228,47 +247,9 @@ async fn interrupted() -> &'static str {
 }
 
 pub async fn serve_on(listener: tokio::net::TcpListener, app: Router) -> Result<()> {
-    axum::serve(
-        interactive(listener),
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .context("serving http")
-}
-
-/// Every socket the node accepts carries keystrokes one way and their echo the other, a few dozen
-/// bytes at a time — and with Nagle on, a small frame written while the last one is unacknowledged
-/// waits for that ACK, which a peer delaying its ACKs holds for up to 40 ms.
-pub fn interactive(
-    listener: tokio::net::TcpListener,
-) -> axum::serve::TapIo<tokio::net::TcpListener, fn(&mut tokio::net::TcpStream)> {
-    use axum::serve::ListenerExt;
-    listener.tap_io(no_delay as fn(&mut tokio::net::TcpStream))
-}
-
-fn no_delay(tcp: &mut tokio::net::TcpStream) {
-    if let Err(e) = tcp.set_nodelay(true) {
-        tracing::warn!(error = %e, "TCP_NODELAY refused; this connection's small frames can wait on ACKs");
-    }
-}
-
-/// Terminating TLS in-process is the alternative to a reverse proxy, not a replacement for one:
-/// a certificate for a hostname is what moves a node off Tier 0, and this is only the half of
-/// that a node can do for itself.
-async fn serve_tls(node: Arc<Node>, addr: SocketAddr, app: Router) -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let tls = &node.config.server.tls;
-    let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls.cert, &tls.key)
+    serving::serve(listener, app, Serving::default())
         .await
-        .with_context(|| format!("loading {} and {}", tls.cert, tls.key))?;
-    let acceptor = axum_server::tls_rustls::RustlsAcceptor::new(config)
-        .acceptor(axum_server::accept::NoDelayAcceptor::new());
-    let listener = bind(addr).with_context(|| format!("binding {addr}"))?;
-    axum_server::from_tcp(listener.into_std()?)?
-        .acceptor(acceptor)
-        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
-        .await
-        .context("serving https")
+        .context("serving http")
 }
 
 pub struct Authenticated {
@@ -367,23 +348,8 @@ pub fn refuse(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// The address a rate limit is keyed on.
-///
-/// `X-Forwarded-For` is believed only when `trust_proxy` is set, because anyone who can reach the
-/// node directly can forge it — and a forged one would hand an attacker a fresh rate-limit bucket
-/// per guess.
 fn peer_of(node: &Node, headers: &HeaderMap, connect: Option<&ConnectInfo<SocketAddr>>) -> String {
-    if node.config.server.trust_proxy
-        && let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        // The list grows left to right and only the last entry was written by the proxy in front
-        // of us; everything to its left is whatever the client chose to send. Reading the head
-        // gives a rotating header a fresh bucket per request.
-        && let Some(nearest) = forwarded.rsplit(',').next()
-        && !nearest.trim().is_empty()
-    {
-        return nearest.trim().to_string();
-    }
-    connect.map_or_else(|| "unknown".to_string(), |c| c.0.ip().to_string())
+    forwarded::peer(&node.config.server.trust_proxy, headers, connect.map(|c| c.0))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<String> {
@@ -491,13 +457,9 @@ async fn mesh_socket(State(node): State<Arc<Node>>, Peer(peer): Peer, upgrade: I
     if !node.config.mesh.accept {
         return refuse(StatusCode::NOT_FOUND, "this node does not accept mesh links");
     }
-    // Both gates run *before* the upgrade, for the reason `/auth/pair` runs its limiter before
-    // `claim_pairing`: past this point an anonymous caller has bought an argon2id pass at 19 MiB
-    // and an attempt charged against every outstanding invite. The limiter bounds one address;
-    // the semaphore bounds the memory when addresses rotate.
-    if !node.auth.check_mesh(&peer) {
-        return refuse(StatusCode::TOO_MANY_REQUESTS, "too many attempts");
-    }
+    // Before the upgrade, because past it an anonymous caller may buy an argon2id pass at 19 MiB.
+    // This bounds the memory when addresses rotate; the per-address limiter runs inside the
+    // handshake, once the key is known, so it is never charged to a node already enrolled here.
     let Ok(permit) = node.handshakes.clone().try_acquire_owned() else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1086,16 +1048,9 @@ async fn redeem_pairing(
     if !same_origin(&node, &headers, &Method::POST, &Uri::from_static("/auth/pair")) {
         return refuse(StatusCode::FORBIDDEN, "cross-origin request refused");
     }
-    let name = body
-        .device_name
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "device".into());
+    let name = body.device_name.unwrap_or_default();
     let agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
-    match node
-        .auth
-        .redeem_pairing(&body.code, name.trim(), agent, &peer)
-        .await
-    {
+    match node.auth.redeem_pairing(&body.code, &name, agent, &peer).await {
         Ok(e) => {
             // Probe #50 in the useful direction: the operator watching the console sees that a
             // device just paired, on the same screen the code was printed on. A pairing that
@@ -1177,6 +1132,17 @@ async fn devices(State(node): State<Arc<Node>>, auth: Authenticated) -> Response
             private_json(json!({ "devices": devices }))
         }
         Err(e) => store_failure("devices", &e),
+    }
+}
+
+async fn sign_out(State(node): State<Arc<Node>>, auth: Authenticated, headers: HeaderMap) -> Response {
+    let Some(token) = bearer(&headers) else {
+        return refuse(StatusCode::UNAUTHORIZED, "no device token");
+    };
+    match node.auth.sign_out(&token, &auth.device, &auth.peer).await {
+        Ok(true) => (StatusCode::NO_CONTENT, [(CACHE_CONTROL, "no-store")]).into_response(),
+        Ok(false) => refuse(StatusCode::UNAUTHORIZED, "this device is not authorised"),
+        Err(e) => store_failure("sign_out", &e),
     }
 }
 
@@ -1340,7 +1306,15 @@ fn passkey_rejection(error: AuthError) -> Response {
             .into_response(),
         AuthError::RateLimited => refuse(StatusCode::TOO_MANY_REQUESTS, "too many attempts"),
         AuthError::UnknownCredential => refuse(StatusCode::NOT_FOUND, "no passkey is enrolled"),
-        other => refuse(StatusCode::UNAUTHORIZED, &other.to_string()),
+        AuthError::Busy | AuthError::Passkey(kampr_auth::PasskeyError::Busy) => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this node is busy; try again shortly",
+        ),
+        AuthError::Store(e) => store_failure("passkey", &e),
+        other => {
+            tracing::warn!(error = %other, "a passkey ceremony was refused");
+            refuse(StatusCode::UNAUTHORIZED, "the passkey was not accepted")
+        }
     }
 }
 
@@ -1365,19 +1339,29 @@ async fn static_asset(uri: Uri, headers: HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::interactive;
-    use axum::serve::Listener;
-
+    /// The store's error names the database path, and these routes answer anybody.
     #[tokio::test]
-    async fn a_keystroke_s_answer_leaves_the_node_the_moment_it_is_written() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let mut accepting = interactive(listener);
-        let _client = tokio::net::TcpStream::connect(addr).await.expect("connect");
-        let (accepted, _) = accepting.accept().await;
-        assert!(
-            accepted.nodelay().expect("getsockopt"),
-            "Nagle is on, so a small frame written while the last is unacknowledged waits for the ACK"
-        );
+    async fn a_failed_passkey_ceremony_hands_a_stranger_no_error_text() {
+        for (error, status) in [
+            (
+                kampr_auth::AuthError::Store(kampr_auth::StoreError::Io(std::io::Error::other(
+                    "/home/op/.local/state/kampr/kampr.db: disk I/O error",
+                ))),
+                500,
+            ),
+            (
+                kampr_auth::AuthError::Passkey(kampr_auth::PasskeyError::UnknownChallenge),
+                401,
+            ),
+        ] {
+            let response = super::passkey_rejection(error);
+            assert_eq!(response.status().as_u16(), status);
+            let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(
+                !body.contains("kampr.db") && !body.contains("challenge"),
+                "{body}"
+            );
+        }
     }
 }

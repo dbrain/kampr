@@ -24,6 +24,7 @@ url.workspace = true
 webauthn-rs.workspace = true
 
 [dev-dependencies]
+p256 = "0.14"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

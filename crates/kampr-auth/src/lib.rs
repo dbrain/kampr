@@ -70,6 +70,9 @@ pub struct Policy {
     /// every terminal on it should require a deliberate decision to keep going, so this expires
     /// on purpose. `None` disables the expiry — a choice, never a default.
     pub tier0_token_ttl: Option<Duration>,
+    /// How long a token lives unused where passkeys work. It slides: a token in use is carried
+    /// forward, so this ends the sessions nobody is holding rather than the ones somebody is.
+    pub token_ttl: Duration,
     pub challenge_ttl: Duration,
     pub pairing_attempts: RatePolicy,
     pub auth_attempts: RatePolicy,
@@ -90,6 +93,7 @@ impl Default for Policy {
             pairing_ttl: Duration::from_secs(600),
             arming_window: Duration::from_secs(60),
             tier0_token_ttl: Some(Duration::from_secs(30 * 86_400)),
+            token_ttl: Duration::from_secs(30 * 86_400),
             challenge_ttl: Duration::from_secs(300),
             pairing_attempts: RatePolicy::new(5.0, 0.05),
             auth_attempts: RatePolicy::new(20.0, 0.5),
@@ -146,6 +150,8 @@ pub struct Auth {
     mesh_limiter: RateLimiter,
     redemptions: Semaphore,
     refusals: Refusals,
+    /// Apart from `refusals` so a stranger rotating addresses evicts only strangers' incidents.
+    anonymous: Refusals,
     changes: broadcast::Sender<String>,
 }
 
@@ -184,6 +190,7 @@ impl Auth {
             mesh_limiter: RateLimiter::new(policy.mesh_attempts),
             redemptions: Semaphore::new(policy.pairing_redemptions.max(1)),
             refusals: Refusals::default(),
+            anonymous: Refusals::default(),
             changes: broadcast::channel(64).0,
         })
     }
@@ -236,6 +243,20 @@ impl Auth {
         self.audit.record(&entry);
     }
 
+    /// A refusal of somebody who has not said who they are, on the same doubling rule as
+    /// [`Auth::record_refusal`] and keyed by address and action: a guessing loop is exactly what
+    /// would otherwise rotate the rest of the log away.
+    pub fn record_stranger(&self, action: &str, peer: &str, mut detail: serde_json::Value) {
+        let Some(attempt) = self.anonymous.attempt(&format!("{peer}\u{1f}{action}")) else {
+            return;
+        };
+        if !detail.is_object() {
+            detail = serde_json::json!({});
+        }
+        detail["attempt"] = serde_json::json!(attempt);
+        self.audit.record(&Entry::new(action).peer(peer).detail(detail));
+    }
+
     pub fn passkeys(&self) -> Option<&Arc<Passkeys>> {
         self.passkeys.as_ref()
     }
@@ -244,13 +265,20 @@ impl Auth {
         &self.policy
     }
 
-    /// When a device's access runs out. Passkey-backed devices are not on a timer — the
-    /// credential is phishing-resistant and revocable — but a Tier 0 bearer token is.
-    fn expiry(&self, now: i64) -> Option<i64> {
+    /// When a device's access runs out. A device where passkeys work is not on a timer — the
+    /// credential is phishing-resistant and revocable — but a Tier 0 device is.
+    fn device_expiry(&self, now: i64) -> Option<i64> {
         if self.tier.passkeys {
             return None;
         }
         self.policy.tier0_token_ttl.map(|ttl| now + ttl.as_secs() as i64)
+    }
+
+    fn token_expiry(&self, now: i64) -> Option<i64> {
+        if self.tier.passkeys {
+            return Some(now + self.policy.token_ttl.as_secs() as i64);
+        }
+        self.device_expiry(now)
     }
 
     pub async fn create_pairing(&self, role: Role, delivery: Delivery) -> Result<Pairing, AuthError> {
@@ -258,9 +286,17 @@ impl Auth {
         self.store.expire_pairings(now).await?;
         let expires_at = now + self.policy.pairing_ttl.as_secs() as i64;
         // Before the first device is enrolled nothing can be watching the pane the code prints
-        // into, so the code stands on its own. After that it does not.
-        let armed =
-            delivery == Delivery::Authenticated || !self.store.devices().await?.iter().any(|d| d.active(now));
+        // into, so the code stands on its own. After that it does not, and nor does it once this
+        // node has joined a hub, whose clients see its panes before any device pairs here.
+        let watched = self.store.devices().await?.iter().any(|d| d.active(now))
+            || self
+                .store
+                .mesh()
+                .nodes(MeshRole::Hub)
+                .await?
+                .iter()
+                .any(MeshNode::active);
+        let armed = delivery == Delivery::Authenticated || !watched;
         let code = self
             .store
             .create_pairing(role, now, expires_at, armed.then_some(expires_at))
@@ -297,7 +333,7 @@ impl Auth {
         if self.mesh_limiter.check(peer) {
             return true;
         }
-        self.audit.record(&Entry::new("mesh.rate_limited").peer(peer));
+        self.record_stranger("mesh.rate_limited", peer, serde_json::json!({}));
         false
     }
 
@@ -316,7 +352,7 @@ impl Auth {
         peer: &str,
     ) -> Result<Enrolment, AuthError> {
         if !self.pairing_limiter.check(peer) {
-            self.audit.record(&Entry::new("pairing.rate_limited").peer(peer));
+            self.record_stranger("pairing.rate_limited", peer, serde_json::json!({}));
             return Err(AuthError::RateLimited);
         }
         // Before the work and not around it, exactly as the limiter is: past this point an
@@ -353,19 +389,21 @@ impl Auth {
         user_agent: Option<&str>,
         now: i64,
     ) -> Result<Enrolment, AuthError> {
-        let expires_at = self.expiry(now);
         let device = self
             .store
             .create_device(
                 device_name,
                 role,
                 now,
-                expires_at,
+                self.device_expiry(now),
                 user_agent,
                 Some(&self.tier.origin),
             )
             .await?;
-        let token = self.store.mint_token(&device.id, now, expires_at).await?;
+        let token = self
+            .store
+            .mint_token(&device.id, now, self.token_expiry(now))
+            .await?;
         Ok(Enrolment { device, token })
     }
 
@@ -419,24 +457,40 @@ impl Auth {
         Ok(Recovered { enrolment, next_code })
     }
 
+    /// The lookup runs before the limiter, which exists to bound *guessing*: behind a proxy or
+    /// the ssh tunnel every client is one address, and a limiter in front of the lookup let one
+    /// stranger lock out every device behind it.
     pub async fn authenticate(&self, token: &str, peer: &str) -> Result<Device, AuthError> {
+        let now = now();
+        if let Some(device) = self.store.device_for_token(token, now).await? {
+            self.store.touch_device(&device.id, now).await?;
+            if self.tier.passkeys {
+                let ttl = self.policy.token_ttl.as_secs() as i64;
+                self.store.slide_token(token, now + ttl, now + ttl / 2).await?;
+            }
+            return Ok(device);
+        }
         if !self.auth_limiter.check(peer) {
-            self.audit.record(&Entry::new("auth.rate_limited").peer(peer));
+            self.record_stranger("auth.rate_limited", peer, serde_json::json!({}));
             return Err(AuthError::RateLimited);
         }
-        let now = now();
-        let Some(device) = self.store.device_for_token(token, now).await? else {
-            // Without this, walking the token space is the one thing on this surface that leaves
-            // no trace at all.
-            self.audit.record(&Entry::new("auth.rejected").peer(peer));
-            return Err(AuthError::Unauthorized);
-        };
-        // A client reconnecting and polling is not an attacker, and the limiter here exists to
-        // bound *guessing*. Charging it for success eventually locks out the only device that
-        // ever had a valid token.
-        self.auth_limiter.forget(peer);
-        self.store.touch_device(&device.id, now).await?;
-        Ok(device)
+        // Without this, walking the token space is the one thing on this surface that leaves no
+        // trace at all.
+        self.record_stranger("auth.rejected", peer, serde_json::json!({}));
+        Err(AuthError::Unauthorized)
+    }
+
+    /// Ends the one session `token` is, and leaves the device and its other sessions alone.
+    pub async fn sign_out(&self, token: &str, device: &Device, peer: &str) -> Result<bool, AuthError> {
+        let done = self.store.revoke_token(token, now()).await?;
+        if done {
+            self.audit.record(
+                &Entry::new("auth.signed_out")
+                    .device(&device.id, &device.name, device.role.as_str())
+                    .peer(peer),
+            );
+        }
+        Ok(done)
     }
 
     fn engine(&self) -> Result<&Passkeys, AuthError> {
@@ -452,7 +506,12 @@ impl Auth {
     ) -> Result<(String, CreationChallengeResponse), AuthError> {
         let engine = self.engine()?;
         let existing = self.enrolled_passkeys(engine.rp_id()).await?;
-        Ok(engine.start_registration(Uuid::new_v4(), device_name, &existing, client)?)
+        Ok(engine.start_registration(
+            Uuid::new_v4(),
+            &store::device_name(device_name),
+            &existing,
+            client,
+        )?)
     }
 
     /// A passkey is a second credential for a device that is already enrolled, never a second
@@ -483,7 +542,10 @@ impl Auth {
                 now,
             )
             .await?;
-        let token = self.store.mint_token(&device.id, now, self.expiry(now)).await?;
+        let token = self
+            .store
+            .mint_token(&device.id, now, self.token_expiry(now))
+            .await?;
         self.audit.record(
             &Entry::new("passkey.registered")
                 .device(&device.id, &device.name, device.role.as_str())
@@ -537,8 +599,13 @@ impl Auth {
         self.auth_limiter.forget(peer);
         self.refresh_counter(&stored, &result, now).await?;
         // The session token is device-bound exactly as a paired one is; the passkey is how the
-        // device proved itself, not a separate kind of session.
-        let token = self.store.mint_token(&device.id, now, self.expiry(now)).await?;
+        // device proved itself, not a separate kind of session. Proving itself afresh ends every
+        // session it held before, including any somebody copied.
+        let token = self
+            .store
+            .mint_token(&device.id, now, self.token_expiry(now))
+            .await?;
+        self.store.revoke_other_tokens(&device.id, &token, now).await?;
         self.store.touch_device(&device.id, now).await?;
         self.audit.record(
             &Entry::new("passkey.authenticated")
@@ -612,8 +679,12 @@ impl Auth {
     /// The token the device is already holding is extended in place. A re-mint would be a
     /// re-pair: nothing can hand a new token to a phone that is currently being refused.
     pub async fn renew(&self, id: &str, by: &Device) -> Result<bool, AuthError> {
-        let expires_at = self.expiry(now());
-        let extended = self.store.extend_device(id, expires_at).await?;
+        let now = now();
+        let expires_at = self.device_expiry(now);
+        let extended = self
+            .store
+            .extend_device(id, expires_at, self.token_expiry(now))
+            .await?;
         if extended.found {
             let _ = self.changes.send(id.to_string());
             self.audit.record(
@@ -668,7 +739,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tier_zero_token_expires_and_a_passkey_tier_token_does_not() {
+    async fn a_tier_zero_device_expires_and_a_passkey_tier_device_does_not() {
         let zero = auth("http://192.168.1.24:8790").await;
         let code = armed_code(&zero, Role::Full).await;
         let e = zero
@@ -997,5 +1068,170 @@ mod tests {
         ));
         a.issue_recovery().await.unwrap();
         assert!(a.has_recovery().await.unwrap());
+    }
+
+    async fn audited(origin: &str) -> (Auth, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Auth::new(
+            Store::open_memory().await.unwrap(),
+            Tier::detect(origin).unwrap(),
+            AuditLog::open(&dir.path().join("audit.jsonl")).unwrap(),
+            Policy::default(),
+            &[],
+        )
+        .unwrap();
+        (a, dir)
+    }
+
+    fn lines(dir: &tempfile::TempDir, action: &str) -> usize {
+        std::fs::read_to_string(dir.path().join("audit.jsonl"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains(&format!("\"action\":\"{action}\"")))
+            .count()
+    }
+
+    /// Behind the ssh tunnel or a proxy every client is one address, so a stranger who empties
+    /// that address's bucket would otherwise lock out every device behind it.
+    #[tokio::test]
+    async fn a_stranger_emptying_a_shared_address_does_not_lock_out_a_valid_token() {
+        let a = auth("http://192.168.1.24:8790").await;
+        let code = armed_code(&a, Role::Full).await;
+        let e = a.redeem_pairing(&code, "phone", None, "127.0.0.1").await.unwrap();
+        let mut limited = false;
+        for _ in 0..100 {
+            limited |= matches!(
+                a.authenticate("kmp_nope", "127.0.0.1").await,
+                Err(AuthError::RateLimited)
+            );
+        }
+        assert!(limited, "the stranger was never limited");
+        assert_eq!(
+            a.authenticate(&e.token, "127.0.0.1").await.unwrap().id,
+            e.device.id,
+            "a valid token was refused because a stranger shares its address"
+        );
+    }
+
+    async fn token_expiry(a: &Auth, token: &str) -> Option<i64> {
+        sqlx::query_scalar("SELECT expires_at FROM tokens WHERE hash = ?")
+            .bind(secret::digest(token))
+            .fetch_one(a.store().pool())
+            .await
+            .unwrap()
+    }
+
+    async fn set_token_expiry(a: &Auth, token: &str, at: i64) {
+        sqlx::query("UPDATE tokens SET expires_at = ? WHERE hash = ?")
+            .bind(at)
+            .bind(secret::digest(token))
+            .execute(a.store().pool())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_passkey_tier_token_runs_out_when_it_goes_unused_for_its_term() {
+        let a = auth("https://kampr.example.com").await;
+        let code = armed_code(&a, Role::Full).await;
+        let e = a.redeem_pairing(&code, "phone", None, "1.2.3.4").await.unwrap();
+        let term = Policy::default().token_ttl.as_secs() as i64;
+        let expiry = token_expiry(&a, &e.token).await.expect("a token with a term");
+        assert!((expiry - (now() + term)).abs() <= 5, "{expiry}");
+
+        set_token_expiry(&a, &e.token, now() - 1).await;
+        assert!(matches!(
+            a.authenticate(&e.token, "1.2.3.4").await,
+            Err(AuthError::Unauthorized)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_passkey_tier_token_in_use_slides_forward_once_half_its_term_is_gone() {
+        let a = auth("https://kampr.example.com").await;
+        let code = armed_code(&a, Role::Full).await;
+        let e = a.redeem_pairing(&code, "phone", None, "1.2.3.4").await.unwrap();
+        let term = Policy::default().token_ttl.as_secs() as i64;
+
+        let fresh = now() + term * 3 / 4;
+        set_token_expiry(&a, &e.token, fresh).await;
+        a.authenticate(&e.token, "1.2.3.4").await.unwrap();
+        assert_eq!(
+            token_expiry(&a, &e.token).await,
+            Some(fresh),
+            "renewed every request"
+        );
+
+        set_token_expiry(&a, &e.token, now() + term / 4).await;
+        a.authenticate(&e.token, "1.2.3.4").await.unwrap();
+        let slid = token_expiry(&a, &e.token).await.unwrap();
+        assert!(
+            (slid - (now() + term)).abs() <= 5,
+            "a token in use ran down: {slid}"
+        );
+    }
+
+    /// Tier 0's expiry is the operator's decision to keep going, so use must not extend it.
+    #[tokio::test]
+    async fn a_tier_zero_token_does_not_slide() {
+        let a = auth("http://192.168.1.24:8790").await;
+        let code = armed_code(&a, Role::Full).await;
+        let e = a.redeem_pairing(&code, "phone", None, "1.2.3.4").await.unwrap();
+        let soon = now() + 3_600;
+        lapse(&a, soon).await;
+        a.authenticate(&e.token, "1.2.3.4").await.unwrap();
+        assert_eq!(token_expiry(&a, &e.token).await, Some(soon));
+    }
+
+    /// A node that joined a hub has its panes on every screen the hub serves, so a code printed
+    /// into one is watched before any device has paired here.
+    #[tokio::test]
+    async fn a_code_printed_on_a_node_that_joined_a_hub_waits_for_the_console() {
+        let a = auth("http://192.168.1.24:8790").await;
+        a.store()
+            .mesh()
+            .enrol(
+                &"ab".repeat(32),
+                "01JHUB",
+                "hub",
+                MeshRole::Hub,
+                Some("wss://hub.example.com"),
+                now(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            !a.create_pairing(Role::Full, Delivery::Console)
+                .await
+                .unwrap()
+                .armed
+        );
+        assert!(
+            a.create_pairing(Role::Full, Delivery::Authenticated)
+                .await
+                .unwrap()
+                .armed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_anonymous_misses_costs_the_audit_log_a_line_per_doubling() {
+        let (a, dir) = audited("http://192.168.1.24:8790").await;
+        for _ in 0..10_000 {
+            let _ = a.authenticate("kmp_nope", "9.9.9.9").await;
+            let _ = a.check_mesh("9.9.9.9");
+        }
+        for _ in 0..10_000 {
+            let _ = a.redeem_pairing("ZZZZ-ZZZZ", "x", None, "9.9.9.9").await;
+        }
+        for action in [
+            "auth.rejected",
+            "auth.rate_limited",
+            "mesh.rate_limited",
+            "pairing.rate_limited",
+        ] {
+            let n = lines(&dir, action);
+            assert!((1..=15).contains(&n), "{action} wrote {n} lines for 10k misses");
+        }
     }
 }

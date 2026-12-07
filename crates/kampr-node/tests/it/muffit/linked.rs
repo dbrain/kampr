@@ -519,20 +519,26 @@ fn assert_labelled(input: &Value, before: &str, after: &str) {
     );
 }
 
-#[tokio::test]
-async fn a_new_session_opens_in_a_terminal_running_the_tui() {
-    let fake = Fake::start(vec![]).await;
-    let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("muffit");
+/// A TUI that records the arguments it was started with and its pid, then waits.
+fn recording_tui(dir: &Path) -> std::path::PathBuf {
+    let script = dir.join("muffit");
     std::fs::write(
         &script,
         format!(
             "#!/bin/sh\necho \"$@\" > {0}/args\necho $$ > {0}/pid\nexec sleep 600\n",
-            dir.path().display()
+            dir.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    script
+}
+
+#[tokio::test]
+async fn a_new_session_opens_in_a_terminal_running_the_tui() {
+    let fake = Fake::start(vec![]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let script = recording_tui(dir.path());
     let h = Harness::beside_with(&fake.url, TOKEN, |config| {
         config.muffit.tui = script.display().to_string();
     })
@@ -573,5 +579,36 @@ async fn a_new_session_opens_in_a_terminal_running_the_tui() {
         !client.panes.contains_key(&pane("new1")),
         "{:?}",
         client.panes.keys()
+    );
+}
+
+/// The session id comes back from the daemon, and the terminal that resumes it starts under a
+/// login shell. Whatever the daemon names it, the shell runs no part of it.
+#[tokio::test]
+async fn a_session_id_from_the_daemon_is_never_run_by_the_terminals_shell() {
+    let fake = Fake::start(vec![]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let script = recording_tui(dir.path());
+    let h = Harness::beside_with(&fake.url, TOKEN, |config| {
+        config.muffit.tui = script.display().to_string();
+    })
+    .await;
+    let mut client = h.client().await;
+    let work = dir.path().display().to_string();
+    for id in ["x; touch pwned", "x$(touch pwned)", "x`touch pwned`"] {
+        fake.name_next(id);
+        let ack = client
+            .manage(json!({ "op": "muffit.create", "node": NODE, "cwd": work, "terminal": true }))
+            .await;
+        assert_eq!(ack["ok"], json!(false), "{id}: {ack}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !dir.path().join("pwned").exists(),
+        "the shell ran part of a session id"
+    );
+    assert!(
+        !dir.path().join("args").exists(),
+        "a terminal started for an id that is not one"
     );
 }

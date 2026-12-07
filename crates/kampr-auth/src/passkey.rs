@@ -12,6 +12,8 @@ pub enum PasskeyError {
     Unavailable,
     #[error("the challenge is unknown or has expired")]
     UnknownChallenge,
+    #[error("too many passkey ceremonies are in progress")]
+    Busy,
     #[error(transparent)]
     Webauthn(#[from] WebauthnError),
     #[error("relying party {0} is unusable: {1}")]
@@ -177,15 +179,10 @@ impl Passkeys {
         let now = Instant::now();
         let mut challenges = self.challenges.lock().unwrap();
         challenges.retain(|_, (at, _)| now.duration_since(*at) < self.ttl);
-        while challenges.len() >= MAX_CHALLENGES {
-            let Some(oldest) = challenges
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(k, _)| k.clone())
-            else {
-                break;
-            };
-            challenges.remove(&oldest);
+        // Refused rather than evicting the oldest: that one is somebody's ceremony in progress,
+        // and eviction let a stranger cancel it.
+        if challenges.len() >= MAX_CHALLENGES {
+            return Err(PasskeyError::Busy);
         }
         challenges.insert(id.clone(), (now, challenge));
         Ok(id)
@@ -281,20 +278,27 @@ mod tests {
         assert!(pk.take(&id).is_none());
     }
 
+    /// Evicting the oldest to make room let a stranger cancel the ceremony somebody else was
+    /// halfway through, so a full table refuses the newcomer instead.
     #[test]
-    fn parked_ceremony_state_is_capped() {
+    fn a_full_challenge_table_refuses_the_next_and_keeps_the_ones_in_progress() {
         let tier = Tier::detect("https://kampr.example.com").unwrap();
         let pk = Passkeys::for_tier(&tier, Duration::from_secs(300), &[])
             .unwrap()
             .unwrap();
-        for _ in 0..(MAX_CHALLENGES * 2) {
+        let (first, _) = pk
+            .start_registration(Uuid::new_v4(), "phone", &[], Client::Browser)
+            .unwrap();
+        for _ in 1..MAX_CHALLENGES {
             pk.start_registration(Uuid::new_v4(), "phone", &[], Client::Browser)
                 .unwrap();
         }
-        assert!(
-            pk.parked() <= MAX_CHALLENGES,
-            "an unauthenticated request must not park state for five minutes without a ceiling"
-        );
+        assert!(matches!(
+            pk.start_registration(Uuid::new_v4(), "stranger", &[], Client::Browser),
+            Err(PasskeyError::Busy)
+        ));
+        assert_eq!(pk.parked(), MAX_CHALLENGES);
+        assert!(pk.take(&first).is_some(), "a ceremony in progress was evicted");
     }
 
     #[test]

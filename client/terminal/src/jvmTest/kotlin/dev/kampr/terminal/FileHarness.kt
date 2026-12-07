@@ -7,6 +7,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
@@ -95,6 +97,7 @@ internal fun ComposeUiTest.gridTerminal(
     bars: SafeArea = Phone.BARS,
     board: HeldClipboard = HeldClipboard(),
     opened: MutableList<FilesPlace> = mutableListOf(),
+    browsed: MutableList<String> = mutableListOf(),
 ): HeldClipboard {
     setContent {
         CompositionLocalProvider(
@@ -104,6 +107,11 @@ internal fun ComposeUiTest.gridTerminal(
             LocalPaneChrome provides PaneChrome(CHROME),
             LocalClipboard provides board,
             LocalOpenPlace provides { opened += it },
+            LocalUriHandler provides object : UriHandler {
+                override fun openUri(uri: String) {
+                    browsed += uri
+                }
+            },
         ) {
             Box(Modifier.size(width, height).keyboardInset()) {
                 Box(Modifier.fillMaxSize()) { TerminalView(pane, session, io) }

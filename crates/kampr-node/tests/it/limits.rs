@@ -19,7 +19,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub(crate) struct Harness {
-    node: Arc<Node>,
+    pub(crate) node: Arc<Node>,
     pub(crate) origin: String,
     home: tempfile::TempDir,
     server: tokio::task::JoinHandle<()>,
@@ -155,6 +155,7 @@ impl Harness {
             name: "hub".into(),
             key: None,
             join: Some(code.to_string()),
+            ..Hub::default()
         };
         let me = Presence {
             node_id: format!("01J{tag}"),
@@ -240,7 +241,7 @@ async fn a_stranger_cannot_burn_the_operators_join_code() {
             .dial(&format!("bogus{n}"), "ZZZZ-ZZZZ")
             .await
             .expect_err("a wrong code enrols nobody");
-        if refusal.contains("429") {
+        if refusal.contains("too many attempts") {
             throttled += 1;
         }
     }
@@ -255,7 +256,7 @@ async fn a_stranger_cannot_burn_the_operators_join_code() {
     loop {
         match h.dial("operator", &code).await {
             Ok(()) => break,
-            Err(e) if e.contains("429") && tokio::time::Instant::now() < deadline => {
+            Err(e) if e.contains("too many attempts") && tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
             Err(e) => panic!("a stranger burned the join code the operator was holding: {e}"),
@@ -687,7 +688,7 @@ async fn a_burst_of_connections_waits_in_the_backlog_rather_than_being_dropped()
 /// is not a bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flood_of_wrong_pairing_codes_leaves_the_node_still_answering_everything_else() {
-    let h = Harness::start(|c| c.server.trust_proxy = true).await;
+    let h = Harness::start(|c| c.server.trust_proxy = vec!["127.0.0.1".parse().unwrap()]).await;
     let (ok, _) = request(&h.origin, "GET", "/healthz", &[], None).await;
     assert!(ok.contains("200"), "the node answers before the flood: {ok}");
     let (turned_away, refusals) = healthz_under_flood(&h, Some("http://elsewhere.example")).await;
@@ -721,4 +722,102 @@ async fn a_flood_of_wrong_pairing_codes_leaves_the_node_still_answering_everythi
         "a flood has to hit the bound rather than each get its own 19 MiB: {:?}",
         answers.iter().collect::<std::collections::BTreeSet<_>>()
     );
+}
+
+/// The stranger and the member share an address, the way every client behind the hub's ssh
+/// tunnel shares 127.0.0.1. Only an unenrolled key is charged for a handshake.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolled_node_reconnects_from_an_address_a_stranger_has_throttled() {
+    let h = Harness::start(|c| c.mesh.accept = true).await;
+    let now = kampr_auth::now();
+    let code = h
+        .node
+        .auth
+        .store()
+        .mesh()
+        .invite(now, now + 600)
+        .await
+        .expect("an invite");
+    h.dial("member", &code).await.expect("the member joins");
+
+    let mut throttled = false;
+    for n in 0..20 {
+        let refusal = h
+            .dial(&format!("bogus{n}"), "ZZZZ-ZZZZ")
+            .await
+            .expect_err("a wrong code enrols nobody");
+        throttled |= refusal.contains("too many attempts");
+    }
+    assert!(throttled, "the stranger was never throttled");
+
+    h.dial("member", "ZZZZ-ZZZZ")
+        .await
+        .expect("an enrolled node was refused because a stranger shares its address");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_ends_the_token_it_was_sent_with_and_no_other() {
+    let h = Harness::start(|_| {}).await;
+    let token = h.token(Role::Full).await;
+    let device = h.node.auth.authenticate(&token, "test").await.expect("a device");
+    let other = h
+        .node
+        .auth
+        .store()
+        .mint_token(&device.id, kampr_auth::now(), None)
+        .await
+        .expect("a second token");
+    let send = |path: &'static str, method: &'static str, token: String| {
+        let origin = h.origin.clone();
+        async move {
+            request(
+                &origin,
+                method,
+                path,
+                &[("Authorization", &format!("Bearer {token}")), ("Origin", &origin)],
+                None,
+            )
+            .await
+            .0
+        }
+    };
+
+    let status = send("/auth/logout", "POST", token.clone()).await;
+    assert!(status.contains("204"), "{status}");
+    let status = send("/api/devices", "GET", token.clone()).await;
+    assert!(status.contains("401"), "a signed-out token still works: {status}");
+    let status = send("/api/devices", "GET", other.clone()).await;
+    assert!(
+        status.contains("200"),
+        "signing out ended the device's other session: {status}"
+    );
+    let status = send("/auth/logout", "POST", token).await;
+    assert!(status.contains("401"), "{status}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_name_is_one_short_printable_line() {
+    let h = Harness::start(|_| {}).await;
+    let pair = async |name: &str| {
+        let pairing = h
+            .node
+            .auth
+            .create_pairing(Role::Full, kampr_auth::Delivery::Authenticated)
+            .await
+            .expect("a pairing");
+        let body = json!({ "code": pairing.code, "device_name": name });
+        let (status, body) = request(&h.origin, "POST", "/auth/pair", &[], Some(&body.to_string())).await;
+        assert!(status.contains("200"), "{status} {body}");
+        body["device"]["name"].as_str().expect("a name").to_string()
+    };
+
+    let name = pair(&format!("  \u{1b}[31mphone\u{202e}\r\n{}", "x".repeat(500))).await;
+    assert!(name.starts_with("[31mphone"), "{name:?}");
+    assert!(
+        !name.chars().any(|c| c.is_control() || c == '\u{202e}'),
+        "{name:?}"
+    );
+    assert_eq!(name.chars().count(), 64, "{name:?}");
+
+    assert_eq!(pair(" \t\n ").await, "device");
 }

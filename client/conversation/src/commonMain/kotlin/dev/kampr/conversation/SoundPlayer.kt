@@ -23,6 +23,7 @@ import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
+import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.Track
 import kotlinx.coroutines.delay
@@ -56,7 +57,8 @@ fun SoundPlayer(
 ) {
     val tokens = Kampr.tokens
     val voices = LocalVoices.current
-    val voice = remember(url, voices) { voices.stream(url, mime) }
+    val headers = LocalPaneIo.current.streamHeaders
+    val voice = remember(url, voices, headers) { voices.stream(url, mime, headers) }
     DisposableEffect(voice) { onDispose { voice.release() } }
     var sounding by remember(voice) { mutableStateOf(false) }
     var failed by remember(voice) { mutableStateOf(false) }

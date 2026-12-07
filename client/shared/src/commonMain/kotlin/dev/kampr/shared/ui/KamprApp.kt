@@ -35,6 +35,7 @@ import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.AttachmentSlice
 import dev.kampr.shared.net.AuthApi
 import dev.kampr.shared.net.DeviceRecord
+import dev.kampr.shared.net.GATE_HEADER
 import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.UploadResult
 import dev.kampr.shared.net.UploadSource
@@ -155,6 +156,10 @@ fun KamprApp(
             }
         },
         onDismissFailure = { authFailure = null },
+        onSignOut = {
+            state.signOut()
+            state.go(Screen.Setup)
+        },
     )
 
     val deck = remember(state) { CommandDeck(state, mosaic.available) }
@@ -223,6 +228,7 @@ internal class AuthSurface(
     val onRevoke: (String) -> Unit,
     val onRenew: (String) -> Unit,
     val onDismissFailure: () -> Unit,
+    val onSignOut: () -> Unit = {},
 )
 
 internal class AppPaneIo(private val state: AppState) : PaneIo {
@@ -246,6 +252,8 @@ internal class AppPaneIo(private val state: AppState) : PaneIo {
     override suspend fun download(paneId: String, id: String, name: String) = state.attachments<String?>(null) { download(paneId, id) { mime -> openDownload(name, mime) } }
 
     override suspend fun streamUrl(paneId: String, id: String) = state.attachments<String?>(null) { streamUrl(paneId, id) }
+
+    override val streamHeaders: Map<String, String> get() = state.endpoint?.gate?.let { mapOf(GATE_HEADER to it) }.orEmpty()
 
     override suspend fun upload(paneId: String, dir: String, name: String, source: UploadSource, progress: (Long) -> Unit) = state.attachments<UploadResult>(UploadResult.Failed(UNCONNECTED)) { upload(paneId, dir, name, source, progress) }
 }
@@ -385,6 +393,7 @@ internal fun AppScaffold(
                     { state.go(Screen.Setup) },
                     auth.onRevoke,
                     auth.onRenew,
+                    onSignOut = auth.onSignOut,
                 )
 
                 Screen.Appearance -> AppearanceScreen(state.theme.id, state.themeMode, state::selectTheme, state::selectMode, state::selectTerminalFont, state::selectCodeFont, onBack = { state.go(Screen.Setup) })

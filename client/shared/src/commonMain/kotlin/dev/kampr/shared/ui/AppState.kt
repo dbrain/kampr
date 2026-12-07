@@ -154,6 +154,7 @@ private const val KEY_TERMINAL_FONT = "terminal.font"
 private const val KEY_CODE_FONT = "code.font"
 private const val KEY_ENDPOINT = "endpoint"
 private const val KEY_TOKEN = "token"
+private const val KEY_GATE = "gate"
 private const val KEY_DEVICE = "device"
 private const val KEY_RECENT = "endpoints"
 private const val KEY_AGENT_ARGS = "agent.args."
@@ -319,7 +320,7 @@ class AppState(
     val endpoint: Endpoint?
         get() {
             val saved = prefs.get(KEY_ENDPOINT) ?: return derived
-            return Endpoint(saved, prefs.get(KEY_TOKEN))
+            return Endpoint(saved, prefs.get(KEY_TOKEN), prefs.get(KEY_GATE))
         }
 
     // Per device rather than per node: it is a habit of whoever is holding the phone, and the
@@ -366,7 +367,16 @@ class AppState(
         }
     }
 
-    fun useEndpoint(target: Endpoint) {
+    // The unlock link is read once, so an address typed or picked again without it still goes
+    // through the gate this device was given for that node.
+    private fun withHeldGate(target: Endpoint): Endpoint = when {
+        target.gate != null -> target
+        prefs.get(KEY_ENDPOINT) == target.baseUrl -> target.copy(gate = prefs.get(KEY_GATE))
+        else -> target
+    }
+
+    fun useEndpoint(aimed: Endpoint) {
+        val target = withHeldGate(aimed)
         scope.launch {
             pairingError = null
             val code = target.token?.trim()?.takeIf { it.isNotEmpty() }
@@ -385,6 +395,26 @@ class AppState(
             }
             val enrolment = exchange(target, code) ?: return@launch
             adopt(target.copy(token = enrolment.token), enrolment.deviceId)
+        }
+    }
+
+    // Local first: a node that cannot be reached is no reason to stay signed in here, and the
+    // token it still holds dies with its TTL.
+    fun signOut() {
+        val target = endpoint ?: return
+        connection.disconnect()
+        deviceId = null
+        prefs.set(KEY_DEVICE, null)
+        prefs.set(KEY_TOKEN, null)
+        push.prepare(null)
+        if (target.token == null) return
+        scope.launch {
+            val client = createHttpClient()
+            try {
+                AuthApi(client, target).logout()
+            } finally {
+                client.close()
+            }
         }
     }
 
@@ -411,7 +441,8 @@ class AppState(
 
     // Signing in with one instead of typing a pairing code, which is the only enrolment path that
     // does not need somebody at the console.
-    fun signInWithPasskey(target: Endpoint) {
+    fun signInWithPasskey(aimed: Endpoint) {
+        val target = withHeldGate(aimed)
         scope.launch {
             pairingError = null
             when (val outcome = withPasskeys(target.copy(token = null)) { it.signIn() }) {
@@ -439,6 +470,7 @@ class AppState(
         prefs.set(KEY_DEVICE, device)
         prefs.set(KEY_ENDPOINT, resolved.baseUrl)
         prefs.set(KEY_TOKEN, resolved.token)
+        prefs.set(KEY_GATE, resolved.gate)
         rememberAddress(resolved.baseUrl)
         push.prepare(resolved.token)
         announcePush(resolved)

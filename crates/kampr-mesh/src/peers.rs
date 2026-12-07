@@ -65,6 +65,13 @@ pub const ATT_TRANSFERS: usize = 4;
 /// frozen grid and an `rtt_ms` that stopped moving.
 const MISSED_PONGS: u64 = 3;
 
+/// What one link may advertise. Every entry is held for the life of the link and searched
+/// linearly on each patch, so an unbounded list is a peer spending this hub's memory and CPU;
+/// a peer past either is closed rather than trimmed, since a herd with entries missing would be
+/// served as if it were whole.
+const MAX_LINK_NODES: usize = 256;
+const MAX_LINK_PANES: usize = 4096;
+
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
     #[error("no node in this herd owns {0}")]
@@ -206,6 +213,9 @@ pub struct Peers {
     config: PeersConfig,
     links: Mutex<Vec<Arc<PeerLink>>>,
     remembered: Mutex<HashMap<String, Remembered>>,
+    /// Node id to the key enrolled with it. Nothing but that key may answer for the id, live or
+    /// not: a neighbour's advertisement is how an id a down node holds would otherwise be taken.
+    bound: Mutex<HashMap<String, String>>,
     herd: watch::Sender<Arc<PeerHerd>>,
     lost: broadcast::Sender<(String, u64)>,
 }
@@ -217,6 +227,7 @@ impl Peers {
             config,
             links: Mutex::new(Vec::new()),
             remembered: Mutex::new(HashMap::new()),
+            bound: Mutex::new(HashMap::new()),
             herd,
             lost: broadcast::channel(LOST_DEPTH).0,
         })
@@ -257,15 +268,40 @@ impl Peers {
     }
 
     /// The handshake is the only thing that says which link answers for a node id, so it is asked
-    /// first and the peer's own advertisement is only the fallback.
+    /// first and the peer's own advertisement is only the fallback — and only from the key the id
+    /// is bound to, when it is bound to one.
     pub fn link_for(&self, id: &str) -> Option<Arc<PeerLink>> {
         let node = Self::node_of(id);
+        let owner = self.owner_of(node);
         let links = self.links.lock().unwrap();
         links
             .iter()
             .find(|link| link.node_id == node)
-            .or_else(|| links.iter().find(|link| link.advertises(node)))
+            .or_else(|| {
+                links.iter().find(|link| {
+                    owner.as_ref().is_none_or(|key| *key == link.pubkey) && link.advertises(node)
+                })
+            })
             .cloned()
+    }
+
+    /// Replaces the node ids bound to enrolled keys, as `(node_id, pubkey)` of every active row.
+    pub fn bind(&self, rows: impl IntoIterator<Item = (String, String)>) {
+        *self.bound.lock().unwrap() = rows.into_iter().collect();
+    }
+
+    /// The key a node id belongs to: the one enrolled with it, or the one whose dropped link last
+    /// advertised it.
+    fn owner_of(&self, node: &str) -> Option<String> {
+        if let Some(key) = self.bound.lock().unwrap().get(node) {
+            return Some(key.clone());
+        }
+        self.remembered
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, away)| away.nodes.iter().any(|n| n.id == node))
+            .map(|(key, _)| key.clone())
     }
 
     pub fn state(&self, id: &str) -> PeerState {
@@ -559,6 +595,10 @@ impl Peers {
             return;
         }
         self.links.lock().unwrap().push(link.clone());
+        self.bound
+            .lock()
+            .unwrap()
+            .insert(link.node_id.clone(), link.pubkey.clone());
         self.evict_claims(&link);
         // Forget the old record by key *and* by node id: a node that regenerated its identity is
         // a new row here, and leaving the previous one would list it twice, once offline forever.
@@ -669,6 +709,10 @@ impl Peers {
                 let mut nodes: Vec<NodeEntry> = from_value(message.get("nodes"));
                 let mut panes: Vec<PaneEntry> = from_value(message.get("panes"));
                 self.keep_own(link, &mut nodes, &mut panes);
+                if nodes.len() > MAX_LINK_NODES || panes.len() > MAX_LINK_PANES {
+                    link.close("it advertised more than one link may hold");
+                    return;
+                }
                 let mut state = link.state.lock().unwrap();
                 state.nodes = nodes;
                 state.panes = panes;
@@ -682,8 +726,12 @@ impl Peers {
                 self.keep_own(link, &mut added.nodes, &mut added.panes);
                 self.keep_own(link, &mut changed.nodes, &mut changed.panes);
                 let mut state = link.state.lock().unwrap();
-                state.apply(added, changed, &removed);
+                let held = state.apply(added, changed, &removed);
                 drop(state);
+                if !held {
+                    link.close("it advertised more than one link may hold");
+                    return;
+                }
                 self.publish();
             }
             "styles" => {
@@ -751,6 +799,7 @@ impl Peers {
                     .links()
                     .iter()
                     .any(|other| !Arc::ptr_eq(other, link) && other.node_id == id)
+                || self.owner_of(id).is_some_and(|key| key != link.pubkey)
         };
         nodes.retain(|node| {
             let mine = !claimed(&node.id);
@@ -864,22 +913,26 @@ struct LinkState {
 }
 
 impl LinkState {
-    fn apply(&mut self, added: HerdDelta, changed: HerdDelta, removed: &[String]) {
+    #[must_use]
+    fn apply(&mut self, added: HerdDelta, changed: HerdDelta, removed: &[String]) -> bool {
         for node in added.nodes.into_iter().chain(changed.nodes) {
-            match self.nodes.iter_mut().find(|n| n.id == node.id) {
-                Some(existing) => *existing = node,
-                None => self.nodes.push(node),
+            match self.nodes.iter().position(|n| n.id == node.id) {
+                Some(at) => self.nodes[at] = node,
+                None if self.nodes.len() < MAX_LINK_NODES => self.nodes.push(node),
+                None => return false,
             }
         }
         for pane in added.panes.into_iter().chain(changed.panes) {
-            match self.panes.iter_mut().find(|p| p.id == pane.id) {
-                Some(existing) => *existing = pane,
-                None => self.panes.push(pane),
+            match self.panes.iter().position(|p| p.id == pane.id) {
+                Some(at) => self.panes[at] = pane,
+                None if self.panes.len() < MAX_LINK_PANES => self.panes.push(pane),
+                None => return false,
             }
         }
         // A removal names a pane or a node, and a client drops it from whichever list holds it.
         self.panes.retain(|p| !removed.contains(&p.id));
         self.nodes.retain(|n| !removed.contains(&n.id));
+        true
     }
 }
 
@@ -1878,6 +1931,62 @@ mod tests {
         assert!(!link.serves_grow(), "nothing said the peer grows a pane");
         link.absorb_hello(&json!({ "t": "hello", "caps": { "pane.grow": true } }));
         assert!(link.serves_grow());
+    }
+
+    /// An advertisement the hub took before it knew whose an id was stays in the link's state, and
+    /// an id bound since is not routed on it.
+    #[tokio::test]
+    async fn an_advertisement_routes_no_id_bound_to_another_key() {
+        let peers = Peers::new(PeersConfig::default());
+        let link = link(mpsc::channel(1).0);
+        link.state.lock().unwrap().nodes.push(from_one_node(
+            json!({ "id": "01JB", "name": "b", "kind": "local", "online": true }),
+        ));
+        peers.links.lock().unwrap().push(link);
+        assert!(peers.link_for("01JB/w1:p1").is_some(), "nothing is bound yet");
+        peers.bind([("01JB".to_string(), "2".repeat(64))]);
+        assert!(peers.link_for("01JB/w1:p1").is_none());
+        peers.bind([("01JB".to_string(), KEY.to_string())]);
+        assert!(
+            peers.link_for("01JB/w1:p1").is_some(),
+            "its own key may advertise it"
+        );
+    }
+
+    /// A `herd.patch` adds what it names and nothing removes it but the peer, so a peer that kept
+    /// adding made the hub hold, and search linearly, every entry it ever invented.
+    #[tokio::test]
+    async fn a_peer_advertising_past_the_cap_loses_its_link() {
+        let pane = |n: usize| json!({ "id": format!("01JA/w1:p{n}"), "node_id": "01JA", "rows": 24 });
+        let node =
+            |n: usize| json!({ "id": format!("01JA.c{n}"), "name": "n", "kind": "local", "online": true });
+        let flood = |t: &str, nodes: usize, panes: usize| {
+            let (nodes, panes): (Vec<_>, Vec<_>) =
+                ((0..nodes).map(node).collect(), (0..panes).map(pane).collect());
+            match t {
+                "herd" => json!({ "t": "herd", "nodes": nodes, "panes": panes }),
+                _ => json!({ "t": "herd.patch", "added": { "nodes": nodes, "panes": panes } }),
+            }
+        };
+        for t in ["herd", "herd.patch"] {
+            for (nodes, panes, refused) in [
+                (MAX_LINK_NODES, MAX_LINK_PANES, false),
+                (MAX_LINK_NODES + 1, 0, true),
+                (0, MAX_LINK_PANES + 1, true),
+            ] {
+                let peers = Peers::new(PeersConfig::default());
+                let link = link(mpsc::channel(1).0);
+                peers.links.lock().unwrap().push(link.clone());
+                peers.receive(&link, &flood(t, nodes, panes).to_string());
+                assert_eq!(
+                    link.closed_reason.lock().unwrap().is_some(),
+                    refused,
+                    "{t} with {nodes} nodes and {panes} panes",
+                );
+                let state = link.state.lock().unwrap();
+                assert!(state.nodes.len() <= MAX_LINK_NODES && state.panes.len() <= MAX_LINK_PANES);
+            }
+        }
     }
 
     #[tokio::test]

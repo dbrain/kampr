@@ -1,7 +1,7 @@
 use crate::note::Notification;
 use crate::vapid::Vapid;
 use kampr_auth::PushSubscription;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, warn};
@@ -75,6 +75,8 @@ impl Sender {
             // attacker-controlled endpoint aim this POST at loopback or at a link-local metadata
             // address from inside the node. A push service has no legitimate use for a redirect.
             .redirect(reqwest::redirect::Policy::none())
+            // A proxy resolves the name itself, out of the resolver's sight.
+            .no_proxy()
             .dns_resolver(Arc::new(Resolver(reach)))
             .build()?;
         Ok(Self { vapid, http, reach })
@@ -240,18 +242,31 @@ fn reachable(ip: IpAddr, reach: Reach) -> bool {
                 || (a == 198 && (18..20).contains(&b))
                 || a >= 240)
         }
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => reachable(IpAddr::V4(v4), reach),
-            None => {
-                let first = v6.segments()[0];
-                !(v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    // unique local fc00::/7 and link-local fe80::/10
-                    || (first & 0xfe00) == 0xfc00
-                    || (first & 0xffc0) == 0xfe80)
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return reachable(IpAddr::V4(v4), reach);
             }
-        },
+            match v6.segments() {
+                // NAT64 (well-known 64:ff9b::/96, local-use 64:ff9b:1::/48) and 6to4 (2002::/16)
+                // each carry a v4 address that a gateway dials on this node's behalf.
+                [0x64, 0xff9b, 0, 0, 0, 0, hi, lo]
+                | [0x64, 0xff9b, 1, _, _, _, hi, lo]
+                | [0x2002, hi, lo, ..] => {
+                    let v4 = Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+                    reachable(IpAddr::V4(v4), reach)
+                }
+                // Teredo (2001::/32) reaches its v4 peer through a relay this check cannot see.
+                [0x2001, 0, ..] => false,
+                [first, ..] => {
+                    !(v6.is_loopback()
+                        || v6.is_unspecified()
+                        || v6.is_multicast()
+                        // unique local fc00::/7 and link-local fe80::/10
+                        || (first & 0xfe00) == 0xfc00
+                        || (first & 0xffc0) == 0xfe80)
+                }
+            }
+        }
     }
 }
 
@@ -319,6 +334,12 @@ mod tests {
             "https://[fd00::1]/push",
             "https://[fe80::1]/push",
             "https://[::ffff:127.0.0.1]/push",
+            "https://[64:ff9b::7f00:1]/push",
+            "https://[64:ff9b::a9fe:a9fe]/latest/meta-data/",
+            "https://[64:ff9b:1::c0a8:101]/push",
+            "https://[2002:c0a8:101::1]/push",
+            "https://[2002:7f00:1::]/push",
+            "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/push",
         ] {
             assert!(
                 private_literal(endpoint, Reach::Public).is_some(),
@@ -334,6 +355,8 @@ mod tests {
             "https://updates.push.services.mozilla.com/wpush/v2/abc",
             "https://93.184.216.34/push",
             "https://[2606:2800:220:1:248:1893:25c8:1946]/push",
+            "https://[64:ff9b::5db8:d822]/push",
+            "https://[2002:5db8:d822::1]/push",
         ] {
             assert!(
                 private_literal(endpoint, Reach::Public).is_none(),

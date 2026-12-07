@@ -2,7 +2,6 @@ package dev.kampr.shared.net
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -93,7 +92,8 @@ class PasskeyApi(
         val identity = passkeys.identity ?: return reason
         val rpId = relyingParty(options) ?: endpoint.host
         val document = runCatching {
-            val response = client.get(assetLinksUrl(endpoint, rpId))
+            val url = assetLinksUrl(endpoint, rpId)
+            val response = client.get(url) { if (url.startsWith("${endpoint.httpBase}/")) gated(endpoint) }
             if (response.status.isSuccess()) response.bodyAsText() else null
         }.getOrNull()
         return passkeyRefusal(document, identity, rpId, reason)
@@ -114,7 +114,7 @@ class PasskeyApi(
 
     private suspend fun post(path: String, body: JsonObject): JsonObject? = runCatching {
         val response = client.post("${endpoint.httpBase}$path") {
-            endpoint.token?.let { header("Authorization", "Bearer $it") }
+            authorized(endpoint)
             contentType(ContentType.Application.Json)
             setBody(body.toString())
         }

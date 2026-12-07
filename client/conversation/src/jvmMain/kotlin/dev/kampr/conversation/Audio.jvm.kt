@@ -30,7 +30,7 @@ private val PLAYABLE = setOf(
 actual val deviceVoices: Voices = object : Voices {
     override fun canPlay(mime: String?): Boolean = audioType(mime) in PLAYABLE
 
-    override fun stream(url: String, mime: String?): Voice = JvmVoice(url)
+    override fun stream(url: String, mime: String?, headers: Map<String, String>): Voice = JvmVoice(url)
 }
 
 // A `Clip` holds the whole recording, so the desktop reads all of it before the first sound; it is

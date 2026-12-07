@@ -4,7 +4,6 @@ import dev.kampr.shared.push.PUSH_PAYLOAD_VERSION
 import dev.kampr.shared.push.PushEnrolment
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -52,13 +51,13 @@ class PushApi(private val client: HttpClient, private val endpoint: Endpoint) {
     suspend fun state(): PushState? = runCatching {
         json.decodeFromString(
             PushState.serializer(),
-            client.get("${endpoint.httpBase}/api/push") { auth() }.bodyAsText(),
+            client.get("${endpoint.httpBase}/api/push") { authorized(endpoint) }.bodyAsText(),
         )
     }.getOrNull()
 
     suspend fun subscribe(enrolment: PushEnrolment): Boolean = runCatching {
         client.post("${endpoint.httpBase}/api/push/subscribe") {
-            auth()
+            authorized(endpoint)
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(SubscribeBody.serializer(), SubscribeBody.of(enrolment)))
         }.status.isSuccess()
@@ -66,7 +65,7 @@ class PushApi(private val client: HttpClient, private val endpoint: Endpoint) {
 
     suspend fun unsubscribe(endpointUrl: String): Boolean = runCatching {
         client.post("${endpoint.httpBase}/api/push/unsubscribe") {
-            auth()
+            authorized(endpoint)
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(UnsubscribeBody.serializer(), UnsubscribeBody(endpointUrl)))
         }.status.isSuccess()
@@ -74,16 +73,12 @@ class PushApi(private val client: HttpClient, private val endpoint: Endpoint) {
 
     suspend fun rule(rule: PushRule): List<PushRule>? = runCatching {
         val body = client.post("${endpoint.httpBase}/api/push/rules") {
-            auth()
+            authorized(endpoint)
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(PushRule.serializer(), rule))
         }.bodyAsText()
         json.decodeFromString(RuleList.serializer(), body).rules
     }.getOrNull()
-
-    private fun io.ktor.client.request.HttpRequestBuilder.auth() {
-        endpoint.token?.let { header("Authorization", "Bearer $it") }
-    }
 }
 
 @Serializable

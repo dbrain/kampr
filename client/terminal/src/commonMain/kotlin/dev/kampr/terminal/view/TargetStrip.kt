@@ -175,8 +175,9 @@ private fun word(kind: TargetKind): String = when (kind) {
 
 private fun spoken(target: Target): String = "${kind(target)}: ${target.text}"
 
-// A reference nothing can resolve is copied; everything else is opened, and a file is opened by
-// the node handing back the bytes rather than by this device going and looking for them.
-private fun actWord(target: Target): String = if (target.kind == TargetKind.Path) "Copy" else "Open"
+// A reference nothing can resolve, or a link to a scheme that could do more than navigate, is
+// copied; everything else is opened, and a file is opened by the node handing back the bytes
+// rather than by this device going and looking for them.
+private fun actWord(target: Target): String = if (target.opens) "Open" else "Copy"
 
 private fun actLabel(target: Target): String = "${actWord(target)} ${target.text}"

@@ -1,5 +1,6 @@
 mod dirs;
 mod doctor;
+mod gate;
 mod herdr_bin;
 mod hook;
 mod hosted;
@@ -141,6 +142,17 @@ enum Command {
         #[arg(long)]
         pane: Option<String>,
     },
+    /// The outer lock for a node on the internet: a secret Caddy checks before anything reaches it
+    Gate {
+        #[command(flatten)]
+        dirs: Dirs,
+        /// The node's address as Caddy reaches it. Defaults to the bind, with this machine's LAN
+        /// address for a wildcard
+        #[arg(long)]
+        upstream: Option<String>,
+        #[command(subcommand)]
+        action: Option<GateAction>,
+    },
     /// Join hosts into one herd
     Mesh {
         #[command(subcommand)]
@@ -249,6 +261,15 @@ enum SshAction {
 }
 
 #[derive(Debug, Subcommand)]
+enum GateAction {
+    /// Replace the secret. Every device has to open the new unlock link
+    Rotate {
+        #[command(flatten)]
+        dirs: Dirs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum MeshAction {
     /// Print a single-use join code for another node, and this node's fingerprint
     Invite {
@@ -269,6 +290,12 @@ enum MeshAction {
         fingerprint: Option<String>,
         #[arg(long)]
         name: Option<String>,
+        /// The gate secret of a hub behind `kampr gate`, or its unlock link
+        #[arg(long)]
+        gate: Option<String>,
+        /// Join over ws:// to an address that is not private
+        #[arg(long)]
+        insecure: bool,
     },
     /// Who may connect to this node, and which hubs it dials
     List {
@@ -415,6 +442,14 @@ async fn run(cli: Cli) -> Result<()> {
             rows,
             pane,
         } => resize::run(&dirs.config(), cols, rows, pane).await,
+        Command::Gate {
+            dirs,
+            upstream,
+            action,
+        } => match action {
+            None => gate::show(&dirs, upstream),
+            Some(GateAction::Rotate { dirs }) => gate::rotate(&dirs),
+        },
         Command::Mesh { action } => match action {
             MeshAction::Invite { dirs } => mesh::invite(&dirs.config(), dirs.state_override()).await,
             MeshAction::Join {
@@ -423,6 +458,8 @@ async fn run(cli: Cli) -> Result<()> {
                 code,
                 fingerprint,
                 name,
+                gate,
+                insecure,
             } => {
                 mesh::join(
                     &dirs.config(),
@@ -432,6 +469,8 @@ async fn run(cli: Cli) -> Result<()> {
                         code,
                         expect: fingerprint,
                         name,
+                        gate,
+                        insecure,
                     },
                 )
                 .await

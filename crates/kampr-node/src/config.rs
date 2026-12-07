@@ -660,6 +660,11 @@ impl Config {
         local_node::state_db(state_dir)
     }
 
+    /// The address the last request bearing `X-Forwarded-For` connected from, for `kampr doctor`.
+    pub fn proxied_from(state_dir: &Path) -> PathBuf {
+        state_dir.join("proxied-from")
+    }
+
     /// The VAPID keypair. In the state directory beside the device database, because it is the
     /// same kind of secret and gets the same 0600.
     pub fn vapid_path(state_dir: &Path) -> PathBuf {
@@ -800,7 +805,10 @@ mod tests {
         assert_eq!(loaded.node_id, config.node_id);
         assert_eq!(loaded.node_name, "comingclean");
         assert_eq!(loaded.server.bind, config.server.bind);
-        assert!(!loaded.server.trust_proxy, "proxy trust is never inferred");
+        assert!(
+            loaded.server.trust_proxy.is_empty(),
+            "proxy trust is never inferred"
+        );
     }
 
     /// `kampr` on the node's own machine reads this file through `LocalNode`, not through

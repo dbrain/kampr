@@ -56,6 +56,11 @@ pub struct MeshNode {
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
     pub revoked_at: Option<i64>,
+    /// A hub row's gate secret, which no client is ever shown.
+    #[serde(skip)]
+    pub gate: Option<String>,
+    /// A hub row the operator joined over cleartext to a public address.
+    pub insecure: bool,
 }
 
 impl MeshNode {
@@ -102,34 +107,26 @@ impl Mesh<'_> {
     /// cannot both win. A miss charges every outstanding code an attempt.
     pub async fn claim_invite(&self, code: &str, now: i64) -> Result<bool> {
         let hash = secret::pairing_digest(secret::normalise_code(code)).await?;
-        let mut tx = self.store.pool().begin().await?;
-        let row = sqlx::query(
-            "SELECT hash FROM mesh_invites
-             WHERE hash = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?",
+        let claimed = sqlx::query(
+            "UPDATE mesh_invites SET used_at = ?1
+             WHERE hash = ?2 AND used_at IS NULL AND expires_at > ?1 AND attempts < ?3
+             RETURNING hash",
         )
-        .bind(&hash)
         .bind(now)
+        .bind(&hash)
         .bind(INVITE_ATTEMPT_LIMIT)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.store.pool())
         .await?;
-        if row.is_none() {
-            sqlx::query(
-                "UPDATE mesh_invites SET attempts = attempts + 1
-                 WHERE used_at IS NULL AND expires_at > ?",
-            )
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(false);
+        if claimed.is_some() {
+            return Ok(true);
         }
-        sqlx::query("UPDATE mesh_invites SET used_at = ? WHERE hash = ?")
-            .bind(now)
-            .bind(&hash)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(true)
+        sqlx::query(
+            "UPDATE mesh_invites SET attempts = attempts + 1 WHERE used_at IS NULL AND expires_at > ?",
+        )
+        .bind(now)
+        .execute(self.store.pool())
+        .await?;
+        Ok(false)
     }
 
     pub async fn pending_invites(&self, now: i64) -> Result<u32> {
@@ -322,6 +319,27 @@ impl Mesh<'_> {
         Ok(found.filter(|rows| rows.len() == 1).map(|rows| rows[0].clone()))
     }
 
+    pub async fn dial_with(&self, pubkey: &str, gate: Option<&str>, insecure: bool) -> Result<()> {
+        sqlx::query("UPDATE mesh_nodes SET gate = ?, insecure = ? WHERE pubkey = ?")
+            .bind(gate)
+            .bind(insecure)
+            .bind(pubkey)
+            .execute(self.store.pool())
+            .await?;
+        Ok(())
+    }
+
+    /// `(node_id, pubkey)` of every active row.
+    pub async fn bindings(&self) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query("SELECT node_id, pubkey FROM mesh_nodes WHERE revoked_at IS NULL")
+            .fetch_all(self.store.pool())
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.get("node_id"), row.get("pubkey")))
+            .collect())
+    }
+
     pub async fn touch(&self, pubkey: &str, now: i64) -> Result<()> {
         sqlx::query("UPDATE mesh_nodes SET last_seen_at = ? WHERE pubkey = ?")
             .bind(now)
@@ -377,6 +395,8 @@ fn node_from_row(row: sqlx::sqlite::SqliteRow) -> MeshNode {
         created_at: row.get("created_at"),
         last_seen_at: row.get("last_seen_at"),
         revoked_at: row.get("revoked_at"),
+        gate: row.get("gate"),
+        insecure: row.get::<i64, _>("insecure") != 0,
     }
 }
 
@@ -400,6 +420,80 @@ mod tests {
         assert!(
             !mesh.claim_invite(&code, 200).await.unwrap(),
             "a join code enrols one node, not a queue of them"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_active_keys_cannot_hold_one_node_id() {
+        let store = store().await;
+        let mesh = store.mesh();
+        mesh.enrol(KEY, "01JA", "laptop", MeshRole::Peer, None, 100)
+            .await
+            .unwrap();
+        assert!(
+            mesh.enrol(OTHER, "01JA", "laptop", MeshRole::Peer, None, 100)
+                .await
+                .is_err(),
+            "a second active key took a node id",
+        );
+        mesh.revoke(KEY, 150).await.unwrap();
+        mesh.enrol(OTHER, "01JA", "laptop", MeshRole::Peer, None, 200)
+            .await
+            .expect("a revoked row holds no id");
+    }
+
+    /// A hosted enrolment wrote an id under a second key before anything forbade it, so a herd
+    /// from before the index exists; refusing to open it would take the node down on update.
+    #[tokio::test]
+    async fn a_store_holding_one_node_id_under_two_keys_still_opens_and_keeps_the_newest() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let all = sqlx::migrate!("./migrations");
+        let before = sqlx::migrate::Migrator {
+            migrations: all
+                .migrations
+                .iter()
+                .filter(|m| m.version < 10)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate!("./migrations")
+        };
+        before.run(&pool).await.unwrap();
+        for (key, created) in [(KEY, 100), (OTHER, 200)] {
+            sqlx::query("INSERT INTO mesh_nodes (pubkey, node_id, name, role, created_at) VALUES (?, '01JA', 'laptop', 'peer', ?)")
+                .bind(key)
+                .bind(created)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        all.run(&pool)
+            .await
+            .expect("the migration refused a herd it found");
+        let active: Vec<String> =
+            sqlx::query_scalar("SELECT pubkey FROM mesh_nodes WHERE node_id = '01JA' AND revoked_at IS NULL")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(active, vec![OTHER.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_hub_row_keeps_how_it_is_dialled() {
+        let store = store().await;
+        let mesh = store.mesh();
+        let url = Some("ws://kampr.example.com/mesh");
+        mesh.enrol(KEY, "01JA", "front", MeshRole::Hub, url, 100)
+            .await
+            .unwrap();
+        let plain = mesh.node(KEY).await.unwrap().unwrap();
+        assert_eq!((plain.gate, plain.insecure), (None, false));
+        mesh.dial_with(KEY, Some("s3cret"), true).await.unwrap();
+        let hub = mesh.node(KEY).await.unwrap().unwrap();
+        assert_eq!((hub.gate.as_deref(), hub.insecure), (Some("s3cret"), true));
+        assert!(
+            !serde_json::to_string(&hub).unwrap().contains("s3cret"),
+            "a row a client is shown carries the gate secret",
         );
     }
 
@@ -525,31 +619,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_node_id_that_names_no_one_row_acts_on_none() {
-        for active in [true, false] {
-            let store = store().await;
-            let mesh = store.mesh();
-            for key in [KEY, OTHER] {
-                mesh.enrol(key, "01JA", "laptop", MeshRole::Peer, None, 100)
-                    .await
-                    .unwrap();
-                if !active {
-                    mesh.revoke(key, 150).await.unwrap();
-                }
-            }
-            assert!(
-                mesh.revoke("01JA", 200).await.unwrap().is_none(),
-                "active {active}"
-            );
-            assert!(
-                mesh.forget("01JA", 200).await.unwrap().is_none(),
-                "active {active}"
-            );
-            assert_eq!(mesh.matching("01JA").await.unwrap().len(), 2);
-
-            assert_eq!(mesh.forget(OTHER, 200).await.unwrap().unwrap().pubkey, OTHER);
-            let last = mesh.forget("01JA", 200).await.unwrap();
-            assert_eq!(last.expect("the only row left").pubkey, KEY);
+        let store = store().await;
+        let mesh = store.mesh();
+        for key in [KEY, OTHER] {
+            mesh.enrol(key, "01JA", "laptop", MeshRole::Peer, None, 100)
+                .await
+                .unwrap();
+            mesh.revoke(key, 150).await.unwrap();
         }
+        assert!(mesh.revoke("01JA", 200).await.unwrap().is_none());
+        assert!(mesh.forget("01JA", 200).await.unwrap().is_none());
+        assert_eq!(mesh.matching("01JA").await.unwrap().len(), 2);
+
+        assert_eq!(mesh.forget(OTHER, 200).await.unwrap().unwrap().pubkey, OTHER);
+        let last = mesh.forget("01JA", 200).await.unwrap();
+        assert_eq!(last.expect("the only row left").pubkey, KEY);
     }
 
     #[tokio::test]

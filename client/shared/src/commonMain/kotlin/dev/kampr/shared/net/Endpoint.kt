@@ -1,6 +1,10 @@
 package dev.kampr.shared.net
 
-data class Endpoint(val baseUrl: String, val token: String? = null) {
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+
+data class Endpoint(val baseUrl: String, val token: String? = null, val gate: String? = null) {
     private val trimmed: String get() = baseUrl.trimEnd('/')
 
     val httpBase: String get() = trimmed
@@ -23,6 +27,34 @@ data class Endpoint(val baseUrl: String, val token: String? = null) {
     companion object {
         const val TOKEN_SUBPROTOCOL_PREFIX = "kampr.token."
     }
+}
+
+// Caddy refuses anything to a gated node that lacks this header (or the browser's cookie) and
+// strips it before proxying, so the node never sees it. docs/15.
+const val GATE_HEADER = "X-Kampr-Gate"
+
+fun HttpRequestBuilder.gated(endpoint: Endpoint) {
+    endpoint.gate?.let { header(GATE_HEADER, it) }
+}
+
+fun HttpRequestBuilder.authorized(endpoint: Endpoint) {
+    gated(endpoint)
+    endpoint.token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+}
+
+private const val GATE_PATH = "_gate"
+
+// A header value goes out verbatim, so the secret is held to the alphabet `kampr gate` mints from.
+private val GATE_SECRET = Regex("""^[A-Za-z0-9_-]{16,128}$""")
+
+// `https://<host>/_gate/<secret>` is the unlock link `kampr gate` prints. The origin is the node's
+// address and the secret is kept apart from it. Null is a gate path that holds no valid secret.
+private fun unlocked(body: String): Pair<String, String?>? {
+    val host = body.substringBefore('/')
+    val path = body.substringAfter('/', "")
+    if (path != GATE_PATH && !path.startsWith("$GATE_PATH/")) return body to null
+    val secret = path.removePrefix(GATE_PATH).removePrefix("/")
+    return if (GATE_SECRET.matches(secret)) host to secret else null
 }
 
 private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
@@ -50,10 +82,10 @@ fun endpointFrom(typed: String, code: String? = null): Endpoint? {
     if (text.isEmpty()) return null
     val scheme = text.substringBefore("://", "")
     val rest = if (scheme.isEmpty()) text else text.substringAfter("://")
-    val body = rest.trimEnd('/')
+    val (body, gate) = unlocked(rest.trimEnd('/')) ?: return null
     if (body.isEmpty()) return null
     val prefix = if (scheme.isEmpty()) schemeFor(body) else "$scheme://"
-    return Endpoint(prefix + body, code?.trim()?.takeIf { it.isNotEmpty() })
+    return Endpoint(prefix + body, code?.trim()?.takeIf { it.isNotEmpty() }, gate)
 }
 
 // A host a scanner is allowed to hand back: a name, an address literal, or a bracketed IPv6, with
@@ -85,7 +117,8 @@ fun pairingFrom(scanned: String): Endpoint? {
     val scheme = address.substringBefore("://", "")
     if (scheme.isNotEmpty() && scheme != "http" && scheme != "https") return null
     val rest = (if (scheme.isEmpty()) address else address.substringAfter("://")).trimEnd('/')
-    if (!SCANNED_HOST.matches(rest)) return null
+    val (host, _) = unlocked(rest) ?: return null
+    if (!SCANNED_HOST.matches(host)) return null
     val code = fragment
         .split('&')
         .mapNotNull { it.split('=', limit = 2).takeIf { parts -> parts.size == 2 } }

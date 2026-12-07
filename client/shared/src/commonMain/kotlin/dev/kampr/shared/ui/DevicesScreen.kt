@@ -33,6 +33,7 @@ fun DevicesScreen(
     onRevoke: (String) -> Unit,
     onRenew: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onSignOut: (() -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
     // Revoking is the one action here that cannot be undone from a phone, and a mistap is a trip
@@ -106,6 +107,9 @@ fun DevicesScreen(
                     }
                 }
             }
+            if (onSignOut != null && live.any { it.id == currentId }) {
+                SignOut(confirming == SIGN_OUT, { confirming = if (it) SIGN_OUT else null }, onSignOut)
+            }
             if (expired.isNotEmpty()) {
                 // Renew extends the token the device is already holding and not just the device
                 // row (threat model §7.5), so this may promise access back rather than only a
@@ -137,6 +141,38 @@ fun DevicesScreen(
             }
             Box(Modifier.padding(bottom = 18.dp))
         }
+    }
+}
+
+private const val SIGN_OUT = "\u0000sign-out"
+
+@Composable
+private fun SignOut(asking: Boolean, onAsk: (Boolean) -> Unit, onSignOut: () -> Unit) {
+    val tokens = Kampr.tokens
+    if (!asking) {
+        QuietAction("Sign out", { onAsk(true) }, Modifier.fillMaxWidth(), label = "Sign out of this node")
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        KText(
+            "This device forgets its token and the node revokes it. Coming back takes a pairing code or a passkey.",
+            tokens.type.captionSmall,
+            tokens.color.dim,
+            Modifier.weight(1f),
+            maxLines = 3,
+        )
+        QuietAction("Keep", { onAsk(false) }, Modifier.widthIn(min = 84.dp), label = "Stay signed in")
+        PrimaryAction(
+            "Sign out",
+            {
+                onAsk(false)
+                onSignOut()
+            },
+            Modifier.widthIn(min = 96.dp),
+            tokens.type.buttonSmall,
+            10.dp,
+            label = "Sign out now",
+        )
     }
 }
 

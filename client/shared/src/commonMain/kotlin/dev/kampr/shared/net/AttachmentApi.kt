@@ -1,7 +1,6 @@
 package dev.kampr.shared.net
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -39,12 +38,8 @@ private fun unreachable(failure: Throwable) = "Could not reach the node: ${failu
 class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoint) {
     private fun url(pane: String, id: String) = "${endpoint.httpBase}/api/attachment/${pane.encodeURLPath()}/${id.encodeURLPathPart()}"
 
-    private fun HttpRequestBuilder.bearer() {
-        endpoint.token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
-    }
-
     suspend fun fetch(pane: String, id: String): AttachmentBytes {
-        val response = runCatching { client.get(url(pane, id)) { bearer() } }
+        val response = runCatching { client.get(url(pane, id)) { authorized(endpoint) } }
             .getOrElse { failure -> return AttachmentBytes.Failed(unreachable(failure)) }
         if (response.status != HttpStatusCode.OK) {
             val (reason, missing) = refusal(response.status.value, response.status.description)
@@ -61,7 +56,7 @@ class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoi
     suspend fun range(pane: String, id: String, start: Long, endInclusive: Long): AttachmentSlice {
         val response = runCatching {
             client.get(url(pane, id)) {
-                bearer()
+                authorized(endpoint)
                 header(HttpHeaders.Range, rangeHeader(start, endInclusive))
             }
         }.getOrElse { failure -> return AttachmentSlice.Failed(unreachable(failure)) }
@@ -75,7 +70,7 @@ class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoi
     // The device's token goes on this request and never into what it answers: a media element
     // cannot send a header, so it is handed a ticket the node minted for this one file.
     suspend fun streamUrl(pane: String, id: String): String? = try {
-        val response = client.post(url(pane, id)) { bearer() }
+        val response = client.post(url(pane, id)) { authorized(endpoint) }
         if (response.status != HttpStatusCode.OK) {
             null
         } else {
@@ -92,7 +87,7 @@ class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoi
     // Chunk by chunk from the socket into the sink: the whole file never sits in memory, which is
     // what a download of anything larger than a phone's heap needs.
     suspend fun download(pane: String, id: String, sink: (mime: String?) -> DownloadSink?): String? = try {
-        client.prepareGet(url(pane, id)) { bearer() }.execute { response ->
+        client.prepareGet(url(pane, id)) { authorized(endpoint) }.execute { response ->
             if (response.status != HttpStatusCode.OK) return@execute null
             val target = sink(response.mime()) ?: return@execute null
             val channel = response.bodyAsChannel()
@@ -124,7 +119,7 @@ class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoi
         }
         val response = try {
             client.post(url) {
-                bearer()
+                authorized(endpoint)
                 setBody(Streamed(source, progress))
             }
         } catch (cancelled: CancellationException) {

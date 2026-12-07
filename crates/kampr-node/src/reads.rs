@@ -23,6 +23,7 @@ struct Read {
 pub struct Reads {
     path: PathBuf,
     read: Mutex<Vec<Read>>,
+    writing: Mutex<()>,
 }
 
 impl Reads {
@@ -37,6 +38,7 @@ impl Reads {
         Self {
             path,
             read: Mutex::new(read),
+            writing: Mutex::new(()),
         }
     }
 
@@ -49,7 +51,12 @@ impl Reads {
         });
         let over = read.len().saturating_sub(KEEP);
         read.drain(..over);
-        self.store(&read);
+        let bytes = serde_json::to_vec(&*read);
+        // Taken before `read` is let go, so ledgers reach the disk in the order they were made
+        // while `overlay` goes on reading through the write.
+        let _writing = self.writing.lock().unwrap();
+        drop(read);
+        self.store(bytes);
     }
 
     /// Publishes a read finish as what it is to the operator: an agent with nothing waiting.
@@ -69,9 +76,9 @@ impl Reads {
         }
     }
 
-    fn store(&self, read: &[Read]) {
+    fn store(&self, bytes: serde_json::Result<Vec<u8>>) {
         let tmp = self.path.with_extension("json.tmp");
-        let written = serde_json::to_vec(read)
+        let written = bytes
             .map_err(std::io::Error::other)
             .and_then(|bytes| std::fs::write(&tmp, bytes))
             .and_then(|()| std::fs::rename(&tmp, &self.path));

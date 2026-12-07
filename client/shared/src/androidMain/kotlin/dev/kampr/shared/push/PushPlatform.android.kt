@@ -31,10 +31,11 @@ private const val KEY_P256DH = "push.p256dh"
 private const val KEY_AUTH = "push.auth"
 private const val ENDPOINT_TIMEOUT_MS = 30_000L
 
-// The same two keys `AppState` writes through `Prefs`, read here because this runs when no page
+// The same keys `AppState` writes through `Prefs`, read here because this runs when no page
 // does and there is no `AppState` to ask.
 private const val KEY_NODE = "endpoint"
 private const val KEY_TOKEN = "token"
+private const val KEY_GATE = "gate"
 
 private val reporting = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -65,7 +66,7 @@ object UnifiedPushEndpoints {
         reporting.launch {
             val client = createHttpClient()
             try {
-                PushApi(client, Endpoint(base, token)).subscribe(enrolment)
+                PushApi(client, Endpoint(base, token, prefs.getString(KEY_GATE, null))).subscribe(enrolment)
             } finally {
                 client.close()
             }

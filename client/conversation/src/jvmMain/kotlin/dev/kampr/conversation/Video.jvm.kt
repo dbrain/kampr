@@ -8,5 +8,5 @@ actual val deviceFilms: Films = object : Films {
     override fun canPlay(mime: String?): Boolean = false
 
     @Composable
-    override fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier) = Unit
+    override fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier) = Unit
 }

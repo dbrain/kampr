@@ -19,10 +19,10 @@ internal class Decoder(
 
     override fun canPlay(mime: String?): Boolean = audioType(mime) in types
 
-    override fun stream(url: String, mime: String?): Voice = Sounding(url, deaf, lasts).also { latest = it }
+    override fun stream(url: String, mime: String?, headers: Map<String, String>): Voice = Sounding(url, headers, deaf, lasts).also { latest = it }
 }
 
-internal class Sounding(val url: String, failed: Boolean, override val durationMs: Long?) : Voice {
+internal class Sounding(val url: String, val headers: Map<String, String>, failed: Boolean, override val durationMs: Long?) : Voice {
     override var playing = false
         private set
     override var positionMs = 0L
@@ -59,6 +59,7 @@ internal class Sounding(val url: String, failed: Boolean, override val durationM
 // A video player this test can see, in place of a `<video>` element or an Android `VideoView`.
 internal class Projector(private val types: Set<String> = setOf("video/mp4")) : Films {
     var shown: String? = null
+    var sent: Map<String, String>? = null
     private var failing: (() -> Unit)? = null
 
     fun dropped() = requireNotNull(failing) { "no screen is showing" }()
@@ -66,8 +67,9 @@ internal class Projector(private val types: Set<String> = setOf("video/mp4")) : 
     override fun canPlay(mime: String?): Boolean = videoType(mime) in types
 
     @Composable
-    override fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier) {
+    override fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier) {
         shown = url
+        sent = headers
         failing = onFailed
         Box(modifier.fillMaxSize().semantics { contentDescription = "Playing $name" })
     }

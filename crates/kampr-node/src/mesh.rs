@@ -84,6 +84,7 @@ pub async fn accept(
             &presence,
             node.auth.store(),
             kampr_auth::now(),
+            || node.auth.check_mesh(&peer),
         ),
     )
     .await;
@@ -94,10 +95,10 @@ pub async fn accept(
         Ok(accepted) => accepted,
         Err(_) => {
             warn!(%peer, "a mesh handshake never finished; hanging up");
-            node.auth.audit().record(
-                &Entry::new("mesh.refused").peer(&peer).detail(
-                    serde_json::json!({ "code": "timeout", "reason": "the handshake did not finish" }),
-                ),
+            node.auth.record_stranger(
+                "mesh.refused",
+                &peer,
+                serde_json::json!({ "code": "timeout", "reason": "the handshake did not finish" }),
             );
             link.out.close().await;
             return;
@@ -119,10 +120,10 @@ pub async fn accept(
         }
         Err(e) => {
             warn!(%peer, error = %e, code = e.code(), "refused a mesh link");
-            node.auth.audit().record(
-                &Entry::new("mesh.refused")
-                    .peer(&peer)
-                    .detail(serde_json::json!({ "code": e.code(), "reason": e.to_string() })),
+            node.auth.record_stranger(
+                "mesh.refused",
+                &peer,
+                serde_json::json!({ "code": e.code(), "reason": e.to_string() }),
             );
         }
     }
@@ -184,6 +185,10 @@ pub async fn dial_hubs(node: Weak<Node>) {
             Ok(keys) => node.peers.forget_away(&keys),
             Err(e) => warn!(error = %e, "could not read the forgotten peers"),
         }
+        match node.auth.store().mesh().bindings().await {
+            Ok(rows) => node.peers.bind(rows),
+            Err(e) => warn!(error = %e, "could not read the enrolled node ids"),
+        }
         let wanted: HashMap<String, Hub> = hubs
             .into_iter()
             .filter(|hub| hub.active() && hub.url.is_some())
@@ -195,6 +200,8 @@ pub async fn dial_hubs(node: Weak<Node>) {
                         name: hub.name.clone(),
                         key: Some(hub.pubkey.clone()),
                         join: None,
+                        gate: hub.gate.clone(),
+                        insecure: hub.insecure,
                     },
                 )
             })

@@ -45,10 +45,11 @@ interface Voices {
     // be absent rather than present-and-failing, and this is what decides.
     fun canPlay(mime: String?): Boolean
 
-    // Played from a URL that needs no header, because no media element can send one: the node's
-    // stream ticket. It returns at once and loads on its own thread, so composing a player never
-    // waits on the network.
-    fun stream(url: String, mime: String?): Voice
+    // Played from the node's stream ticket, which stands in for the bearer token a media element
+    // cannot send. `headers` is what the proxy in front of a gated node still asks for; a browser
+    // sends its cookie instead and ignores them. It returns at once and loads on its own thread, so
+    // composing a player never waits on the network.
+    fun stream(url: String, mime: String?, headers: Map<String, String>): Voice
 }
 
 expect val deviceVoices: Voices

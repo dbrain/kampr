@@ -13,13 +13,13 @@ use kampr_auth::{
     now,
 };
 use sha2::{Digest, Sha256};
-use webauthn_rs::prelude::RegisterPublicKeyCredential;
+use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 const ORIGIN: &str = "https://kampr.example.com";
 const PEER: &str = "1.2.3.4";
 
-/// The P-256 generator. Any point will do provided it is really on the curve, and this one is by
-/// definition; nothing here ever signs with it.
+/// The P-256 generator: really on the curve by definition, and the public half of the private
+/// scalar 1, which is what [`assertion`] signs with.
 fn cose_key() -> Vec<u8> {
     let x = hex::decode("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296").unwrap();
     let y = hex::decode("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5").unwrap();
@@ -111,6 +111,70 @@ async fn register(a: &Auth, device: &Device, cred_id: &[u8]) -> Enrolment {
     a.finish_passkey_registration(&challenge_id, &credential, device)
         .await
         .expect("a registration the node accepts")
+}
+
+fn assertion(rp_id: &str, challenge: &[u8], cred_id: &[u8]) -> PublicKeyCredential {
+    use p256::ecdsa::signature::Signer;
+    let client_data = serde_json::json!({
+        "type": "webauthn.get",
+        "challenge": URL_SAFE_NO_PAD.encode(challenge),
+        "origin": ORIGIN,
+        "crossOrigin": false,
+    })
+    .to_string();
+    let mut auth_data = Sha256::digest(rp_id.as_bytes()).to_vec();
+    auth_data.push(0x01 | 0x04);
+    auth_data.extend_from_slice(&1u32.to_be_bytes());
+    let mut signed = auth_data.clone();
+    signed.extend_from_slice(&Sha256::digest(client_data.as_bytes()));
+    let mut scalar = [0u8; 32];
+    scalar[31] = 1;
+    let key = p256::ecdsa::SigningKey::from_slice(&scalar).unwrap();
+    let signature: p256::ecdsa::DerSignature = key.sign(&signed);
+    serde_json::from_value(serde_json::json!({
+        "id": URL_SAFE_NO_PAD.encode(cred_id),
+        "rawId": URL_SAFE_NO_PAD.encode(cred_id),
+        "type": "public-key",
+        "response": {
+            "authenticatorData": URL_SAFE_NO_PAD.encode(&auth_data),
+            "clientDataJSON": URL_SAFE_NO_PAD.encode(client_data.as_bytes()),
+            "signature": URL_SAFE_NO_PAD.encode(signature.as_bytes()),
+            "userHandle": null,
+        },
+        "extensions": {},
+    }))
+    .expect("an assertion")
+}
+
+async fn sign_in(a: &Auth, cred_id: &[u8]) -> Enrolment {
+    let (challenge_id, options) = a.start_passkey_authentication(PEER).await.unwrap();
+    let rp_id = a.passkeys().unwrap().rp_id().to_string();
+    let credential = assertion(&rp_id, options.public_key.challenge.as_ref(), cred_id);
+    a.finish_passkey_authentication(&challenge_id, &credential, PEER)
+        .await
+        .expect("a sign-in the node accepts")
+}
+
+/// Signing in with the passkey is the device proving itself afresh, so whatever tokens it held
+/// before, and whoever copied them, stop working.
+#[tokio::test]
+async fn a_passkey_sign_in_ends_every_session_the_device_held_before_it() {
+    let a = tier_one().await;
+    let phone = paired(&a, "phone").await;
+    let registered = register(&a, &phone.device, b"credential-0001").await;
+
+    let signed_in = sign_in(&a, b"credential-0001").await;
+
+    assert_eq!(
+        a.authenticate(&signed_in.token, PEER).await.unwrap().id,
+        phone.device.id
+    );
+    for old in [&phone.token, &registered.token] {
+        assert!(
+            matches!(a.authenticate(old, PEER).await, Err(AuthError::Unauthorized)),
+            "a token from before the sign-in still works"
+        );
+    }
 }
 
 /// A passkey enrolled by a device that is already in the list belongs to *that* device. Minting a

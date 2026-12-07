@@ -1,5 +1,5 @@
 use kampr_core::registry::PaneUpdate;
-use kampr_core::scrollback::ScrollbackDoc;
+use kampr_core::scrollback::{DEFAULT_MAX_ROWS, ScrollbackDoc};
 use kampr_core::wire::{Cursor, RowRuns, Run, Style, Styles};
 use kampr_term::{Cell, RowDiff};
 use std::sync::Arc;
@@ -308,19 +308,30 @@ impl History {
             self.rows.clear();
             self.capped |= doc.from_top > 0;
         }
+        let mut taken = std::collections::HashSet::new();
         for row in &doc.rows {
             let Some(index) = row.row.checked_sub(self.from_top).map(|i| i as usize) else {
                 continue;
             };
+            if !taken.insert(row.row) {
+                continue;
+            }
             let row = RowDiff {
                 row: row.row,
-                cells: row.cells.clone(),
+                cells: row.cells[..row.cells.len().min(MAX_COLS as usize)].to_vec(),
             };
             match index.cmp(&self.rows.len()) {
                 std::cmp::Ordering::Less => self.rows[index] = row,
                 std::cmp::Ordering::Equal => self.rows.push(row),
                 std::cmp::Ordering::Greater => {}
             }
+        }
+        // The same ring the peer keeps, so the hub holds no more of a pane than its node does.
+        let excess = self.rows.len().saturating_sub(DEFAULT_MAX_ROWS);
+        if excess > 0 {
+            self.rows.drain(..excess);
+            self.from_top += excess as u32;
+            self.capped = true;
         }
         restart
     }
@@ -614,6 +625,42 @@ mod tests {
             doc.era, 2,
             "and it carries the peer's own era on to its own watchers"
         );
+    }
+
+    /// The rows come from the peer and nothing else bounds how many it sends, so a peer that kept
+    /// on scrolling made the hub hold its whole history at the width of the pane.
+    #[test]
+    fn a_peer_flooding_its_history_leaves_the_hub_holding_one_ring_of_it() {
+        let max = kampr_core::scrollback::DEFAULT_MAX_ROWS as u32;
+        let mut history = History::default();
+        for batch in 0..3 {
+            let from = batch * max;
+            let rows: Vec<(u32, &str)> = (from..from + max).map(|row| (row, "x")).collect();
+            history.absorb(&history_doc(from, &rows, false));
+        }
+        let doc = history.doc();
+        assert_eq!(doc.total_rows, max, "the hub held more than a ring");
+        assert_eq!(history.end(), 3 * max, "the newest rows are the ones kept");
+        assert_eq!(doc.from_top, 2 * max);
+        assert!(doc.capped, "rows were dropped from the top without saying so");
+    }
+
+    #[test]
+    fn a_history_row_is_never_wider_than_a_grid_may_be() {
+        let wide = "x".repeat(MAX_COLS as usize + 100);
+        let mut history = History::default();
+        history.absorb(&history_doc(0, &[(0, &wide)], false));
+        assert_eq!(history.doc().rows[0].cells.len(), MAX_COLS as usize);
+    }
+
+    #[test]
+    fn a_row_named_twice_in_one_delta_is_taken_once() {
+        let mut history = History::default();
+        history.absorb(&history_doc(0, &[(0, "first"), (0, "again"), (1, "next")], false));
+        let doc = history.doc();
+        assert_eq!(doc.total_rows, 2);
+        let text: String = doc.rows[0].cells.iter().map(|c| c.ch).collect();
+        assert_eq!(text, "first");
     }
 
     #[test]

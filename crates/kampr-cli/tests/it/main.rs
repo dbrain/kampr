@@ -2,6 +2,7 @@ mod cli;
 mod doctor_docker;
 mod doctor_live;
 mod doctor_muffit;
+mod gate_cli;
 mod mesh_cli;
 mod native_cli;
 mod ssh_cli;

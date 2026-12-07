@@ -255,7 +255,10 @@ class KamprConnection(
     private suspend fun session(client: HttpClient, target: Endpoint) {
         client.webSocket(
             urlString = target.wsUrl,
-            request = { target.subprotocol?.let { header("Sec-WebSocket-Protocol", it) } },
+            request = {
+                target.subprotocol?.let { header("Sec-WebSocket-Protocol", it) }
+                gated(target)
+            },
         ) {
             val queue = outbox
             val pump = launch { pump(this@webSocket, queue) }

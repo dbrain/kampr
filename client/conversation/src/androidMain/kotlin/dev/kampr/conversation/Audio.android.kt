@@ -2,6 +2,8 @@ package dev.kampr.conversation
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
+import dev.kampr.shared.platform.KamprAndroid
 
 // The types Android's own media framework is documented to decode on every device from the
 // minimum SDK up. Anything else is the download.
@@ -21,13 +23,13 @@ private val PLAYABLE = setOf(
 actual val deviceVoices: Voices = object : Voices {
     override fun canPlay(mime: String?): Boolean = audioType(mime) in PLAYABLE
 
-    override fun stream(url: String, mime: String?): Voice = AndroidVoice(url)
+    override fun stream(url: String, mime: String?, headers: Map<String, String>): Voice = AndroidVoice(url, headers)
 }
 
 // `prepareAsync`, never `prepare`: preparing a URL reads the start of the stream, and that is a
 // network round trip on whichever thread asked. Until it is done a play or a seek is remembered and
 // applied on arrival, so the first press is never lost to a phone link that took a second.
-private class AndroidVoice(url: String) : Voice {
+private class AndroidVoice(url: String, headers: Map<String, String>) : Voice {
     private val player = MediaPlayer()
     private var prepared = false
     private var released = false
@@ -57,7 +59,7 @@ private class AndroidVoice(url: String) : Voice {
                 true
             }
             player.setOnCompletionListener { wanted = false }
-            player.setDataSource(url)
+            player.setDataSource(requireNotNull(KamprAndroid.context), Uri.parse(url), headers)
             player.prepareAsync()
         }.onFailure { failed = true }
     }

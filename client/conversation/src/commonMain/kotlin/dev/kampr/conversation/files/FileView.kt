@@ -200,11 +200,12 @@ private fun Streamed(source: Source, player: @Composable (url: String, again: ()
 @Composable
 private fun Film(url: String, name: String, again: () -> Unit) {
     val films = LocalFilms.current
+    val headers = LocalPaneIo.current.streamHeaders
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) {
         Stopped("$name stopped playing. The node may have restarted, or the stream outlived its ticket.", name, again)
     } else {
-        films.Screen(url, name, { failed = true }, Modifier.fillMaxSize())
+        films.Screen(url, headers, name, { failed = true }, Modifier.fillMaxSize())
     }
 }
 

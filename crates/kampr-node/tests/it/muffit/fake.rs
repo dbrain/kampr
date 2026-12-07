@@ -36,6 +36,7 @@ struct Inner {
     seen: Vec<Seen>,
     attach_frames: Vec<Value>,
     created: u32,
+    next_id: Option<String>,
     version: u32,
     children: Vec<String>,
     hung_up: bool,
@@ -130,6 +131,11 @@ impl Fake {
             let _ = axum::serve(listener, app).await;
         });
         Daemon { fake, task }
+    }
+
+    /// The id the next created session is given, in place of `new<n>`.
+    pub fn name_next(&self, id: &str) {
+        self.inner.lock().unwrap().next_id = Some(id.into());
     }
 
     pub fn seen(&self) -> Vec<Seen> {
@@ -337,7 +343,10 @@ async fn create(State(fake): State<Fake>, axum::Json(body): axum::Json<Value>) -
     let row = {
         let mut inner = fake.inner.lock().unwrap();
         inner.created += 1;
-        let id = format!("new{}", inner.created);
+        let id = inner
+            .next_id
+            .take()
+            .unwrap_or_else(|| format!("new{}", inner.created));
         let mut row = session(&id, "running", body["prompt"].as_str());
         row["cwd"] = body["cwd"].clone();
         inner.sessions.push(row.clone());

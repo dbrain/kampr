@@ -8,14 +8,14 @@ import kotlin.test.assertEquals
 
 private object NoVoices : Voices {
     override fun canPlay(mime: String?) = false
-    override fun stream(url: String, mime: String?): Voice = error("nothing here plays")
+    override fun stream(url: String, mime: String?, headers: Map<String, String>): Voice = error("nothing here plays")
 }
 
 private class FilmsOf(private val types: Set<String>) : Films {
     override fun canPlay(mime: String?) = videoType(mime) in types
 
     @Composable
-    override fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier) = Unit
+    override fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier) = Unit
 }
 
 // A film is something to look at, so it opens the viewer — and only where this device has a player

@@ -127,6 +127,7 @@ async fn collect(dirs: &Dirs) -> Report {
     checks.extend(herd::checks(&config, service.installed).await);
     checks.extend(exposure::checks(&config));
     checks.push(origin::check(&config).await);
+    checks.extend(exposure::proxied(&config, &state_dir));
     checks.push(assetlinks::check(&config).await);
     checks.extend(host::files(&config_dir, &state_dir));
     checks.push(host::bundle());

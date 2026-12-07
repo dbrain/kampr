@@ -140,6 +140,9 @@ interface PaneIo {
     // A URL a media player can be pointed at, or null if the node would not stream it.
     suspend fun streamUrl(paneId: String, id: String): String? = null
 
+    // What a player must send along with that URL, which only the proxy in front of a gated node reads.
+    val streamHeaders: Map<String, String> get() = emptyMap()
+
     suspend fun upload(paneId: String, dir: String, name: String, source: UploadSource, progress: (Long) -> Unit): UploadResult = UploadResult.Failed("This device has no node to send it to.")
 }
 

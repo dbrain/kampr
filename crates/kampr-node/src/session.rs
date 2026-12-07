@@ -116,6 +116,29 @@ const MISSED_PONGS: u32 = 3;
 
 const MAX_PREFS_BYTES: usize = 2048;
 
+/// RFC 3339 with nanoseconds and an offset is 35 bytes; the rest is room for a harness that
+/// stamps its finishes some other way.
+const MAX_READ_AT_BYTES: usize = 64;
+
+/// The verbs that re-read the device before acting. Every verb [`Session::may_write`] judges is
+/// here, which a guard test holds.
+const RECHECKED: &[&str] = &[
+    "manage",
+    "input",
+    "input.unqueue",
+    "paste",
+    "paste.open",
+    "answer",
+    "answer.submit",
+    "convo.steer",
+    "convo.say",
+    "convo.set",
+    "convo.act",
+    "convo.suggest",
+    "att.fetch",
+    "up.open",
+];
+
 /// Every `t` [`ClientMsg`] decodes, kept beside it because the enum's own refusal of an unknown
 /// variant is indistinguishable from a malformed known one.
 /// Turns in a page of a launched conversation. Larger than the pane's own page because a
@@ -838,24 +861,7 @@ impl Session {
         // typing. An operator demoting a hub writes SQLite in another process and tells this
         // session nothing, and a gate that waited for the next recheck is a two-second window on
         // an arbitrary read.
-        if matches!(
-            tag.as_deref(),
-            Some(
-                "manage"
-                    | "input"
-                    | "input.unqueue"
-                    | "paste"
-                    | "paste.open"
-                    | "answer"
-                    | "answer.submit"
-                    | "convo.steer"
-                    | "convo.set"
-                    | "convo.act"
-                    | "att.fetch"
-                    | "up.open"
-            )
-        ) && !self.refresh().await
-        {
+        if tag.as_deref().is_some_and(|t| RECHECKED.contains(&t)) && !self.refresh().await {
             return false;
         }
         // Unknown `t` values are ignored rather than refused — that is how a v1 client survives a
@@ -978,7 +984,7 @@ impl Session {
             ClientMsg::ConvoAct { pane, action, args } => self.convo_act(&pane, action, args),
             ClientMsg::ConvoFollow { pane, id, from } => self.convo_follow(&pane, &id, from),
             ClientMsg::ConvoSuggest { pane, kind, query } => self.convo_suggest(&pane, kind, &query),
-            ClientMsg::DoneRead { pane, at } => self.done_read(&pane, at),
+            ClientMsg::DoneRead { pane, at } => self.done_read(&pane, at).await,
             ClientMsg::Resync => self.resync().await,
             ClientMsg::Ping { n } => {
                 self.wire.send(&ServerMsg::Pong { n });
@@ -1654,7 +1660,11 @@ impl Session {
         );
     }
 
+    /// File names are a writer's to type into a reply; commands and agents are open to every role.
     fn convo_suggest(&self, pane: &str, kind: SuggestKind, query: &str) {
+        if kind == SuggestKind::Files && !self.may_write("convo.suggest", Some(pane)) {
+            return;
+        }
         if self.node.resolve(pane).is_none() {
             let via = self.relayed_as(pane);
             self.relay_to_peer(
@@ -3043,6 +3053,23 @@ impl Session {
         self.wire.send_json(&self.node.caps().await);
     }
 
+    async fn done_read(&self, pane: &str, at: Option<String>) {
+        if self.node.herd().pane(pane).is_none() {
+            self.wire
+                .error(ErrorCode::UnknownPane, "no such pane", Some(pane));
+            return;
+        }
+        if at.as_ref().is_some_and(|at| at.len() > MAX_READ_AT_BYTES) {
+            self.wire.error(
+                ErrorCode::BadRequest,
+                "a finish is named by a timestamp of at most 64 bytes",
+                Some(pane),
+            );
+            return;
+        }
+        self.node.mark_read(pane, at).await;
+    }
+
     /// Per-pane render preferences, kept per device so a phone and a desktop can disagree about
     /// zoom on the same pane. Read-only devices keep theirs too — refusing them here would cost a
     /// real feature and fix nothing, because the defect is the unbounded write, not the role.
@@ -3050,15 +3077,6 @@ impl Session {
     /// So both bounds are on the write itself: the pane has to be one this node actually serves,
     /// and the blob has to fit. Otherwise any device, of any role, fills the disk one arbitrary
     /// pane id at a time.
-    fn done_read(&self, pane: &str, at: Option<String>) {
-        if self.node.herd().pane(pane).is_none() {
-            self.wire
-                .error(ErrorCode::UnknownPane, "no such pane", Some(pane));
-            return;
-        }
-        self.node.mark_read(pane, at);
-    }
-
     async fn prefs(&self, value: &Value) {
         if let (Some(pane), Some(Value::Object(incoming))) = (value["pane"].as_str(), value.get("prefs")) {
             if self.node.herd().pane(pane).is_none() {
@@ -4107,6 +4125,31 @@ mod tests {
 
     const PANE: &str = "01J/w1:p1";
     const LOCAL: &str = "w1:p1";
+
+    /// The store's watch usually tells a session of a demotion before its next frame, so no wire
+    /// test can catch a verb missing from the list: the gap is the moment between the commit and
+    /// the watch waking.
+    #[test]
+    fn every_verb_judged_by_role_rereads_the_device_first() {
+        let sources = [
+            include_str!("session.rs"),
+            include_str!("session/chunked_paste.rs"),
+            include_str!("session/managing.rs"),
+            include_str!("session/lanes.rs"),
+        ];
+        let judged: Vec<&str> = sources
+            .iter()
+            .flat_map(|source| source.split("self.may_write(\"").skip(1))
+            .filter_map(|rest| rest.split_once('"').map(|(verb, _)| verb))
+            .collect();
+        assert!(judged.contains(&"convo.say"), "{judged:?}");
+        for verb in judged {
+            assert!(
+                RECHECKED.contains(&verb),
+                "{verb} is judged on a role it has not re-read"
+            );
+        }
+    }
 
     /// Announces the pane's geometry on every open and then says nothing more of its own, which
     /// is the provider's shape: the `Reset` goes out as soon as `observe` has been spawned, and

@@ -33,7 +33,7 @@ actual val deviceFilms: Films = object : Films {
     // and its buffer; a detached element with its source set keeps both.
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
-    override fun Screen(url: String, name: String, onFailed: () -> Unit, modifier: Modifier) {
+    override fun Screen(url: String, headers: Map<String, String>, name: String, onFailed: () -> Unit, modifier: Modifier) {
         val failed by rememberUpdatedState(onFailed)
         HtmlElementView(
             factory = {

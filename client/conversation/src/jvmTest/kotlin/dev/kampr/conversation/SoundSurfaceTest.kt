@@ -136,6 +136,19 @@ class SoundSurfaceTest {
     }
 
     @Test
+    fun a_gated_node_gets_its_gate_from_the_player_itself() = runComposeUiTest {
+        val gated = object : PaneIo by SoundNode() {
+            override val streamHeaders = mapOf("X-Kampr-Gate" to "s3cret")
+        }
+        val decoder = Decoder()
+        setContent { Screen(paneOf(SPOKEN), gated, decoder) }
+        onNodeWithContentDescription("Play clip.wav").performClick()
+        waitUntilAtLeastOneExists(hasContentDescription("Pause clip.wav"), 5_000)
+
+        assertEquals(mapOf("X-Kampr-Gate" to "s3cret"), decoder.latest?.headers)
+    }
+
+    @Test
     fun the_button_pauses_and_plays_the_same_sound() = runComposeUiTest {
         val decoder = Decoder()
         setContent { Screen(paneOf(SPOKEN), SoundNode(), decoder) }

@@ -402,20 +402,34 @@ fn doctor_fails_when_a_credential_file_is_readable_by_anyone() {
     assert!(!out.status.success(), "a broken node must not exit zero");
 }
 
+/// Behind a proxy with nothing listed, every client is the proxy to the rate limiter, and the
+/// address to list is the one the node last saw a proxied request arrive from.
 #[test]
-fn doctor_says_a_trusted_proxy_with_nothing_in_front_is_dangerous() {
+fn doctor_names_the_proxy_a_public_origin_has_not_listed() {
     let cli = Cli::new();
     cli.init();
-    set_config(&cli, "trust_proxy = false", "trust_proxy = true");
-    set_config(&cli, "bind = \"127.0.0.1:8790\"", "bind = \"0.0.0.0:8790\"");
-    let json: serde_json::Value =
-        serde_json::from_str(&stdout(&cli.run(&["doctor", "--json"]))).expect("json");
+    set_config(&cli, "origin = \"\"", "origin = \"https://kampr.example.com\"");
+    std::fs::create_dir_all(cli.state_dir()).expect("a state dir");
+    std::fs::write(cli.state_dir().join("proxied-from"), "192.168.1.6\n").expect("a record");
+    let doctor = || -> serde_json::Value {
+        serde_json::from_str(&stdout(&cli.run(&["doctor", "--json"]))).expect("json")
+    };
+
+    let json = doctor();
     let tls = check(&json, "tls");
-    assert_eq!(tls["status"], "fail", "{json:#}");
+    assert_eq!(tls["status"], "warn", "{json:#}");
+    assert!(tls["detail"].as_str().unwrap().contains("trust_proxy"), "{tls:#}");
+    let proxy = check(&json, "proxy");
+    assert_eq!(proxy["status"], "warn", "{json:#}");
     assert!(
-        tls["detail"].as_str().unwrap().contains("X-Forwarded-For"),
-        "{tls:#}"
+        proxy["fix"].as_str().unwrap().contains("[\"192.168.1.6\"]"),
+        "{proxy:#}"
     );
+
+    set_config(&cli, "trust_proxy = []", "trust_proxy = [\"192.168.1.6\"]");
+    let json = doctor();
+    assert_eq!(check(&json, "tls")["status"], "ok", "{json:#}");
+    assert_eq!(check(&json, "proxy")["status"], "ok", "{json:#}");
 }
 
 #[test]
@@ -498,7 +512,7 @@ fn field(config: &str, key: &str) -> String {
 /// None of it has a CLI flag, so `--force` is the only command that can throw it away.
 fn make_it_a_proxied_hub(cli: &Cli) {
     set_config(cli, "origin = \"\"", "origin = \"https://kampr.example.com\"");
-    set_config(cli, "trust_proxy = false", "trust_proxy = true");
+    set_config(cli, "trust_proxy = []", "trust_proxy = [\"192.168.1.6\"]");
     set_config(
         cli,
         "extra_origins = []",
@@ -528,7 +542,7 @@ fn force_keeps_the_identity_and_everything_a_proxy_depends_on() {
         after.contains("origin = \"https://kampr.example.com\""),
         "{after}"
     );
-    assert!(after.contains("trust_proxy = true"), "{after}");
+    assert!(after.contains("trust_proxy = [\"192.168.1.6\"]"), "{after}");
     assert!(after.contains("https://kampr.lan"), "{after}");
     assert!(after.contains("accept = true"), "{after}");
     assert!(after.contains("bind = \"127.0.0.1:8795\""), "{after}");
@@ -563,7 +577,7 @@ fn a_new_identity_is_a_separate_opt_in_that_names_what_it_costs() {
     );
     assert!(text.contains("passkey") && text.contains("mesh"), "{text}");
     assert!(
-        cli.config_text().contains("trust_proxy = true"),
+        cli.config_text().contains("trust_proxy = [\"192.168.1.6\"]"),
         "a new identity is not a reason to drop the proxy configuration too"
     );
 }

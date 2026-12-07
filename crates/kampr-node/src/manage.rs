@@ -577,10 +577,20 @@ impl Manager<'_> {
             .native
             .ok_or_else(|| ManageError::BadRequest("this node does not keep native sessions".into()))?;
         let (cols, rows) = native_geometry(op)?;
-        let line = format!("exec {} --resume {session}", self.muffit_tui);
+        if !muffit_session_id(session) {
+            return Err(ManageError::BadRequest(format!(
+                "the muffit daemon named its session {session:?}, which is not a session id"
+            )));
+        }
         let pane = native
             .create(NewSession {
-                argv: vec![kampr_core::login::shell(), "-lc".into(), line],
+                argv: vec![
+                    kampr_core::login::shell(),
+                    "-lc".into(),
+                    format!(r#"exec {} --resume "$1""#, self.muffit_tui),
+                    "muffit".into(),
+                    session.to_string(),
+                ],
                 cwd: Some(cwd.to_string()),
                 label: op.label.clone(),
                 cols,
@@ -1681,6 +1691,13 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         .filter(|field| !reply[*field].is_null())
         .map(|field| (*field, reply[*field].clone()))
         .collect()
+}
+
+fn muffit_session_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 #[cfg(test)]

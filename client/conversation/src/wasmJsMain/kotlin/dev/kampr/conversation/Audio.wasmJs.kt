@@ -130,7 +130,7 @@ actual val deviceVoices: Voices = object : Voices {
         return answered.getOrPut(type) { runCatching { jsCanPlay(type) }.getOrDefault(false) }
     }
 
-    override fun stream(url: String, mime: String?): Voice = WebVoice(runCatching { jsOpen(url) }.getOrDefault(-1))
+    override fun stream(url: String, mime: String?, headers: Map<String, String>): Voice = WebVoice(runCatching { jsOpen(url) }.getOrDefault(-1))
 }
 
 private class WebVoice(private val token: Int) : Voice {

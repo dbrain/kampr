@@ -73,14 +73,31 @@ fn tier(config: &Config) -> Check {
     check.fix("point a hostname at this machine, give it a certificate, and set server.origin to it")
 }
 
-/// Own certificate, or a proxy in front. `trust_proxy` without either is the dangerous one: the
-/// headers it starts believing are forgeable by anyone who can reach the node directly.
+/// Own certificate, or a proxy in front. Behind a proxy that is not listed in `trust_proxy`, every
+/// client arrives from the proxy's address, so one stranger's wrong guesses rate-limit them all.
 fn tls(config: &Config) -> Check {
     if config.server.tls.enabled {
         return own_certificate(config);
     }
-    if config.server.trust_proxy {
-        return proxy(config);
+    let listed = &config.server.trust_proxy;
+    if !listed.is_empty() {
+        return Check::ok(
+            "tls",
+            format!(
+                "no own certificate; X-Forwarded-For is believed only from {}",
+                addresses(listed)
+            ),
+        );
+    }
+    if let Some(host) = config.server.public_origin() {
+        return Check::warn(
+            "tls",
+            format!(
+                "the origin names {host}, so a proxy is in front, but trust_proxy lists none: every \
+                 client looks like the proxy, and one stranger's wrong guesses rate-limit them all"
+            ),
+        )
+        .fix("set server.trust_proxy to the address the proxy connects from (the proxy check names it)");
     }
     if config.server.exposed() {
         return Check::warn(
@@ -132,25 +149,51 @@ fn own_certificate(config: &Config) -> Check {
     }
 }
 
-fn proxy(config: &Config) -> Check {
-    let bind = &config.server.bind;
-    if !config.server.exposed() {
-        return Check::ok(
-            "tls",
-            format!(
-                "no own certificate; trust_proxy is on and the node binds {bind}, so only a \
-                 proxy on this machine can reach it"
-            ),
-        );
+/// The address the node last saw a request bearing `X-Forwarded-For` connect from, which is the
+/// proxy's as this host sees it — behind Docker or on another machine, rarely the one you'd guess.
+pub fn proxied(config: &Config, state_dir: &Path) -> Option<Check> {
+    let wanted = !config.server.trust_proxy.is_empty() || config.server.public_origin().is_some();
+    let seen = std::fs::read_to_string(Config::proxied_from(state_dir))
+        .ok()
+        .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok());
+    let Some(seen) = seen else {
+        return wanted.then(|| {
+            Check::warn(
+                "proxy",
+                "no request bearing X-Forwarded-For has reached this node yet, so the proxy's \
+                 address is unknown",
+            )
+            .fix(format!(
+                "open {} through the proxy, then run kampr doctor again",
+                config.origin()
+            ))
+        });
+    };
+    if config.server.trust_proxy.contains(&seen) {
+        return Some(Check::ok(
+            "proxy",
+            format!("the last proxied request came from {seen}, which trust_proxy lists"),
+        ));
     }
-    Check::fail(
-        "tls",
-        format!(
-            "trust_proxy is on while the node itself answers on {bind} — anyone who can reach it \
-             directly can forge X-Forwarded-For and get a fresh rate-limit bucket for every guess"
-        ),
+    Some(
+        Check::warn(
+            "proxy",
+            format!(
+                "the last request bearing X-Forwarded-For came from {seen}, which trust_proxy does \
+                 not list, so the node keyed it on {seen} and ignored the header"
+            ),
+        )
+        .fix(format!(
+            "if {seen} is your proxy, set trust_proxy = [\"{seen}\"] under [server]"
+        )),
     )
-    .fix("bind 127.0.0.1 and let the proxy reach it there, or set trust_proxy = false")
+}
+
+fn addresses(list: &[std::net::IpAddr]) -> String {
+    list.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn yes_no(value: bool) -> &'static str {
@@ -203,20 +246,63 @@ mod tests {
         assert!(check.fix.is_some());
     }
 
+    /// Listing the proxy is what makes an open bind safe to trust it from: anyone else's header
+    /// is ignored, so there is nothing left to forge.
     #[test]
-    fn a_trusted_proxy_in_front_of_nothing_is_a_failure() {
+    fn a_listed_proxy_is_healthy_whatever_the_bind() {
         let mut c = config();
-        c.server.trust_proxy = true;
-        assert_eq!(
-            tls(&c).status,
-            Status::Ok,
-            "loopback: only a local proxy reaches it"
-        );
-
+        c.server.trust_proxy = vec!["192.168.1.6".parse().unwrap()];
         c.server.bind = "0.0.0.0:8790".into();
         let check = tls(&c);
-        assert_eq!(check.status, Status::Fail);
-        assert!(check.detail.contains("X-Forwarded-For"), "{}", check.detail);
+        assert_eq!(check.status, Status::Ok, "{}", check.detail);
+        assert!(check.detail.contains("192.168.1.6"), "{}", check.detail);
+    }
+
+    #[test]
+    fn a_public_origin_with_no_proxy_listed_warns_that_every_client_shares_one_limit() {
+        let mut c = config();
+        c.server.origin = "https://kampr.example.com".into();
+        let check = tls(&c);
+        assert_eq!(check.status, Status::Warn, "{}", check.detail);
+        assert!(check.detail.contains("trust_proxy"), "{}", check.detail);
+
+        c.server.tls.enabled = true;
+        assert_ne!(
+            tls(&c).detail,
+            check.detail,
+            "a node with its own certificate has no proxy to list"
+        );
+    }
+
+    #[test]
+    fn the_proxy_check_names_the_address_the_node_last_saw_a_proxied_request_from() {
+        let state = tempfile::tempdir().expect("a state dir");
+        let mut c = config();
+        assert!(
+            proxied(&c, state.path()).is_none(),
+            "no proxy, nothing seen: nothing to say"
+        );
+
+        c.server.origin = "https://kampr.example.com".into();
+        let unseen = proxied(&c, state.path()).expect("a public origin wants a proxy");
+        assert_eq!(unseen.status, Status::Warn, "{}", unseen.detail);
+
+        std::fs::write(Config::proxied_from(state.path()), "192.168.1.6\n").unwrap();
+        let unlisted = proxied(&c, state.path()).expect("a check");
+        assert_eq!(unlisted.status, Status::Warn, "{}", unlisted.detail);
+        assert!(unlisted.detail.contains("192.168.1.6"), "{}", unlisted.detail);
+        assert!(
+            unlisted
+                .fix
+                .as_deref()
+                .is_some_and(|f| f.contains("trust_proxy = [\"192.168.1.6\"]")),
+            "{:?}",
+            unlisted.fix
+        );
+
+        c.server.trust_proxy = vec!["192.168.1.6".parse().unwrap()];
+        let listed = proxied(&c, state.path()).expect("a check");
+        assert_eq!(listed.status, Status::Ok, "{}", listed.detail);
     }
 
     #[test]

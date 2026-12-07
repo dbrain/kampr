@@ -330,7 +330,7 @@ async fn cut_off_with_ops_waiting(
         Cut::Revoked => assert!(store.revoke_device(&device.id, now).await.unwrap()),
         Cut::Expired => assert!(
             store
-                .extend_device(&device.id, Some(now - 1))
+                .extend_device(&device.id, Some(now - 1), Some(now - 1))
                 .await
                 .unwrap()
                 .found

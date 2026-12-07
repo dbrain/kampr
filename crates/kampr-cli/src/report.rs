@@ -174,7 +174,7 @@ pub fn bind_summary(config: &Config) -> String {
 /// something is the only thing that should be able to reach it. Suggesting `--bind 0.0.0.0` there
 /// is suggesting the attack `trust_proxy` exists to prevent.
 fn fronted(config: &Config) -> Option<String> {
-    if config.server.trust_proxy {
+    if !config.server.trust_proxy.is_empty() {
         return Some(config.origin());
     }
     let origin = config.server.origin.trim();
@@ -251,7 +251,7 @@ mod tests {
         assert!(proxied.contains("X-Forwarded-For"), "{proxied}");
 
         c.server.origin = String::new();
-        c.server.trust_proxy = true;
+        c.server.trust_proxy = vec!["127.0.0.1".parse().unwrap()];
         assert!(!bind_summary(&c).contains("--bind 0.0.0.0"));
     }
 

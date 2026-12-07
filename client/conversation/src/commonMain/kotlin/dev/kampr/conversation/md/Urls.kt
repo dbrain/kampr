@@ -4,22 +4,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-
-// Agent output can carry fetched web content, so a URL is data, not an instruction: only schemes
-// that can do nothing but navigate become live links, and anything else stays inert text.
-private val SAFE_SCHEME = Regex("^(https?|mailto):", RegexOption.IGNORE_CASE)
+import dev.kampr.shared.util.safeUrl
 
 private val BARE_SCHEMES = listOf("https://", "http://", "mailto:")
 
 // GFM's set, and for the same reason: every one of these is legal inside a URL and is almost
 // always the sentence's own punctuation when it is the last character before a space.
 private const val SENTENCE_TAIL = ".,;:!?*_~'\""
-
-internal fun safeUrl(raw: String): String? {
-    val url = raw.trim()
-    if (url.isEmpty() || url.any { it.isWhitespace() || it.code < 0x20 }) return null
-    return url.takeIf { SAFE_SCHEME.containsMatchIn(it) }
-}
 
 // The one rule that turns a run of characters into a target, kept apart from the markdown scanner
 // so plain text — tool output, a code block, a diff line — can ask the same question of the same

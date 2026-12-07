@@ -12,6 +12,7 @@ import androidx.compose.ui.text.withStyle
 import dev.kampr.shared.model.asPath
 import dev.kampr.shared.model.mentionedDirs
 import dev.kampr.shared.model.nearer
+import dev.kampr.shared.util.safeUrl
 
 data class InlineStyles(val code: SpanStyle, val link: SpanStyle)
 

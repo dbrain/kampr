@@ -1294,18 +1294,18 @@ fun TerminalView(
 
         view.target?.let { target ->
             val act = {
-                when (target.kind) {
-                    TargetKind.Path -> copyText(target.text)
-                    TargetKind.File -> openPlace(filePlace(pane.id, target.text, target.lookup))
+                when {
+                    !target.opens -> copyText(target.text)
+                    target.kind == TargetKind.File -> openPlace(filePlace(pane.id, target.text, target.lookup))
                     else -> uris.openUri(target.text)
                 }
                 view.aimOff()
             }
             // Every target the act does something *else* with can also just be copied — the
-            // operator asked for the path rather than the file behind it. A `Path` is not offered
-            // one because copying is already what its act does, and two controls with the same
-            // label is one nobody can name.
-            val copy = if (target.kind == TargetKind.Path) {
+            // operator asked for the path rather than the file behind it. A target that does not
+            // open is not offered one because copying is already what its act does, and two
+            // controls with the same label is one nobody can name.
+            val copy = if (!target.opens) {
                 null
             } else {
                 {

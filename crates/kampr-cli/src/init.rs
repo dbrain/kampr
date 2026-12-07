@@ -129,18 +129,26 @@ fn force_summary(path: &Path, old: &Config, new_identity: bool) -> String {
             old.node_id
         ));
         lines.push(format!(
-            "  keeps     bind {}, origin {origin}, trust_proxy = {}, {} extra origin(s), [mesh], [[ssh]]",
+            "  keeps     bind {}, origin {origin}, trust_proxy = {:?}, {} extra origin(s), [mesh], [[ssh]]",
             old.server.bind,
-            old.server.trust_proxy,
+            old.server
+                .trust_proxy
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
             old.server.extra_origins.len()
         ));
     } else {
         lines.push(format!(
-            "  keeps     node id {}, bind {}, origin {origin}, trust_proxy = {}, {} extra \
+            "  keeps     node id {}, bind {}, origin {origin}, trust_proxy = {:?}, {} extra \
              origin(s), [mesh], [[ssh]]",
             old.node_id,
             old.server.bind,
-            old.server.trust_proxy,
+            old.server
+                .trust_proxy
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
             old.server.extra_origins.len()
         ));
     }
@@ -159,7 +167,7 @@ mod tests {
     fn hub() -> Config {
         let mut config = Config::bootstrap("front");
         config.server.origin = "https://kampr.example.com".into();
-        config.server.trust_proxy = true;
+        config.server.trust_proxy = vec!["192.168.1.6".parse().unwrap()];
         config.server.extra_origins = vec!["https://kampr.lan".into()];
         config.auth.rp_id = "kampr.example.com".into();
         config.mesh.accept = true;
@@ -184,7 +192,7 @@ mod tests {
         let new = rewritten(&old, &options(false));
         assert_eq!(new.node_id, old.node_id);
         assert_eq!(new.server.origin, old.server.origin);
-        assert!(new.server.trust_proxy);
+        assert_eq!(new.server.trust_proxy, old.server.trust_proxy);
         assert_eq!(new.server.extra_origins, old.server.extra_origins);
         assert_eq!(new.auth.rp_id, old.auth.rp_id);
         assert_eq!(new.mesh.accept, old.mesh.accept);
@@ -201,7 +209,7 @@ mod tests {
         let new = rewritten(&old, &options(true));
         assert_ne!(new.node_id, old.node_id);
         assert_eq!(new.server.origin, old.server.origin);
-        assert!(new.server.trust_proxy);
+        assert_eq!(new.server.trust_proxy, old.server.trust_proxy);
     }
 
     #[test]
@@ -212,7 +220,7 @@ mod tests {
         assert!(kept.contains(&old.node_id), "{kept}");
         assert!(kept.contains("keeps"), "{kept}");
         assert!(kept.contains("resets"), "{kept}");
-        assert!(kept.contains("trust_proxy = true"), "{kept}");
+        assert!(kept.contains("trust_proxy = [\"192.168.1.6\"]"), "{kept}");
 
         let discarded = force_summary(path, &old, true);
         assert!(discarded.contains(&old.node_id), "{discarded}");

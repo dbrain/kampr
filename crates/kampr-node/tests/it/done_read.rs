@@ -20,7 +20,7 @@ use std::time::Duration;
 
 const PANE: &str = "01J/w1:p1";
 
-async fn node_at(home: &Path) -> Arc<Node> {
+pub(crate) async fn node_at(home: &Path) -> Arc<Node> {
     let state_dir = home.join("state");
     std::fs::create_dir_all(&state_dir).expect("a state dir");
     let mut config = Config::bootstrap("done-read");
@@ -62,7 +62,7 @@ fn finished(at: Option<&str>) -> HerdModel {
     }
 }
 
-struct Client {
+pub(crate) struct Client {
     out: kampr_mesh::transport::Sender,
     from_node: kampr_mesh::transport::Receiver,
     session: tokio::task::JoinHandle<()>,
@@ -75,10 +75,14 @@ impl Drop for Client {
 }
 
 async fn connect(node: &Arc<Node>, name: &str) -> Client {
+    connect_as(node, name, Role::Full).await
+}
+
+pub(crate) async fn connect_as(node: &Arc<Node>, name: &str, role: Role) -> Client {
     let device = node
         .auth
         .store()
-        .create_device(name, Role::Full, kampr_auth::now(), None, None, None)
+        .create_device(name, role, kampr_auth::now(), None, None, None)
         .await
         .expect("a device");
     let (node_side, client_side) = kampr_mesh::transport::pair();
@@ -100,22 +104,31 @@ async fn connect(node: &Arc<Node>, name: &str) -> Client {
 }
 
 impl Client {
-    async fn send(&mut self, msg: Value) {
+    pub(crate) async fn send(&mut self, msg: Value) {
         assert!(self.out.send(msg.to_string()).await, "the session hung up");
     }
 
     /// Every frame this client sent before it has been handled.
     async fn settled(&mut self) {
+        self.answers().await;
+    }
+
+    /// What the node said back to every frame sent so far.
+    pub(crate) async fn answers(&mut self) -> Vec<Value> {
         self.send(json!({ "t": "ping", "n": 7 })).await;
+        let mut said = Vec::new();
         let pong = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(text) = self.from_node.recv().await {
-                if serde_json::from_str::<Value>(&text).is_ok_and(|m| m["t"] == "pong") {
+                let msg: Value = serde_json::from_str(&text).expect("a server message");
+                if msg["t"] == "pong" {
                     return;
                 }
+                said.push(msg);
             }
         })
         .await;
         assert!(pong.is_ok(), "the session never answered a ping");
+        said
     }
 
     /// Waits for the node to tell this client the pane is `want`, and names what it said instead.
@@ -239,4 +252,27 @@ async fn what_was_read_survives_the_node_restarting() {
         .sees("idle")
         .await
         .expect("the read outlives the process that took it");
+}
+
+/// `at` is kept on disk for every pane a device names, so its length is the client's to choose
+/// unless the node bounds it. A finish is named by a timestamp.
+#[tokio::test]
+async fn a_read_naming_more_than_a_timestamp_is_refused_and_not_kept() {
+    let home = tempfile::tempdir().unwrap();
+    let node = node_at(home.path()).await;
+    node.publish_herd(finished(Some("2026-10-14T09:00:00Z")));
+    let mut desktop = connect(&node, "desktop").await;
+    desktop.sees("done").await.unwrap();
+
+    let long = "9".repeat(65);
+    desktop.send(read(Some(&long))).await;
+
+    let said = desktop.answers().await;
+    assert!(
+        said.iter()
+            .any(|m| m["t"] == "error" && m["code"] == "bad_request" && m["pane"] == PANE),
+        "{said:?}"
+    );
+    let kept = std::fs::read_to_string(home.path().join("state/reads.json")).unwrap_or_default();
+    assert!(!kept.contains(&long), "{kept}");
 }

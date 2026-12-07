@@ -43,7 +43,7 @@ class NodeApi(private val client: HttpClient, private val endpoint: Endpoint) {
     }
 
     suspend fun info(): NodeStatus? = runCatching {
-        val response = client.get("${endpoint.httpBase}/api/node") { auth() }
+        val response = client.get("${endpoint.httpBase}/api/node") { authorized(endpoint) }
         if (response.status.isSuccess()) {
             json.decodeFromString(NodeStatus.serializer(), response.bodyAsText())
         } else {
@@ -56,7 +56,7 @@ class NodeApi(private val client: HttpClient, private val endpoint: Endpoint) {
     suspend fun clockOffsetMillis(): Double? = runCatching {
         val sent = wallClockMillis()
         val response = client.get("${endpoint.httpBase}/api/node") {
-            auth()
+            authorized(endpoint)
             header(CLOCK_HEADER, "1")
         }
         val here = (wallClockMillis() + sent) / 2.0
@@ -68,7 +68,7 @@ class NodeApi(private val client: HttpClient, private val endpoint: Endpoint) {
     // herd painted from the warm cache before the socket has finished opening.
     suspend fun warm(pane: String? = null): String? = runCatching {
         val response = client.get("${endpoint.httpBase}/api/warm") {
-            auth()
+            authorized(endpoint)
             pane?.let { parameter("pane", it) }
         }
         if (response.status.isSuccess()) response.bodyAsText() else null
@@ -80,10 +80,6 @@ class NodeApi(private val client: HttpClient, private val endpoint: Endpoint) {
     // down answers nothing, and reporting that as a refusal would send the operator to re-pair
     // against something that was going to come back on its own.
     suspend fun refusesToken(): Boolean = runCatching {
-        client.get("${endpoint.httpBase}/api/devices") { auth() }.status == HttpStatusCode.Unauthorized
+        client.get("${endpoint.httpBase}/api/devices") { authorized(endpoint) }.status == HttpStatusCode.Unauthorized
     }.getOrDefault(false)
-
-    private fun io.ktor.client.request.HttpRequestBuilder.auth() {
-        endpoint.token?.let { header("Authorization", "Bearer $it") }
-    }
 }
