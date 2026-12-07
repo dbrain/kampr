@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.PaneState
@@ -55,7 +56,7 @@ private fun ComposeUiTest.box(): String = onNodeWithContentDescription(REPLY).fe
 private fun typedIntoThePane(): List<String> = RecordingIo.sent.filterIsInstance<ClientMsg.InputText>().map { it.text }
 
 // The reply box and the pane's own box are one line: what the desk types is in the reply box as it
-// is typed, what the reply box types is in the pane as it is typed, and sending is the Enter.
+// is typed, what the reply box types is in the pane once the box is quiet, and sending is the Enter.
 @OptIn(ExperimentalTestApi::class)
 class OneLineTest {
     // Taken up, not written: a line typed at the desk fills the box on this screen and nothing goes
@@ -77,8 +78,8 @@ class OneLineTest {
         assertEquals("push the branch now", box(), "the box stopped following the desk")
     }
 
-    // What the reply box types is typed into the pane as it is typed, and the send is only the
-    // Enter — the words are already there, and sending them again would submit them twice.
+    // What the reply box types is typed into the pane once the box is quiet, and the send is only
+    // the Enter — the words are already there, and sending them again would submit them twice.
     @Test
     fun whatTheReplyBoxTypesIsInThePaneAndSendingIsTheEnter() = runComposeUiTest {
         val (store, pane) = paneWithNoQuestion()
@@ -87,6 +88,7 @@ class OneLineTest {
         setContent { Harnessed(pane) }
         waitForIdle()
         onNodeWithContentDescription(REPLY).performTextInput("push")
+        mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
         waitForIdle()
         assertEquals(listOf("push"), typedIntoThePane())
         onNodeWithContentDescription(SEND).performClick()
@@ -105,9 +107,9 @@ class OneLineTest {
         var showing by mutableStateOf(true)
         setContent { if (showing) Harnessed(pane) }
         waitForIdle()
+        RecordingIo.sent.clear()
         onNodeWithContentDescription(REPLY).performTextInput("push the")
         waitForIdle()
-        RecordingIo.sent.clear()
 
         showing = false
         waitForIdle()
@@ -117,7 +119,7 @@ class OneLineTest {
 
         onNodeWithContentDescription(SEND).performClick()
         waitForIdle()
-        assertEquals(listOf("\r"), typedIntoThePane(), "the pane already held the line")
+        assertEquals(listOf("push the", "\r"), typedIntoThePane(), "the line went twice, or not before the look")
     }
 
     // The phone report: every reading of the pane lags the keys this box has just typed into it, so

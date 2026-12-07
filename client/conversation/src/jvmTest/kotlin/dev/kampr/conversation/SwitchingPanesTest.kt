@@ -93,6 +93,8 @@ class SwitchingPanesTest {
         }
 
         onNodeWithContentDescription(REPLY).performTextInput("hello")
+        mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
+        waitForIdle()
         if (echoed) runOnIdle { store.accept(ServerMsg.ConvoComposer(PANE_ID, "hello", "\u0003", 5, KEYS)) }
         waitForIdle()
         Thread.sleep(ComposerMirror.QUIET + 100)
@@ -108,6 +110,7 @@ class SwitchingPanesTest {
         assertEquals("hello", reply(), "$case: the reply is gone on the way back")
 
         onNodeWithContentDescription(REPLY).performTextInput(" more")
+        mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
         waitForIdle()
         assertEquals(listOf("hello", " more"), io.into(PANE_ID), case)
         assertEquals(emptyList(), io.into(OTHER_ID), case)

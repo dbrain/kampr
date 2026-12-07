@@ -32,6 +32,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.files.HeldBytes
 import dev.kampr.conversation.files.LocalHeldBytes
+import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.platform.PickedFile
@@ -221,6 +222,7 @@ class ComposerGalleryTest {
                 onNodeWithContentDescription(REPLY).performTextInput("later")
                 waitForIdle()
                 remove()
+                mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
                 waitForIdle()
                 assertEquals(if (what == "the cross") "later" else "", desk.pane.draft, what)
                 assertFalse(has("Open shot.png"), what)
@@ -287,6 +289,7 @@ class ComposerGalleryTest {
             gallery { desk ->
                 placed(desk)
                 remove()
+                mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
                 waitForIdle()
                 assertEquals("alpha gamma", desk.pane.draft, what)
                 assertEquals(BACK, desk.io.typed.last(), what)

@@ -5,13 +5,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import dev.kampr.shared.wire.EditKeys
 import kotlin.time.TimeSource
 
-// The reply box and the pane's own box, kept as one line.
+// The reply box and the pane's own box, kept as one line, and whoever typed last wins it.
 //
-// `line` is what the pane's box holds as far as this box knows — the node's last reading of it,
-// moved on by every key this box has typed since — and `caret` is where the pane's caret is in it.
-// The box is *in step* while it holds exactly `line`: only then is an edit typed into the pane, and
-// only then is a line the desk typed taken up into the box. A box the operator has written in out
-// of step is theirs, and keeps its words until it is sent.
+// `line` is what the pane's box holds as far as this box knows — the words this box typed there,
+// or the desk's newer line — and `caret` is where the pane's caret is in it. The box's edits go to
+// the pane together once it has been quiet (`flush`), each as the keys that turn `line` into the
+// box. A reading whose words are `line`'s, spaced differently, is the harness wrapping the
+// box's own line (#564, #662) and changes nothing; any other reading is the desk typing, and is
+// taken up unless this box was written in more recently.
 //
 // Every key here follows a press in the box, and taking up the desk's line is a read (rule 3).
 class ComposerMirror {
@@ -28,6 +29,7 @@ class ComposerMirror {
     // what was typed into it: Claude repaints with its caret off the box (#552).
     private var measured: EditKeys? = null
     private var quietUntil = 0L
+    private var editedAt = -HOLD
     private var unheard: DeskLine? = null
 
     // The reading `line` was last taken from. A reply box built again (a look at the terminal or
@@ -59,38 +61,52 @@ class ComposerMirror {
     val images: Boolean get() = (keys ?: measured)?.images == true
 
     // What the box should now hold, or null to leave it alone.
-    fun heard(desk: DeskLine?, box: String, now: Long = elapsed()): String? {
+    // What the box should now hold, or null to leave it alone. `own` is a box held apart on purpose
+    // (it carries a file's label), which the desk's line never replaces.
+    fun heard(desk: DeskLine?, box: String, now: Long = elapsed(), own: Boolean = false): String? {
         keys = desk?.keys
         desk?.keys?.let { measured = it }
         if (desk == null || desk.keys == null || desk == taken) return null
-        if (now < quietUntil && desk.text != line) {
+        val held = line
+        if (now < quietUntil && (held == null || !sameWords(held, desk.text))) {
             unheard = desk
             return null
         }
         unheard = null
         taken = desk
-        val inStep = box == (line ?: "")
-        val held = line
-        if (inStep && held != null && scrolled(held, desk.text)) {
+        if (held != null && scrolled(held, desk.text)) {
             caret = (held.length - (desk.text.length - (desk.caret ?: desk.text.length))).coerceIn(0, held.length)
             return null
         }
-        learn(line, desk.text)
+        if (held != null && sameWords(held, desk.text)) {
+            caret = caretIn(held, desk)
+            return null
+        }
+        val inStep = box == (held ?: "")
+        learn(held, desk.text)
         line = desk.text
         caret = (desk.caret ?: desk.text.length).coerceIn(0, desk.text.length)
-        return desk.text.takeIf { inStep && it != box }
+        val typing = now - editedAt < HOLD
+        return desk.text.takeIf { !own && (inStep || !typing) && it != box }
     }
 
-    // Whether a reading that differs from the box is only the box's own keys still on their way
-    // back. A box in step holds the pane's line as those keys leave it, so anything else the pane
-    // reads is either that lag or the desk's own typing, which `settled` is about to take up.
-    fun echoing(desk: DeskLine, box: String): Boolean = desk.keys != null && box == line
+    fun edited(now: Long = elapsed()) {
+        editedAt = now
+    }
+
+    // The keys that bring the pane's box up to the reply box, or null when there is nothing to type
+    // or it may not be typed now.
+    fun flush(box: String, live: Boolean, now: Long = elapsed()): List<String>? {
+        val held = line ?: return null
+        if (box == held) return null
+        return typed(held, box, live, now)
+    }
 
     // The desk's last line, once the box's own keys have had time to come back as the pane's.
-    fun settled(box: String, now: Long = elapsed()): String? {
+    fun settled(box: String, now: Long = elapsed(), own: Boolean = false): String? {
         val waiting = unheard ?: return null
         if (now < quietUntil) return null
-        return heard(waiting, box, now)
+        return heard(waiting, box, now, own)
     }
 
     // The keys that make the pane's box read `after`, or null for an edit that stays in the box.
@@ -150,12 +166,13 @@ class ComposerMirror {
     // back as the pane's line once these keys have settled.
     fun place(box: String, at: Int, live: Boolean, now: Long = elapsed()): List<String>? {
         val keys = keys ?: return null
-        if (!live || box != line) return null
+        if (!live) return null
+        val waiting = if (box == line) emptyList() else flush(box, live, now) ?: return null
         val to = IMAGE_TOKEN.findAll(box).firstOrNull { at > it.range.first && at <= it.range.last }?.let { it.range.last + 1 } ?: at
         quietUntil = now + QUIET
         returning.clear()
         val apart = " ".takeIf { to > 0 && !box[to - 1].isWhitespace() }
-        return listOfNotNull(walk(keys, box, to), apart)
+        return waiting + listOfNotNull(walk(keys, box, to), apart)
     }
 
     // What the node typed for a file this box placed. Only a picture is pasted bracketed, and only
@@ -234,6 +251,31 @@ class ComposerMirror {
 
     private fun words(text: String): String = text.split(WHITESPACE).filter { it.isNotEmpty() }.joinToString(" ")
 
+    // A harness draws nothing for the space it wrapped at, and some cut a word across rows, so
+    // only what is not space says whether two readings hold the same words.
+    private fun sameWords(a: String, b: String): Boolean = a.filterNot { it.isWhitespace() } == b.filterNot { it.isWhitespace() }
+
+    // The pane's caret, read off a reading spaced differently from `held`: after as many
+    // characters that are not space, and as many spaces after them as both have.
+    private fun caretIn(held: String, desk: DeskLine): Int {
+        val at = (desk.caret ?: desk.text.length).coerceIn(0, desk.text.length)
+        val before = desk.text.take(at)
+        val solid = before.count { !it.isWhitespace() }
+        var seen = 0
+        var to = 0
+        while (to < held.length && seen < solid) {
+            if (!held[to].isWhitespace()) seen++
+            to++
+        }
+        val spaced = before.length - before.trimEnd().length
+        var spaces = 0
+        while (spaces < spaced && to < held.length && held[to].isWhitespace()) {
+            to++
+            spaces++
+        }
+        return to
+    }
+
     // How long the node takes to type `text` at its pace, which the pane's readings lag behind.
     private fun arriving(text: String): Long = text.encodeToByteArray().size * 1_000L / REPLY_BYTES_PER_SEC
 
@@ -253,6 +295,13 @@ class ComposerMirror {
         // Past the slowest keystroke-to-reading measured through a real node (#566), so the
         // box's own keys have come back before a line that disagrees is taken for the desk's.
         const val QUIET = 1_200L
+
+        // How long the box is quiet before its words are typed into the pane.
+        const val SYNC_AFTER = 700L
+
+        // How long words typed here outlast a line the desk changed: past the quiet before they
+        // go and the time they take to come back.
+        const val HOLD = SYNC_AFTER + QUIET
 
         private const val SUBMIT = "\r"
 

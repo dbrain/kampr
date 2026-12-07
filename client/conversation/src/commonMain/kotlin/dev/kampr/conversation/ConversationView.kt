@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -36,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -134,6 +136,15 @@ private const val ACTIVITY_SHARE = 0.4f
 private const val ACTIVITY_SHARE_ASKED = 0.25f
 private val ACTIVITY_FROM = 240.dp
 private val CONTEXT_WORDED_FROM = 600.dp
+
+// The turn a reader was looking at when an older page was asked for, and how far below the top of
+// the list it stood.
+private class Holding(val cursor: String, val turn: String, val offset: Int)
+
+// A reply's head row holds none of its turns, so the first row on screen that does is the anchor.
+private fun holdingOf(list: LazyListState, rows: List<TranscriptRow>, leading: Int, cursor: String): Holding? = list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item ->
+    rows.getOrNull(item.index - leading)?.turns?.firstOrNull()?.let { Holding(cursor, it.id, item.offset) }
+}
 
 @Composable
 fun ConversationView(
@@ -406,11 +417,20 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // node decide there is nothing older by clearing `more`.
     var asked by remember { mutableStateOf<String?>(null) }
     val offering by rememberUpdatedState(pageable)
+    // **A page lands under the reader, not on them.** The list anchors on its first item, and near
+    // the top that is the "loading earlier turns" row or a reply whose key changes once its earlier
+    // steps arrive, so the list stayed at the top, asked for the next page there, and went on to
+    // the start of the session. The turn the reader was looking at is held where it was instead,
+    // and nothing more is asked until it is.
+    var holding by remember(pane.id) { mutableStateOf<Holding?>(null) }
+    var landing by remember(pane.id) { mutableStateOf(false) }
     // Read together, so a list already at the top asks the moment paging is on offer, not at the
     // reader's next scroll.
     LaunchedEffect(pane.id) {
-        snapshotFlow { Triple(listState.firstVisibleItemIndex, offering, pane.convoCursor) }.collect { (first, offering, cursor) ->
-            if (first <= 1 && offering && cursor != null && cursor != asked) {
+        snapshotFlow { listOf(listState.firstVisibleItemIndex, offering, pane.convoCursor, landing, holding) }.collect {
+            val cursor = pane.convoCursor
+            val settled = !landing && holding == null
+            if (listState.firstVisibleItemIndex <= 1 && offering && cursor != null && cursor != asked && settled) {
                 asked = cursor
                 io.send(ClientMsg.ConvoLoad(pane.id, cursor))
             }
@@ -500,6 +520,29 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         } finally {
             reaching = false
         }
+    }
+
+    // Taken from every layout while a page is on its way, because the first ask goes before the list
+    // has laid anything out, and never from one after it lands, which is the layout being undone.
+    // The search's own walk aims at its match instead.
+    val showing by rememberUpdatedState(shown)
+    LaunchedEffect(pane.id) {
+        snapshotFlow { listState.layoutInfo }.collect {
+            val cursor = pane.convoCursor ?: return@collect
+            if (cursor == asked && !reaching) holdingOf(listState, showing, leading, cursor)?.let { holding = it }
+        }
+    }
+    LaunchedEffect(shown, pane.convoCursor) {
+        val held = holding ?: return@LaunchedEffect
+        if (pane.convoCursor == held.cursor) return@LaunchedEffect
+        landing = true
+        holding = null
+        val at = shown.indexOfFirst { row -> row.turns.any { it.id == held.turn } }
+        if (at >= 0) listState.requestScrollToItem(at + leading, -held.offset)
+        // Let go only once the list has been laid out where it was put, or the top it is leaving
+        // reads as the reader still standing there.
+        repeat(2) { withFrameNanos { } }
+        landing = false
     }
 
     // The transcript follows its own end, and it is aimed at that end again whenever the end can

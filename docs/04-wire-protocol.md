@@ -1657,12 +1657,12 @@ typed into: not drawn, not a harness that has been measured, or not reading its 
 
 A client mirrors its reply box through these and nothing else, as ordinary `input`:
 
-- **Box → pane.** Each edit to the reply box is the fewest measured keys that make the pane's box
-  read the same — walk the caret to the edit, `back` over what went, type what came — and only
-  while the box is in step with the pane's line, `keys` is present, the socket is live and no
-  question stands on the pane (a digit answers a dialog, #413/#421/#487). A write happens only
-  because the operator pressed a key in the box: opening a view, switching to it and reconnecting
-  never write (rule 3). Text goes in writes of at most 400 characters, each line its own run of
+- **Box → pane.** Once the reply box has been quiet for 0.7 s, or is put away for the terminal or
+  another pane, its edits since the last are the fewest measured keys that make the pane's box read
+  the same — walk the caret to the edit, `back` over what went, type what came — and only while
+  `keys` is present, the socket is live, no question stands on the pane (a digit answers a dialog,
+  #413/#421/#487) and the box holds no file's label. A write happens only because the operator
+  pressed a key in the box: opening a view, switching to it and reconnecting never write (rule 3). Text goes in writes of at most 400 characters, each line its own run of
   them, and the node types a reply's writes no faster than 2,000 bytes a second, holding the
   pane's next write back by each one's length: back to back, two such writes came out as a
   `[Pasted text]` placeholder on Claude and Codex, and at that pace none did (#564, #666). `keys`
@@ -1674,10 +1674,12 @@ A client mirrors its reply box through these and nothing else, as ordinary `inpu
 - **Pacing applies only to the reply box.** `input` marked `typed` (keys pressed at the terminal)
   is written at once and holds nothing up behind it; every other `input`, and the keystrokes that
   answer a dialog, is paced.
-- **Pane → box.** A line the desk typed is taken up into a reply box that is empty or still holds
-  exactly what it last mirrored; a box the operator has written in out of step keeps its words, and
-  the line is shown beside it as before. The box's own keys come back a frame or two behind it, so
-  a line that disagrees is taken up only once the box has been quiet for longer than that.
+- **Pane → box.** Whoever typed last wins the line. A reading whose words are the box's own, spaced
+  differently, is the harness wrapping them (a wrap draws no space, and some harnesses cut a word
+  across rows) and changes nothing. Any other reading is the desk typing, and replaces the box
+  unless the box was written in within the last 1.9 s; then the box's words are typed over it. A
+  box holding a file's label keeps its words, with the desk's line beside it. The box's own keys
+  come back a frame or two behind it, so a line that disagrees is looked at only once they have.
 - **Send** is `\r` alone when the pane already holds the line. Out of step, the pane's line is taken
   back with `back` — never with `clear`, which is `ctrl+c` on Claude and an exit on an empty one —
   and the reply typed in its place.

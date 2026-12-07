@@ -24,6 +24,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextRange
 import dev.kampr.conversation.files.HeldBytes
 import dev.kampr.conversation.files.LocalHeldBytes
+import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.PLACED_ANSWER_WAIT_MS
@@ -181,6 +182,7 @@ class PasteSurfaceTest {
         runOnIdle { desk.store.accept(ServerMsg.ConvoComposer(PANE_ID, "", "\u0003", 0, KEYS)) }
         waitForIdle()
         onNodeWithContentDescription("Reply to claude").performTextInput("have a look at that")
+        mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
         waitForIdle()
         assertEquals(listOf("have a look at that"), io.typed)
         runOnIdle {
@@ -281,6 +283,7 @@ class PasteSurfaceTest {
         placed(desk, io)
 
         onNodeWithContentDescription("Reply to claude").performTextReplacement("alpha [Image #1gamma")
+        mainClock.advanceTimeBy(ComposerMirror.SYNC_AFTER)
         waitForIdle()
         assertEquals("alpha gamma", replyText())
         assertEquals("\u007f", io.typed.last())

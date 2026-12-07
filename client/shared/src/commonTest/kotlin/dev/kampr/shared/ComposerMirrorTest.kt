@@ -59,14 +59,63 @@ class ComposerMirrorTest {
         assertEquals("", mirror.heard(drawn(""), box = "push the branch", now = 20))
     }
 
-    // **A reply box the operator has written in is theirs.** The desk's line is adopted only into a
-    // box that is empty or still holds exactly what it last mirrored; anything else is shown beside
-    // it, the way it always was.
+    // **Whoever typed last wins.** Words typed into the reply box and not yet sent to the pane
+    // outlast a line the desk changed while they were being typed, and that line becomes what the
+    // box's words are typed over. Words left unsent for longer than that lose to the desk's newer line.
     @Test
-    fun aReplyBoxThatHasGoneItsOwnWayIsNeverOverwritten() {
-        val mirror = ComposerMirror()
-        assertNull(mirror.heard(drawn("push the branch"), box = "a reply of my own", now = 0))
-        assertNull(mirror.typed("a reply of my own", "a reply of my own!", live = true, now = 10))
+    fun whoeverTypedLastWins() {
+        val mirror = inStep("push")
+        mirror.edited(now = 5_000)
+        assertNull(mirror.heard(drawn("push it"), box = "push the", now = 5_100), "the desk overwrote words still being typed")
+        assertEquals(listOf(BACK.repeat(2), "the"), mirror.flush("push the", live = true, now = 5_200))
+
+        val stale = inStep("push")
+        stale.edited(now = 0)
+        assertEquals("push it", stale.heard(drawn("push it"), box = "push the", now = 10_000))
+    }
+
+    // A box holding a file's label is held on purpose, and the desk's line waits beside it.
+    @Test
+    fun aBoxHeldOnPurposeIsNeverOverwritten() {
+        val mirror = inStep("push")
+        assertNull(mirror.heard(drawn("push it"), box = "push [notes.txt]", now = 10_000, own = true))
+    }
+
+    // **A harness's wrapping is not an edit** (#564, #662). Claude draws nothing for the space it
+    // wrapped at and a reading can glue two words together, and another harness cuts a word
+    // across rows; either way the words are the box's own, and the box keeps its line and stays
+    // in step with it.
+    @Test
+    fun aReadingThatDiffersOnlyInItsSpacesIsTheBoxsOwnLine() {
+        for (read in listOf("theold mill", "the ol d mill", "the old\nmill")) {
+            val mirror = inStep()
+            mirror.typed("", "the old mill", live = true, now = 0)
+            assertNull(mirror.heard(drawn(read), box = "the old mill", now = 5_000), read)
+            assertNull(mirror.settled(box = "the old mill", now = 6_000), read)
+            assertEquals(listOf("!"), mirror.typed("the old mill", "the old mill!", live = true, now = 6_100), read)
+            assertEquals(listOf("\r"), mirror.submit("the old mill!", now = 6_200), read)
+        }
+    }
+
+    // The pane's caret is found in the box's own line by the characters either side of it, so an
+    // edit made after a reflowed reading walks to the right place.
+    @Test
+    fun theCaretOfAReflowedReadingLandsInTheBoxsOwnLine() {
+        val mirror = inStep()
+        mirror.typed("", "the old mill", live = true, now = 0)
+        mirror.heard(drawn("theold mill", caret = 3), box = "the old mill", now = 5_000)
+        assertEquals(3, mirror.at)
+    }
+
+    // **The box is typed into the pane once it has been quiet**, not a key at a time: `flush` is
+    // the one write for every edit since the last, and nothing for a box the pane already holds.
+    @Test
+    fun aFlushIsOneWriteForEveryEditSinceTheLast() {
+        val mirror = inStep("push")
+        assertNull(mirror.flush("push", live = true, now = 10))
+        assertEquals(listOf(" the branch"), mirror.flush("push the branch", live = true, now = 20))
+        assertNull(mirror.flush("push the branch", live = true, now = 30))
+        assertNull(inStep().flush("p", live = false, now = 10), "typed while not live")
     }
 
     // **No loops.** The box's own keys come back as the pane's line a few frames later, a keystroke
@@ -212,9 +261,14 @@ class ComposerMirrorTest {
 
         val words = ComposerMirror().also { it.heard(drawn("alpha gamma"), box = "alpha gamma", now = 0) }
         assertEquals(listOf(LEFT.repeat(5)), words.place("alpha gamma", at = 6, live = true, now = 10))
-        val apart = ComposerMirror().also { it.heard(pictured("alpha"), box = "mine", now = 0) }
-        assertNull(apart.place("mine", at = 2, live = true, now = 10))
         assertNull(mirror.place("alpha gamma", at = 6, live = false, now = 30))
+    }
+
+    // Words not yet typed go first, so the file lands among them where the reply box shows it.
+    @Test
+    fun placingAFileTypesTheWordsWaitingToGoFirst() {
+        val mirror = ComposerMirror().also { it.heard(pictured("alpha"), box = "alpha", now = 0) }
+        assertEquals(listOf(" gamma", LEFT.repeat(5)), mirror.place("alpha gamma", at = 6, live = true, now = 10))
     }
 
     // The token comes back as the pane's line once the box's own keys have settled, and the box
@@ -274,6 +328,7 @@ class ComposerMirrorTest {
     @Test
     fun aPictureThePaneLostIsPastedAgainNotTyped() {
         val mirror = adopted()
+        mirror.edited(now = 2_990)
         assertNull(mirror.heard(pictured("look here", 9), box = "look [Image #1]here!", now = 3_000))
         assertEquals(listOf(BACK.repeat(4), PASTE, "here!", "\r"), mirror.submit("look [Image #1]here!", now = 3_010))
     }
@@ -287,6 +342,7 @@ class ComposerMirrorTest {
         mirror.heard(pictured("look /p/notes.txt "), box = "look ", now = 10)
         mirror.placed(PASTE)
         mirror.heard(pictured("look /p/notes.txt [Image #1]"), box = "look /p/notes.txt ", now = 20)
+        mirror.edited(now = 2_990)
         assertNull(mirror.heard(pictured("look /p/notes.txt "), box = "look /p/notes.txt [Image #1]!", now = 3_000))
         assertEquals(listOf(PASTE, "!", "\r"), mirror.submit("look /p/notes.txt [Image #1]!", now = 3_010))
     }
@@ -298,6 +354,7 @@ class ComposerMirrorTest {
         val mirror = adopted()
         mirror.heard(pictured(""), box = "look [Image #1]here", now = 3_000)
         mirror.heard(pictured("[Image #1]"), box = "", now = 6_000)
+        mirror.edited(now = 8_990)
         assertNull(mirror.heard(pictured(""), box = "[Image #1]!", now = 9_000))
         assertEquals(listOf("[Image #1]!", "\r"), mirror.submit("[Image #1]!", now = 9_010))
     }

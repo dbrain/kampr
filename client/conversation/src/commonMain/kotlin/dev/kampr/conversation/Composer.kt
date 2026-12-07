@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +69,7 @@ import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.readingOrder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 // Android hangs a text selection handle 25 dp below the line it grips, and hangs the start handle
 // the same distance to the left of the character the selection begins at. They are windows of
@@ -155,11 +157,11 @@ fun Composer(
     val live by rememberUpdatedState(mirroring)
     val keys by rememberUpdatedState(onKeys)
 
-    // **Only a press moves a key into the pane.** The box's own edits are typed there as they are
-    // made, and the pane's line is taken up only into a box still in step with it — a read, which
-    // is all that opening this view, switching to it or reconnecting ever does (rule 3).
+    // **Only a press moves a key into the pane.** The box's edits are typed there once it has been
+    // quiet, and the desk's line is taken up only when the desk typed last — a read, which is all
+    // that opening this view, switching to it or reconnecting ever does (rule 3).
     fun edited(before: String, after: String) {
-        if (before != after) mirror?.typed(before, after, live)?.let(keys)
+        if (before != after) mirror?.edited()
     }
 
     // The caret goes where the pane's is, so a picture the pane drew at it leaves the caret after
@@ -175,6 +177,15 @@ fun Composer(
     val named = labelsOf(files, mirror)
     val labels by rememberUpdatedState(named)
     val labelGone by rememberUpdatedState(onLabelGone)
+
+    // A file's own label is words the pane must never be typed, so a box holding one keeps them
+    // until the send turns the label into what the node said to type.
+    val held by rememberUpdatedState(files.mapNotNull { it.label })
+    fun own(text: String) = held.any { it in text }
+    fun flush() {
+        val text = value.text.toString()
+        if (!own(text)) mirror?.flush(text, live)?.let(keys)
+    }
 
     fun TextFieldBuffer.settle(before: String): String {
         val tokens = mirror?.images == true
@@ -228,13 +239,27 @@ fun Composer(
         snapshotFlow { value.selection.max }.collect { caretTo(it) }
     }
     LaunchedEffect(mirror, desk) {
-        mirror?.heard(desk, value.text.toString())?.let(::adopt)
+        val text = value.text.toString()
+        mirror?.heard(desk, text, own = own(text))?.let(::adopt)
     }
     LaunchedEffect(mirror) {
         while (mirror != null) {
             delay(SETTLE_EVERY)
-            mirror.settled(value.text.toString())?.let(::adopt)
+            val text = value.text.toString()
+            mirror.settled(text, own = own(text))?.let(::adopt)
         }
+    }
+    LaunchedEffect(mirror) {
+        if (mirror == null) return@LaunchedEffect
+        snapshotFlow { value.text.toString() to live }.collectLatest {
+            delay(ComposerMirror.SYNC_AFTER)
+            flush()
+        }
+    }
+    // Put away before it went quiet (a look at the terminal, another pane), the box still types
+    // what it holds, so the terminal shows it.
+    DisposableEffect(mirror) {
+        onDispose { flush() }
     }
     val typed = value.text.toString()
     // A fixed radius and not `pill`, which is 999 dp and therefore always half the height of
@@ -401,7 +426,7 @@ fun Composer(
     ) {
         // Beside the box only while the two say different things: a line the box is in step with
         // is already in it, or is about to be.
-        val apart = desk?.takeIf { it.text.isNotEmpty() && it.text != typed && mirror?.echoing(it, typed) != true }
+        val apart = desk?.takeIf { it.text.isNotEmpty() && it.text != typed && (it.keys == null || own(typed)) }
         DeskStrip(apart, agent, enabled, { apart?.let(::takeOver) })
         Column(
             Modifier
