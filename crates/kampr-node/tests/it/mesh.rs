@@ -1104,7 +1104,7 @@ async fn a_peer_joined_through_a_gate_dials_through_it_from_then_on() {
         "the gate let a dial without its secret through",
     );
     let unlock = format!("{}/_gate/s3cret", bouncer.origin);
-    let (joined, _out, _in) = kampr_mesh::dial(
+    let (joined, mut out, _in) = kampr_mesh::dial(
         &through(Some(&kampr_mesh::dial::gate_secret(&unlock))),
         &peer_home.identity(),
         &presence,
@@ -1112,6 +1112,9 @@ async fn a_peer_joined_through_a_gate_dials_through_it_from_then_on() {
     )
     .await
     .expect("the join through the gate");
+    // As `kampr mesh join` does. Held open, the hub would drop it only on the keepalive, which
+    // takes the whole budget of the wait below.
+    out.close().await;
     let store = kampr_auth::Store::open(&Config::state_db(&peer_home.state()))
         .await
         .expect("the peer store");
