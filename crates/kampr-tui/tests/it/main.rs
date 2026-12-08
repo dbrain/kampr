@@ -3,6 +3,7 @@ static ALLOCATOR: kampr_testkit::alloc::Counting = kampr_testkit::alloc::Countin
 
 mod adding;
 mod alerts;
+mod approvals;
 mod arrange;
 mod copy;
 mod desk;

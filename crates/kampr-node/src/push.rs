@@ -1,9 +1,10 @@
+use crate::approvals::Approvals;
 use crate::herd::HerdModel;
 use crate::pending;
 use crate::sessions::Sessions;
 use kampr_auth::Store;
 use kampr_core::provider::AgentStatus;
-use kampr_core::wire::PaneEntry;
+use kampr_core::wire::{Approval, PaneEntry};
 use kampr_push::{Agent, Change, Kind, Outcome, Reach, Sender, Vapid};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -35,6 +36,7 @@ struct Feeds {
     blocked: mpsc::Sender<Change>,
     done: mpsc::Sender<Change>,
     adoption: mpsc::Sender<Change>,
+    approval: mpsc::Sender<Change>,
 }
 
 impl Feeds {
@@ -43,6 +45,7 @@ impl Feeds {
             Kind::Blocked => &self.blocked,
             Kind::Done => &self.done,
             Kind::Adoption => &self.adoption,
+            Kind::Approval => &self.approval,
         }
     }
 }
@@ -51,6 +54,7 @@ struct Queues {
     blocked: mpsc::Receiver<Change>,
     done: mpsc::Receiver<Change>,
     adoption: mpsc::Receiver<Change>,
+    approval: mpsc::Receiver<Change>,
 }
 
 pub struct Push {
@@ -123,7 +127,10 @@ impl Push {
         let needs = change.kind.min_payload_version();
         for pane in panes {
             match store.push_targets(&pane, now, needs).await {
-                Ok(targets) => {
+                Ok(mut targets) => {
+                    if change.kind == Kind::Approval {
+                        persons_only(store, &mut targets).await;
+                    }
                     eligible.insert(pane, targets);
                 }
                 Err(e) => warn!(pane = %pane, error = %e, "could not read push targets"),
@@ -146,20 +153,36 @@ impl Push {
     }
 }
 
+/// An approval is answered by a person's own device, so a read-only one is not woken for it.
+async fn persons_only(store: &Store, targets: &mut Vec<kampr_auth::PushSubscription>) {
+    let mut kept = Vec::with_capacity(targets.len());
+    for target in targets.drain(..) {
+        if let Ok(Some(device)) = store.device(&target.device_id).await
+            && device.role == kampr_auth::Role::Full
+        {
+            kept.push(target);
+        }
+    }
+    *targets = kept;
+}
+
 fn feeds(depth: usize) -> (Feeds, Queues) {
     let (blocked, blocked_rx) = mpsc::channel(depth);
     let (done, done_rx) = mpsc::channel(depth);
     let (adoption, adoption_rx) = mpsc::channel(depth);
+    let (approval, approval_rx) = mpsc::channel(depth);
     (
         Feeds {
             blocked,
             done,
             adoption,
+            approval,
         },
         Queues {
             blocked: blocked_rx,
             done: done_rx,
             adoption: adoption_rx,
+            approval: approval_rx,
         },
     )
 }
@@ -169,6 +192,7 @@ struct PushCtx {
     store: Store,
     sessions: Arc<Sessions>,
     hooks: Arc<crate::hooks::Hooks>,
+    approvals: Arc<Approvals>,
     herd: watch::Receiver<Arc<HerdModel>>,
     queues: Queues,
 }
@@ -182,6 +206,7 @@ pub fn start(
     store: Store,
     sessions: Arc<Sessions>,
     hooks: Arc<crate::hooks::Hooks>,
+    approvals: Arc<Approvals>,
     herd: watch::Receiver<Arc<HerdModel>>,
 ) -> (Arc<Push>, Vec<tokio::task::JoinHandle<()>>) {
     let Some(vapid) = vapid else {
@@ -204,6 +229,7 @@ pub fn start(
         store,
         sessions,
         hooks,
+        approvals,
         herd,
         queues,
     };
@@ -217,18 +243,23 @@ async fn run(ctx: PushCtx) {
         store,
         sessions,
         hooks,
+        approvals,
         herd,
         queues,
     } = ctx;
     let feeds = push.changes.clone().expect("a live push channel has a feed");
+    let asking = tokio::spawn(watch_approvals(approvals, herd.clone(), feeds.approval.clone()));
     let watcher = tokio::spawn(watch_herd(herd, sessions, hooks, feeds));
     // A window per kind, not one: a `done` landing beside a `blocked` must not hold the question
     // back, and none may be folded into another's payload.
     let quiet = tokio::spawn(pipeline(push.clone(), store.clone(), queues.done));
     let adoption = tokio::spawn(pipeline(push.clone(), store.clone(), queues.adoption));
+    let approval = tokio::spawn(pipeline(push.clone(), store.clone(), queues.approval));
     pipeline(push, store, queues.blocked).await;
     quiet.abort();
     adoption.abort();
+    approval.abort();
+    asking.abort();
     watcher.abort();
 }
 
@@ -361,7 +392,7 @@ fn failing_adoptions(model: &HerdModel) -> impl Iterator<Item = Agent> + '_ {
 fn status_for(kind: Kind) -> AgentStatus {
     match kind {
         Kind::Blocked => AgentStatus::Blocked,
-        Kind::Done | Kind::Adoption => AgentStatus::Done,
+        Kind::Done | Kind::Adoption | Kind::Approval => AgentStatus::Done,
     }
 }
 
@@ -381,8 +412,61 @@ async fn detail_for(
     match kind {
         Kind::Blocked => question_for(sessions, hooks, &pane.id, pane.agent.as_deref()).await,
         Kind::Done => pane.cwd.as_deref().map(|cwd| home_relative(cwd, home())),
-        Kind::Adoption => None,
+        Kind::Adoption | Kind::Approval => None,
     }
+}
+
+/// The pending agent approvals as a set, like any other kind's (docs/28): one appearing buzzes the
+/// operator's phones, one answered anywhere takes the notification down. Not from the herd, so on
+/// its own watch.
+async fn watch_approvals(
+    approvals: Arc<Approvals>,
+    herd: watch::Receiver<Arc<HerdModel>>,
+    out: mpsc::Sender<Change>,
+) {
+    let mut changed = approvals.subscribe();
+    let mut seen = HashSet::new();
+    loop {
+        let pending = approvals.pending(kampr_auth::now());
+        if let Some(change) = approval_change(&seen, &pending, &herd.borrow())
+            && out.try_send(change).is_ok()
+        {
+            seen = pending.into_iter().map(|a| a.id).collect();
+        }
+        // A pending approval lapses with nothing announcing it, so the set is looked at again
+        // every so often as well.
+        tokio::select! {
+            moved = changed.changed() => if moved.is_err() { return },
+            () = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+        }
+    }
+}
+
+fn approval_change(seen: &HashSet<String>, pending: &[Approval], herd: &HerdModel) -> Option<Change> {
+    let now: HashSet<String> = pending.iter().map(|a| a.id.clone()).collect();
+    if now == *seen {
+        return None;
+    }
+    let mut outstanding: Vec<Agent> = pending
+        .iter()
+        .map(|a| Agent {
+            pane: a.id.clone(),
+            node: herd
+                .node(&a.node)
+                .map_or_else(|| a.node.clone(), |n| n.name.clone()),
+            agent: Some(a.grant.clone()),
+            label: a.session.clone(),
+            title: None,
+            detail: Some(a.summary.clone()),
+        })
+        .collect();
+    outstanding.reverse();
+    Some(Change {
+        kind: Kind::Approval,
+        fresh: now.difference(seen).cloned().collect(),
+        cleared: seen.difference(&now).cloned().collect(),
+        outstanding,
+    })
 }
 
 fn home() -> Option<&'static str> {
@@ -440,6 +524,50 @@ mod tests {
     use crate::config::Config;
     use kampr_core::provider::PaneInfo;
     use std::time::Duration;
+
+    fn approval(id: &str) -> Approval {
+        Approval {
+            id: id.into(),
+            grant: "Claude on dev".into(),
+            session: None,
+            action: "start".into(),
+            node: "01NODE".into(),
+            cwd: None,
+            pane: None,
+            summary: format!("run {id}"),
+            state: kampr_core::wire::ApprovalState::Pending,
+            at: 0,
+            expires_at: 600,
+        }
+    }
+
+    /// The set rule every kind keeps: a new approval is news, one answered anywhere is cleared,
+    /// and the same set twice is nothing.
+    #[test]
+    fn pending_approvals_move_as_a_set_newest_first() {
+        let empty = HerdModel::default();
+        let named = Approval {
+            session: Some("~/dev/kampr".into()),
+            ..approval("a")
+        };
+        let first = approval_change(&HashSet::new(), &[named], &empty).unwrap();
+        assert_eq!(first.fresh, HashSet::from(["a".to_string()]));
+        assert_eq!(first.outstanding[0].detail.as_deref(), Some("run a"));
+        assert_eq!(
+            first.outstanding[0].label.as_deref(),
+            Some("~/dev/kampr"),
+            "the session that asked, beside its grant"
+        );
+
+        let seen = HashSet::from(["a".to_string()]);
+        assert!(approval_change(&seen, &[approval("a")], &empty).is_none());
+        let both = approval_change(&seen, &[approval("a"), approval("b")], &empty).unwrap();
+        let order: Vec<&str> = both.outstanding.iter().map(|a| a.pane.as_str()).collect();
+        assert_eq!((order, both.fresh.len()), (vec!["b", "a"], 1));
+        let answered = approval_change(&seen, &[], &empty).unwrap();
+        assert_eq!(answered.cleared, seen);
+        assert!(answered.outstanding.is_empty());
+    }
 
     fn herd(status: AgentStatus, panes: &[&str]) -> HerdModel {
         HerdModel {

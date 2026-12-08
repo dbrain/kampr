@@ -346,6 +346,28 @@ That is what made a printed pairing code dangerous, and it is covered in
 A read-only device that reaches a hub reads every pane on **every peer**, not just the hub's own.
 "Half-trusted" scales with the herd.
 
+### 3.8 An agent device
+
+`kampr mcp` (docs/28) runs as an `agent` device. It writes to terminals as a `full` one does, on
+every peer of its hub, and it is refused the device inventory, pairing, passkeys and the mesh, so it
+cannot mint, promote or revoke a device. It is also refused typing into a pane that is asking for a
+password, in any mode.
+
+**None of that contains an agent that is not cooperating.** It runs as the node's own Unix user, and
+that user can mint a `full` device from the node's state directory (§5, "The CLI mints itself a
+device") or read the hub profile's token from `client.toml`. A grant buys attribution, visibility in
+the herd and a revoke from the phone. Containment takes a different Unix user or a different
+machine. Output an agent reads can carry a prompt injection (§3.3), and a grant is a shell on every
+node for whatever subverts it.
+
+**A grant's mode is enforced on the hub** (docs/28 §"Policy"), the only node that knows which device
+wrote. Approvals are answered only by a `full` device, over its own socket: an agent cannot answer
+its own approval, and a read-only device cannot either. **A notification's Allow and Deny open the
+app, which answers over its own socket.** The service worker already keeps the device's token for
+its authorised prefetches, and still only ever sends GETs: an approval is never answered by a
+worker running with no page open, so every yes to an agent's shell comes from an app a person has
+in front of them, and is audited as that device's session.
+
 ---
 
 ## 4. What each rung of the ladder does and does not protect against

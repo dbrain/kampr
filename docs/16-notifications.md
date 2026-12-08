@@ -6,15 +6,16 @@ change that.
 Every number here was measured on 2026-08-20 against **herdr 0.8.2, protocol 20**, in throwaway
 named sessions torn down afterwards. Claims without a measurement behind them say so.
 
-## Three kinds, three slots
+## Four kinds, four slots
 
-A node sends three kinds of notification, and they are deliberately **not** one.
+A node sends four kinds of notification, and they are deliberately **not** one.
 
 | Kind | The event | Tag / Android channel | Interrupts | The body says |
 |---|---|---|---|---|
 | `blocked` | An agent is waiting on a person | `kampr.blocked`, `IMPORTANCE_HIGH` | Yes — heads-up | The question |
 | `done` | An agent finished while nobody was looking | `kampr.done`, `IMPORTANCE_DEFAULT` | A sound, no heads-up | Where it ran |
 | `adoption` | A container a host adopted cannot come back ([docs/19](./19-docker.md)) | `kampr.adoption`, `IMPORTANCE_DEFAULT` | A sound, no heads-up | Why, in a sentence |
+| `approval` | An agent grant is waiting on the operator ([docs/28](./28-mcp.md)) | `kampr.approval`, `IMPORTANCE_DEFAULT` | A sound for the first ask, none for the asks after it while it is still showing; Allow and Deny | What the agent wants to run or type, and which agent session asked |
 
 **Why not one notification for both.** One tag is one slot: whatever arrives last under it is the
 only thing on the screen. An agent finishing while another is asking a question is the ordinary
@@ -88,6 +89,7 @@ So a subscription records the payload version its client declared (`v` on
 `ASSUMED_PAYLOAD_VERSION` = 2 for every row written before the column existed), and
 `Store::push_targets` takes the version a kind needs. `Kind::Done` needs 3; `Kind::Adoption` needs
 4, because an Android build before it reads a kind it does not know as the blocked one;
+`Kind::Approval` needs 5, for the same reason and for its buttons, and goes to `full` devices only;
 `Kind::Blocked` needs nothing, because every client that ever subscribed was built for it. **An old
 client is never sent a `done` or an `adoption` at all**, rather than sent one it renders wrongly.
 

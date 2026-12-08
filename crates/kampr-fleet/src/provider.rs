@@ -95,6 +95,7 @@ impl FleetProvider {
         job: &Job,
         cwd: Option<&str>,
         geometry: Geometry,
+        grant: Option<&str>,
     ) -> Result<String> {
         if job.is_empty() {
             bail!("a fleet run needs a command");
@@ -114,6 +115,7 @@ impl FleetProvider {
                 rows: geometry.rows,
                 env: path.map(|p| ("PATH".to_string(), p)).into_iter().collect(),
                 cohort: Some(cohort.to_string()),
+                grant: grant.map(str::to_string),
                 workspace: None,
                 container: None,
             })
@@ -181,6 +183,7 @@ impl Inner {
             native: format!("{}{}", kampr_native::PREFIX, session.id()),
             info: Mutex::new(FleetPane {
                 cohort,
+                grant: spec.grant.clone(),
                 command: spec.label.clone().unwrap_or_else(|| spec.argv.join(" ")),
                 // **Blind until proven otherwise.** Whether the run can be read is an observation
                 // the ladder makes over it, not something knowable the instant after a fork — see

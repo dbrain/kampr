@@ -12,7 +12,8 @@ const CACHE = 'kampr-warm-v1';
 const DB = 'kampr';
 const STORE = 'auth';
 
-// Notifications are tagged per kind — `kampr.blocked`, `kampr.done` and `kampr.adoption`, matching
+// Notifications are tagged per kind — `kampr.blocked`, `kampr.done`, `kampr.adoption` and
+// `kampr.approval`, matching
 // `kampr_push::note::Kind::tag` — so the newest of a kind replaces the last of that kind rather
 // than stacking a column of stale prompts on a phone that was away, while leaving the other
 // kind's slot alone. The tag arrives in the payload; this is only what a payload too broken to
@@ -143,17 +144,30 @@ async function handlePush(data) {
   // a notification the user has not finished reading.
   await warm(note);
 
+  // An agent asks in bursts: the first ask sounds, and the ones after it, while it is still in the
+  // shade, update it quietly.
+  const sounds = alert && !(note.kind === 'approval' && (await self.registration.getNotifications({ tag })).length > 0);
+
+  // One agent's ask can be answered from the shade. Answering is still the app's: an action only
+  // opens it with the decision, and the app says it over its own socket with its own credential
+  // (docs/08). This worker never posts an approval.
+  const approval = note.kind === 'approval' ? note.approval || null : null;
   await self.registration.showNotification(note.title, {
     body: note.body || '',
     tag,
+    actions: approval
+      ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
+      : [],
     // Both off for a resync: a phone that buzzes to report *less* waiting is a phone that gets
     // muted, and that is the failure this whole feature is trying not to cause.
-    renotify: alert,
-    silent: !alert,
+    renotify: sounds,
+    silent: !sounds,
     icon: '/icons/kampr-192.png',
     badge: '/icons/kampr-192.png',
     timestamp: Date.now(),
     data: {
+      kind: note.kind || null,
+      approval,
       pane: note.pane || null,
       count: note.count || (note.panes || []).length || 1,
     },
@@ -246,16 +260,25 @@ async function warmFirst(request) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(open(event.notification.data || {}));
+  event.waitUntil(open(target(event.notification.data || {}, event.action)));
 });
 
 // One blocked pane opens that pane in its conversation view — the view an answer can be given
 // from without leasing a terminal. A batch opens the triage list, because picking one of three
-// for the user would be picking wrong two times in three.
-async function open(data) {
-  const url = data.pane
+// for the user would be picking wrong two times in three. An approval opens with its answer when
+// an action was pressed, and on the Agents screen when there is more than one to read.
+function target(data, action) {
+  if (data.approval) {
+    const decision = action === 'allow' || action === 'deny' ? '&decision=' + action : '';
+    return '/?approval=' + encodeURIComponent(data.approval) + decision;
+  }
+  if (data.kind === 'approval') return '/?screen=agents';
+  return data.pane
     ? '/?pane=' + encodeURIComponent(data.pane) + '&view=conversation'
     : '/?screen=herd';
+}
+
+async function open(url) {
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const client of clients) {
     if ('focus' in client) {

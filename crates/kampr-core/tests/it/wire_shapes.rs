@@ -105,6 +105,7 @@ fn pane(question: Question) -> PaneEntry {
         detail: Some("d".into()),
         fleet: Some(FleetEntry {
             cohort: "c".into(),
+            grant: Some("Claude on dev".into()),
             command: "ls".into(),
             state: "waiting".into(),
             question: Some(question),
@@ -600,6 +601,7 @@ fn server() -> Vec<ServerMsg> {
             message: "m".into(),
             pane: Some(pane()),
             node: Some("n".into()),
+            approval: Some("a".into()),
         },
         ServerMsg::Pasted {
             pane: pane(),
@@ -611,6 +613,21 @@ fn server() -> Vec<ServerMsg> {
         ServerMsg::PasteMore { rid: 1, n: 1 },
         ServerMsg::PasteStop { rid: 1 },
         ServerMsg::Pong { n: 1 },
+        ServerMsg::Approvals {
+            items: vec![Approval {
+                id: "a".into(),
+                grant: "Claude on dev".into(),
+                session: Some("~/dev/kampr".into()),
+                action: "start".into(),
+                node: "n".into(),
+                cwd: Some("~/dev".into()),
+                pane: Some(pane()),
+                summary: "cargo test".into(),
+                state: ApprovalState::Pending,
+                at: 1,
+                expires_at: 2,
+            }],
+        },
     ]
 }
 
@@ -729,6 +746,10 @@ fn client() -> Vec<ClientMsg> {
         },
         ClientMsg::Resync,
         ClientMsg::Ping { n: 1 },
+        ClientMsg::Approve {
+            id: "a".into(),
+            decision: Decision::Always,
+        },
     ]
 }
 

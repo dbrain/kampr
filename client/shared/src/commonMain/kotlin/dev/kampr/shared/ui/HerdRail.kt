@@ -28,6 +28,7 @@ import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.childOf
 import dev.kampr.shared.model.containerSpoken
+import dev.kampr.shared.model.isAgents
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.sections
 import dev.kampr.shared.model.shellsOf
@@ -150,7 +151,13 @@ private fun RailGroup(group: NodeGroup, ctx: HerdRowsCtx) {
             for (p in section.panes) pane(p)
         }
 
-        Area.Background -> for (p in group.background) pane(p)
+        Area.Background -> {
+            for (p in group.background.filterNot { it.isAgents }) pane(p)
+            for ((grant, runs) in group.agents) {
+                Box(Modifier.height(6.dp).named("Agent $grant"))
+                for (p in runs) pane(p)
+            }
+        }
 
         Area.Containers -> for (container in group.listedContainers(ctx.folds.open(node, Fold.Stopped), ctx.now)) {
             RailContainer(node, container, ctx.now)

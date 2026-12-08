@@ -41,6 +41,8 @@ import dev.kampr.shared.model.watchersPhrase
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.util.formatLatency
 import dev.kampr.shared.util.relativeTime
+import dev.kampr.shared.wire.Approval
+import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
 
@@ -165,9 +167,9 @@ fun NodeQuiet(node: NodeInfo, modifier: Modifier = Modifier) {
 
 // A workspace, and its tab where it has more than one: what the panes under it share.
 @Composable
-fun WorkspaceHeading(name: String, modifier: Modifier = Modifier) {
+fun WorkspaceHeading(name: String, modifier: Modifier = Modifier, spoken: String = "Workspace $name") {
     val tokens = Kampr.tokens
-    KText(name, tokens.type.captionSmall, tokens.color.mute, modifier.asHeading().announce("Workspace $name"), maxLines = 1)
+    KText(name, tokens.type.captionSmall, tokens.color.mute, modifier.asHeading().announce(spoken), maxLines = 1)
 }
 
 @Composable
@@ -490,8 +492,11 @@ fun TriageList(
     onApprove: ((String, String?) -> Unit)?,
     onDismiss: (TriageItem) -> Unit,
     modifier: Modifier = Modifier,
+    asks: Asks = NO_ASKS,
 ) {
-    if (items.isEmpty()) return
+    val approvals = asks.waiting
+    if (items.isEmpty() && approvals.isEmpty()) return
+    val total = items.size + approvals.size
     val tokens = Kampr.tokens
     // It arrives without the reader asking — an agent blocks while they are somewhere else on the
     // screen — and it is the one thing on this surface with a deadline attached to it.
@@ -499,16 +504,16 @@ fun TriageList(
         modifier
             .fillMaxWidth()
             .announce(
-                if (items.size > 1) {
-                    "Needs you: ${items.size} agents are blocked"
-                } else {
-                    "Needs you: ${paneTitle(items.first().pane)} is blocked"
+                when {
+                    total > 1 -> "Needs you: $total agents are waiting"
+                    approvals.isNotEmpty() -> "Needs you: ${approvals.first().asker} asks to ${approvals.first().summary}"
+                    else -> "Needs you: ${paneTitle(items.first().pane)} is blocked"
                 },
                 urgent = true,
             ),
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp),
     ) {
-        if (items.size > 1) {
+        if (total > 1) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -516,7 +521,7 @@ fun TriageList(
             ) {
                 Mark(tokens.color.blocked, MarkShape.Square, 8.dp)
                 LabelText(
-                    "Needs you · ${items.size}",
+                    "Needs you · $total",
                     tokens.type.caption.copy(
                         fontWeight = tokens.label.weight,
                         letterSpacing = tokens.label.tracking,
@@ -525,6 +530,12 @@ fun TriageList(
                 )
             }
         }
+        for (approval in approvals.take(TRIAGE_SHOWN)) {
+            ApprovalNotice(approval, asks.nodes, compact) { asks.decide(approval.id, it) }
+        }
+        if (approvals.size > TRIAGE_SHOWN) {
+            KText("and ${approvals.size - TRIAGE_SHOWN} more on the Agents screen", tokens.type.micro, tokens.color.mute)
+        }
         // Bounded, because a herd that has gone badly wrong must not push the herd itself off the
         // screen. The rest are still in the list below, with their own blocked dots.
         for (item in items.take(TRIAGE_SHOWN)) {
@@ -532,7 +543,7 @@ fun TriageList(
                 pane = item.pane,
                 question = item.question,
                 compact = compact,
-                label = if (items.size > 1) {
+                label = if (total > 1) {
                     null
                 } else if (compact) {
                     "Needs you · 1"
@@ -555,6 +566,11 @@ fun TriageList(
 }
 
 private const val TRIAGE_SHOWN = 3
+
+// What agent devices are waiting on, and the answer. Empty for a device that may not give one.
+class Asks(val waiting: List<Approval>, val nodes: List<NodeInfo>, val decide: (String, Decision) -> Unit)
+
+val NO_ASKS = Asks(emptyList(), emptyList()) { _, _ -> }
 
 @Composable
 fun BlockedNotice(

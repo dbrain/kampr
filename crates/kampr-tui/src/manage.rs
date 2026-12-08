@@ -1247,6 +1247,10 @@ impl Manage {
                 self.session_settled(name, ack.op.as_str());
                 format!("{} · the session {name} — it joins the herd as a node", ack.op)
             }
+            _ if ack.op == "mcp.install" => match ack.installed {
+                Some(false) => "Kampr MCP was already installed in Claude".to_string(),
+                _ => "Kampr MCP installed into Claude".to_string(),
+            },
             _ => format!("{} · done", ack.op),
         };
         self.note(told);

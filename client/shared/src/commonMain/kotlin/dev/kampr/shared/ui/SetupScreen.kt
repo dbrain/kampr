@@ -143,6 +143,7 @@ fun SetupScreen(
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
     onKeyboard: () -> Unit = {},
+    onAgents: (() -> Unit)? = null,
     confirmRisky: Boolean = false,
     onConfirmRisky: ((Boolean) -> Unit)? = null,
     onPasskeys: (() -> Unit)? = null,
@@ -189,7 +190,7 @@ fun SetupScreen(
                         }
                         Column(Modifier.width(column)) {
                             MachinesBlock(nodes)
-                            DeviceBlock(status, security, onDevices, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                            DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                         }
                     }
                 } else {
@@ -201,7 +202,7 @@ fun SetupScreen(
                     )
                     LadderBlock(security, onPasskeys, onInstall)
                     MachinesBlock(nodes)
-                    DeviceBlock(status, security, onDevices, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                    DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                 }
                 Box(Modifier.size(18.dp))
             }
@@ -426,6 +427,7 @@ private fun DeviceBlock(
     status: SetupStatus?,
     security: Security,
     onDevices: () -> Unit,
+    onAgents: (() -> Unit)?,
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
     onKeyboard: () -> Unit,
@@ -451,6 +453,22 @@ private fun DeviceBlock(
                     )
                 }
                 IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
+            }
+        }
+        if (onAgents != null) {
+            Surface(Modifier.fillMaxWidth().touchable().action("Agents — what Claude may do on this herd", onAgents)) {
+                Row(
+                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Badge(34.dp, 17.dp, KamprIcons.fleet, tokens.color.dim)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        KText("Agents", tokens.type.bodyStrong, tokens.color.text)
+                        KText("What Claude may do here, and what it has asked", tokens.type.captionSmall, tokens.color.dim)
+                    }
+                    IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
+                }
             }
         }
         Surface(Modifier.fillMaxWidth().touchable().action("Appearance — themes, ground and terminal font", onAppearance)) {

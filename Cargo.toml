@@ -7,7 +7,7 @@ members = ["crates/*"]
 # `kampr update` compares against the release tag. **Bump it to the tag before tagging**: a
 # release whose binary reports the previous version tells every node in the herd, forever, that
 # it is one release behind — and updating does not clear it.
-version = "0.1.171"
+version = "0.1.172"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -62,6 +62,8 @@ rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 semver = "1.0.28"
 serde_json = "1.0.154"
+# chrono stays out (RUSTSEC-2026-0543): nothing here takes a timestamp argument.
+rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
 tar = { version = "0.4.46", default-features = false }

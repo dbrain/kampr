@@ -349,9 +349,7 @@ impl Hooks {
 
     fn ask(&self, pane: &str, event: &Value, card: Card) -> (u64, oneshot::Receiver<String>) {
         let (reply, answered) = oneshot::channel();
-        // Only the main agent's dialog is the pane's: a subagent's is drawn nowhere on it (#636)
-        // and a form's end is told by ElicitationResult, Esc included (#638).
-        let tied = !card.subagent() && !card.elicits();
+        let tied = card.tied();
         // Esc fires nothing (#626), so a request that arrives on a pane already blocked must be let
         // go when it stops being blocked, with no blocked edge of its own to see first.
         let blocked =
@@ -626,6 +624,12 @@ impl Hooks {
                     () = listen::hold(stream, answered) => {}
                     () = self.follow_plan(&pane, id, file) => {}
                 }
+                self.release(&pane, |ask| ask.id == id);
+                self.state.lock().unwrap().recent.retain(|(_, s)| *s != said);
+            }
+            "KamprGrant" => {
+                let (id, answered) = self.ask(&pane, &event, Card::grant(&event));
+                listen::hold(stream, answered).await;
                 self.release(&pane, |ask| ask.id == id);
                 self.state.lock().unwrap().recent.retain(|(_, s)| *s != said);
             }

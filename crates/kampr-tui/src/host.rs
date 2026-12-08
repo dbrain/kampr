@@ -23,6 +23,7 @@ pub enum Took {
     DismissAll,
     /// Folds or unfolds what there is to resume.
     Fold,
+    InstallMcp,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
@@ -30,6 +31,7 @@ pub enum Took {
 pub struct Offers<'a> {
     pub claude: bool,
     pub muffit: bool,
+    pub mcp: bool,
     pub records: &'a [resume::Record],
     pub folded: bool,
 }
@@ -68,6 +70,12 @@ fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
         ('N', "New…", "a command, an agent, a worktree", true),
         ('c', "Claude without a terminal", "", offers.claude),
         ('u', "muffit session", "", offers.muffit),
+        (
+            'i',
+            "Install Kampr MCP into Claude",
+            "lets Claude run things on the herd",
+            offers.mcp,
+        ),
     ]
     .into_iter()
     .filter(|(.., on)| *on)
@@ -110,6 +118,7 @@ impl HostMenu {
             KeyCode::Char('N') => Took::New,
             KeyCode::Char('c') if offers.claude => Took::Claude,
             KeyCode::Char('u') if offers.muffit => Took::Muffit,
+            KeyCode::Char('i') if offers.mcp => Took::InstallMcp,
             KeyCode::Up => {
                 self.at = self.at.saturating_sub(1);
                 Took::Stay

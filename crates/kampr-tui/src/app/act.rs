@@ -795,7 +795,9 @@ impl App {
         tokio::spawn(async move {
             let ack = match client.manage(op).await {
                 Ok(ack) => ack,
-                Err(ManageError::Refused { op, code, message }) => Managed {
+                Err(ManageError::Refused {
+                    op, code, message, ..
+                }) => Managed {
                     op,
                     ok: false,
                     code: Some(code),

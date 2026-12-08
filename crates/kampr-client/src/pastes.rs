@@ -113,6 +113,7 @@ impl Pastes {
                     message: CUT_OFF.into(),
                     pane: Some(file.pane),
                     node: None,
+                    approval: None,
                 }),
             })
             .collect()

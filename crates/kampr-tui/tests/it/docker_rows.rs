@@ -785,3 +785,29 @@ fn a_heading_names_the_tab_only_in_a_workspace_with_several() {
         ]
     );
 }
+
+/// docs/28: an agent's runs are the agent's. They sit in the machine's background list under the
+/// grant that started them, never on the desk and never on the fleet board.
+#[test]
+fn an_agents_runs_are_in_the_background_list_under_its_grant() {
+    let mut run = native("01JA/fleet:01R", "native", None);
+    run["fleet"] = json!({
+        "cohort": "c1", "grant": "Claude on dev", "command": "make test", "state": "running",
+        "started_unix": NOW,
+    });
+    let herd = herd(json!([host("01JA", "front")]), json!([term("01JA/w1:p1"), run]));
+
+    assert_eq!(drawn(&herd, &Hosts::default()), ["host front", "pane 01JA/w1:p1"]);
+    assert_eq!(
+        drawn(&herd, &showing(&[("01JA", Area::Background)])),
+        [
+            "host front",
+            "project Agents · Claude on dev",
+            "pane 01JA/fleet:01R"
+        ]
+    );
+    assert!(
+        herd.cohorts().is_empty(),
+        "an agent's run is not on the fleet board"
+    );
+}

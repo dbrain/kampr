@@ -69,8 +69,9 @@ pub(super) struct Hooked {
     painted: std::sync::atomic::AtomicUsize,
 }
 
+#[derive(Debug)]
 pub(super) struct Ran {
-    out: String,
+    pub(super) out: String,
     err: String,
     code: String,
 }
@@ -156,7 +157,7 @@ impl Hooked {
         }
     }
 
-    fn exited(&self, name: &str) -> bool {
+    pub(super) fn exited(&self, name: &str) -> bool {
         self.inbox.join(format!("{name}.code")).exists()
     }
 
@@ -171,7 +172,7 @@ impl Hooked {
     // Each is renamed into place, and each paint has a name of its own: a `cat` and an `rm` are a
     // process each, 100-250 ms apiece on a Mac, and a file rewritten in between was read from the
     // previous one's length and then deleted unshown.
-    fn status(&self, status: &str) {
+    pub(super) fn status(&self, status: &str) {
         self.drop_in("status", status);
     }
 
@@ -186,7 +187,7 @@ impl Hooked {
         std::fs::rename(&staged, self.inbox.join(name)).unwrap();
     }
 
-    async fn question(&mut self) -> Value {
+    pub(super) async fn question(&mut self) -> Value {
         let pane = self.pane.clone();
         self.client
             .until("a question", |c| {
@@ -199,7 +200,7 @@ impl Hooked {
             .await
     }
 
-    async fn cleared(&mut self) {
+    pub(super) async fn cleared(&mut self) {
         let pane = self.pane.clone();
         self.client
             .until("the question cleared", |c| {
@@ -218,7 +219,7 @@ impl Hooked {
             .await;
     }
 
-    async fn answer_to(&mut self, card: &Value, key: &str, text: Option<&str>) {
+    pub(super) async fn answer_to(&mut self, card: &Value, key: &str, text: Option<&str>) {
         let mut answer = json!({ "t": "answer", "pane": self.pane, "key": key, "id": card["id"] });
         if let Some(text) = text {
             answer["text"] = json!(text);

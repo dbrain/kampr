@@ -111,6 +111,7 @@ pub fn spec(plan: &Plan, login: impl IntoIterator<Item = (String, String)>) -> R
             .map(|d| d.as_secs())
             .unwrap_or(0),
         cohort: None,
+        grant: None,
         workspace: None,
         container: None,
     })

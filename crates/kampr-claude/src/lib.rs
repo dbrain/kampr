@@ -1,5 +1,5 @@
 pub mod billing;
-mod binary;
+pub mod binary;
 mod claim;
 pub mod config;
 pub mod conversation;

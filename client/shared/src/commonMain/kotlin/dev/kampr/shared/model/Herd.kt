@@ -38,12 +38,17 @@ data class Herd(
 data class NodeGroup(val node: NodeInfo, val panes: List<PaneInfo>, val children: List<NodeGroup> = emptyList()) {
     // A shell into one of this node's containers is listed here and, in the containers area,
     // nested under that container as well: the terminals area is every terminal the host can open.
-    val terminals: List<PaneInfo> get() = panes.filter { it.hasTerminal }
+    val terminals: List<PaneInfo> get() = panes.filter { it.hasTerminal && !it.isAgents }
 
     // Conversations no terminal is showing: a muffit daggit's wake, a muffit session the web UI or
-    // the + sheet started in the background (docs/18), and a headless Claude (docs/21).
-    val background: List<PaneInfo> get() = panes.filterNot { it.hasTerminal }
+    // the + sheet started in the background (docs/18), and a headless Claude (docs/21). An agent's
+    // runs (docs/28) are here too: they have terminals, and none of them is on the desk.
+    val background: List<PaneInfo> get() = panes.filter { !it.hasTerminal || it.isAgents }
+
+    val agents: Map<String, List<PaneInfo>> get() = panes.filter { it.isAgents }.groupBy { it.fleet!!.grant!! }
 }
+
+val PaneInfo.isAgents: Boolean get() = fleet?.isAgents == true
 
 // The pane a `managed` ack's `id` stands for, once the herd patch carrying it has arrived.
 //
@@ -77,9 +82,10 @@ fun statusOf(pane: PaneInfo): AgentStatus = when (pane.agentStatus) {
 
 // **Fleet runs are not on the operator's desk and must not be listed as if they were.** They are
 // ptys the node forked for one command, with no workspace and no place in anyone's layout; they
-// belong to their cohort and are reached from the fleet board.
+// belong to their cohort and are reached from the fleet board. An agent's runs belong to the agent,
+// and are listed with the machine they run on.
 fun Herd.groups(): List<NodeGroup> {
-    val byNode = panes.filter { it.fleet == null }.groupBy { it.nodeId }
+    val byNode = panes.filter { it.fleet == null || it.isAgents }.groupBy { it.nodeId }
     return orderedNodes().map { NodeGroup(it, byNode[it.id].orEmpty().sortedWith(paneOrder)) }
 }
 

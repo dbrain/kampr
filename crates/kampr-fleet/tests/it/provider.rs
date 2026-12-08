@@ -10,7 +10,13 @@ use std::time::Duration;
 async fn a_started_run_is_served_as_a_pane_carrying_its_cohort_and_its_command() {
     let provider = Fleet::default();
     let pane_id = provider
-        .start("cohort-a", &sh("echo hello; sleep 5"), None, Geometry::default())
+        .start(
+            "cohort-a",
+            &sh("echo hello; sleep 5"),
+            None,
+            Geometry::default(),
+            None,
+        )
         .await
         .expect("a run");
 
@@ -42,6 +48,7 @@ async fn watching_a_run_replays_what_it_already_printed_and_then_follows_it() {
             &sh("echo first; sleep 4; echo second"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -80,6 +87,7 @@ async fn a_waiting_run_reports_blocked_so_the_existing_ordering_floats_it_to_the
             &sh("printf ':: Proceed with installation? [Y/n] '; read a; exit 0"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -109,6 +117,7 @@ async fn an_answer_written_to_the_pane_reaches_the_command_and_it_finishes() {
             &sh("printf 'Continue? [y/N] '; read a; [ \"$a\" = y ] && exit 0 || exit 3"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -131,7 +140,7 @@ async fn an_answer_written_to_the_pane_reaches_the_command_and_it_finishes() {
 async fn a_run_that_fails_is_not_reported_as_one_that_succeeded() {
     let provider = Fleet::default();
     let pane_id = provider
-        .start("c", &sh("exit 1"), None, Geometry::default())
+        .start("c", &sh("exit 1"), None, Geometry::default(), None)
         .await
         .expect("a run");
     let pane = provider.wait_for(&pane_id, |s| s.finished()).await;
@@ -149,6 +158,7 @@ async fn keys_sent_as_names_reach_the_command_as_bytes() {
             &sh("printf 'Continue? [y/N] '; read a; exit 0"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -167,15 +177,15 @@ async fn keys_sent_as_names_reach_the_command_as_bytes() {
 async fn a_cohort_gathers_its_own_runs_and_nothing_else() {
     let provider = Fleet::default();
     let a1 = provider
-        .start("upgrade", &sh("sleep 4"), None, Geometry::default())
+        .start("upgrade", &sh("sleep 4"), None, Geometry::default(), None)
         .await
         .expect("run");
     let a2 = provider
-        .start("upgrade", &sh("sleep 4"), None, Geometry::default())
+        .start("upgrade", &sh("sleep 4"), None, Geometry::default(), None)
         .await
         .expect("run");
     let b1 = provider
-        .start("reboot", &sh("sleep 4"), None, Geometry::default())
+        .start("reboot", &sh("sleep 4"), None, Geometry::default(), None)
         .await
         .expect("run");
 
@@ -201,7 +211,7 @@ async fn a_run_that_is_still_going_cannot_be_forgotten() {
     // the fleet version of a node that looks healthy while a path is dead.
     let provider = Fleet::default();
     let pane_id = provider
-        .start("c", &sh("sleep 5"), None, Geometry::default())
+        .start("c", &sh("sleep 5"), None, Geometry::default(), None)
         .await
         .expect("a run");
     assert!(provider.forget(&pane_id).is_err(), "a live run was forgotten");
@@ -228,7 +238,7 @@ async fn a_finished_run_stays_listed_until_it_is_forgotten() {
     // vanishes the moment it exits.
     let provider = Fleet::default();
     let pane_id = provider
-        .start("c", &sh("exit 0"), None, Geometry::default())
+        .start("c", &sh("exit 0"), None, Geometry::default(), None)
         .await
         .expect("a run");
     provider.wait_for(&pane_id, |s| s.finished()).await;
@@ -250,7 +260,7 @@ async fn the_topology_bumps_when_a_run_starts_and_when_its_state_moves() {
     let mut topology = provider.topology();
     let before = *topology.borrow_and_update();
     let pane_id = provider
-        .start("c", &sh("exit 0"), None, Geometry::default())
+        .start("c", &sh("exit 0"), None, Geometry::default(), None)
         .await
         .expect("a run");
     tokio::time::timeout(PATIENCE, topology.changed())
@@ -303,6 +313,7 @@ async fn a_run_whose_state_cannot_be_read_says_so_instead_of_looking_idle() {
             ]),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -340,7 +351,7 @@ async fn a_command_is_found_on_the_path_the_run_was_given_and_not_on_this_proces
     let elsewhere = Fleet::with_path(Some("/nonexistent-for-this-test".into()));
     let refused = elsewhere
         .provider
-        .start("c", &job, None, Geometry::default())
+        .start("c", &job, None, Geometry::default(), None)
         .await
         .expect_err("a PATH without the directory must not resolve it");
     // The node's own directory is prepended to whatever is configured, so the sentence names the
@@ -405,7 +416,7 @@ async fn a_line_the_operator_would_type_in_their_own_shell_runs_as_one() {
     for (what, line, expect) in cases {
         let provider = Fleet::default();
         let pane_id = provider
-            .start("typed", &typed(line), Some(&cwd), Geometry::default())
+            .start("typed", &typed(line), Some(&cwd), Geometry::default(), None)
             .await
             .unwrap_or_else(|e| panic!("{what}: {line} did not start: {e}"));
         provider.wait_for(&pane_id, |s| s.finished()).await;
@@ -420,7 +431,13 @@ async fn a_line_the_operator_would_type_in_their_own_shell_runs_as_one() {
     // run's cwd, and a temp directory cannot stand in for it.
     let provider = Fleet::default();
     let pane_id = provider
-        .start("typed", &typed("cd ~ && pwd"), Some(&cwd), Geometry::default())
+        .start(
+            "typed",
+            &typed("cd ~ && pwd"),
+            Some(&cwd),
+            Geometry::default(),
+            None,
+        )
         .await
         .expect("a run");
     provider.wait_for(&pane_id, |s| s.finished()).await;
@@ -443,6 +460,7 @@ async fn a_chain_that_fails_in_the_middle_reports_the_failure_and_does_not_run_t
             &typed("echo starting && false && echo never-printed"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -510,6 +528,7 @@ async fn a_pane_is_labelled_with_what_was_typed_and_not_with_the_shell_wrapper()
             &typed("uptime | tee /dev/null"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");
@@ -538,6 +557,7 @@ async fn a_run_whose_leftover_child_holds_the_terminal_still_finishes() {
             &sh("trap '' HUP; sleep 30 & echo left-behind $!"),
             None,
             Geometry::default(),
+            None,
         )
         .await
         .expect("a run");

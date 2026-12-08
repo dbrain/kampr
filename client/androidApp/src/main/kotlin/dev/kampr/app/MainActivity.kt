@@ -64,8 +64,10 @@ class MainActivity : ComponentActivity() {
         val pane = intent?.getStringExtra("pane")
         val view = intent?.getStringExtra("view")
         val screen = intent?.getStringExtra("screen")
-        if (pane == null && view == null && screen == null) return null
-        return DeepLink(screen = screen, view = view, pane = pane)
+        val approval = intent?.getStringExtra("approval")
+        val decision = intent?.getStringExtra("decision")
+        if (pane == null && view == null && screen == null && approval == null) return null
+        return DeepLink(screen = screen, view = view, pane = pane, approval = approval, decision = decision)
     }
 
     // Asked for here rather than inside the subscribe call, because a permission Android refuses

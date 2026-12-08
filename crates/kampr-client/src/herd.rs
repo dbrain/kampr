@@ -130,7 +130,7 @@ impl Herd {
     pub fn cohorts(&self) -> Vec<Cohort<'_>> {
         let mut by_id: std::collections::HashMap<&str, Vec<&PaneEntry>> = std::collections::HashMap::new();
         for pane in self.panes.iter() {
-            if let Some(fleet) = &pane.fleet {
+            if let Some(fleet) = pane.fleet.as_ref().filter(|f| f.grant.is_none()) {
                 by_id.entry(fleet.cohort.as_str()).or_default().push(pane);
             }
         }
@@ -193,11 +193,11 @@ impl Herd {
                 // **Fleet runs are not on the operator's desk and must not be listed as if they
                 // were.** They are ptys the node forked for one command, with no workspace and no
                 // place in anyone's layout; they belong to their cohort and are reached from the
-                // fleet board.
+                // fleet board. An agent's runs (docs/28) are the agent's, listed with their machine.
                 let mut panes: Vec<&PaneEntry> = self
                     .panes
                     .iter()
-                    .filter(|p| p.node_id == node.id && p.fleet.is_none())
+                    .filter(|p| p.node_id == node.id && p.fleet.as_ref().is_none_or(|f| f.grant.is_some()))
                     .collect();
                 panes.sort_by(|a, b| {
                     rank(a.agent_status)

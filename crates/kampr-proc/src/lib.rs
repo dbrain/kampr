@@ -49,6 +49,9 @@ pub trait Table {
     fn environ(&self, pid: u32) -> Option<Vec<(String, String)>>;
     /// The paths of the files it holds open.
     fn open_files(&self, pid: u32) -> Option<Vec<PathBuf>>;
+    /// What its fd 0 is open on. Refused for a job running as root to anything that did not fork
+    /// it (#332), like the rest of `fd/`.
+    fn stdin(&self, pid: u32) -> Option<PathBuf>;
 }
 
 /// This machine's own table.

@@ -142,6 +142,7 @@ pub struct Caps {
 pub enum Role {
     Full,
     Readonly,
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -496,6 +497,8 @@ pub struct ExitEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FleetEntry {
     pub cohort: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
     pub command: String,
     /// `running`, `waiting`, `quiet` or `exited`.
     pub state: String,
@@ -524,6 +527,7 @@ impl From<&crate::provider::FleetPane> for FleetEntry {
         use crate::provider::FleetState as S;
         let mut entry = Self {
             cohort: f.cohort.clone(),
+            grant: f.grant.clone(),
             command: f.command.clone(),
             state: match &f.state {
                 S::Running => "running",
@@ -1139,9 +1143,69 @@ pub enum ServerMsg {
         /// heard of the field behaves exactly as it does today.
         #[serde(skip_serializing_if = "Option::is_none")]
         node: Option<String>,
+        /// With `approval_required`: the approval the refused write is waiting on, which the
+        /// device sees settle in `approvals` (docs/28).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<String>,
     },
     #[serde(rename = "pong")]
     Pong { n: u64 },
+    /// What agent grants are waiting on the operator for, and what was answered lately. A full
+    /// device is sent every one; an agent only its own (docs/28).
+    #[serde(rename = "approvals")]
+    Approvals { items: Vec<Approval> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    pub id: String,
+    /// The agent device's name, which is the `grant` on its runs.
+    pub grant: String,
+    /// Which of the grant's agents asked: one grant serves every agent on its machine, so the
+    /// grant alone does not say. `kampr mcp` names it by the directory the agent runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// `start`, `input` or `manage`.
+    pub action: String,
+    pub node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    /// What a person reads: the command, or the text to be typed and where.
+    pub summary: String,
+    pub state: ApprovalState,
+    pub at: i64,
+    pub expires_at: i64,
+}
+
+impl Approval {
+    /// The grant, and which of its agents asked when it said.
+    pub fn asker(&self) -> String {
+        match &self.session {
+            Some(session) => format!("{} · {session}", self.grant),
+            None => self.grant.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Pending,
+    Allowed,
+    Denied,
+    /// Nobody answered in time; the agent asks again if it still wants to.
+    Lapsed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    /// Allow, and write a rule so the same thing is not asked again.
+    Always,
+    Deny,
 }
 
 impl ServerMsg {
@@ -1206,6 +1270,9 @@ pub enum ErrorCode {
     /// A `worktree.remove` that would lose changed files. The message counts them; the same op with
     /// `force` removes the worktree.
     WorktreeDirty,
+    /// An agent's write that its grant's mode sends to the operator. The `error` names the
+    /// approval; the same write sent again once it is allowed goes through (docs/28).
+    ApprovalRequired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1461,6 +1528,9 @@ pub enum ClientMsg {
     Resync,
     #[serde(rename = "ping")]
     Ping { n: u64 },
+    /// A full device's answer to an agent's approval.
+    #[serde(rename = "approve")]
+    Approve { id: String, decision: Decision },
 }
 
 /// How many pens one connection may be told about.

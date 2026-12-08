@@ -192,6 +192,7 @@ object Wire {
                     ?.takeIf { obj.str("op") == ManageOp.NativeResumable.OP }
                     ?.let { obj.decodeList<ResumeRecord>("resumable") },
                 worktrees = obj["worktrees"]?.let { obj.decodeList<Worktree>("worktrees") },
+                installed = obj.bool("installed"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)
@@ -224,6 +225,8 @@ object Wire {
                 recent = obj.decodeList<FleetCommand>("recent"),
                 saved = obj.decodeList<FleetCommand>("saved"),
             )
+
+            "approvals" -> ServerMsg.Approvals(obj.decodeList<Approval>("items"))
 
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 
@@ -483,6 +486,12 @@ object Wire {
         }
 
         ClientMsg.Resync -> buildJsonObject { put("t", "resync") }
+
+        is ClientMsg.Approve -> buildJsonObject {
+            put("t", "approve")
+            put("id", msg.id)
+            put("decision", msg.decision.wire)
+        }
 
         is ClientMsg.Ping -> buildJsonObject {
             put("t", "ping")

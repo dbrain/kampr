@@ -162,6 +162,12 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
                         manage.newOn(node.id)
                     }, KamprIcons.plus, label = "New on ${node.name}, with every option")
                 }
+                if (manage.installsMcp && node.isReachable) {
+                    MenuRow("Install Kampr MCP into Claude", {
+                        close()
+                        manage.installMcp(node.id)
+                    }, KamprIcons.plus, label = "Install Kampr MCP into Claude on ${node.name}")
+                }
                 MoveRow(node, -1, "Move up", KamprIcons.chevronUp, close)
                 MoveRow(node, 1, "Move down", KamprIcons.chevronDown, close)
             }

@@ -102,6 +102,7 @@ impl Wire {
             message: message.to_string(),
             pane: pane.map(str::to_string),
             node: None,
+            approval: None,
         })
     }
 
@@ -113,6 +114,7 @@ impl Wire {
             message: message.to_string(),
             pane: None,
             node: Some(node.to_string()),
+            approval: None,
         })
     }
 }

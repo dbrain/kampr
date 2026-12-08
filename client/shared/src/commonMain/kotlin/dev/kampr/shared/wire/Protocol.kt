@@ -346,6 +346,9 @@ data class Question(
 @Serializable
 data class FleetInfo(
     val cohort: String,
+    // The agent grant that started it (docs/28), which files it under the machine's agents rather
+    // than on the fleet board.
+    val grant: String? = null,
     val command: String = "",
     // running | waiting | quiet | exited
     val state: String = "running",
@@ -361,6 +364,7 @@ data class FleetInfo(
 ) {
     val isWaiting: Boolean get() = state == "waiting"
     val isFinished: Boolean get() = state == "exited"
+    val isAgents: Boolean get() = grant != null
 
     // Zero, and no signal. A run the kernel killed is finished and is **not** a success — rounding
     // a death to `0` would report it as a clean upgrade.
@@ -951,6 +955,8 @@ sealed interface ServerMsg {
         // `native.resumable`'s, under the same key: commands a boot left (docs/25).
         val resumeRecords: List<ResumeRecord>? = null,
         val worktrees: List<Worktree>? = null,
+        // `mcp.install`'s answer: false when Claude on that node already had it.
+        val installed: Boolean? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).
@@ -986,6 +992,9 @@ sealed interface ServerMsg {
         val recent: List<FleetCommand> = emptyList(),
         val saved: List<FleetCommand> = emptyList(),
     ) : ServerMsg
+
+    // Every approval for a full device, an agent's own for an agent, replaced whole on each frame.
+    data class Approvals(val items: List<Approval>) : ServerMsg
 
     data class Pong(val n: Int) : ServerMsg
 
@@ -1184,6 +1193,8 @@ sealed interface ClientMsg {
     data class SetPrefs(val pane: String, val prefs: Map<String, String>) : ClientMsg
 
     data object Resync : ClientMsg
+
+    data class Approve(val id: String, val decision: Decision) : ClientMsg
 
     data class Ping(val n: Int) : ClientMsg
 

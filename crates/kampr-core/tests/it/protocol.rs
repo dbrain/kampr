@@ -101,6 +101,7 @@ fn error_codes_use_the_documented_spelling() {
         message: "this device is read-only".into(),
         pane: None,
         node: None,
+        approval: None,
     })
     .unwrap();
     assert_eq!(v["code"], "not_writer");
@@ -120,6 +121,7 @@ fn an_error_about_a_node_names_which_node() {
         message: "workbox is offline".into(),
         pane: None,
         node: Some("01JWORKBOX".into()),
+        approval: None,
     })
     .unwrap();
     assert_eq!(v["code"], "node_offline");

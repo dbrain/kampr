@@ -93,6 +93,17 @@ impl Cli {
         child.wait_with_output().expect("kampr output")
     }
 
+    /// As `kampr … | head` leaves it once head has read its fill: nobody reading stdout.
+    fn run_into_closed_pipe(&self, args: &[&str]) -> Output {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        self.command(args, true)
+            .stdin(Stdio::null())
+            .stdout(writer)
+            .output()
+            .expect("kampr")
+    }
+
     /// `kampr serve` on this config, running until the returned node is dropped.
     pub(crate) fn serve(&self) -> Served {
         let child = self
@@ -1267,4 +1278,20 @@ fn doctor_counts_the_sessions_kept_and_names_a_keeper_whose_binary_was_replaced(
     }
     let upgraded = keep(&cli);
     assert_eq!(upgraded["status"], "ok", "{upgraded:#}");
+}
+
+#[test]
+fn a_listing_piped_into_head_stops_quietly() {
+    let cli = Cli::new();
+    cli.init();
+    for args in [&["ls"][..], &["url"], &["ssh", "list"], &["mesh", "list"]] {
+        let out = cli.run_into_closed_pipe(args);
+        assert!(
+            !stderr(&out).contains("panicked") && out.status.code() != Some(101),
+            "kampr {}: {:?}\n{}",
+            args.join(" "),
+            out.status,
+            stderr(&out)
+        );
+    }
 }

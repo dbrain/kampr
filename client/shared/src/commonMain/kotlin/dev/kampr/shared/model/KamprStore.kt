@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.Security
@@ -81,6 +82,9 @@ class KamprStore {
     private val _book = MutableStateFlow(ServerMsg.FleetBook())
     val book: StateFlow<ServerMsg.FleetBook> = _book.asStateFlow()
 
+    private val _approvals = MutableStateFlow<List<Approval>>(emptyList())
+    val approvals: StateFlow<List<Approval>> = _approvals.asStateFlow()
+
     private val _nodeCaps = MutableStateFlow<Map<String, ServerMsg.NodeCaps>>(emptyMap())
     val nodeCaps: StateFlow<Map<String, ServerMsg.NodeCaps>> = _nodeCaps.asStateFlow()
 
@@ -118,6 +122,9 @@ class KamprStore {
         private set
 
     val readOnly: Boolean get() = role == "readonly"
+
+    // Only a full device may answer an agent's ask; the node refuses `approve` from any other.
+    val decides: Boolean get() = role == "full"
 
     // A node that does not implement the ops says so, and a read-only device is refused every one
     // of them with not_writer — either way the affordances must be absent, not present-and-failing.
@@ -382,6 +389,8 @@ class KamprStore {
             is ServerMsg.Prefs -> _prefs.value = _prefs.value + msg.panes
 
             is ServerMsg.FleetBook -> _book.value = msg
+
+            is ServerMsg.Approvals -> _approvals.value = msg.items
 
             // Drawn where the output would have been, on the sheet that asked for it.
             is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.refuseFollow(msg.code) != true) {

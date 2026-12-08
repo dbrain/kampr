@@ -24,13 +24,15 @@ sealed interface PushCapability {
 
 enum class PushPermission { Default, Granted, Denied }
 
-// One tag per notification kind (blocked, done, and a container adoption that is failing), matching `kampr_push::note::Kind::tag` and the service worker's.
+// One tag per notification kind (blocked, done, a container adoption that is failing, and an agent's
+// ask for approval), matching `kampr_push::note::Kind::tag` and the service worker's.
 // Two tags is two slots in the shade: whatever arrives last under a tag is the only thing showing
 // for that kind, so a finished agent sharing the blocked tag would take a live question off the
 // phone.
 const val TAG_BLOCKED = "kampr.blocked"
 const val TAG_DONE = "kampr.done"
 const val TAG_ADOPTION = "kampr.adoption"
+const val TAG_APPROVAL = "kampr.approval"
 
 // The payload version this client can read, sent with every subscription.
 //
@@ -38,7 +40,7 @@ const val TAG_ADOPTION = "kampr.adoption"
 // one: a client with a single notification slot posts whatever arrives into it, so a node that
 // sent it a `done` would take a live question off the phone. Raise it only alongside the code
 // that actually handles the new kind. Must match `kampr_push::note::VERSION`.
-const val PUSH_PAYLOAD_VERSION = 4
+const val PUSH_PAYLOAD_VERSION = 5
 
 // A browser's PushSubscription, in the shape `/api/push/subscribe` takes.
 data class PushEnrolment(

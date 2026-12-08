@@ -228,22 +228,28 @@ impl Table for Darwin {
         Some(
             fds.iter()
                 .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
-                .filter_map(|fd| {
-                    let mut out = MaybeUninit::<VnodeFdInfoWithPath>::zeroed();
-                    let size = size_of::<VnodeFdInfoWithPath>() as libc::c_int;
-                    let got = unsafe {
-                        libc::proc_pidfdinfo(
-                            pid as libc::c_int,
-                            fd.proc_fd,
-                            PROC_PIDFDVNODEPATHINFO,
-                            out.as_mut_ptr().cast(),
-                            size,
-                        )
-                    };
-                    (got == size).then(|| unsafe { out.assume_init() })
-                })
-                .filter_map(|info| path(&info.pvip.vip_path))
+                .filter_map(|fd| vnode_path(pid, fd.proc_fd))
                 .collect(),
         )
     }
+
+    fn stdin(&self, pid: u32) -> Option<PathBuf> {
+        vnode_path(pid, 0)
+    }
+}
+
+fn vnode_path(pid: u32, fd: i32) -> Option<PathBuf> {
+    let mut out = MaybeUninit::<VnodeFdInfoWithPath>::zeroed();
+    let size = size_of::<VnodeFdInfoWithPath>() as libc::c_int;
+    let got = unsafe {
+        libc::proc_pidfdinfo(
+            pid as libc::c_int,
+            fd,
+            PROC_PIDFDVNODEPATHINFO,
+            out.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    let info = (got == size).then(|| unsafe { out.assume_init() })?;
+    path(&info.pvip.vip_path)
 }

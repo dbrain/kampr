@@ -53,7 +53,14 @@ fun ConnectPanel(
     // A code carried in on a scanned link is the one exception — it is what the scan was for.
     val code = rememberSaveable(offeredCode, saver = TextFieldState.Saver) { TextFieldState(offeredCode.orEmpty()) }
 
-    val aimed = { endpointFrom(address.text.toString(), code.text.toString()) }
+    // The field shows only the origin of an unlock link, so the secret is carried over for as
+    // long as the address still names the node it was given for.
+    val aimed = {
+        endpointFrom(address.text.toString(), code.text.toString())?.let { typed ->
+            val held = current?.gate.takeIf { typed.gate == null && typed.baseUrl == current?.baseUrl }
+            if (held != null) typed.copy(gate = held) else typed
+        }
+    }
     val target = aimed()
     val dial = {
         aimed()?.let(onConnect)
@@ -84,6 +91,9 @@ fun ConnectPanel(
             // than applied silently: a wrong guess has to be one the operator can see.
             if (target != null && target.baseUrl != address.text.toString().trim()) {
                 KText("Connects to ${target.baseUrl}", tokens.type.meta, tokens.color.mute)
+            }
+            if (target?.gate != null) {
+                KText("Through its gate: this device holds the unlock link's secret", tokens.type.meta, tokens.color.mute)
             }
             RecentAddresses(recent) { address.setTextAndPlaceCursorAtEnd(it) }
             // The code is eight characters and the node is what fixed the number, so a field

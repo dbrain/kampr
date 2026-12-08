@@ -301,6 +301,7 @@ pub async fn serve_hub<O: Outgoing, I: Incoming>(
         node,
         device,
         format!("mesh:{}", hub.fingerprint()),
+        None,
         session::Caller::Hub,
         Some(heard),
     )

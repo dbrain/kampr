@@ -26,6 +26,7 @@ kampr-docker = { path = "../kampr-docker" }
 kampr-fleet = { path = "../kampr-fleet" }
 kampr-herdr = { path = "../kampr-herdr" }
 kampr-keep = { path = "../kampr-keep" }
+kampr-mcp = { path = "../kampr-mcp" }
 kampr-mesh = { path = "../kampr-mesh" }
 kampr-native = { path = "../kampr-native" }
 kampr-node = { path = "../kampr-node" }

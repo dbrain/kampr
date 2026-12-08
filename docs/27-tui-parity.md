@@ -34,6 +34,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.acted` | sheet line | no | sheet line and status note |
 | `convo.said` | ack a send to a worker | no | a refusal says why and puts the words back in that worker's box; a taken message waits as `queued` at the foot of the worker's transcript until a user turn there holds it |
 | `convo.input` | says where a send stands, and gives its words back | no | gives a withdrawn or refused send's words back; says why one was kept, or why a terminal's Enter was refused |
+| `approvals` (docs/28) | approval cards | no | pending ones not past `expires_at` head the herd board (`prefix H`): grant, summary, node name, directory |
 
 ## Client verbs
 
@@ -49,6 +50,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.follow` | yes | no | tasks sheet |
 | `convo.say` | yes | no | the reply box while a launched conversation is open, under `workers`; see [workers](#talking-to-a-worker) |
 | `convo.suggest` | yes | no | as the box changes: `/` with `slash`, `@` with `mention` |
+| `approve` | allow, always, deny | no | on an approval on the herd board, `1` allow, `2` always, `3` deny, the digits a permission question answers with; a full device only, a read-only one sees them unanswerable |
 
 ## Manage ops
 
@@ -62,7 +64,11 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `native.create` with nothing filled in | `+` beside a machine | no | `+` beside a machine or `n` on it in the navigator; `…` or `N` lists everything that machine makes. What a create makes is opened on its ack |
 | `worktree.list`, `worktree.remove`, `pane.clear`, `native.move`, `native.swap` | New sheet, pane actions (no swap) | no | the New menu's `worktree`, then `list`, with the commits and ignored files a removal would take and a worktree whose directory is gone; a removal under way stays on the notice line; the rest are rows of the pane and New menus. Each only where the node's `ops` names it |
 | `herd.order` | Move up / Move down in a machine's menu | no | `shift+k` / `shift+j` on a machine in the navigator, offered under `herd.order`; the selection follows it. Both clients sort the machines the same way |
+| `mcp.install` | Agents screen | no | host menu `i` "Install Kampr MCP into Claude", full devices only; says installed, already installed or the refusal |
 | `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
+
+The TUI has no Agents screen: a grant's mode, its rules and its activity (`/api/grants`, `/api/audit`) are
+the web and phone clients' only, for now.
 
 ## Asks and the node
 

@@ -51,7 +51,7 @@ that cannot work must be absent, not present-and-failing — and `unlocks` is th
 hostname would buy (findings §3.7).
 ```jsonc
 { "t": "hello", "protocol": 1, "node_id": "01J...", "node_name": "comingclean",
-  "build": "0.1.21", "role": "full",          // "full" | "readonly"
+  "build": "0.1.21", "role": "full",          // "full" | "readonly" | "agent" (docs/28)
   "caps": { "push": true, "scrollback": true, "conversation": true, "manage": true,
             "mesh": true,     // this node accepts peer links; see "The mesh"
             "find": true,     // this node answers `find`; absent means it does not — see below
@@ -114,7 +114,7 @@ directly sees that peer's order.
 ### `role` — this device's role changed mid-connection
 
 ```jsonc
-{ "t": "role", "role": "readonly" }        // "full" | "readonly", the same two `hello` uses
+{ "t": "role", "role": "readonly" }        // "full" | "readonly" | "agent", as `hello` uses
 ```
 
 The node re-reads the device behind every live socket, so a demotion or a promotion — from
@@ -1812,7 +1812,8 @@ Codes: `not_writer` · `unknown_pane` · `node_offline` · `herdr_unavailable` �
 `session_unavailable` (a native session refused: it has ended, or its keeper is not answering) ·
 `busy` (a Claude hand-over would stop a turn, a question or a command; `message` names it) ·
 `worktree_dirty` (removing the worktree would lose changed files, or commits no ref has; `message`
-counts them).
+counts them) · `approval_required` (an agent's write its grant's mode sends to the operator; the
+`error`, and the `managed` ack of a refused op, carry `approval`, the id to wait on; docs/28).
 
 There is no `rate_limited` error code. Pairing throttling is an HTTP **429**, so nothing ever
 emitted one and a client written to expect it was written against a code that does not exist.
@@ -1859,6 +1860,22 @@ already draws.
 socket, so a revocation or a Tier 0 expiry lands on the connection that is already open rather
 than at the next handshake. `revoked` is followed by a close. A demotion to `readonly` is read on
 the same path but is **not** an error and does not close anything — it arrives as `role`.
+
+### `approvals` — what agent grants are waiting on the operator for
+```jsonc
+{ "t": "approvals", "items": [
+  { "id": "01K…", "grant": "Claude on dev", "session": "~/dev/kob", // session: optional
+    "action": "start",                                           // start · input · manage
+    "node": "01J…", "cwd": "~/dev/kob", "pane": null, "summary": "cargo test",
+    "state": "pending",                                          // pending · allowed · denied · lapsed
+    "at": 1800000000, "expires_at": 1800000600 } ] }
+```
+Sent by the node an agent dialled (the hub), at greeting after `fleet.book` and on every change.
+A person's device is sent every approval; an agent device only its own. A pending item lapses at
+`expires_at` with no frame to say so, so a client hides it then. Answered and lapsed items stay
+listed about two minutes. Never sent to a hub's own link. docs/28 §"Approvals come to the phone".
+`session` is the label the asking socket gave in `/ws?session=` (see Auth); one grant serves every
+agent on its machine, so it is what tells two of them apart. Absent when the socket gave none.
 
 ## Client → server
 
@@ -1984,6 +2001,15 @@ request, and must not treat the first one on a socket as the answer to its own w
 
 Values are opaque to the node: it stores and returns whatever JSON it is given, so `"1.6"` and
 `1.6` both round-trip and a client should read either.
+
+### `approve` — a person answers an agent's approval
+```jsonc
+{ "t": "approve", "id": "01K…", "decision": "allow" }   // allow · always · deny
+```
+A `full` device only; anything else is refused `not_writer`. An approval already answered or lapsed
+is `not_found`. `always` writes a rule into the grant first (a start: its node and directory;
+typing and other changes: its node), as a plain `allow` does under `ask_new`. Otherwise an allow
+permits the one write it was for, once.
 
 ### `find` — the whole scrollback, not the rows anybody holds
 
@@ -2717,6 +2743,7 @@ own workspaces:
 ```jsonc
 "fleet": {
   "cohort": "01JT…",                  // one fan-out; the same value on every host it reached
+  "grant": "Claude on dev",           // ABSENT unless an agent's grant started it (docs/28)
   "command": "pacman -Syu",
   "state": "waiting",                 // running | waiting | quiet | exited
   "question": {                       // present exactly when state is "waiting"
@@ -2734,6 +2761,13 @@ own workspaces:
   "started_unix": 1774000000
 }
 ```
+
+**An agent's run** (docs/28) carries `grant`, the name of the agent device that started it. A
+client lists it with the machine it runs on, under that grant, and **not** on the fleet board. The
+field is the node's word and never the client's: the node that authenticated the device sets it on
+`fleet.run` and overwrites whatever a client sent, and a peer takes it only from its hub. An agent
+device is refused `input`, `paste` and `answer` on a pane whose `question.shape` is `secret`,
+with `not_writer`, whatever its grant's mode.
 
 **`quiet` is not a kind of `waiting`, and a client must never render it as a question.** A node can
 read whether a job is parked on a read only through the job's keeper, its parent, and only at its
@@ -2903,6 +2937,15 @@ and nothing in the herd tells the two apart.
 **Content-Security-Policy.** The node serves a strict CSP with **no external origins** — everything a
 client needs must be bundled. It includes `'wasm-unsafe-eval'` (required by Skiko/wasm, and strictly
 weaker than `'unsafe-eval'`) and `worker-src 'self' blob:`.
+
+### Installing `kampr mcp` into Claude
+```jsonc
+{ "t": "manage", "op": "mcp.install", "node": "01J…", "rid": 7 }
+// → { "t": "managed", "op": "mcp.install", "ok": true, "installed": false }   // false: it was already there
+```
+Runs `claude mcp add --scope user kampr -- <this node's kampr> mcp` on that node as the node's
+user, with Claude found on the login shell's `PATH`. Off the loop and slow (seconds), relayed to
+the peer that owns `node`. A failure is a refused ack whose `message` is Claude's own. docs/28.
 
 ### Capability discovery
 
@@ -3214,6 +3257,12 @@ worker outlives the page that registered it and may be older than the node sendi
                "detail": "Do you want to make this edit?" } ] }
 ```
 
+**`kind: "approval"` (v5)** carries agent approvals (docs/28): each `panes[i].pane` is an approval
+id, `agent` the grant, `node` the node's name and `detail` the summary. When exactly one is
+outstanding, the top-level `approval` is its id and `pane` is absent. Sent only to `full` devices
+whose subscription declared v5. Its Allow and Deny open the app at `/?approval=<id>&decision=…`,
+and the app answers.
+
 **A batch is newest first and titled by its newest**: `Fix the push names and 2 others finished`,
 then one line per agent in the body, at most six and then `and N more`. An agent is named by its
 session's `title` where it has one — the same title the herd carries — and by `agent · label`
@@ -3233,7 +3282,9 @@ before the socket is up, which is exactly when a body that says something useful
 The WebSocket carries a device token as a `Sec-WebSocket-Protocol` subprotocol of the exact form
 **`kampr.token.<token>`**, echoed back verbatim by the server. The
 node resolves it to a device and a role before `hello`. A client that sends any other subprotocol
-spelling fails the handshake. `readonly` devices get every server → client
+spelling fails the handshake. An optional `?session=<label>` on `/ws` names the socket's session:
+`kampr mcp` sends the directory its agent runs in, and approvals that socket asks for carry it
+(control characters dropped, at most 120 characters). `readonly` devices get every server → client
 message and are refused `input` / `answer` with `not_writer`. HTTP endpoints for enrolment
 (`/auth/pair`, `/auth/webauthn/*`) are specified alongside the auth work, not here.
 

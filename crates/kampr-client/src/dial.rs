@@ -43,8 +43,16 @@ pub fn ws_url(origin: &str) -> String {
 /// WebSocket handshake, so the node reads `kampr.token.<token>` off `Sec-WebSocket-Protocol` and
 /// echoes it back verbatim; any other spelling fails the handshake rather than falling back to
 /// something that works.
-pub async fn connect(origin: &str, token: &str, timeout: Duration) -> Result<Socket, DialError> {
-    let url = ws_url(origin);
+///
+/// `label` names this socket's session to the node, for an agent grant whose one device serves
+/// every agent on its machine (docs/28).
+pub async fn connect(
+    origin: &str,
+    token: &str,
+    label: Option<&str>,
+    timeout: Duration,
+) -> Result<Socket, DialError> {
+    let url = socket_url(origin, label);
     let protocol = HeaderValue::from_str(&format!("{TOKEN_PROTOCOL}{token}"))
         .map_err(|_| DialError::Url(url.clone(), "the token is not a header value".into()))?;
     let request = HttpRequestBuilder::new().header("sec-websocket-protocol", protocol);
@@ -59,9 +67,32 @@ pub async fn connect(origin: &str, token: &str, timeout: Duration) -> Result<Soc
         })
 }
 
+fn socket_url(origin: &str, label: Option<&str>) -> String {
+    let url = ws_url(origin);
+    match label {
+        Some(label) => format!(
+            "{url}?session={}",
+            url::form_urlencoded::byte_serialize(label.as_bytes()).collect::<String>()
+        ),
+        None => url,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_rides_in_the_query_escaped() {
+        assert_eq!(
+            socket_url("https://kampr.example.com", Some("~/dev/a b&c")),
+            "wss://kampr.example.com/ws?session=%7E%2Fdev%2Fa+b%26c"
+        );
+        assert_eq!(
+            socket_url("https://kampr.example.com", None),
+            "wss://kampr.example.com/ws"
+        );
+    }
 
     #[test]
     fn every_spelling_of_an_origin_becomes_one_socket_url() {

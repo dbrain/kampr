@@ -67,7 +67,7 @@ impl Fleet {
 
     pub async fn run(&self, job: &Job) -> String {
         self.provider
-            .start("c", job, None, Geometry::default())
+            .start("c", job, None, Geometry::default(), None)
             .await
             .expect("a run")
     }

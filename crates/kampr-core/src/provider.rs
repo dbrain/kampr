@@ -99,6 +99,9 @@ pub struct FleetPane {
     /// The run this pane belongs to. One `pacman -Syu` across five hosts is five panes and one
     /// cohort.
     pub cohort: String,
+    /// The agent grant that started it (docs/28), which files it under Agents rather than the
+    /// fleet board.
+    pub grant: Option<String>,
     pub command: String,
     pub state: FleetState,
     /// The supervisor cannot read its own child: a job that escalates refuses its own parent

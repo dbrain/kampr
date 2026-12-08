@@ -16,6 +16,9 @@ pub enum Kind {
     /// A container a host adopted cannot come back. Not an agent, but the same set-not-edge
     /// shape: the set is every failing adoption, keyed `<host>/docker:<name>`.
     Adoption,
+    /// An agent grant waiting on the operator (docs/28). Each entry's `pane` is the approval's
+    /// id, which is what the notification's buttons answer.
+    Approval,
 }
 
 /// One tag per kind, so a second notification of the same kind **replaces** the first rather than
@@ -24,6 +27,7 @@ pub enum Kind {
 pub const TAG_BLOCKED: &str = "kampr.blocked";
 pub const TAG_DONE: &str = "kampr.done";
 pub const TAG_ADOPTION: &str = "kampr.adoption";
+pub const TAG_APPROVAL: &str = "kampr.approval";
 
 impl Kind {
     pub fn tag(self) -> &'static str {
@@ -31,6 +35,7 @@ impl Kind {
             Self::Blocked => TAG_BLOCKED,
             Self::Done => TAG_DONE,
             Self::Adoption => TAG_ADOPTION,
+            Self::Approval => TAG_APPROVAL,
         }
     }
 
@@ -39,12 +44,14 @@ impl Kind {
     /// `Blocked` asks for nothing, because every client that ever subscribed was built for it.
     /// `Done` asks for 3, because a client with one notification slot renders it as the
     /// blocked one — see the note on `VERSION`. `Adoption` asks for 4 for the same reason: an
-    /// Android client before it reads an unknown kind as the blocked one.
+    /// Android client before it reads an unknown kind as the blocked one. `Approval` asks for 5
+    /// for the same reason, and because its buttons are what a v5 client added.
     pub fn min_payload_version(self) -> i64 {
         match self {
             Self::Blocked => 1,
             Self::Done => 3,
             Self::Adoption => 4,
+            Self::Approval => 5,
         }
     }
 }
@@ -113,17 +120,22 @@ pub struct Notification {
     /// waiting is how the feature gets turned off. A client that does not know this field treats
     /// the payload as an ordinary notification, which is the old behaviour and is not wrong.
     pub alert: bool,
+    /// The one approval an `approval` notification is about, which its Allow and Deny answer.
+    /// Absent for a batch, which opens the list instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
 }
 
 /// v2 added [`Notification::alert`] and `count: 0`. v3 added [`Kind`] and the second tag. v4
-/// added [`Kind::Adoption`] and its tag.
+/// added [`Kind::Adoption`] and its tag. v5 added [`Kind::Approval`], its tag and
+/// [`Notification::approval`].
 ///
 /// **v3 is why a subscription records the payload version it can read.** A client older than it
 /// posts every payload into its one blocked slot whatever the tag says, so a `done` sent to one
 /// would overwrite a live question — the one degradation this feature may not cause. The gate is
 /// in [`crate::Store::push_targets`](../../kampr_auth/struct.Store.html), not here: an old client
 /// is never sent a `done` at all, rather than sent one it renders wrongly.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// A body is a notification's whole content on a locked phone, and a question cut mid-word is
 /// worse than a short one. Push services also cap the encrypted payload at 4096 bytes, which this
@@ -158,6 +170,7 @@ impl Notification {
             Kind::Blocked => ("Answered elsewhere", "Nothing is waiting on you now"),
             Kind::Done => ("Caught up", "Every finished agent has been seen"),
             Kind::Adoption => ("Adoptions recovered", "Every adopted container is back"),
+            Kind::Approval => ("Answered", "No agent is waiting on you"),
         };
         Self {
             v: VERSION,
@@ -169,6 +182,7 @@ impl Notification {
             pane: None,
             panes: Vec::new(),
             alert: false,
+            approval: None,
         }
     }
 
@@ -198,6 +212,11 @@ impl Notification {
                 format!("Adopting {} is failing", newest_and_count(&panes, n)),
                 lines(&panes),
             ),
+            (Kind::Approval, 1) => (
+                format!("{} asks", first.who()),
+                trim(first.detail.as_deref().unwrap_or("An agent is waiting on you")),
+            ),
+            (Kind::Approval, n) => (format!("{} ask", newest_and_count(&panes, n)), lines(&panes)),
         };
         Some(Self {
             v: VERSION,
@@ -206,7 +225,9 @@ impl Notification {
             body,
             tag: kind.tag().to_string(),
             count: panes.len(),
-            pane: (kind != Kind::Adoption && panes.len() == 1).then(|| first.pane.clone()),
+            pane: (!matches!(kind, Kind::Adoption | Kind::Approval) && panes.len() == 1)
+                .then(|| first.pane.clone()),
+            approval: (kind == Kind::Approval && panes.len() == 1).then(|| first.pane.clone()),
             panes,
             alert,
         })
@@ -505,9 +526,38 @@ mod tests {
         assert_eq!(Kind::Adoption.min_payload_version(), 4);
         assert_eq!(Kind::Done.min_payload_version(), 3);
         assert_eq!(Kind::Blocked.min_payload_version(), 1);
-        assert_eq!(VERSION, 4);
-        let tags = [Kind::Blocked, Kind::Done, Kind::Adoption].map(Kind::tag);
-        assert_eq!(tags, [TAG_BLOCKED, TAG_DONE, TAG_ADOPTION]);
+        let tags = [Kind::Blocked, Kind::Done, Kind::Adoption, Kind::Approval].map(Kind::tag);
+        assert_eq!(tags, [TAG_BLOCKED, TAG_DONE, TAG_ADOPTION, TAG_APPROVAL]);
+    }
+
+    #[test]
+    fn an_approval_names_itself_for_the_buttons_that_answer_it_and_only_v5_is_sent_one() {
+        assert_eq!((Kind::Approval.min_payload_version(), VERSION), (5, 5));
+        let asking = |id: &str, said: &str| Agent {
+            pane: id.into(),
+            node: "pleader".into(),
+            agent: Some("Claude on dev".into()),
+            label: None,
+            title: None,
+            detail: Some(said.into()),
+        };
+        let one = Notification::batch(Kind::Approval, vec![asking("01A", "cargo test")]).unwrap();
+        assert_eq!(
+            (
+                one.title.as_str(),
+                one.body.as_str(),
+                one.approval.as_deref(),
+                one.pane.as_deref()
+            ),
+            ("Claude on dev asks", "cargo test", Some("01A"), None)
+        );
+        let two = Notification::batch(
+            Kind::Approval,
+            vec![asking("01A", "cargo test"), asking("01B", "make")],
+        )
+        .unwrap();
+        assert_eq!((two.count, two.approval.as_deref()), (2, None));
+        assert_eq!(serde_json::to_value(&one).unwrap()["kind"], "approval");
     }
 
     #[test]
@@ -528,7 +578,7 @@ mod tests {
     /// payload now, and `count: 0` is what tells a client to take the prompt down.
     #[test]
     fn nothing_outstanding_is_the_notification_that_takes_the_prompt_down() {
-        for kind in [Kind::Blocked, Kind::Done, Kind::Adoption] {
+        for kind in [Kind::Blocked, Kind::Done, Kind::Adoption, Kind::Approval] {
             let clear = Notification::resync(kind, Vec::new());
             assert_eq!(clear.count, 0);
             assert!(clear.panes.is_empty());
@@ -614,7 +664,7 @@ mod tests {
         let note = Notification::batch(Kind::Done, vec![agent("w1:p1", "claude", None)]).unwrap();
         let json = serde_json::to_value(&note).unwrap();
         assert_eq!(json["kind"], "done");
-        assert_eq!(json["v"], 4);
+        assert_eq!(json["v"], 5);
         assert_eq!(json["tag"], TAG_DONE);
     }
 }

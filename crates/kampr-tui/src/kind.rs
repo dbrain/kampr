@@ -17,3 +17,13 @@ pub fn headless(pane: &PaneEntry) -> bool {
 pub fn has_terminal(pane: &PaneEntry) -> bool {
     !muffit(pane) && !headless(pane)
 }
+
+/// The agent grant that started a run (docs/28).
+pub fn grant(pane: &PaneEntry) -> Option<&str> {
+    pane.fleet.as_ref()?.grant.as_deref()
+}
+
+/// A terminal listed on the machine's desk: an agent's runs have terminals and are not there.
+pub fn on_desk(pane: &PaneEntry) -> bool {
+    has_terminal(pane) && grant(pane).is_none()
+}

@@ -64,6 +64,10 @@ interface ManageIo {
     // The + beside a running container: a shell in it, opened the way the host's + opens a session.
     fun containerShell(nodeId: String, containerId: String) = Unit
 
+    // docs/28: Kampr's MCP server put into Claude on one machine. A full device's alone.
+    val installsMcp: Boolean get() = false
+    fun installMcp(nodeId: String) = Unit
+
     // The whole New sheet, aimed at one machine.
     fun newOn(nodeId: String) = Unit
 
@@ -118,6 +122,10 @@ class AppManage(private val state: AppState) : ManageIo {
     override fun containerShell(nodeId: String, containerId: String) {
         state.containerShell(nodeId, containerId)
     }
+
+    override val installsMcp: Boolean get() = enabled && state.store.decides
+
+    override fun installMcp(nodeId: String) = state.installMcp(nodeId)
 
     override fun newOn(nodeId: String) {
         state.openSheet(Sheet.New(nodeId, null))

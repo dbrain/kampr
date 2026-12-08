@@ -11,6 +11,7 @@ pub mod env;
 pub mod job;
 mod ladder;
 pub mod provider;
+mod sampled;
 mod tail;
 pub mod waiting;
 

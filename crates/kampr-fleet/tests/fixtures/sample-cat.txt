@@ -1,0 +1,13 @@
+Call graph:
+    86 Thread_18592262   DispatchQueue_1: com.apple.main-thread  (serial)
+      86 start  (in dyld) + 6652  [0x18569e054]
+        86 ???  (in cat)  load address 0x1046bc000 + 0x73c  [0x1046bc73c]
+          86 ???  (in cat)  load address 0x1046bc000 + 0xa68  [0x1046bca68]
+            86 read  (in libsystem_kernel.dylib) + 8  [0x18572b8f0]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        read  (in libsystem_kernel.dylib)        86
+
+Binary Images:

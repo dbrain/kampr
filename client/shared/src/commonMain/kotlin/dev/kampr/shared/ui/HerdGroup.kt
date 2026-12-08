@@ -16,6 +16,7 @@ import dev.kampr.shared.model.Area
 import dev.kampr.shared.model.Fold
 import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.NodeGroup
+import dev.kampr.shared.model.isAgents
 import dev.kampr.shared.model.sections
 import dev.kampr.shared.model.strayChildren
 import dev.kampr.shared.theme.Kampr
@@ -79,7 +80,17 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
 
             Area.Containers -> ContainerSection(group, ctx)
 
-            Area.Background -> for (pane in group.background) PaneItem(pane, ctx)
+            Area.Background -> {
+                for (pane in group.background.filterNot { it.isAgents }) PaneItem(pane, ctx)
+                for ((grant, runs) in group.agents) {
+                    WorkspaceHeading(
+                        "Agents · $grant",
+                        Modifier.padding(start = look.inset, top = look.headingTop, bottom = look.headingBottom),
+                        spoken = "Agent $grant",
+                    )
+                    for (pane in runs) PaneItem(pane, ctx)
+                }
+            }
         }
         // The terminals area is the host's whole reach, so every adopted node's rows come with it;
         // the other areas keep only the strays, the ones whose container row is gone.

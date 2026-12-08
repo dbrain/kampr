@@ -137,6 +137,29 @@ impl AuditLog {
         }
     }
 
+    /// The newest `limit` records, newest first, from this generation and the one before it;
+    /// one device's alone when `device` names it. Blocking: it reads the files.
+    pub fn recent(&self, device: Option<&str>, limit: usize) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for path in [self.path.clone(), self.path.with_extension("jsonl.1")] {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let records = text
+                .lines()
+                .rev()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|r| device.is_none_or(|d| r["device"] == d));
+            for record in records {
+                if out.len() == limit {
+                    return out;
+                }
+                out.push(record);
+            }
+        }
+        out
+    }
+
     fn rotate(&self) -> std::io::Result<()> {
         let mut slot = self.file.lock().unwrap();
         slot.take();
@@ -275,6 +298,34 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "the audit log echoes reply text");
         }
+    }
+
+    #[test]
+    fn recent_reads_newest_first_across_the_rotation_for_one_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let log = AuditLog::with_max_bytes(&path, 2048).unwrap();
+        for n in 0..40 {
+            let device = if n % 2 == 0 { "agent" } else { "phone" };
+            log.record(
+                &Entry::new("input")
+                    .device(device, device, "full")
+                    .detail(serde_json::json!({ "n": n })),
+            );
+        }
+        assert!(
+            path.with_extension("jsonl.1").exists(),
+            "the test spans a rotation"
+        );
+        let recent = log.recent(Some("agent"), 30);
+        let ns: Vec<i64> = recent
+            .iter()
+            .map(|r| r["detail"]["n"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ns[..3], [38, 36, 34]);
+        assert!(ns.windows(2).all(|w| w[0] > w[1]), "{ns:?}");
+        assert!(recent.iter().all(|r| r["device"] == "agent"));
+        assert_eq!(log.recent(None, 5).len(), 5);
     }
 
     #[test]

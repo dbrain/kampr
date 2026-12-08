@@ -65,6 +65,10 @@ pub struct ManageOp {
     /// and no single node can name it.
     #[serde(default)]
     pub cohort: Option<String>,
+    /// The agent grant a `fleet.run` is started for (docs/28). Set by the node that authenticated
+    /// the device, never taken from a client: see `Session::manage`.
+    #[serde(default)]
+    pub grant: Option<String>,
     /// A fleet book entry. A field of its own rather than `at`, which is routed: a book entry id
     /// names no host, and putting one in `at` would send `fleet.drop` down a mesh link looking for
     /// the node that owns it.
@@ -500,7 +504,7 @@ impl Manager<'_> {
                 let geometry = fleet_geometry(op)?;
                 let pane = self
                     .fleet
-                    .start(&cohort, &job, op.cwd.as_deref(), geometry)
+                    .start(&cohort, &job, op.cwd.as_deref(), geometry, op.grant.as_deref())
                     .await
                     .map_err(|e| ManageError::BadRequest(e.to_string()))?;
                 Ok(json!({ "pane_id": pane, "cohort": cohort }))

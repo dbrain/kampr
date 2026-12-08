@@ -1,5 +1,8 @@
 mod adopted;
+mod agents;
+mod agents_mesh;
 mod android_passkeys;
+mod approvals;
 mod attachment;
 mod attachment_mesh;
 mod backpressure;
@@ -16,6 +19,8 @@ mod hub_enrolment;
 mod limits;
 mod live;
 mod manage_wire;
+mod mcp;
+mod mcp_install;
 mod mesh;
 mod mesh_files;
 mod muffit;

@@ -6,10 +6,11 @@
 //! command that escalates is as opaque to its keeper as to the node (#334): such a run is reported
 //! blind and read off its screen.
 
+use crate::sampled;
 use crate::tail::Tail;
 use crate::waiting::{Waiting, mode_of, waiting};
 use kampr_core::question::{self as prompt, Mode};
-use kampr_keep::{Ending, Replay, SessionDir, SizedReader};
+use kampr_keep::{Ending, ProcState, Replay, SessionDir, SizedReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,11 @@ const CONTEXT_ROWS: usize = 6;
 /// may speak for the kernel. Long enough that a program pausing mid-line does not qualify, short
 /// enough that nobody waits on the board for `sudo pacman -Syu`'s `[Y/n]`.
 const INFERRED_AFTER: Duration = Duration::from_secs(2);
+
+/// Where no kernel says which call a job is parked in, `sample` does (#722) at about a second a
+/// look, so it is asked once a run has been silent this long, and before the screen is.
+const SAMPLES: bool = cfg!(target_os = "macos");
+const SAMPLE_AFTER: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub(crate) enum Seen {
@@ -54,6 +60,8 @@ pub(crate) struct Ladder {
     last_bytes: usize,
     settled_bytes: usize,
     was_waiting: bool,
+    /// The last `sample` answer and the log length it was taken at.
+    sampled: Option<(usize, Waiting)>,
 }
 
 impl Ladder {
@@ -75,6 +83,7 @@ impl Ladder {
             last_bytes: 0,
             settled_bytes: usize::MAX,
             was_waiting: false,
+            sampled: None,
         }
     }
 
@@ -104,7 +113,15 @@ impl Ladder {
             self.silent_since = Instant::now();
         }
 
-        let waiting = kampr_keep::state(&self.session).map_or(Waiting::Unknown, |s| waiting(&s));
+        let state = kampr_keep::state(&self.session).ok();
+        let mut waiting = state.as_ref().map_or(Waiting::Unknown, waiting);
+        if SAMPLES
+            && waiting == Waiting::Unknown
+            && self.silent_since.elapsed() >= SAMPLE_AFTER
+            && let Some(state) = &state
+        {
+            waiting = self.sampled(written, state);
+        }
         if waiting == Waiting::Unknown {
             self.readable_streak = 0;
         } else {
@@ -208,6 +225,17 @@ impl Ladder {
                 Ok(Replay::CaughtUp) | Err(_) => return,
             }
         }
+    }
+
+    fn sampled(&mut self, written: usize, state: &ProcState) -> Waiting {
+        if let Some((at, answer)) = self.sampled
+            && at == written
+        {
+            return answer;
+        }
+        let answer = sampled::waiting(state, sampled::sample);
+        self.sampled = Some((written, answer));
+        answer
     }
 
     /// A borrowed master is for `TIOCSWINSZ`, writes and, here, `tcgetattr`; never for reading,

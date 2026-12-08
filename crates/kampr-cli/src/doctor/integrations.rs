@@ -34,9 +34,9 @@ struct Integration {
 ///
 /// **`outdated` warns; `not_installed` does not, and that line is deliberate.** It is the same one
 /// herdr draws for itself: its own attention badge fires for `outdated` only, with a regression
-/// test pinning it, and an integration nobody ever installed nags nobody. Kampr installs nothing
-/// and never will — `docs/14-agent-status.md` is the rule, no hooks and no MCP — so this reports
-/// and stops there.
+/// test pinning it, and an integration nobody ever installed nags nobody. Kampr installs no herdr
+/// integration — `docs/14-agent-status.md` is the rule — so this reports and stops there. (`kampr
+/// mcp` is Kampr's own server, installed into Claude only when a person asks, docs/28.)
 pub async fn check(socket: &Path) -> Check {
     let Ok(reply) = Herdr::new(socket)
         .with_timeout(TIMEOUT)

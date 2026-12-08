@@ -32,7 +32,11 @@ impl Invite {
         let origin = session.origin.trim_end_matches('/').to_string();
         let session = session.clone();
         tokio::spawn(async move {
-            let _ = done.send(kampr_client::mint(&session).await.map_err(|e| e.to_string()));
+            let _ = done.send(
+                kampr_client::mint(&session, kampr_client::Role::Full)
+                    .await
+                    .map_err(|e| e.to_string()),
+            );
         });
         Self {
             origin,

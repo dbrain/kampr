@@ -46,7 +46,7 @@ private fun boardRank(pane: PaneInfo): Int {
 private val boardOrder = compareBy<PaneInfo>({ boardRank(it) }, { it.id })
 
 // Every fleet run, gathered into the fan-outs that produced them, newest first.
-fun Herd.cohorts(): List<Cohort> = panes.mapNotNull { pane -> pane.fleet?.let { pane to it } }
+fun Herd.cohorts(): List<Cohort> = panes.mapNotNull { pane -> pane.fleet?.takeUnless { it.isAgents }?.let { pane to it } }
     .groupBy { (_, fleet) -> fleet.cohort }
     .map { (id, pairs) ->
         val ordered = pairs.map { it.first }.sortedWith(boardOrder)

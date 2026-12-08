@@ -20,6 +20,7 @@ mod claude;
 mod clear;
 mod convo;
 mod docker;
+mod grant;
 mod history;
 mod hooks;
 mod modes;
@@ -233,6 +234,10 @@ impl Client {
         }
     }
 
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
     pub(crate) async fn send(&mut self, value: Value) {
         self.socket
             .send(tungstenite::Message::Text(value.to_string().into()))
@@ -350,6 +355,10 @@ impl Client {
         assert!(id.starts_with(&format!("{NODE}/n:")), "{id}");
         self.pane(&id, |_| true).await;
         id
+    }
+
+    pub(crate) fn panes_where(&self, want: impl Fn(&Value) -> bool) -> Option<Value> {
+        self.panes.values().find(|p| want(p)).cloned()
     }
 
     pub(crate) async fn pane(&mut self, id: &str, want: impl Fn(&Value) -> bool) -> Value {

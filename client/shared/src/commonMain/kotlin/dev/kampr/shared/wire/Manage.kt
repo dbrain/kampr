@@ -361,6 +361,15 @@ sealed interface ManageOp {
         }
     }
 
+    // docs/28: `claude mcp add` on that node, so Claude there can reach the herd.
+    data class McpInstall(val node: String) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "mcp.install"
+        }
+    }
+
     data class NativeResume(val node: String, val id: String) : ManageOp {
         override val op: String get() = "native.resume"
     }
@@ -623,6 +632,8 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
         }
 
         is ManageOp.NativeResumable -> put("node", node)
+
+        is ManageOp.McpInstall -> put("node", node)
 
         is ManageOp.NativeResume -> {
             put("node", node)

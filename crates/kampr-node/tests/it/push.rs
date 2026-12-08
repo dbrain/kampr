@@ -144,8 +144,12 @@ async fn enrol(store: &Store, name: &str, endpoint: &str) -> String {
 }
 
 async fn enrol_reading(store: &Store, name: &str, endpoint: &str, payload: i64) -> String {
+    enrol_as(store, name, endpoint, payload, Role::Full).await
+}
+
+async fn enrol_as(store: &Store, name: &str, endpoint: &str, payload: i64, role: Role) -> String {
     let device = store
-        .create_device(name, Role::Full, kampr_auth::now(), None, None, None)
+        .create_device(name, role, kampr_auth::now(), None, None, None)
         .await
         .unwrap();
     let (p256dh, auth) = browser_keys();
@@ -183,6 +187,47 @@ fn fresh(outstanding: Vec<Agent>) -> Change {
 
 fn cleared(outstanding: Vec<Agent>, gone: impl IntoIterator<Item = String>) -> Change {
     Change::cleared(Kind::Blocked, outstanding, gone)
+}
+
+/// docs/28: an agent waiting on the operator reaches the devices that can answer it — a person's
+/// own, new enough to draw the buttons — and nothing else.
+#[tokio::test]
+async fn an_approval_reaches_only_a_persons_device_that_can_answer_it() {
+    let stub = Stub::start().await;
+    let (store, push, _dir) = fixture().await;
+    let v = kampr_push::note::VERSION as i64;
+    enrol_as(
+        &store,
+        "phone",
+        &format!("{}/push/phone", stub.base),
+        v,
+        Role::Full,
+    )
+    .await;
+    enrol_as(
+        &store,
+        "wall",
+        &format!("{}/push/wall", stub.base),
+        v,
+        Role::Readonly,
+    )
+    .await;
+    enrol_as(&store, "old", &format!("{}/push/old", stub.base), 4, Role::Full).await;
+
+    let asking = Agent {
+        pane: "01APPROVAL".into(),
+        node: "pleader".into(),
+        agent: Some("Claude on dev".into()),
+        label: None,
+        title: None,
+        detail: Some("cargo test".into()),
+    };
+    let sent = push
+        .deliver(&store, &Change::fresh(Kind::Approval, vec![asking]))
+        .await;
+    assert_eq!(sent, 1);
+    let paths: Vec<String> = stub.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/push/phone"]);
 }
 
 /// The batching rule, end to end: two panes blocking together are **one** POST per device, not

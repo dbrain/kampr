@@ -1,5 +1,5 @@
 use super::{Area, Hosts, Row, Spot, Tab, host, push_pane, spread};
-use crate::kind::has_terminal;
+use crate::kind::{grant, has_terminal, on_desk};
 use crate::theme::Theme;
 use kampr_client::NodeGroup;
 use kampr_core::wire::{ContainerEntry, NodeEntry, PaneEntry};
@@ -109,7 +109,7 @@ pub(super) fn tabs(branch: &Branch<'_>) -> Vec<Tab> {
     let panes = &branch.group.panes;
     let mut tabs = vec![Tab {
         area: Area::Terminals,
-        count: panes.iter().filter(|p| has_terminal(p)).count(),
+        count: panes.iter().filter(|p| on_desk(p)).count(),
     }];
     if !node.containers.is_empty() || node.docker == Some(false) {
         tabs.push(Tab {
@@ -117,7 +117,7 @@ pub(super) fn tabs(branch: &Branch<'_>) -> Vec<Tab> {
             count: node.containers.iter().filter(|c| shellable(c)).count(),
         });
     }
-    let background = panes.iter().filter(|p| !has_terminal(p)).count();
+    let background = panes.iter().filter(|p| !on_desk(p)).count();
     if background > 0 {
         tabs.push(Tab {
             area: Area::Background,
@@ -135,8 +135,29 @@ pub(super) fn background<Q: Fn(&str) -> Option<String>>(
     branch: &Branch<'_>,
     look: &Look<'_, Q>,
 ) {
-    for pane in branch.group.panes.iter().copied().filter(|p| !has_terminal(p)) {
+    let (agents, conversations): (Vec<&PaneEntry>, Vec<&PaneEntry>) = branch
+        .group
+        .panes
+        .iter()
+        .copied()
+        .filter(|p| !on_desk(p))
+        .partition(|p| grant(p).is_some());
+    for pane in conversations {
         push_pane(rows, pane, Spot::default(), look.questions);
+    }
+    let mut by_grant: Vec<(&str, Vec<&PaneEntry>)> = Vec::new();
+    for pane in agents {
+        let named = grant(pane).unwrap_or_default();
+        match by_grant.iter_mut().find(|(g, _)| *g == named) {
+            Some((_, runs)) => runs.push(pane),
+            None => by_grant.push((named, vec![pane])),
+        }
+    }
+    for (named, runs) in by_grant {
+        rows.push(Row::Project(format!("Agents · {named}")));
+        for pane in runs {
+            push_pane(rows, pane, Spot::default(), look.questions);
+        }
     }
 }
 

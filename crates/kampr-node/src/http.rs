@@ -15,7 +15,7 @@ use axum::http::header::{
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use kampr_auth::{AuthError, Delivery, Device, Role};
 use kampr_core::local_node::Cleartext;
@@ -112,6 +112,13 @@ pub fn router(node: Arc<Node>) -> Router {
         .route("/api/devices/{id}/role", post(set_role))
         .route("/api/devices/{id}/renew", post(renew_device))
         .route("/api/pair", post(create_pairing))
+        .route("/api/grants", get(crate::grants_api::list))
+        .route("/api/grants/{id}/mode", put(crate::grants_api::set_mode))
+        .route(
+            "/api/grants/{id}/rules/{rule}",
+            delete(crate::grants_api::remove_rule),
+        )
+        .route("/api/audit", get(crate::grants_api::audit))
         .route("/api/mesh", get(mesh_state))
         .route("/api/mesh/invite", post(create_mesh_invite))
         .route("/api/mesh/{id}/revoke", post(revoke_mesh_node))
@@ -305,6 +312,20 @@ impl Authenticated {
         if self.device.role.writes() {
             return None;
         }
+        self.refusal(node, verb, "this device is read-only")
+    }
+
+    /// The device inventory, pairing and the mesh: what an agent's grant must not reach, or it
+    /// could mint itself a device that outlives the grant.
+    pub(crate) fn refused_unless_admin(&self, node: &Node, verb: &str) -> Option<Response> {
+        match self.device.role {
+            Role::Full => None,
+            Role::Agent => self.refusal(node, verb, "an agent's grant cannot manage devices"),
+            Role::Readonly => self.refusal(node, verb, "this device is read-only"),
+        }
+    }
+
+    fn refusal(&self, node: &Node, verb: &str, message: &str) -> Option<Response> {
         node.auth.record_refusal(
             &self.device,
             &self.peer,
@@ -312,7 +333,7 @@ impl Authenticated {
             None,
             json!({ "code": ErrorCode::NotWriter }),
         );
-        Some(refuse(StatusCode::FORBIDDEN, "this device is read-only"))
+        Some(refuse(StatusCode::FORBIDDEN, message))
     }
 }
 
@@ -325,13 +346,13 @@ fn auth_rejection(error: AuthError) -> Response {
 
 /// Anything carrying a token or a device list. `no-store` because a shared cache between the
 /// phone and the node must not keep either.
-fn private_json(value: Value) -> Response {
+pub(crate) fn private_json(value: Value) -> Response {
     (StatusCode::OK, [(CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
 /// A `StoreError` names the database path. The operator gets it in the log; the client gets the
 /// status code.
-fn store_failure(context: &str, error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn store_failure(context: &str, error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%context, error = %error, "device store call failed");
     refuse(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -397,13 +418,34 @@ fn same_origin(node: &Node, headers: &HeaderMap, method: &Method, uri: &Uri) -> 
     }
 }
 
+#[derive(serde::Deserialize)]
+struct SocketQuery {
+    session: Option<String>,
+}
+
+/// Longer than any directory a person reads on one line, and short enough that a label cannot
+/// grow a notification without bound.
+const LABEL_MOST: usize = 120;
+
+fn label(said: Option<String>) -> Option<String> {
+    let label: String = said?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(LABEL_MOST)
+        .collect();
+    let label = label.trim();
+    (!label.is_empty()).then(|| label.to_string())
+}
+
 async fn websocket(
     State(node): State<Arc<Node>>,
     auth: Authenticated,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SocketQuery>,
     upgrade: IncomingUpgrade,
 ) -> Response {
     let Authenticated { device, peer } = auth;
+    let label = label(query.session);
     // One token opens as many sockets as its holder likes and each is a session with its own
     // queue and its own pane pumps, so the bound is on live sessions rather than on the rate.
     let Ok(permit) = node.sockets.clone().try_acquire_owned() else {
@@ -423,7 +465,7 @@ async fn websocket(
         .and_then(|p| HeaderValue::from_str(p).ok());
     upgraded(upgrade, MAX_MESSAGE_BYTES, protocol, move |socket| async move {
         let _permit = permit;
-        session::run(socket, node, device, peer).await;
+        session::run(socket, node, device, peer, label).await;
     })
 }
 
@@ -473,7 +515,7 @@ async fn mesh_socket(State(node): State<Arc<Node>>, Peer(peer): Peer, upgrade: I
 
 /// The herd's own membership list: who may join, who is joined, and how far away they are.
 async fn mesh_state(State(node): State<Arc<Node>>, auth: Authenticated) -> Response {
-    if let Some(response) = auth.refused(&node, "api.mesh") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.mesh") {
         return response;
     }
     let mesh = node.auth.store().mesh();
@@ -513,7 +555,7 @@ async fn mesh_state(State(node): State<Arc<Node>>, auth: Authenticated) -> Respo
 /// A single-use join code. Separate from a device pairing code on purpose: one enrols a browser,
 /// the other enrols a node, and neither is redeemable for the other.
 async fn create_mesh_invite(State(node): State<Arc<Node>>, auth: Authenticated) -> Response {
-    if let Some(response) = auth.refused(&node, "api.mesh.invite") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.mesh.invite") {
         return response;
     }
     if !node.config.mesh.accept {
@@ -547,7 +589,7 @@ async fn revoke_mesh_node(
     auth: Authenticated,
     Path(id): Path<String>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.mesh.revoke") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.mesh.revoke") {
         return response;
     }
     match node.auth.store().mesh().revoke(&id, kampr_auth::now()).await {
@@ -1094,7 +1136,7 @@ async fn create_pairing(
     auth: Authenticated,
     body: Option<Json<RoleRequest>>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.pairing.create") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.pairing.create") {
         return response;
     }
     let role = body.map_or(Role::Full, |b| b.0.role);
@@ -1111,7 +1153,7 @@ async fn create_pairing(
 /// The inventory names every enrolled device, when it was last seen and what it may do. A
 /// read-only device is one you half-trust; that is not the list to hand it.
 async fn devices(State(node): State<Arc<Node>>, auth: Authenticated) -> Response {
-    if let Some(response) = auth.refused(&node, "api.devices") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.devices") {
         return response;
     }
     match node.auth.devices().await {
@@ -1151,7 +1193,7 @@ async fn revoke_device(
     auth: Authenticated,
     Path(id): Path<String>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.device.revoke") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.device.revoke") {
         return response;
     }
     match node.auth.revoke(&id, &auth.device).await {
@@ -1167,7 +1209,7 @@ async fn set_role(
     Path(id): Path<String>,
     Json(body): Json<RoleRequest>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.device.role") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.device.role") {
         return response;
     }
     match node.auth.set_role(&id, body.role, &auth.device).await {
@@ -1182,7 +1224,7 @@ async fn renew_device(
     auth: Authenticated,
     Path(id): Path<String>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.device.renew") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.device.renew") {
         return response;
     }
     match node.auth.renew(&id, &auth.device).await {
@@ -1207,7 +1249,7 @@ async fn register_start(
     auth: Authenticated,
     Json(body): Json<RegisterStart>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.passkey.register.start") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.passkey.register.start") {
         return response;
     }
     let name = body.device_name.unwrap_or_else(|| auth.device.name.clone());
@@ -1234,7 +1276,7 @@ async fn register_finish(
     auth: Authenticated,
     Json(body): Json<RegisterFinish>,
 ) -> Response {
-    if let Some(response) = auth.refused(&node, "api.passkey.register.finish") {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.passkey.register.finish") {
         return response;
     }
     let Ok(credential) = serde_json::from_value(body.credential) else {

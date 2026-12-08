@@ -15,6 +15,9 @@ pub enum Role {
     Full,
     #[default]
     Readonly,
+    /// A grant for an agent (docs/28): it writes to terminals as `full` does, and is refused the
+    /// device inventory and pairing, so it cannot mint, revoke or promote a device.
+    Agent,
 }
 
 impl Role {
@@ -22,11 +25,12 @@ impl Role {
         match self {
             Self::Full => "full",
             Self::Readonly => "readonly",
+            Self::Agent => "agent",
         }
     }
 
     pub fn writes(self) -> bool {
-        matches!(self, Self::Full)
+        matches!(self, Self::Full | Self::Agent)
     }
 }
 
@@ -37,6 +41,7 @@ impl FromStr for Role {
         match s {
             "full" => Ok(Self::Full),
             "readonly" => Ok(Self::Readonly),
+            "agent" => Ok(Self::Agent),
             _ => Err(()),
         }
     }
@@ -92,7 +97,7 @@ pub enum StoreError {
     Stretch(#[from] secret::StretchError),
 }
 
-type Result<T> = std::result::Result<T, StoreError>;
+pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 
 /// Wrong guesses against outstanding codes, after which every outstanding code is dead. The
 /// per-peer limiter slows one attacker down; this is what bounds the total number of guesses a

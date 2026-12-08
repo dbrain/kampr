@@ -19,6 +19,7 @@ private val EVERY_SCREEN = listOf(
     PANE,
     Screen.Setup,
     Screen.Devices,
+    Screen.Agents,
     Screen.Appearance,
     Screen.Notifications,
     Screen.Keyboard,
@@ -63,7 +64,7 @@ class SystemBackTest {
     // Back walks the ladder it was led down: the settings rungs go up to Setup, never straight out.
     @Test
     fun aSettingsRungLeadsBackToSettings() {
-        for (screen in listOf(Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard)) {
+        for (screen in listOf(Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard)) {
             assertEquals(Screen.Setup, backTarget(screen, Breakpoint.Portrait, paired = true), "$screen")
         }
     }

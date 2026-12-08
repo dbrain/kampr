@@ -1,6 +1,7 @@
 # Kampr for agents: an MCP server
 
-**Status: plan.** Nothing here is built yet.
+**Status: built.** Phase 1 (the tools), phase 2 (modes and approvals) and phase 3 (the Agents
+screen and installing from the app). A fourth phase, `kampr_agent`, was dropped (§"Phases").
 
 Agents reach other machines over `ssh host 'cmd'` today. Each call is cheap enough. What it costs
 is everything around the call:
@@ -31,20 +32,30 @@ on the phone.
 
 ## Shape
 
-`kampr mcp` is a new CLI subcommand: a stdio MCP server built on `kampr-client`, which talks to the
-local node. The local node reaches the rest of the mesh the way any client does, through the hub
-(ADR 0007). The agent never holds credentials for other machines.
+`kampr mcp` is a new CLI subcommand: a stdio MCP server built on `kampr-client`. It dials **the
+hub**, by the same resolution `kampr` already uses (`kampr-client/src/resolve.rs`): the hub's herd
+contains every peer's, and a peer never forwards a client's request to another peer. On a machine
+with no hub it falls back to the local node, which reaches only its own panes.
 
 ```
-Claude Code ──stdio── kampr mcp ──ws── local node ──hub── node .208
-                                            │
-                                            └── policy check, approval card, audit
+Claude Code ──stdio── kampr mcp ──ws── hub ──mesh── node .208
+                                        │
+                                        └── grant, approval card, audit
 ```
 
-**The policy is enforced on the node, never in `kampr mcp`.** The agent can edit anything on its
-own side: the MCP config, its env, its flags, even the binary. A limit the MCP process enforces only
-stops an agent that agrees to be stopped. `kampr mcp` carries a token, and the node decides what
-that token may do.
+**The policy is enforced on the hub, never in `kampr mcp`.** User auth lives only on the hub: the
+hub is a full-rights client of each peer (ADR 0007), so a peer never learns which device asked and
+cannot enforce anything per grant. `kampr mcp` carries a token, and the hub decides what that token
+may do.
+
+**What a grant is worth.** An agent that runs as the node's Unix user can already do everything that
+user can: `kampr` mints itself a `full` device from the node's state directory, and the hub
+profile's token is in the same user's config. So a grant is never containment, and nothing here
+pretends otherwise. It is the same deal as Claude Code's own permissions on the local machine:
+guard rails for an agent that is cooperating, with the operator and the agent settling the task in
+conversation. What a grant does add is attribution, visibility in the herd and a revoke from the
+phone. Containing an agent that is not cooperating takes a different Unix user or a different
+machine.
 
 ## Tools
 
@@ -53,130 +64,188 @@ expensive. The full history stays on the node, where `kampr_grep` and `kampr_out
 
 | Tool | Does | Built on |
 |---|---|---|
-| `kampr_nodes` | Machines in the mesh, whether each is online, and what each can run | herd listing |
-| `kampr_run` | Start a command on a node in a cwd and, by default, wait for it to finish or ask something (up to a timeout). Returns state, exit code and a tail | `native.create`, with the fleet keeper's waiting check |
-| `kampr_wait` | Wait on a session until it exits, is waiting, or goes quiet | pane state |
-| `kampr_output` | A range or the tail of a session's history | `watch` ring |
+| `kampr_nodes` | Machines in the herd, and whether each can be reached | herd listing |
+| `kampr_run` | Start a command on a node in a cwd and wait (30 s by default, 600 at most) for it to finish or ask something. Returns state, exit code and a tail | `fleet.run` |
+| `kampr_wait` | Wait on a session until it exits or is waiting | pane state |
+| `kampr_output` | The last lines of a session, scrollback included | `watch` with scrollback |
 | `kampr_grep` | Search one session's history, or every session the agent started | `find` |
-| `kampr_send` | Type into a session, or answer its waiting question | `input` / `answer` |
+| `kampr_send` | Type into a session, Enter after it unless told not to | `input` |
 | `kampr_ls` | The agent's sessions and their states | herd listing |
-| `kampr_stop` | Stop, then forget, one of its sessions | `native.close` / `native.forget` |
+| `kampr_stop` | Stop if running, then forget, one of its sessions | `fleet.stop` / `fleet.forget` |
 
-**An agent's session is an ordinary native session, not a fleet run.** It is a pane like any
-other. In the herd it sits in the node's background area beside muffit sessions, under an
-**Agents** header that names the grant. Clicking it opens its terminal, live or finished, exactly
-as clicking a muffit session opens its conversation. You can type into it and take it over.
+**An agent's session is a fleet run carrying its grant** (`fleet.grant`, docs/04). A fleet run
+already had what an agent needs: the kernel's waiting check with the question's shape (docs/13), a
+shell that is never interactive, so the termios bits are honest, and a finished run kept in the
+herd until it is forgotten, so its output stays greppable after it exits. Moving the ladder into
+every native session, as this doc first planned, would have bought nothing for the agent.
 
-It borrows one thing from fleet runs: the keeper's waiting check. A fleet keeper reads `read(2)`
-on fd 0, so "it is asking for something" comes from the kernel rather than a guess (docs/13), and
-that is exactly the signal an agent needs to stop waiting. Phase 1 moves that check from the fleet
-path into the native keeper, so any native session can report `waiting` with the question's
-shape. The Fleet screen stays for fleet runs a person starts. A `fleet.run` tool for the agent,
-across a cohort, is a later addition rather than the base.
+What the grant changes is where it is listed. A client files an agent's run in the machine's
+background area under an **Agents · <grant>** header, never on the Fleet board and never on the
+desk. Clicking it opens its terminal, live or finished, and a person can type into it and take it
+over.
 
-A `secret`-shaped question (a sudo password, say) is never answered by the agent. The tool returns
-"waiting for a secret" and a card goes to the operator, who types it on the phone or opens the pane.
-
-A later phase adds `kampr_agent`: start a Claude or Codex on a node with a brief, then wait for
-its `done` through the conversation feed (docs/20, docs/24).
+A `secret`-shaped question (a sudo password, say) is never answered by the agent. The hub refuses
+an agent device's `input`, `paste` and `answer` on such a pane, and the tools tell the agent to
+ask the operator, who types it on the phone or opens the pane.
 
 ## Who the agent is
 
-A **grant** is a new kind of device: role `agent`, alongside `full` and `readonly` in
-`kampr-auth`. It carries a name ("Claude on dev, ~/dev/kampr"), a policy and an optional expiry.
-Revoking it ends its sockets within 2 s, as revoking any device already does.
+A **grant** is a device with role `agent`, alongside `full` and `readonly` in `kampr-auth`. It
+writes to terminals as `full` does and is refused the device inventory, pairing, passkeys and the
+mesh (docs/08 §3.8). Phase 1 grants are **one per machine**, named "<agent> on <host>" ("Claude on
+dev"). Each `kampr mcp` names its socket's session by the directory its agent runs in
+(`--session` or `KAMPR_SESSION` to name it yourself), so an approval reads "Claude on dev ·
+~/dev/kampr" and two Claudes on one machine ask apart. Revoking one ends its sockets within 2 s, as revoking any device already does, and the next
+`kampr mcp` on that machine asks again.
 
-The node routes a request to a specific agent the way it routes hooks: by the process tree of the
-pane the MCP runs in. That lets a card say *which* Claude is asking ("Claude in kampr · ~/dev/kampr
-wants to run `make deploy` on .208"), and lets the herd group what each agent started.
+The grant card is routed the way hooks are: `kampr mcp` sends `KamprGrant` up the node's hooks
+socket, and the node finds the pane by the process tree of its pid. So the card lands on the
+terminal the asking Claude runs in, and says which machine and directory it is in. Phase 2 uses
+the same routing to say *which* Claude is asking to run what.
 
-**Every session an agent starts is labelled with its grant.** An agent always has full control of
-its own sessions. Sessions it didn't start, whether a person's herdr pane or another agent's run,
-are governed by the policy. Nothing here ever claims or resizes a pane: ADR 0015 holds unchanged.
+**Every session an agent starts is labelled with its grant.** The hub sets `grant` on `fleet.run`
+from the device it authenticated, and a peer takes the label only from its hub. An agent always
+has full control of its own sessions. Sessions it didn't start, whether a person's herdr pane or
+another agent's run, are governed by the policy. Nothing here ever claims or resizes a pane: ADR
+0015 holds unchanged.
 
 ## Policy: yolo to strict
 
-A grant's policy is a mode plus rules. The mode decides what happens when no rule matches.
+A grant's policy is a mode plus rules (`kampr-auth/src/grants.rs`, migration `0011_grants`). The
+hub reads it for every write the agent device makes, so a mode changed from the phone holds from
+the next request. A grant with no policy row is yolo.
 
-| Mode | Unmatched request |
+| Mode | Unmatched write |
 |---|---|
-| **yolo** | Allowed. Still audited, still visible in the herd, still revocable from the phone |
-| **ask new** | Allowed if it matches a node and cwd it has already been allowed; asks otherwise |
-| **ask each** | Asks for every start and every input to a session it didn't start; reads go through |
-| **read only** | Reads only: `ls`, `output`, `grep`. Everything else is refused without asking |
+| **yolo** ("Allow everything") | Allowed. Still audited, still visible in the herd, still revocable from the phone |
+| **ask new** ("Ask for new places") | Asks; an Allow writes a rule, so the same node and directory are not asked again |
+| **ask each** ("Ask every time") | Asks for every start, every input to a session it didn't start, and every other change |
+| **read only** ("Look only") | Refused without asking, its own runs included. Reads go through |
 
-Rules are coarse on purpose. A command-pattern allowlist looks precise and holds nothing:
-`bash -c`, a script file or `make` gets around it. The limits that do hold are:
+What is judged (`kampr-node/src/session/agents.rs`) is one of three actions:
 
-- **nodes:** all, or a list
-- **action:** read, start, input to own sessions, input to others' sessions, stop
-- **cwd roots** a start may use
-- **what it may start:** any command, or only named harnesses
-- **expiry:** a rule or the whole grant can lapse ("anything on .208 for 2 h")
+- **start:** `fleet.run`, on a node in a directory.
+- **input:** typing, pasting, answering or steering a pane the agent didn't start.
+- **manage:** any other change: closing, splitting or creating something that is not a run.
 
-An approval's **Always** writes a rule back into the grant: "always allow starts on .208 under
-~/dev/kob". The operator can also turn the mode up or down from the app at any time. That is the
-override. Yolo is just a mode, chosen per grant, with nothing nagging about it.
+Reads are never judged. An agent's own runs (`fleet.grant` is its name) are never judged either,
+short of read only. A `secret` question is refused in every mode, before the policy is read.
+
+A rule allows one action on one node, optionally under a directory root (`~` stands for the
+node's home, where a start that names no directory runs), optionally until an expiry. A start's
+rule covers its directory by whole path components, so `~/dev/kob` does not cover
+`~/dev/kobweb`. Input and manage rules cover their node, because the panes they name do not outlive
+the run that made them. Rules are coarse on purpose. A command-pattern allowlist looks precise and
+holds nothing: `bash -c`, a script file or `make` gets around it.
+
+An approval's **Always** writes a rule back into the grant. In ask new, a plain **Allow** does too.
+The operator turns the mode up or down from the Agents screen at any time. That is the override.
+Yolo is just a mode, chosen per grant, with nothing nagging about it.
 
 ## Approvals come to the phone
 
-An approval is a new card kind, published and answered through the same machinery as a Claude
-permission card (`hooks.rs`, docs/04): a `pending` card with an id, Allow / Always… / Deny, and
-`answer` routed back over the hub. The MCP tool call holds until the card is answered, the same way
-a held hook does. If the card isn't answered within a timeout (default 10 min), the call returns
-"not approved yet: the operator has not answered" so the agent can carry on with something else,
-not hang.
+An approval is not a pane's card. There is no pane to pin it to: the agent's run does not exist
+until it is allowed. Approvals live on the hub, in memory (`kampr-node/src/approvals.rs`), because
+they matter only while the agent that asked is still waiting, and a restart drops its socket too.
 
-Notifications need one new thing. **Today a push notification has no actions** (`sw.js` handles
-only `notificationclick`), so an approval would be a tap through to the card. Phase 2 adds action
-buttons: Allow and Deny on the notification itself, through Web Push `actions` in the browser and
-native actions in the Android app. A button answers by posting to the node with the device's
-token, so the service worker needs the token where it can read it. That is a threat-model
-decision for docs/08.
+1. The agent's write is refused with `approval_required`, whose `error` (and `managed` ack)
+   names the approval. Asking again for the same write waits on the same approval.
+2. The hub lists it in an `approvals` frame: every approval to a person's device, its own to an
+   agent. It pushes an `approval` notification to every full device, with Allow and Deny on it.
+3. A person answers with `approve` (allow, always or deny) from the herd's needs-you list, the
+   Agents screen or the notification. Only a full device may.
+4. `kampr mcp` sees its approval settle and sends the write again. An allow permits that exact
+   write once; an Always or ask-new allow writes the rule first, and leaves no permit behind it to
+   outlive the rule. A deny refuses the retry.
+5. Nobody answering for 10 minutes lapses it, and the tool tells the agent "not approved: the
+   operator has not answered, so nothing was done" rather than hanging.
+
+**A notification button opens the app, which answers over its own socket.** The service worker
+sends GETs only and never answers an approval (docs/08 §3.8). The button saves the operator finding
+the card, not the app opening.
 
 ## Setup and linking without files
 
-1. **Install.** The node page in the app gets "Add Kampr to Claude Code here", which runs
-   `claude mcp add --scope user kampr -- kampr mcp` on that node. This is the same offer-and-install
-   pattern as the Claude hooks. Doing it by hand is the same one line.
-2. **First use.** `kampr mcp` starts without a grant and asks the local node for one. The node
-   pushes a card: "Claude in ~/dev/kampr on dev wants to reach your herd", offering yolo / ask new /
-   ask each / read only, and Deny. The MCP's first tool call holds until it is answered (or
-   returns "waiting for the operator to approve this agent").
-3. **Approved.** The node mints the grant and hands its token to that `kampr mcp` over its local
-   socket. The token is stored in Kampr's own state, keyed by the grant, and is never written
-   anywhere the agent is told to read.
-4. **Managing it.** An **Agents** screen in the app lists grants, their mode, their rules and what
-   each has done recently (read from the audit log, which has no read API yet). That is where you
-   change a mode, delete a rule or revoke a grant.
+1. **Install.** `claude mcp add --scope user kampr -- kampr mcp` on the machine Claude runs on.
+   Or **Install Kampr MCP into Claude** from a node's menu in the app or the terminal client: the
+   `mcp.install` op runs that line on the node, as the node's user, with Claude found on the login
+   shell's PATH. `--agent Codex` names another harness on the card.
+2. **First use.** `kampr mcp` starts, reaches the hub with this machine's own credential (the
+   same resolution a bare `kampr` uses) and sends `KamprGrant`. The node puts a card on the pane
+   the agent runs in: "Claude in ~/dev/kampr on dev wants to reach your herd". Its options are the
+   four modes and Deny, so choosing how much to allow is the same press as allowing it. It is
+   Kampr's card, not Claude's, so it stays until somebody answers it. A tool call waits up to 10
+   minutes for it, as long as an approval waits, then tells the agent the operator has not
+   answered yet.
+3. **Allowed.** `kampr mcp` mints an `agent` pairing with the operator's credential, redeems it
+   as "Claude on dev", sets the chosen mode, and keeps the token in `client.toml` beside the machine's other device
+   tokens. The agent can read that file, and that is no new exposure: it could already read the
+   operator's own token there (§"What a grant is worth").
+4. **Managing it.** The **Agents** screen (Settings) lists each grant with its mode, its rules
+   (each deletable), its pending approvals and what it has done recently. It reads
+   `/api/grants` and `/api/audit`, full devices only. A grant is still a device, so it is revoked
+   from there or from Devices. The terminal client answers approvals and installs, and has no
+   Agents screen (docs/27).
 
 ## Threat model changes (docs/08)
 
-- A grant in yolo is a shell on every node in the mesh for whatever drives the agent. That includes
-  text the agent reads: output from a remote command can carry a prompt injection. Yolo accepts
-  that risk knowingly. The stricter modes exist to limit how far it reaches.
+- A grant in any mode is a shell on every node in the mesh as the node's user, for whatever drives
+  the agent, because the agent can mint itself a `full` device locally (§"What a grant is worth").
+  That includes text the agent reads: output from a remote command can carry a prompt injection.
+  The stricter modes narrow what a cooperating agent does by mistake; they do not stop a subverted
+  one.
 - Grants are devices, so revocation, expiry and the audit log already apply. Each MCP op is audited
   with its grant id and tool name.
-- Answering from a notification button means the service worker holds a token. That needs a
-  decision in docs/08.
+- Notification buttons open the app, which answers; the service worker never answers (§3.8).
 - A `secret` question is never answered by an agent, in any mode.
+
+## `waiting` on macOS
+
+The waiting check reads `/proc/<pid>/syscall`, `wchan` and `fd/0` (`kampr-keep/src/procs.rs`), and
+macOS has no `/proc`. Measured on the work Mac (macOS 27.2.1):
+
+- **The wait message is gone** (#721). `ps -o wchan` and `kinfo_proc` carry nothing, and thread
+  state reads the same for a tty read and a sleep.
+- **`/usr/bin/sample` names the blocking call** (#722), as the job's own user and on system
+  binaries: `read` for a job waiting on its tty, `__semwait_signal` under `nanosleep` for a
+  sleep. It does not say which fd, and it takes about a second.
+
+**Built** (`kampr-fleet/src/sampled.rs`): once a run on a Mac has been silent for a second, the
+ladder samples each process in it whose fd 0 is the run's own pty (libproc's answer for fd 0, the
+same pipeline guard as Linux's), once per silence. A thread parked in the read family is
+`waiting`; anything sampled and not reading is busy; nothing sampled leaves the old rungs, the
+screen's inference and `quiet`. A root job refuses `sample` as it refuses `/proc` on Linux.
+Ruled out: `DYLD_INSERT_LIBRARIES` (SIP strips it from system binaries, `sudo` among them),
+DTrace and Endpoint Security (root, SIP or an entitlement).
 
 ## Phases
 
-1. **`kampr mcp` in yolo.** `kampr_nodes`, `run`, `wait`, `output`, `grep`, `ls`, `send`,
-   `stop`. Grant role `agent`, approved by a card on first use. The waiting check moved into the
-   native keeper. Sessions labelled with their grant and listed under an Agents header in the herd. Live test: an agent on one node runs, waits on and greps a job on another through a hub.
-2. **Policy and approvals.** Modes, rules, the approval card, Always writing rules back, the
-   timeout. Notification actions.
-3. **The Agents screen and installing from the app.** The audit read API and per-grant activity.
-4. **`kampr_agent`.** Start a harness with a brief and wait for its `done`.
+1. **Built.** `kampr mcp` with the eight tools; role `agent`; the grant card on first use; runs
+   labelled with their grant and listed under Agents in both clients; the secret refusal; the
+   macOS waiting rung. The live test is `kampr-node/tests/it/mcp.rs`: an agent device on a hub
+   runs, answers, waits on, greps and stops a job on the peer behind it, over MCP itself.
+2. **Built.** Modes and rules, approvals on the hub with Allow / Always / Deny, `kampr mcp`
+   waiting and retrying, the 10 minute lapse, push with buttons. Tests:
+   `kampr-node/tests/it/approvals.rs` (through a hub, every mode), `mcp.rs` (a tool call held for
+   the operator, allowed and denied), `push.rs` (who an approval reaches).
+3. **Built.** The Agents screen, `/api/grants` and `/api/audit`, approvals in the herd's
+   needs-you list in both clients, and `mcp.install` from a node's menu.
+4. **Dropped: `kampr_agent`** (start a harness with a brief and wait for its `done`). An agent
+   with `kampr_run` and `kampr_send` already drives a Claude on another node: it starts one,
+   types into it and reads its output, and its `waiting` state says when it wants something. A
+   dedicated tool would add a second way to do the same thing.
+
+**Not in it:** a push notification for the grant card on first use (it shows on the pane and in
+the app); a grant per Claude session rather than per machine (a session label on each socket
+says which agent asked instead).
 
 ## Open questions
 
-- **How long agent history lasts.** A native session that exits 0 leaves the herd, and native history is
-  tmpfs (32 MiB per session) that a reboot clears. Agent runs probably need to stay greppable for
-  hours after they exit: a retention window per grant, or a run kept until the agent forgets it.
-- **Is a grant per Claude session or per machine?** Per session gives the best attribution, but
-  then each new Claude asks again. Per machine plus a per-session label is probably the default.
+- **How long agent history lasts.** A run is kept until the agent forgets it, but native history is
+  tmpfs that a reboot clears, and an agent that never calls `kampr_stop` leaves its runs listed.
+  A retention window per grant may be wanted once there are many.
+- **Is a grant per Claude session or per machine?** Per machine, with each socket's session label
+  on its approvals and audit lines. A grant per session would let modes differ between two
+  Claudes, at the cost of a card for every new Claude.
 - **Typing into a person's herdr pane.** It is allowed under ADR 0015, since input isn't a claim,
-  but it is the most surprising thing an agent can do. Should even yolo ask for it?
+  but it is the most surprising thing an agent can do. Yolo allows it; every other mode asks.

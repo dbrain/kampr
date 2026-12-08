@@ -20,5 +20,6 @@ pub fn slow(op: &str) -> bool {
             | "docker.shell"
             | "docker.adopt"
             | "docker.release"
+            | "mcp.install"
     )
 }

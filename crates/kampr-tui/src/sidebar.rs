@@ -434,7 +434,7 @@ fn terminals<Q: Fn(&str) -> Option<String>>(
         .panes
         .iter()
         .copied()
-        .filter(|p| crate::kind::has_terminal(p))
+        .filter(|p| crate::kind::on_desk(p))
         .collect();
     let (mut live, remembered): (Vec<&PaneEntry>, Vec<&PaneEntry>) = terminals
         .into_iter()

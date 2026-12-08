@@ -62,6 +62,8 @@ pub enum ManageError {
         op: String,
         code: String,
         message: String,
+        /// With `approval_required`: the approval to wait on before sending the op again.
+        approval: Option<String>,
     },
 }
 
@@ -88,6 +90,9 @@ pub struct State {
     /// opaque JSON: `1.6` and `"1.6"` both round-trip and a client reads either.
     pub prefs: BTreeMap<String, Value>,
     pub book: FleetBook,
+    /// Agent approvals as the node last listed them: every one for a person's device, its own
+    /// for an agent's (docs/28).
+    pub approvals: Vec<kampr_core::wire::Approval>,
     pub connected: bool,
     panes: HashMap<String, PaneState>,
     styles: StyleTable,
@@ -102,6 +107,7 @@ impl Default for State {
             herd: Herd::default(),
             prefs: BTreeMap::new(),
             book: FleetBook::default(),
+            approvals: Vec::new(),
             connected: false,
             panes: HashMap::new(),
             styles: StyleTable::default(),
@@ -165,6 +171,7 @@ impl Link {
 
 struct Inner {
     session: Session,
+    label: Option<String>,
     config: Policy,
     state: Mutex<State>,
     events: broadcast::Sender<Event>,
@@ -204,9 +211,19 @@ impl Client {
     }
 
     pub fn with_policy(session: Session, config: Policy) -> Self {
+        Self::build(session, config, None)
+    }
+
+    /// A client whose socket names its session `label` to the node (docs/28).
+    pub fn labelled(session: Session, label: Option<String>) -> Self {
+        Self::build(session, Policy::default(), label)
+    }
+
+    fn build(session: Session, config: Policy, label: Option<String>) -> Self {
         let (events, _) = broadcast::channel(config.event_capacity);
         let inner = Arc::new(Inner {
             session,
+            label,
             config,
             state: Mutex::new(State::default()),
             events,
@@ -281,6 +298,10 @@ impl Client {
     /// Text is what herdr's `pane.send_text` takes. Everything its key grammar rejects — Home,
     /// End, PageUp, PageDown, Insert, Delete — goes as its escape sequence through here rather
     /// than through [`Client::keys`] (probes #8/#9).
+    pub fn approve(&self, id: &str, decision: kampr_core::wire::Decision) -> bool {
+        self.send(json!({ "t": "approve", "id": id, "decision": decision }))
+    }
+
     pub fn input(&self, pane: &str, text: &str) -> bool {
         self.send(json!({ "t": "input", "pane": pane, "text": text }))
     }
@@ -449,6 +470,7 @@ impl Client {
                 op: ack.op,
                 code: ack.code.unwrap_or_default(),
                 message: ack.message.unwrap_or_default(),
+                approval: ack.approval,
             }),
         }
     }
@@ -597,6 +619,14 @@ impl Inner {
                 if let Ok(book) = serde_json::from_value::<FleetBook>(message) {
                     self.state.lock().expect("state").book = book;
                     self.emit(Event::Book);
+                }
+            }
+            "approvals" => {
+                if let Ok(items) =
+                    serde_json::from_value::<Vec<kampr_core::wire::Approval>>(message["items"].clone())
+                {
+                    self.state.lock().expect("state").approvals = items;
+                    self.emit(Event::Approvals);
                 }
             }
             "caps" => self.node_caps(message),
@@ -947,6 +977,7 @@ async fn supervise(inner: Arc<Inner>) {
         let dialled = dial::connect(
             &inner.session.origin,
             &inner.session.token,
+            inner.label.as_deref(),
             inner.config.connect_timeout,
         )
         .await;

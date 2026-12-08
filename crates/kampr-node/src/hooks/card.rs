@@ -1,5 +1,6 @@
 mod ask;
 mod elicit;
+mod grant;
 mod tool;
 
 use crate::pending::Pending;
@@ -21,6 +22,7 @@ enum Kind {
     Plan(tool::Plan),
     Ask(ask::Ask),
     Elicit(elicit::Elicit),
+    Grant(grant::Grant),
 }
 
 pub enum Pressed {
@@ -54,8 +56,22 @@ impl Card {
         }
     }
 
+    pub fn grant(event: &Value) -> Self {
+        Self {
+            kind: Kind::Grant(grant::Grant::of(event)),
+            by: None,
+        }
+    }
+
     pub fn elicits(&self) -> bool {
         matches!(self.kind, Kind::Elicit(_))
+    }
+
+    /// Whether the pane's own Claude dialog is this card: a subagent's is drawn nowhere on it
+    /// (#636), a form's end is told by ElicitationResult (#638), and a grant is Kampr's, not
+    /// Claude's, so it stays until somebody answers it.
+    pub fn tied(&self) -> bool {
+        !self.subagent() && !matches!(self.kind, Kind::Elicit(_) | Kind::Grant(_))
     }
 
     pub fn subagent(&self) -> bool {
@@ -100,12 +116,14 @@ impl Card {
             Kind::Plan(plan) => plan.view(),
             Kind::Ask(ask) => ask.view(),
             Kind::Elicit(elicit) => elicit.view(),
+            Kind::Grant(grant) => grant.view(),
         };
         view.kind = Some(match &self.kind {
             Kind::Tool(_) => PendingKind::Permission,
             Kind::Plan(_) => PendingKind::Plan,
             Kind::Ask(_) => PendingKind::Question,
             Kind::Elicit(_) => PendingKind::Form,
+            Kind::Grant(_) => PendingKind::Permission,
         });
         if let Some(by) = &self.by {
             view.header = Some(match view.header {
@@ -123,6 +141,7 @@ impl Card {
             Kind::Plan(plan) => plan.press(key, text),
             Kind::Ask(ask) => ask.press(key, text),
             Kind::Elicit(_) => Err(elicit::AT_THE_TERMINAL.into()),
+            Kind::Grant(grant) => grant.press(key, text),
         }
     }
 

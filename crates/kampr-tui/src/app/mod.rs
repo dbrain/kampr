@@ -1,4 +1,5 @@
 mod act;
+mod approvals;
 mod board;
 mod chrome;
 mod copy;

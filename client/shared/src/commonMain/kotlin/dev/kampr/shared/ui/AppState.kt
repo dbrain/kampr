@@ -55,7 +55,9 @@ import dev.kampr.shared.theme.codeFontOf
 import dev.kampr.shared.theme.modeOf
 import dev.kampr.shared.theme.terminalFontOf
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.ClientMsg
+import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.DockerAction
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
@@ -64,6 +66,7 @@ import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SplitDirection
 import dev.kampr.shared.wire.Wire
 import dev.kampr.shared.wire.talks
+import dev.kampr.shared.wire.waiting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -94,7 +97,7 @@ fun screenFor(tab: Tab): Screen = when (tab) {
 }
 
 fun tabFor(screen: Screen): Tab = when (screen) {
-    Screen.Setup, Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
+    Screen.Setup, Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
     Screen.Fleet -> Tab.Fleet
     Screen.Herd, Screen.Mosaic, is Screen.Pane -> Tab.Herd
 }
@@ -116,6 +119,10 @@ sealed interface Screen {
     data class Pane(val paneId: String, val view: PaneView, val from: Screen = Herd) : Screen
     data object Setup : Screen
     data object Devices : Screen
+
+    // The agent devices this node has granted (docs/28): how far each may go unasked, what it has
+    // been allowed for good, and what it has done.
+    data object Agents : Screen
     data object Appearance : Screen
     data object Notifications : Screen
     data object Keyboard : Screen
@@ -139,13 +146,13 @@ enum class ActionStart { Rename, Close }
 
 // One field carried both endings and one strip painted both, so a refusal arrived in the colour
 // of a success — which on the screen about credentials is the worst version of getting it wrong.
-data class PasskeyNote(val message: String, val refused: Boolean)
+data class Note(val message: String, val refused: Boolean, val code: String)
 
 // Backing out of the system sheet is a decision, not a failure to report.
-fun passkeyNoteOf(outcome: PasskeyOutcome): PasskeyNote? = when (outcome) {
+fun passkeyNoteOf(outcome: PasskeyOutcome): Note? = when (outcome) {
     PasskeyOutcome.Cancelled -> null
-    is PasskeyOutcome.Refused -> PasskeyNote(outcome.reason, refused = true)
-    is PasskeyOutcome.Enrolled -> PasskeyNote("Passkey enrolled. This device now signs in with it.", refused = false)
+    is PasskeyOutcome.Refused -> Note(outcome.reason, refused = true, PASSKEY)
+    is PasskeyOutcome.Enrolled -> Note("Passkey enrolled. This device now signs in with it.", refused = false, PASSKEY)
 }
 
 private const val KEY_THEME = "theme"
@@ -171,6 +178,8 @@ private const val RECENT_ADDRESSES = 5
 // an *unrelated* patch may land in front of the one carrying the pane, and the cost of overrunning
 // it is that the operator lands on the herd, which is where they were.
 private const val CREATE_OPEN_WINDOW_MS = 15_000.0
+private const val MCP_INSTALL = "mcp-install:"
+private const val PASSKEY = "passkey"
 
 // A node from before 0.1.119 keeps no sessions and does not say `native`, so its + makes the
 // workspace it always did: a herd is upgraded a host at a time.
@@ -309,7 +318,7 @@ class AppState(
 
     val passkeysUsable: Boolean get() = passkeys.available
 
-    var passkeyNote: PasskeyNote? by mutableStateOf(null)
+    var note: Note? by mutableStateOf(null)
         private set
 
     // Everything time-shaped here compares the node's clock against this device's: a pane's age is
@@ -422,8 +431,8 @@ class AppState(
         pairingError = null
     }
 
-    fun dismissPasskeyNote() {
-        passkeyNote = null
+    fun dismissNote() {
+        note = null
     }
 
     // Enrolling from an already-paired device: the node mints a second device around the new
@@ -435,7 +444,7 @@ class AppState(
             if (outcome is PasskeyOutcome.Enrolled) {
                 adopt(target.copy(token = outcome.enrolment.token), outcome.enrolment.deviceId)
             }
-            passkeyNote = passkeyNoteOf(outcome)
+            note = passkeyNoteOf(outcome)
         }
     }
 
@@ -616,6 +625,44 @@ class AppState(
 
     fun manage(op: ManageOp) {
         connection.manage(op)
+    }
+
+    fun approvalsWaiting(nowMillis: Double): List<Approval> = if (store.decides) store.approvals.value.waiting(nowMillis) else emptyList()
+
+    fun decide(id: String, decision: Decision) {
+        if (store.decides) connection.send(ClientMsg.Approve(id, decision))
+    }
+
+    // A notification's answer, held until there is a socket to say it on and a role to say it with.
+    private var linkedAnswer: Pair<String, Decision>? = null
+
+    fun followApproval(id: String, decision: Decision?) {
+        if (decision == null) return go(Screen.Agents)
+        linkedAnswer = id to decision
+        answerLinked()
+    }
+
+    private fun answerLinked() {
+        val (id, decision) = linkedAnswer ?: return
+        if (store.status.value !is ConnectionStatus.Live) return
+        linkedAnswer = null
+        decide(id, decision)
+    }
+
+    // Off the loop on the node and seconds long, so the answer is caught by its rid rather than by
+    // whatever is in front of the operator when it lands.
+    fun installMcp(nodeId: String) {
+        if (!store.canManage || !store.decides) return
+        connection.send(ClientMsg.Manage(ManageOp.McpInstall(nodeId), MCP_INSTALL + nodeId))
+    }
+
+    private fun mcpInstalled(ack: ServerMsg.Managed) {
+        if (ack.op != ManageOp.McpInstall.OP || ack.rid?.startsWith(MCP_INSTALL) != true) return
+        note = when {
+            !ack.ok -> Note(ack.message ?: "Kampr MCP was not installed.", refused = true, ack.op)
+            ack.installed == false -> Note("Already installed", refused = false, ack.op)
+            else -> Note("Installed", refused = false, ack.op)
+        }
     }
 
     // The + beside a machine. There is no sheet in front of this one, so the two things a sheet
@@ -1027,6 +1074,7 @@ class AppState(
                     resumes.disconnected()
                 } else {
                     askResumes(store.herd.value)
+                    answerLinked()
                 }
             }
         }
@@ -1049,6 +1097,7 @@ class AppState(
         scope.launch { store.managed.collect { ack -> ack?.let(::quickSessionAcked) } }
         scope.launch { store.acks.collect(containers::acked) }
         scope.launch { store.acks.collect(resumes::acked) }
+        scope.launch { store.acks.collect(::mcpInstalled) }
     }
 }
 

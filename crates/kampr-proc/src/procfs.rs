@@ -110,6 +110,10 @@ impl Table for Procfs {
         Some(pairs(raw.split(|b| *b == 0).map(<[u8]>::to_vec)))
     }
 
+    fn stdin(&self, pid: u32) -> Option<PathBuf> {
+        std::fs::read_link(self.dir(pid).join("fd/0")).ok()
+    }
+
     fn open_files(&self, pid: u32) -> Option<Vec<PathBuf>> {
         let fds = std::fs::read_dir(self.dir(pid).join("fd")).ok()?;
         Some(

@@ -52,8 +52,11 @@ async-trait.workspace = true
 [dev-dependencies]
 # Only the fake muffit daemon serves a websocket through axum; the node serves its own through yawc.
 axum = { workspace = true, features = ["ws"] }
+kampr-client = { path = "../kampr-client" }
+kampr-mcp = { path = "../kampr-mcp" }
 kampr-testkit = { path = "../kampr-testkit" }
 libc.workspace = true
+rmcp = { workspace = true, features = ["client"] }
 async-trait.workspace = true
 flate2.workspace = true
 getrandom.workspace = true

@@ -94,6 +94,7 @@ pub struct NewSession {
     pub rows: u16,
     pub env: Vec<(String, String)>,
     pub cohort: Option<String>,
+    pub grant: Option<String>,
     /// A workspace id, as `resolve_workspace` or `new_workspace` answered it.
     pub workspace: Option<String>,
     pub container: Option<String>,
@@ -232,6 +233,7 @@ impl NativeProvider {
             spec.env.push((key.clone(), value.clone()));
         }
         spec.cohort = new.cohort;
+        spec.grant = new.grant;
         spec.workspace = new.workspace;
         spec.container = new.container;
         let token = resume::issue(self.inner.config.resume.as_ref(), &mut spec);

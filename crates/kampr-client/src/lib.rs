@@ -21,6 +21,7 @@ pub mod dial;
 pub mod fleet;
 pub mod frames;
 pub mod herd;
+pub mod hooks;
 pub mod pair;
 pub mod pane;
 mod pastes;
@@ -35,7 +36,7 @@ pub use frames::{
     Pending, PendingField, PendingOption, Role, Security, SessionCaps,
 };
 pub use herd::{Gone, Herd, NodeGroup};
-pub use pair::{Minted, PairError, Paired, mint, pair};
+pub use pair::{Minted, PairError, Paired, Redeemed, mint, pair, redeem, set_grant_mode};
 pub use pane::PaneState;
-pub use profile::{ClientConfig, Profile};
+pub use profile::{AgentGrant, ClientConfig, Profile};
 pub use resolve::{HubOffer, ResolveError, Resolved, Session, Via, hostname, resolve};

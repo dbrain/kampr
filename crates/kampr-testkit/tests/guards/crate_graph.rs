@@ -78,6 +78,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("kampr-tui", &["kampr-client", "kampr-core", "kampr-term"]),
+    ("kampr-mcp", &["kampr-client", "kampr-core", "kampr-term"]),
     (
         "kampr-cli",
         &[
@@ -88,6 +89,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "kampr-fleet",
             "kampr-herdr",
             "kampr-keep",
+            "kampr-mcp",
             "kampr-mesh",
             "kampr-native",
             "kampr-node",

@@ -1,3 +1,4 @@
+mod agents;
 mod chunked_paste;
 mod lanes;
 pub(crate) mod managing;
@@ -124,6 +125,7 @@ const MAX_READ_AT_BYTES: usize = 64;
 /// here, which a guard test holds.
 const RECHECKED: &[&str] = &[
     "manage",
+    "approve",
     "input",
     "input.unqueue",
     "paste",
@@ -151,7 +153,7 @@ const SUB_PAGE: usize = 200;
 /// reached by a narrower query rather than by a longer frame.
 const CONVO_MATCHES: usize = 50;
 
-const CLIENT_VERBS: [&str; 23] = [
+const CLIENT_VERBS: [&str; 24] = [
     "watch",
     "unwatch",
     "answer.submit",
@@ -175,12 +177,30 @@ const CLIENT_VERBS: [&str; 23] = [
     "done.read",
     "resync",
     "ping",
+    "approve",
 ];
 
-pub async fn run(socket: kampr_mesh::ws::ServerSocket, node: Arc<Node>, device: Device, peer: String) {
+/// `label` is what an agent calls this socket's session (docs/28).
+pub async fn run(
+    socket: kampr_mesh::ws::ServerSocket,
+    node: Arc<Node>,
+    device: Device,
+    peer: String,
+    label: Option<String>,
+) {
     let (link, heard) = kampr_mesh::ws::split(socket);
     let (out, incoming) = link.split();
-    run_on_watched(out, incoming, node, device, peer, Caller::Client, Some(heard)).await;
+    run_on_watched(
+        out,
+        incoming,
+        node,
+        device,
+        peer,
+        label,
+        Caller::Client,
+        Some(heard),
+    )
+    .await;
 }
 
 /// One client session, over any framed link.
@@ -203,7 +223,7 @@ pub async fn run_on<O: Outgoing, I: Incoming>(
     peer: String,
     caller: Caller,
 ) {
-    run_on_watched(out, incoming, node, device, peer, caller, None).await;
+    run_on_watched(out, incoming, node, device, peer, None, caller, None).await;
 }
 
 /// [`run_on`], plus the liveness half for a transport that can be lied to.
@@ -234,6 +254,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     node: Arc<Node>,
     device: Device,
     peer: String,
+    label: Option<String>,
     caller: Caller,
     heard: Option<Arc<kampr_mesh::Heard>>,
 ) {
@@ -294,6 +315,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         wire: wire.clone(),
         device,
         peer,
+        label,
         caller,
         panes: HashMap::new(),
         conversations: crate::conversations::Conversations::default(),
@@ -324,6 +346,8 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     // the desktop looking at the same node right now — not at its next connection.
     let mut book_rx = node.subscribe_book();
     book_rx.borrow_and_update();
+    let mut approvals_rx = node.approvals.subscribe();
+    approvals_rx.borrow_and_update();
 
     let mut lost = crate::lost::LostFeed::subscribe(&node);
     let mut links = node.subscribe_herd();
@@ -381,6 +405,12 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                     break;
                 }
                 session.publish_book().await;
+            }
+            changed = approvals_rx.changed(), if session.caller != Caller::Hub => {
+                if changed.is_err() {
+                    break;
+                }
+                session.publish_approvals();
             }
             lost = lost.recv() => session.lost(&lost),
             changed = links.changed() => {
@@ -643,6 +673,7 @@ struct Session {
     wire: Arc<Wire>,
     device: Device,
     peer: String,
+    label: Option<String>,
     caller: Caller,
     panes: HashMap<String, PaneHandle>,
     /// The conversations this socket has open, by the pane it watches them under.
@@ -736,6 +767,9 @@ impl Session {
         self.wire.send(&herd.message());
         self.wire.send_json(&self.stored_prefs().await);
         self.publish_book().await;
+        if self.caller != Caller::Hub {
+            self.publish_approvals();
+        }
         self.audit("session.opened", None, None);
     }
 
@@ -771,6 +805,15 @@ impl Session {
     /// `readonly` receives every server → client message and is refused every write. The refusal
     /// is here rather than at the transport, so a read-only device keeps its stream.
     fn may_write(&self, verb: &str, pane: Option<&str>) -> bool {
+        if self.device.role == Role::Agent && pane.is_some_and(|p| self.asks_for_a_secret(p)) {
+            self.audit_refused(verb, pane, ErrorCode::NotWriter, json!({ "secret": true }));
+            self.wire.error(
+                ErrorCode::NotWriter,
+                "this pane is asking for a password, which only a person may type (docs/28)",
+                pane,
+            );
+            return false;
+        }
         if self.device.role.writes() {
             return true;
         }
@@ -778,6 +821,12 @@ impl Session {
         self.wire
             .error(ErrorCode::NotWriter, "this device is read-only", pane);
         false
+    }
+
+    fn asks_for_a_secret(&self, pane: &str) -> bool {
+        let herd = self.node.herd();
+        let asked = herd.pane(pane).and_then(|p| p.fleet.as_ref()?.question.as_ref());
+        asked.is_some_and(|q| q.shape == kampr_core::question::Shape::Secret)
     }
 
     /// A device that is refused used to leave no trace at all — not what it tried, not on what,
@@ -903,6 +952,13 @@ impl Session {
     }
 
     async fn run_msg(&mut self, msg: ClientMsg) {
+        if self.device.role == Role::Agent
+            && let Some(frame) = self.agent_frame_write(&msg)
+            && let Err(refusal) = self.judge_agent(frame.write).await
+        {
+            self.refused_frame(frame.verb, &frame.pane, refusal);
+            return;
+        }
         match msg {
             ClientMsg::Watch {
                 pane,
@@ -986,6 +1042,7 @@ impl Session {
             ClientMsg::ConvoSuggest { pane, kind, query } => self.convo_suggest(&pane, kind, &query),
             ClientMsg::DoneRead { pane, at } => self.done_read(&pane, at).await,
             ClientMsg::Resync => self.resync().await,
+            ClientMsg::Approve { id, decision } => self.approve(&id, decision).await,
             ClientMsg::Ping { n } => {
                 self.wire.send(&ServerMsg::Pong { n });
             }
@@ -2683,12 +2740,32 @@ impl Session {
             );
             return;
         }
+        // Only the hub knows the device behind a relayed op, so a peer takes its word and nobody
+        // else's.
+        if self.caller != Caller::Hub {
+            op.grant = (self.device.role == Role::Agent).then(|| self.device.name.clone());
+            raw["grant"] = json!(op.grant);
+        }
+        if self.device.role == Role::Agent
+            && let Some(write) = self.agent_op_write(&op)
+            && let Err(refusal) = self.judge_agent(write).await
+        {
+            self.refused_op(&op, rid.as_ref(), refusal);
+            return;
+        }
         // Read-only and polled every 3 s while a sheet is open (docs/19), so not audited.
         if op.op != "docker.detail" {
             // `op` and a label say that something ran. `cwd`, `env`, `args`, `path` and `branch`
             // are what it ran, where, and against which tree — which is the whole question the
             // log exists to answer.
             self.audit("manage", op.at.as_deref(), Some(manage_detail(&op)));
+        }
+        if op.op == crate::mcp_install::OP {
+            let (node, asked) = (self.node.clone(), op.clone());
+            self.answer_later(op, rid, async move {
+                crate::mcp_install::served(&node, &asked, raw).await
+            });
+            return;
         }
         if crate::docker::off_the_loop(&op.op) {
             let (node, asked) = (self.node.clone(), op.clone());
@@ -3198,6 +3275,7 @@ fn wire_role(role: Role) -> kampr_core::wire::Role {
     match role {
         Role::Full => kampr_core::wire::Role::Full,
         Role::Readonly => kampr_core::wire::Role::Readonly,
+        Role::Agent => kampr_core::wire::Role::Agent,
     }
 }
 

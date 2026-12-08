@@ -218,6 +218,20 @@ enum Command {
         #[arg(long)]
         socket: std::path::PathBuf,
     },
+    /// Serve the herd to an agent over MCP on stdio: `claude mcp add --scope user kampr -- kampr mcp`
+    Mcp {
+        #[command(flatten)]
+        dirs: Dirs,
+        /// Who the operator's card says is asking
+        #[arg(long, default_value = "Claude")]
+        agent: String,
+        /// The node's hooks socket, which shows the operator the card that grants this agent
+        #[arg(long, env = "KAMPR_HOOK_SOCKET", default_value = "default")]
+        socket: std::path::PathBuf,
+        /// What the operator's approvals call this agent [default: the directory it runs in]
+        #[arg(long, env = "KAMPR_SESSION")]
+        session: Option<String>,
+    },
     /// What a hub runs on this machine over ssh
     #[command(hide = true)]
     Hosted {
@@ -327,6 +341,11 @@ enum ServiceAction {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.command.as_ref().is_some_and(Command::only_prints) {
+        // Rust ignores SIGPIPE, so a listing piped into `head` panics on its next line instead of
+        // stopping. Only here: a node or keeper must answer a closed socket or PTY with an error.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     // Before the runtime exists: a keeper is one thread that re-execs itself (docs/17 §1), and an
     // attach takes its terminal's signals for itself.
     match cli.command {
@@ -358,6 +377,22 @@ fn main() -> Result<()> {
         }) => peer_stdio::run(&dirs),
         Some(Command::Hosted { dirs, check }) => hosted::run(&dirs, check),
         _ => run(cli),
+    }
+}
+
+impl Command {
+    fn only_prints(&self) -> bool {
+        matches!(
+            self,
+            Command::Ls { .. }
+                | Command::Url { .. }
+                | Command::Ssh {
+                    action: SshAction::List { .. }
+                }
+                | Command::Mesh {
+                    action: MeshAction::List { .. }
+                }
+        )
     }
 }
 
@@ -507,6 +542,22 @@ async fn run(cli: Cli) -> Result<()> {
                 ssh::remove(&dirs.config(), dirs.state_override(), &name).await
             }
         },
+        Command::Mcp {
+            dirs,
+            agent,
+            socket,
+            session,
+        } => {
+            let cwd = std::env::current_dir()?.display().to_string();
+            let asking = kampr_mcp::Asking {
+                socket: hook::named(&socket)?,
+                agent,
+                host: kampr_client::hostname(),
+                session: session.unwrap_or_else(|| kampr_core::naming::home_relative(&cwd).into_owned()),
+                cwd,
+            };
+            kampr_mcp::serve(dirs.config(), dirs.state_dir.clone(), asking).await
+        }
         Command::Update { dirs, check, version } => {
             update::run(
                 &dirs.config(),

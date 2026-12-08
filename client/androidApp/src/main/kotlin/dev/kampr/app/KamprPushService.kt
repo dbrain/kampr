@@ -34,6 +34,7 @@ class KamprPushService : PushService() {
         val title = note?.text("title") ?: "An agent needs you"
         val body = note?.text("body") ?: "Open Kampr to see which"
         val pane = note?.text("pane")
+        val approval = note?.text("approval")
         // Nothing outstanding: everything this device was shown of this kind has been dealt with
         // somewhere else — at the desk, in the TUI, on another phone. Taking it down is the whole
         // point of the payload, and it is the one case that shows nothing at all.
@@ -46,8 +47,8 @@ class KamprPushService : PushService() {
         }
         // Likewise `alert`: absent means v1, and v1 was always news.
         when (note?.optBoolean("alert", true) != false) {
-            true -> postAgentNotification(applicationContext, kind, title, body, pane)
-            false -> postAgentResync(applicationContext, kind, title, body, pane)
+            true -> postAgentNotification(applicationContext, kind, title, body, pane, approval)
+            false -> postAgentResync(applicationContext, kind, title, body, pane, approval)
         }
     }
 

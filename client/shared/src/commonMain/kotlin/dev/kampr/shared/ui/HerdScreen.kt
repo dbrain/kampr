@@ -53,6 +53,7 @@ fun HerdPortrait(
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
+    asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
     val groups = herd.tree()
@@ -75,9 +76,9 @@ fun HerdPortrait(
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 11.dp))
             }
-            if (triage.isNotEmpty()) {
+            if (triage.isNotEmpty() || asks.waiting.isNotEmpty()) {
                 Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                    TriageList(triage, compact = false, onOpen = onOpenPane, onApprove = onApprove, onDismiss = onDismiss)
+                    TriageList(triage, compact = false, onOpen = onOpenPane, onApprove = onApprove, onDismiss = onDismiss, asks = asks)
                 }
             }
             if (groups.isEmpty()) {
@@ -122,6 +123,7 @@ fun HerdLandscape(
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
+    asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
     val groups = herd.tree()
@@ -141,12 +143,13 @@ fun HerdLandscape(
                     PaletteAction(LANDSCAPE_TOUCH)
                 }
                 Box(Modifier.weight(1f))
-                if (triage.isNotEmpty()) {
+                val waiting = triage.size + asks.waiting.size
+                if (waiting > 0) {
                     StatusBadge(
-                        if (triage.size > 1) "Needs you · ${triage.size}" else "Needs you",
+                        if (waiting > 1) "Needs you · $waiting" else "Needs you",
                         tokens.color.blocked,
                         tokens.color.blockedBg,
-                        label = if (triage.size > 1) "${triage.size} agents need you" else "One agent needs you",
+                        label = if (waiting > 1) "$waiting agents need you" else "One agent needs you",
                     )
                 }
             }
@@ -171,9 +174,9 @@ fun HerdLandscape(
                     ) {
                         for (column in columns) {
                             Column(Modifier.width(plan.width)) {
-                                if (column === columns.first() && triage.isNotEmpty()) {
+                                if (column === columns.first() && (triage.isNotEmpty() || asks.waiting.isNotEmpty())) {
                                     Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-                                        TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss)
+                                        TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss, asks = asks)
                                     }
                                 }
                                 for (group in column) {
@@ -235,6 +238,7 @@ fun HerdSidebar(
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
+    asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
     val groups = herd.tree()
@@ -303,9 +307,9 @@ fun HerdSidebar(
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             }
-            if (triage.isNotEmpty()) {
+            if (triage.isNotEmpty() || asks.waiting.isNotEmpty()) {
                 Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
-                    TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss)
+                    TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss, asks = asks)
                 }
             }
             if (groups.isEmpty()) {

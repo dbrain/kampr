@@ -29,6 +29,7 @@ fn pane(node_id: &str, id: &str, fleet: Option<FleetEntry>) -> PaneEntry {
 fn fleet(cohort: &str, state: &str) -> FleetEntry {
     FleetEntry {
         cohort: cohort.to_string(),
+        grant: None,
         command: "pacman -Syu".to_string(),
         state: state.to_string(),
         question: None,

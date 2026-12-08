@@ -140,7 +140,7 @@ impl Watch {
             let (done, trying) = oneshot::channel();
             let hub = route.hub.clone();
             tokio::spawn(async move {
-                let dialled = kampr_client::dial::connect(&hub.origin, &hub.token, DIAL)
+                let dialled = kampr_client::dial::connect(&hub.origin, &hub.token, None, DIAL)
                     .await
                     .map(drop);
                 let _ = done.send(dialled);

@@ -12,6 +12,10 @@ client answer.submit .id: string
 client answer.submit .pane: string
 client answer.submit .t: string
 client answer.submit : object
+client approve .decision: string
+client approve .id: string
+client approve .t: string
+client approve : object
 client convo.act .action: string
 client convo.act .args: object
 client convo.act .pane: string
@@ -118,6 +122,21 @@ client watch .reflow: object
 client watch .scrollback: bool
 client watch .t: string
 client watch : object
+server approvals .items: array
+server approvals .items[].action: string
+server approvals .items[].at: integer
+server approvals .items[].cwd: string
+server approvals .items[].expires_at: integer
+server approvals .items[].grant: string
+server approvals .items[].id: string
+server approvals .items[].node: string
+server approvals .items[].pane: string
+server approvals .items[].session: string
+server approvals .items[].state: string
+server approvals .items[].summary: string
+server approvals .items[]: object
+server approvals .t: string
+server approvals : object
 server claude.hooks .ask: bool
 server claude.hooks .pane: string
 server claude.hooks .project: string
@@ -436,6 +455,7 @@ server convo.turn .turns[].kind: string
 server convo.turn .turns[].role: string
 server convo.turn .turns[]: object
 server convo.turn : object
+server error .approval: string
 server error .code: string
 server error .message: string
 server error .node: string
@@ -573,6 +593,7 @@ server herd .panes[].fleet.blind: bool
 server herd .panes[].fleet.cohort: string
 server herd .panes[].fleet.command: string
 server herd .panes[].fleet.exit_code: integer
+server herd .panes[].fleet.grant: string
 server herd .panes[].fleet.question.context: array
 server herd .panes[].fleet.question.context[]: string
 server herd .panes[].fleet.question.inferred: bool
@@ -702,6 +723,7 @@ server herd.patch .added.panes[].fleet.blind: bool
 server herd.patch .added.panes[].fleet.cohort: string
 server herd.patch .added.panes[].fleet.command: string
 server herd.patch .added.panes[].fleet.exit_code: integer
+server herd.patch .added.panes[].fleet.grant: string
 server herd.patch .added.panes[].fleet.question.context: array
 server herd.patch .added.panes[].fleet.question.context[]: string
 server herd.patch .added.panes[].fleet.question.inferred: bool
@@ -830,6 +852,7 @@ server herd.patch .changed.panes[].fleet.blind: bool
 server herd.patch .changed.panes[].fleet.cohort: string
 server herd.patch .changed.panes[].fleet.command: string
 server herd.patch .changed.panes[].fleet.exit_code: integer
+server herd.patch .changed.panes[].fleet.grant: string
 server herd.patch .changed.panes[].fleet.question.context: array
 server herd.patch .changed.panes[].fleet.question.context[]: string
 server herd.patch .changed.panes[].fleet.question.inferred: bool

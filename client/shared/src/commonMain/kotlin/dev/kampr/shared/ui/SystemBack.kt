@@ -20,7 +20,7 @@ internal fun backTarget(screen: Screen, breakpoint: Breakpoint, paired: Boolean)
 
     Screen.Mosaic, Screen.Fleet -> Screen.Herd
 
-    Screen.Devices, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Screen.Setup
+    Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Screen.Setup
 
     Screen.Setup -> Screen.Herd.takeIf { paired }
 

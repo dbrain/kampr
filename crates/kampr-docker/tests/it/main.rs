@@ -101,6 +101,18 @@ async fn an_oom_kill_says_so() {
     panic!("the daemon never reported an OOM in four 16m kills");
 }
 
+/// A listing can show a container running before the event stream has journalled its start.
+async fn until_journalled(directory: &Directory, id: &str) {
+    let deadline = tokio::time::Instant::now() + SOON;
+    while directory.events_of(id, 1).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{id}'s start was never journalled"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_node_that_was_away_reads_what_it_missed_from_where_it_stopped() {
     if !available() {
@@ -112,14 +124,7 @@ async fn a_node_that_was_away_reads_what_it_missed_from_where_it_stopped() {
     until_up(&first).await;
     let marker = Container::run(&["--", "sleep 600"]);
     let entry = until(&first, &marker.0, |c| c.state == "running").await;
-    let deadline = tokio::time::Instant::now() + SOON;
-    while first.events_of(&entry.id, 1).is_empty() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the marker's start was never journalled"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until_journalled(&first, &entry.id).await;
     drop(first);
 
     let missed = Container::run(&["--", "exit 5"]);
@@ -144,6 +149,7 @@ async fn a_detail_reads_logs_stats_env_and_the_journal() {
         "echo hello-kt; echo oops >&2; sleep 600",
     ]);
     let entry = until(&directory, &running.0, |c| c.state == "running").await;
+    until_journalled(&directory, &entry.id).await;
     let detail = kampr_docker::detail(&directory, &entry.id).await.unwrap();
     assert_eq!(detail["name"], running.0.as_str());
     assert!(

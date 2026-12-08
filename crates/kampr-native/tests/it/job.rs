@@ -67,6 +67,7 @@ async fn shell() -> (Root, NativeProvider, String) {
             rows: 24,
             env: vec![("PS1".into(), "$ ".into()), ("ENV".into(), "/dev/null".into())],
             cohort: None,
+            grant: None,
             workspace: None,
             container: None,
         })
@@ -174,6 +175,7 @@ async fn a_session_carries_the_hook_environment_the_node_sets() {
             rows: 24,
             env: vec![],
             cohort: None,
+            grant: None,
             workspace: None,
             container: None,
         })

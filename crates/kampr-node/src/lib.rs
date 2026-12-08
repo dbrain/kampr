@@ -6,6 +6,7 @@
 //! connection, because the protocol only promises id stability for the life of a socket.
 
 pub mod adopt;
+pub mod approvals;
 mod arrange;
 pub mod assetlinks;
 pub mod assets;
@@ -25,6 +26,7 @@ pub mod forwarded;
 pub mod fs;
 pub mod git;
 mod git_worktrees;
+mod grants_api;
 pub mod herd;
 mod herd_files;
 pub mod holds;
@@ -33,6 +35,7 @@ pub mod http;
 pub mod installer;
 pub mod lost;
 pub mod manage;
+pub mod mcp_install;
 pub mod mesh;
 pub mod muffit;
 pub mod names;

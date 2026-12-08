@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
@@ -183,5 +184,24 @@ class ConnectPanelTest {
         }
         onNodeWithContentDescription("Node address").assertExists()
         onNodeWithContentDescription("Connect to this node").assertExists()
+    }
+
+    // A scanned unlock link leaves only the origin in the field: the secret is held apart, and the
+    // panel is the one place that can say so before the first dial from outside proves it.
+    @Test
+    fun aScannedGateIsHeldAndSaidAndGoesOutOnTheTap() = runComposeUiTest {
+        val gated = Endpoint("https://kampr.example.com", gate = "q3J9xV0bT6kZ2mWn8pLr4sYc1dEf7gHa")
+        var dialled: Endpoint? = null
+        setContent {
+            Bars {
+                Box(Modifier.size(420.dp, 900.dp)) {
+                    ConnectPanel(gated, null, { dialled = it })
+                }
+            }
+        }
+        onNodeWithText("Through its gate", substring = true).assertExists()
+        onNodeWithContentDescription("Connect to this node").performClick()
+        waitForIdle()
+        assertEquals(gated, dialled)
     }
 }

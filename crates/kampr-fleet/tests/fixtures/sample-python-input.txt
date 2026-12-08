@@ -1,0 +1,50 @@
+Call graph:
+    86 Thread_18592274   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 86 start  (in dyld) + 6652  [0x18569e054]
+    +   86 Py_BytesMain  (in Python3) + 44  [0x104dec368]
+    +     86 ???  (in Python3)  load address 0x104c78000 + 0x1742c4  [0x104dec2c4]
+    +       86 Py_RunMain  (in Python3) + 516  [0x104debb70]
+    +         86 PyRun_SimpleStringFlags  (in Python3) + 64  [0x104dcf318]
+    +           86 PyRun_StringFlags  (in Python3) + 152  [0x104dcf40c]
+    +             86 ???  (in Python3)  load address 0x104c78000 + 0x158184  [0x104dd0184]
+    +               86 PyEval_EvalCode  (in Python3) + 80  [0x104d8c8ac]
+    +                 86 ???  (in Python3)  load address 0x104c78000 + 0x11c028  [0x104d94028]
+    +                   86 _PyEval_EvalFrameDefault  (in Python3) + 17440  [0x104d90d94]
+    +                     86 ???  (in Python3)  load address 0x104c78000 + 0x11b2d0  [0x104d932d0]
+    +                       86 ???  (in Python3)  load address 0x104c78000 + 0x8671c  [0x104cfe71c]
+    +                         86 ???  (in Python3)  load address 0x104c78000 + 0x111ad0  [0x104d89ad0]
+    +                           86 PyOS_Readline  (in Python3) + 232  [0x104c98b00]
+    +                             86 ???  (in Python3)  load address 0x104c78000 + 0x20924  [0x104c98924]
+    +                               86 fgets  (in libsystem_c.dylib) + 208  [0x1857a6ed0]
+    +                                 86 __srefill1  (in libsystem_c.dylib) + 36  [0x185794230]
+    +                                   86 _sread  (in libsystem_c.dylib) + 32  [0x18579429c]
+    +                                     86 __sread  (in libsystem_c.dylib) + 24  [0x1857b780c]
+    +                                       86 __read_nocancel  (in libsystem_kernel.dylib) + 8  [0x18572cc28]
+    86 Thread_18592284
+      86 thread_start  (in libsystem_pthread.dylib) + 8  [0x18576ac28]
+        86 _pthread_start  (in libsystem_pthread.dylib) + 116  [0x18576fa3c]
+          86 ???  (in Python3)  load address 0x104c78000 + 0x164fc0  [0x104ddcfc0]
+            86 ???  (in Python3)  load address 0x104c78000 + 0x1b590c  [0x104e2d90c]
+              86 ???  (in Python3)  load address 0x104c78000 + 0x43d2c  [0x104cbbd2c]
+                86 ???  (in Python3)  load address 0x104c78000 + 0x41b6c  [0x104cb9b6c]
+                  86 _PyEval_EvalFrameDefault  (in Python3) + 15412  [0x104d905a8]
+                    86 ???  (in Python3)  load address 0x104c78000 + 0x11b2d0  [0x104d932d0]
+                      86 ???  (in Python3)  load address 0x104c78000 + 0x41b6c  [0x104cb9b6c]
+                        86 _PyEval_EvalFrameDefault  (in Python3) + 15412  [0x104d905a8]
+                          86 ???  (in Python3)  load address 0x104c78000 + 0x11b2d0  [0x104d932d0]
+                            86 ???  (in Python3)  load address 0x104c78000 + 0x41b6c  [0x104cb9b6c]
+                              86 _PyEval_EvalFrameDefault  (in Python3) + 15972  [0x104d907d8]
+                                86 ???  (in Python3)  load address 0x104c78000 + 0x41b6c  [0x104cb9b6c]
+                                  86 _PyEval_EvalFrameDefault  (in Python3) + 15448  [0x104d905cc]
+                                    86 ???  (in Python3)  load address 0x104c78000 + 0x11b2d0  [0x104d932d0]
+                                      86 ???  (in Python3)  load address 0x104c78000 + 0x86bb0  [0x104cfebb0]
+                                        86 ???  (in Python3)  load address 0x104c78000 + 0x1b2690  [0x104e2a690]
+                                          86 __select  (in libsystem_kernel.dylib) + 8  [0x185735b78]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        __read_nocancel  (in libsystem_kernel.dylib)        86
+        __select  (in libsystem_kernel.dylib)        86
+
+Binary Images:

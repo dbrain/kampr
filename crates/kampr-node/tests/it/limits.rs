@@ -169,7 +169,7 @@ impl Harness {
     }
 }
 
-async fn request(
+pub(crate) async fn request(
     origin: &str,
     method: &str,
     path: &str,

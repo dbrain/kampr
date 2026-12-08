@@ -5,7 +5,7 @@ use serde_json::Value;
 
 /// This device's role, as `hello` gave it or as a mid-connection `role` frame changed it.
 ///
-/// Anything that is not the exact string `full` reads as read-only. A node one release ahead may
+/// Anything that is not the exact string `full` or `agent` reads as read-only. A node one release ahead may
 /// name a role this build has never heard of, and the only safe reading of an unknown permission
 /// is the one that draws no write affordances — the same rule the store applies to an unparseable
 /// role row (`08-threat-model.md` §7.6).
@@ -14,17 +14,19 @@ pub enum Role {
     Full,
     #[default]
     Readonly,
+    Agent,
 }
 
 impl Role {
     pub fn writes(self) -> bool {
-        matches!(self, Self::Full)
+        matches!(self, Self::Full | Self::Agent)
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Full => "full",
             Self::Readonly => "readonly",
+            Self::Agent => "agent",
         }
     }
 }
@@ -34,6 +36,7 @@ impl<'de> Deserialize<'de> for Role {
         let name = String::deserialize(d)?;
         Ok(match name.as_str() {
             "full" => Self::Full,
+            "agent" => Self::Agent,
             _ => Self::Readonly,
         })
     }
@@ -117,6 +120,9 @@ pub struct Managed {
     /// `claude.resumable` and `native.resumable` answer with a list under this one name.
     pub resumable: Option<Value>,
     pub worktrees: Option<Value>,
+    pub approval: Option<String>,
+    /// `mcp.install`: false when Claude already had Kampr's server.
+    pub installed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -296,6 +302,7 @@ pub struct Failure {
     pub pane: Option<String>,
     /// The machine it is about, where it is about one rather than a pane or an op.
     pub node: Option<String>,
+    pub approval: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -434,6 +441,8 @@ pub enum Event {
     Pasted(Pasted),
     /// The node's fleet book moved; it is on the state.
     Book,
+    /// The agent approvals moved; they are on the state.
+    Approvals,
     /// Somebody else took a pane this client was holding at its window's size.
     HoldLost {
         pane: String,

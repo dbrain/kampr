@@ -284,7 +284,7 @@ async fn a_socket_that_spells_its_token_any_other_way_is_refused() {
     let running = Running::start(&home).await;
     let origin = running.node.config.origin();
 
-    let refused = kampr_client::dial::connect(&origin, "not-a-token", Duration::from_secs(2)).await;
+    let refused = kampr_client::dial::connect(&origin, "not-a-token", None, Duration::from_secs(2)).await;
     assert!(
         matches!(refused, Err(kampr_client::DialError::Refused(_))),
         "there is no code path that authenticates without a token, and the refusal says so: {:?}",
@@ -299,7 +299,9 @@ async fn a_signed_in_client_mints_a_code_another_device_redeems_with_no_keypress
     let running = Running::start(&home).await;
     let signed_in = resolve(&home.config(), None, true).await.expect("a herd").session;
 
-    let minted = kampr_client::mint(&signed_in).await.expect("a code");
+    let minted = kampr_client::mint(&signed_in, kampr_client::Role::Full)
+        .await
+        .expect("a code");
     assert!(minted.expires_in > 0);
     let elsewhere = tempfile::tempdir().expect("another machine's config");
     let paired = kampr_client::pair(

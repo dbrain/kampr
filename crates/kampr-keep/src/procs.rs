@@ -37,7 +37,7 @@ fn walk(pid: u32, depth: usize, out: &mut Vec<Proc>) {
     if table.comm(pid).is_none() {
         return;
     }
-    // stat, syscall, wchan and fd/0 are Linux's own, and what the fleet's `waiting` reads.
+    // stat, syscall and wchan are Linux's own; fd 0 is the pipeline guard on both platforms.
     let base = format!("/proc/{pid}");
     let children = if depth < DEPTH {
         table.children(pid)
@@ -50,9 +50,7 @@ fn walk(pid: u32, depth: usize, out: &mut Vec<Proc>) {
         stat: read_trimmed(&format!("{base}/stat")),
         syscall: read_trimmed(&format!("{base}/syscall")),
         wchan: read_trimmed(&format!("{base}/wchan")),
-        fd0: fs::read_link(format!("{base}/fd/0"))
-            .ok()
-            .map(|p| p.to_string_lossy().into_owned()),
+        fd0: table.stdin(pid).map(|p| p.to_string_lossy().into_owned()),
     });
     for child in children {
         walk(child, depth + 1, out);

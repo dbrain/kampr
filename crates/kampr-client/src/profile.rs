@@ -16,6 +16,16 @@ pub struct ClientConfig {
     /// The device this CLI minted for the node on this machine, so a second run reuses it rather
     /// than filling the device list with one row per invocation.
     pub local: Option<LocalDevice>,
+    /// The grant `kampr mcp` was given on this machine (docs/28): one per machine, asked for once.
+    pub agent: Option<AgentGrant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentGrant {
+    pub origin: String,
+    pub token: String,
+    /// The device's name, which is what every run it starts is labelled with.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

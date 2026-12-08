@@ -51,22 +51,13 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.groundOf
 import dev.kampr.shared.theme.modeOf
 import dev.kampr.shared.wire.ClientMsg
+import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.Security
+import dev.kampr.shared.wire.waiting
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-data class DeepLink(
-    val theme: String? = null,
-    val mode: String? = null,
-    val screen: String? = null,
-    val view: String? = null,
-    val pane: String? = null,
-    // Carried in the fragment of a scanned pairing link, so it never reaches the node's logs or
-    // any proxy in front of it. It arms the field; redeeming it is still a deliberate tap.
-    val pair: String? = null,
-)
 
 @Composable
 fun KamprApp(
@@ -81,6 +72,7 @@ fun KamprApp(
         deepLink?.theme?.let { key -> ThemeId.entries.firstOrNull { it.key == key }?.let(state::selectTheme) }
         deepLink?.mode?.let { key -> state.selectMode(modeOf(key)) }
         if (deepLink?.pair != null) state.go(Screen.Setup)
+        deepLink?.approval?.let { state.followApproval(it, Decision.of(deepLink.decision)) }
     }
 
     var deviceClock by remember { mutableStateOf(wallClockMillis()) }
@@ -294,6 +286,8 @@ internal fun AppScaffold(
     // The triage list, at last wired: `KamprStore.blocked()` had no callers, and this is what the
     // roadmap called the one Collie product idea worth stealing wholesale.
     val triage = state.triage()
+    val approvals by state.store.approvals.collectAsState()
+    val asks = if (state.store.decides) Asks(approvals.waiting(now), herd.nodes, state::decide) else NO_ASKS
     // Two independent answers, both required: this origin can carry a WebAuthn RP ID, and this
     // platform has an authenticator at all. Absent rather than present-and-failing.
     val offersPasskeys = (security.passkeys || auth.setup?.passkeys == true) && state.passkeysUsable
@@ -313,6 +307,7 @@ internal fun AppScaffold(
         val target = when (deepLink?.screen) {
             "setup" -> Screen.Setup
             "devices" -> Screen.Devices
+            "agents" -> Screen.Agents
             "appearance" -> Screen.Appearance
             "notifications" -> Screen.Notifications
             "keyboard" -> Screen.Keyboard
@@ -373,6 +368,7 @@ internal fun AppScaffold(
                     onConnect = state::useEndpoint,
                     onPairingCode = auth.onPairingCode,
                     onDevices = { state.go(Screen.Devices) },
+                    onAgents = { state.go(Screen.Agents) }.takeIf { state.store.decides },
                     onAppearance = { state.go(Screen.Appearance) },
                     onNotifications = { state.go(Screen.Notifications) },
                     onKeyboard = { state.go(Screen.Keyboard) },
@@ -395,6 +391,8 @@ internal fun AppScaffold(
                     auth.onRenew,
                     onSignOut = auth.onSignOut,
                 )
+
+                Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now)
 
                 Screen.Appearance -> AppearanceScreen(state.theme.id, state.themeMode, state::selectTheme, state::selectMode, state::selectTerminalFont, state::selectCodeFont, onBack = { state.go(Screen.Setup) })
 
@@ -451,6 +449,7 @@ internal fun AppScaffold(
                     folds = state.folds,
                     onFold = state::fold,
                     onArea = state::showArea,
+                    asks = asks,
                 )
             } else {
                 HerdPortrait(
@@ -463,6 +462,7 @@ internal fun AppScaffold(
                     folds = state.folds,
                     onFold = state::fold,
                     onArea = state::showArea,
+                    asks = asks,
                 )
             }
         }
@@ -522,6 +522,7 @@ internal fun AppScaffold(
                             folds = state.folds,
                             onFold = state::fold,
                             onArea = state::showArea,
+                            asks = asks,
                         )
                         ScreenBody(
                             Modifier.weight(1f).fillMaxSize(),
@@ -582,11 +583,11 @@ internal fun AppScaffold(
             }
             refused?.let { RefusedNotice(it.reason) { state.go(Screen.Setup) } }
             auth.failure?.let { ErrorStrip(it, "auth", auth.onDismissFailure) }
-            state.passkeyNote?.let {
+            state.note?.let {
                 if (it.refused) {
-                    ErrorStrip(it.message, "passkey", state::dismissPasskeyNote)
+                    ErrorStrip(it.message, it.code, state::dismissNote)
                 } else {
-                    NoteStrip(it.message, state::dismissPasskeyNote)
+                    NoteStrip(it.message, state::dismissNote)
                 }
             }
             // A demotion or a promotion that landed on this socket. Nothing the operator did caused

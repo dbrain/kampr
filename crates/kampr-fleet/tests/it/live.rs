@@ -103,8 +103,8 @@ async fn a_prompt_with_echo_turned_off_is_a_secret_and_offers_no_buttons() {
     assert!(matches!(end, State::Exited { code: Some(0), .. }), "{end:?}");
 }
 
-// The kernel's half, which only Linux has.
-#[cfg(target_os = "linux")]
+// The kernel's half: `/proc` on Linux, `sample` on macOS (#722).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_prompt_nothing_recognises_is_still_reported_as_waiting_and_is_still_answerable() {
     // The fallback rung. Detection of the *wording* fails here on purpose; the host must still

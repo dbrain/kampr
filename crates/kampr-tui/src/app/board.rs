@@ -22,6 +22,7 @@ enum Spot {
     Pane(String),
     /// A command in the fleet book.
     Kept(String),
+    Approval(String),
 }
 
 type Entry = (Option<Spot>, Line<'static>);
@@ -50,8 +51,16 @@ impl App {
                     self.open(Screen::Panes);
                 }
                 Some(Spot::Kept(id)) => self.run_kept(&id),
-                None => {}
+                Some(Spot::Approval(_)) | None => {}
             },
+            KeyCode::Char(c) if self.screen == Screen::Herd => {
+                if let (Some(Spot::Approval(id)), Some(decision)) = (
+                    self.board.spots.get(self.board.at).cloned(),
+                    super::approvals::decision(c),
+                ) {
+                    self.approve(&id, decision);
+                }
+            }
             KeyCode::Char(c) if self.screen == Screen::Fleet && self.manages() => self.fleet_key(c),
             _ => {}
         }
@@ -152,7 +161,7 @@ impl App {
             match pane {
                 Some(Spot::Pane(pane)) => layout.herd.push((pane, rect)),
                 Some(Spot::Kept(id)) => layout.kept.push((id, rect)),
-                None => {}
+                Some(Spot::Approval(_)) | None => {}
             }
             lines.push(match picked == Some(i) {
                 true => line.patch_style(Style::default().bg(t.accent_soft)),
@@ -167,8 +176,17 @@ impl App {
     pub(super) fn draw_herd(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
         let t = self.options.theme;
         let mut rows: Vec<Entry> = Vec::new();
+        let answers = self.answers_approvals();
         {
             let state = self.client.state();
+            for approval in super::approvals::outstanding(&state.approvals, super::unix_now()) {
+                let node = state.herd.node(&approval.node);
+                let node = node.map_or(approval.node.as_str(), |n| n.name.as_str());
+                rows.push((
+                    Some(Spot::Approval(approval.id.clone())),
+                    super::approvals::line(approval, node, answers, &t),
+                ));
+            }
             for pane in sidebar::triage(&state.herd) {
                 if pane.agent_status != AgentStatus::Blocked {
                     break;

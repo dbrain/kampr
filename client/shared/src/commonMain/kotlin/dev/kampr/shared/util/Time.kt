@@ -70,6 +70,8 @@ fun relativeTime(updatedAt: String?, nowMillis: Double): String {
 
 fun relativeSeconds(epochSeconds: Long, nowMillis: Double): String = elapsed((nowMillis / 1000.0).toLong() - epochSeconds)
 
+fun remainingSeconds(epochSeconds: Long, nowMillis: Double): String = elapsed(epochSeconds - (nowMillis / 1000.0).toLong())
+
 private fun elapsed(seconds: Long): String = when {
     seconds < 45 -> "now"
     seconds < 3600 -> "${seconds / 60}m"

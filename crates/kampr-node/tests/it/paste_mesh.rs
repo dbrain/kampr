@@ -137,9 +137,13 @@ impl Fixture {
     }
 }
 
-async fn connect(herd: &Herd, role: Role) -> Client {
+pub(crate) async fn connect(herd: &Herd, role: Role) -> Client {
     let token = herd.c.h.token_for(role).await;
-    let url = herd.c.h.origin.replacen("http", "ws", 1) + "/ws";
+    connect_at(herd, token, "/ws").await
+}
+
+pub(crate) async fn connect_at(herd: &Herd, token: String, path: &str) -> Client {
+    let url = herd.c.h.origin.replacen("http", "ws", 1) + path;
     let mut request = tungstenite::client::IntoClientRequest::into_client_request(url).unwrap();
     request.headers_mut().insert(
         "sec-websocket-protocol",

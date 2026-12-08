@@ -47,6 +47,7 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
         if (mosaic) add(place("Mosaic", "several panes at once", Screen.Mosaic, "grid tile split"))
         add(place("Settings", "address, pairing, machines", Screen.Setup, "setup nodes machines pair"))
         add(place("Devices", "paired devices", Screen.Devices, "tokens revoke"))
+        add(place("Agents", "grants, approvals and what they did", Screen.Agents, "mcp claude grant approve allow deny"))
         add(place("Appearance", "theme, mode and terminal font", Screen.Appearance, "theme dark light colour font"))
         add(place("Notifications", "push and alerts", Screen.Notifications, "push alerts"))
         if (canCreate) {

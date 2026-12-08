@@ -1,0 +1,13 @@
+Call graph:
+    86 Thread_18592269   DispatchQueue_1: com.apple.main-thread  (serial)
+      86 start  (in dyld) + 6652  [0x18569e054]
+        86 ???  (in sleep)  load address 0x1044a8000 + 0x740  [0x1044a8740]
+          86 nanosleep  (in libsystem_c.dylib) + 220  [0x185795da8]
+            86 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x18572e228]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Sort by top of stack, same collapsed (when >= 5):
+        __semwait_signal  (in libsystem_kernel.dylib)        86
+
+Binary Images:

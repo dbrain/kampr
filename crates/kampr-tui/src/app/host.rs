@@ -124,6 +124,11 @@ impl App {
         }
     }
 
+    fn offers_mcp(&self) -> bool {
+        let state = self.client.state();
+        state.role == kampr_client::Role::Full && state.caps().manage
+    }
+
     fn may_manage(&mut self) -> bool {
         let (writes, manage) = {
             let state = self.client.state();
@@ -146,6 +151,7 @@ impl App {
         let offers = Offers {
             claude: self.offers_claude(&node),
             muffit: self.offers_muffit(&node),
+            mcp: self.offers_mcp(),
             records: &records,
             folded: self.prefs.hosts.resumes_folded(&node),
         };
@@ -186,6 +192,13 @@ impl App {
                 }
                 self.host = Some(menu);
             }
+            Took::InstallMcp => {
+                self.router.leave();
+                let op = json!({ "op": "mcp.install", "node": node });
+                if self.manage.sent(op.clone()) {
+                    self.send_manage(op);
+                }
+            }
             Took::Fold => {
                 self.prefs.hosts.flip_resumes(&node);
                 self.keep_prefs();
@@ -201,6 +214,7 @@ impl App {
         let offers = Offers {
             claude: self.offers_claude(&menu.node),
             muffit: self.offers_muffit(&menu.node),
+            mcp: self.offers_mcp(),
             records: self
                 .resumes
                 .get(&menu.node)

@@ -18,6 +18,7 @@ private val EVERY_SCREEN = listOf(
     Screen.Pane("x", PaneView.Terminal),
     Screen.Setup,
     Screen.Devices,
+    Screen.Agents,
     Screen.Appearance,
     Screen.Notifications,
     Screen.Keyboard,
@@ -37,7 +38,7 @@ class BottomNavTest {
     @Test
     fun everyScreenSitsUnderATab() {
         assertEquals(
-            listOf(Tab.Herd, Tab.Herd, Tab.Herd, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings),
+            listOf(Tab.Herd, Tab.Herd, Tab.Herd, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings, Tab.Settings),
             EVERY_SCREEN.map(::tabFor),
         )
     }

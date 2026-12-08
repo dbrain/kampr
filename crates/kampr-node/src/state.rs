@@ -59,6 +59,7 @@ pub struct Node {
     pub hooks: Arc<crate::hooks::Hooks>,
     pub auth: Arc<Auth>,
     pub push: Arc<crate::push::Push>,
+    pub approvals: Arc<crate::approvals::Approvals>,
     /// One per node, because the rate limit it exists for is per *desktop*: a Toaster made at the
     /// call site has never seen the toast before it and refuses nothing.
     pub toaster: crate::toast::Toaster,
@@ -136,11 +137,13 @@ impl Node {
         let (hooks, mut hook_tasks) =
             crate::hooks::Hooks::start(&config, state_dir, sessions.clone(), herd.subscribe());
         tasks.append(&mut hook_tasks);
+        let approvals = Arc::new(crate::approvals::Approvals::default());
         let (push, mut push_tasks) = crate::push::start(
             load_vapid(&config, state_dir, auth.tier()),
             auth.store().clone(),
             sessions.clone(),
             hooks.clone(),
+            approvals.clone(),
             herd.subscribe(),
         );
         tasks.append(&mut push_tasks);
@@ -161,6 +164,7 @@ impl Node {
             hooks,
             auth,
             push,
+            approvals,
             toaster: crate::toast::Toaster::default(),
             stream_tickets: crate::stream_tickets::StreamTickets::default(),
             children: crate::adopt::Children::default(),
