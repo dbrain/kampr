@@ -179,6 +179,20 @@ the card, not the app opening.
    tool call waits up to 10 minutes for it, as long as an approval waits, then tells the agent the
    operator has not answered yet. An ask that came to nothing (denied, or the node restarting) is
    asked again by the agent's next tool call, not kept for the life of `kampr mcp`.
+
+   **The agent's own terminal asks too.** The card is drawn only by the app's conversation view,
+   the needs-you list and the phone; a terminal, the app's terminal view included, shows Claude's
+   screen, and nothing on it said why the call was waiting. So while the grant is pending, a call
+   from a client that can show forms (MCP `2026-07-28` with elicitation, as Claude Code is) comes
+   back "input required" with a form offering the same four modes. Claude draws it in place of its
+   prompt and sends the call again with the answer (probed with Claude Code 2.1.332): Accept grants
+   that mode, Decline denies, and Esc comes back as `cancel`, which leaves the card to decide.
+   Whichever is answered first wins. The terminal's answer closes the card's connection, which takes
+   the card down; an answer on the card leaves the form standing until Esc, after which the call
+   goes on with the grant. Claude reports the form to the node through its `Elicitation` hook like
+   any other, and the node does not show it as a second card while the grant card is up. The person
+   at that terminal can answer it, and that is no new exposure: they can already run anything this
+   machine's Kampr can.
 3. **Allowed.** `kampr mcp` mints an `agent` pairing with the operator's credential, redeems it
    as "Claude on dev", sets the chosen mode, and keeps the token in `client.toml` beside the machine's other device
    tokens. The agent can read that file, and that is no new exposure: it could already read the

@@ -563,6 +563,14 @@ impl Hooks {
         self.bump();
     }
 
+    fn asks_for_grant(&self, pane: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state
+            .asks
+            .get(pane)
+            .is_some_and(|queue| queue.iter().any(|ask| ask.card.grants()))
+    }
+
     fn forget_turn(&self, pane: &str) {
         let mut state = self.state.lock().unwrap();
         let facts = state.facts.get_mut(pane);
@@ -635,6 +643,9 @@ impl Hooks {
             }
             // Claude draws no form until this hook returns (#637), so it is answered with nothing
             // at once and the form is the desk's (#638).
+            // `kampr mcp` asks for its grant in the agent's terminal too (docs/28), and that form is
+            // the grant card's own question.
+            "Elicitation" if self.asks_for_grant(&pane) => {}
             "Elicitation" => drop(self.ask(&pane, &event, Card::elicitation(&event))),
             "ElicitationResult" => self.release(&pane, |ask| ask.card.elicits()),
             "PostToolUse" => {

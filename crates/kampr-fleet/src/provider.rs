@@ -269,6 +269,14 @@ fn drive(inner: Weak<Inner>, run: Arc<Run>, mut ladder: Ladder) {
     }
 }
 
+#[cfg(target_os = "linux")]
+const BLIND: &str = "this run changes user, so the node cannot read whether it is waiting (probe #334) \
+     — it will show as quiet rather than as a question. Answers still reach it.";
+
+#[cfg(not(target_os = "linux"))]
+const BLIND: &str = "on this OS the node cannot read whether it is waiting — it will show as quiet \
+     rather than as a question. Answers still reach it.";
+
 impl Run {
     fn pane_info(&self) -> PaneInfo {
         let fleet = self.info.lock().expect("info").clone();
@@ -294,11 +302,7 @@ impl Run {
                     .to_string(),
             ),
             argv: Some(fleet.command.clone()),
-            detail: fleet.blind.then(|| {
-                "this run changes user, so the node cannot read whether it is waiting (probe \
-                 #334) — it will show as quiet rather than as a question. Answers still reach it."
-                    .to_string()
-            }),
+            detail: (fleet.blind && !matches!(fleet.state, State::Exited { .. })).then(|| BLIND.to_string()),
             fleet: Some(fleet),
             ..PaneInfo::default()
         }

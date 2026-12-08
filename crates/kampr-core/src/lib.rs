@@ -12,6 +12,7 @@ pub mod child_env;
 pub mod conversation;
 pub mod deadline;
 pub mod desk;
+pub mod grant;
 pub mod herdr_provider;
 pub mod keys;
 pub mod local_node;

@@ -77,6 +77,22 @@ async fn watching_a_run_replays_what_it_already_printed_and_then_follows_it() {
     provider.stop(&pane_id).expect("stopped");
 }
 
+/// Whether a run is waiting is a question about a run that is still going: one that has ended
+/// carries no warning about how its waiting is read, however it was read (on macOS it never is).
+#[tokio::test]
+async fn a_run_that_has_ended_carries_no_warning_about_reading_it() {
+    let provider = Fleet::default();
+    let pane_id = provider
+        .start("c", &sh("echo done"), None, Geometry::default(), None)
+        .await
+        .expect("a run");
+    let pane = provider
+        .wait_for(&pane_id, |s| matches!(s, State::Exited { .. }))
+        .await;
+    assert_eq!(pane.detail, None, "{pane:?}");
+    provider.stop(&pane_id).expect("stopped");
+}
+
 #[tokio::test]
 async fn a_waiting_run_reports_blocked_so_the_existing_ordering_floats_it_to_the_top() {
     // Reuse rather than a second sort: the sidebar already puts blocked above working.

@@ -9,6 +9,7 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 
 struct Agent {
     mcp: RunningService<rmcp::RoleClient, ()>,
@@ -88,7 +89,7 @@ async fn a_grant_that_came_to_nothing_is_asked_again_by_the_next_call() {
     let session = agent_session(&f).await;
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = asked.clone();
-    let kampr = kampr_mcp::Kampr::asking(move || {
+    let kampr = kampr_mcp::Kampr::asking("Claude on dev wants to reach your herd", move |_| {
         let first = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
         let session = session.clone();
         async move {
@@ -105,6 +106,98 @@ async fn a_grant_that_came_to_nothing_is_asked_again_by_the_next_call() {
     agent.call("kampr_nodes", json!({})).await;
     agent.ok("kampr_nodes", json!({})).await;
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// The agent's own terminal asks too (docs/28): a call made while the grant is still pending comes
+/// back as a form for the client to show, and the answer it brings back is the grant.
+#[tokio::test]
+async fn a_pending_grant_is_asked_in_the_agents_own_terminal_and_answered_there() {
+    let f = Fixture::start().await;
+    let session = agent_session(&f).await;
+    let chosen = Arc::new(std::sync::Mutex::new(None::<String>));
+    let seen = chosen.clone();
+    let kampr = kampr_mcp::Kampr::asking("Claude on dev wants to reach your herd", move |answers| {
+        let session = session.clone();
+        let seen = seen.clone();
+        async move {
+            let mut answered = answers.subscribe();
+            let mode = answered
+                .wait_for(Option::is_some)
+                .await
+                .map_err(|e| e.to_string())?
+                .clone()
+                .unwrap_or_default();
+            *seen.lock().unwrap() = Some(mode);
+            open(session).await
+        }
+    });
+    let (server, client) = tokio::io::duplex(1 << 16);
+    tokio::spawn(async move {
+        kampr.serve(server).await?.waiting().await?;
+        anyhow::Ok(())
+    });
+    let shows_forms = rmcp::model::ClientConfig::new(
+        rmcp::model::ClientCapabilities::builder()
+            .enable_elicitation()
+            .build(),
+        rmcp::model::Implementation::new("terminal", "0"),
+    );
+    let mcp = tokio::time::timeout(
+        Duration::from_secs(20),
+        rmcp::service::ClientServiceExt::serve_with_lifecycle(
+            shows_forms,
+            client,
+            rmcp::service::ClientLifecycleMode::Discover {
+                preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+            },
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("an MCP client");
+
+    let asked = tokio::time::timeout(
+        Duration::from_secs(20),
+        mcp.call_tool_once(CallToolRequestParams::new("kampr_nodes")),
+    )
+    .await
+    .expect("asked at once")
+    .expect("a reply");
+    let rmcp::model::CallToolResponse::InputRequired(form) = asked else {
+        panic!("no form: {asked:?}");
+    };
+    let form = serde_json::to_value(&form).unwrap();
+    let request = &form["inputRequests"]["grant"];
+    assert_eq!(request["method"], "elicitation/create", "{form}");
+    assert_eq!(
+        request["params"]["message"], "Claude on dev wants to reach your herd",
+        "{form}"
+    );
+    let offered: Vec<&str> = request["params"]["requestedSchema"]["properties"]["mode"]["oneOf"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{form}"))
+        .iter()
+        .filter_map(|m| m["const"].as_str())
+        .collect();
+    assert_eq!(offered, ["ask_new", "ask_each", "yolo", "read_only"]);
+
+    let mut answers = rmcp::model::InputResponses::new();
+    answers.insert(
+        "grant".into(),
+        json!({ "action": "accept", "content": { "mode": "yolo" } }),
+    );
+    let mut again = CallToolRequestParams::new("kampr_nodes").with_input_responses(answers);
+    again.request_state = form["requestState"].as_str().map(str::to_string);
+    let answered = tokio::time::timeout(Duration::from_secs(20), mcp.call_tool_once(again))
+        .await
+        .expect("answered in time")
+        .expect("a reply");
+    let rmcp::model::CallToolResponse::Complete(done) = answered else {
+        panic!("not answered: {answered:?}");
+    };
+    assert_ne!(done.is_error, Some(true), "{done:?}");
+    assert_eq!(chosen.lock().unwrap().as_deref(), Some("yolo"));
+    drop(f);
 }
 
 async fn call(mcp: &RunningService<rmcp::RoleClient, ()>, tool: &'static str, args: Value) -> (String, bool) {

@@ -1,22 +1,19 @@
+use crate::gate::{Answers, Gate, Gated};
 use crate::link::Link;
 use crate::report;
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::InputResponses;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
+use rmcp::model::{
+    CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
 
-type Granted = Option<Result<Arc<Link>, String>>;
-type Ask = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Arc<Link>, String>> + Send>> + Send + Sync>;
-
-/// How long a call waits for the operator to answer the grant card: as long as an approval waits,
-/// because both are a person finding their phone.
-const GRANT_PATIENCE: Duration = crate::link::APPROVAL;
 const WAIT_DEFAULT: u64 = 30;
 const WAIT_MOST: u64 = 600;
 const LINES_DEFAULT: usize = 40;
@@ -82,65 +79,70 @@ pub struct StopArgs {
 
 #[derive(Clone)]
 pub struct Kampr {
-    granted: Arc<watch::Sender<Granted>>,
-    ask: Option<Ask>,
+    gate: Gate,
     tool_router: ToolRouter<Self>,
+}
+
+/// Every tool's first step: the call goes on with the agent's link, or comes back as the grant's
+/// form for the client to show.
+macro_rules! granted {
+    ($self:ident, $ctx:ident, $said:ident) => {
+        match $self.gate.link(&$ctx, $said.as_ref()).await? {
+            Gated::Link(link) => link,
+            Gated::Form(form) => return Ok((*form).into()),
+        }
+    };
 }
 
 #[tool_router]
 impl Kampr {
     pub fn new(link: Arc<Link>) -> Self {
         Self {
-            granted: Arc::new(watch::channel(Some(Ok(link))).0),
-            ask: None,
+            gate: Gate::open(link),
             tool_router: Self::tool_router(),
         }
     }
 
     /// Asks for the grant at once, so the operator's card is up before the first call needs it.
-    pub fn asking<F, Fut>(ask: F) -> Self
+    /// `question` is what the agent's own terminal is asked while a call waits on the grant.
+    pub fn asking<F, Fut>(question: &str, ask: F) -> Self
     where
-        F: Fn() -> Fut + Send + Sync + 'static,
+        F: Fn(Answers) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Arc<Link>, String>> + Send + 'static,
     {
-        let kampr = Self {
-            granted: Arc::new(watch::channel(None).0),
-            ask: Some(Arc::new(move || Box::pin(ask()))),
+        Self {
+            gate: Gate::asking(question, ask),
             tool_router: Self::tool_router(),
-        };
-        kampr.ask_again();
-        kampr
-    }
-
-    fn ask_again(&self) {
-        let Some(ask) = self.ask.clone() else { return };
-        let granted = self.granted.clone();
-        tokio::spawn(async move {
-            granted.send_replace(Some(ask().await));
-        });
+        }
     }
 
     #[tool(description = "The machines in the herd, and whether each can be reached.")]
-    async fn kampr_nodes(&self) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_nodes(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let nodes = link.nodes();
-        Ok(nodes
-            .iter()
-            .map(|n| {
-                let reach = if n.is_reachable() {
-                    "reachable"
-                } else {
-                    "unreachable"
-                };
-                let here = if n.kind == "local" {
-                    ", this herd's own machine"
-                } else {
-                    ""
-                };
-                format!("{} ({reach}{here})", n.name)
-            })
-            .collect::<Vec<_>>()
-            .join("\n"))
+        Ok(done(
+            nodes
+                .iter()
+                .map(|n| {
+                    let reach = if n.is_reachable() {
+                        "reachable"
+                    } else {
+                        "unreachable"
+                    };
+                    let here = if n.kind == "local" {
+                        ", this herd's own machine"
+                    } else {
+                        ""
+                    };
+                    format!("{} ({reach}{here})", n.name)
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
     }
 
     #[tool(
@@ -148,40 +150,64 @@ impl Kampr {
         something. Returns the session id, its state and its last lines. The command keeps running \
         if the wait ends first."
     )]
-    async fn kampr_run(&self, Parameters(args): Parameters<RunArgs>) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_run(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<RunArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let node = link.node(&args.node).map_err(text)?;
         let id = link
             .run(&node, &args.command, args.cwd.as_deref())
             .await
             .map_err(text)?;
-        self.settled(&link, &id, args.wait_secs).await
+        self.settled(&link, &id, args.wait_secs).await.map(done)
     }
 
     #[tool(
         description = "Wait for a session to finish or ask something, then return its state and \
         last lines."
     )]
-    async fn kampr_wait(&self, Parameters(args): Parameters<WaitArgs>) -> Result<String, String> {
-        let link = self.link().await?;
-        self.settled(&link, &args.session, args.wait_secs).await
+    async fn kampr_wait(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<WaitArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
+        self.settled(&link, &args.session, args.wait_secs).await.map(done)
     }
 
     #[tool(description = "The last lines a session printed, scrollback included.")]
-    async fn kampr_output(&self, Parameters(args): Parameters<OutputArgs>) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_output(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<OutputArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let pane = link.pane(&args.session).map_err(text)?;
         let count = args.lines.unwrap_or(LINES_DEFAULT).clamp(1, LINES_MOST);
         let lines = link.lines(&pane.id, count).await;
-        Ok(report::session(&link.node_name(&pane.node_id), &pane, &lines))
+        Ok(done(report::session(
+            &link.node_name(&pane.node_id),
+            &pane,
+            &lines,
+        )))
     }
 
     #[tool(
         description = "Search the whole output of one session, or of every session this agent \
         started, newest match first."
     )]
-    async fn kampr_grep(&self, Parameters(args): Parameters<GrepArgs>) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_grep(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<GrepArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let sessions: Vec<String> = match &args.session {
             Some(id) => vec![link.pane(id).map_err(text)?.id],
             None => link.own().into_iter().map(|p| p.id).collect(),
@@ -200,10 +226,10 @@ impl Kampr {
                     .map(|m| format!("  {}", m.text.trim_end())),
             );
         }
-        Ok(match out.is_empty() {
+        Ok(done(match out.is_empty() {
             true => format!("nothing matched {:?}", args.pattern),
             false => out.join("\n"),
-        })
+        }))
     }
 
     #[tool(
@@ -211,44 +237,59 @@ impl Kampr {
         after the text unless enter is false. Refused at a password prompt, which only a person may \
         answer."
     )]
-    async fn kampr_send(&self, Parameters(args): Parameters<SendArgs>) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_send(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<SendArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let pane = link.pane(&args.session).map_err(text)?;
         let mut typed = args.text;
         if args.enter.unwrap_or(true) {
             typed.push('\r');
         }
         link.input(&pane.id, &typed).await.map_err(text)?;
-        Ok(format!("typed into {}", pane.id))
+        Ok(done(format!("typed into {}", pane.id)))
     }
 
     #[tool(description = "The sessions this agent started, with how each stands.")]
-    async fn kampr_ls(&self) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_ls(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         let own = link.own();
         if own.is_empty() {
-            return Ok("this agent has no sessions".into());
+            return Ok(done("this agent has no sessions".into()));
         }
-        Ok(own
-            .iter()
-            .map(|p| {
-                let command = p.fleet.as_ref().map_or("", |f| f.command.as_str());
-                format!(
-                    "{} on {}: {}\n  $ {command}",
-                    p.id,
-                    link.node_name(&p.node_id),
-                    report::state(p)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n"))
+        Ok(done(
+            own.iter()
+                .map(|p| {
+                    let command = p.fleet.as_ref().map_or("", |f| f.command.as_str());
+                    format!(
+                        "{} on {}: {}\n  $ {command}",
+                        p.id,
+                        link.node_name(&p.node_id),
+                        report::state(p)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
     }
 
     #[tool(description = "End a session if it is still running, and remove it from the herd.")]
-    async fn kampr_stop(&self, Parameters(args): Parameters<StopArgs>) -> Result<String, String> {
-        let link = self.link().await?;
+    async fn kampr_stop(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<StopArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
         link.stop(&args.session).await.map_err(text)?;
-        Ok(format!("{} is gone", args.session))
+        Ok(done(format!("{} is gone", args.session)))
     }
 
     async fn settled(&self, link: &Link, id: &str, wait_secs: Option<u64>) -> Result<String, String> {
@@ -256,30 +297,6 @@ impl Kampr {
         let pane = link.settle(id, within).await.map_err(text)?;
         let lines = link.lines(&pane.id, LINES_DEFAULT).await;
         Ok(report::session(&link.node_name(&pane.node_id), &pane, &lines))
-    }
-
-    async fn link(&self) -> Result<Arc<Link>, String> {
-        // Only the call that clears a failed ask starts the next one, so calls made together ask once.
-        let failed = self.granted.send_if_modified(|granted| {
-            let failed = matches!(granted, Some(Err(_)));
-            if failed {
-                *granted = None;
-            }
-            failed
-        });
-        if failed {
-            self.ask_again();
-        }
-        let mut link = self.granted.subscribe();
-        match tokio::time::timeout(GRANT_PATIENCE, link.wait_for(Option::is_some)).await {
-            Ok(Ok(granted)) => granted.clone().unwrap_or_else(|| Err("no grant".into())),
-            _ => Err(
-                "this agent is waiting for the operator to let it reach the herd: a card \
-                      asking for it is on the terminal this agent runs in, in the Kampr app. Try \
-                      again once it is answered."
-                    .into(),
-            ),
-        }
     }
 }
 
@@ -290,6 +307,10 @@ impl ServerHandler for Kampr {
             .with_server_info(Implementation::new("kampr", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
+}
+
+fn done(text: String) -> CallToolResponse {
+    CallToolResult::success(vec![ContentBlock::text(text)]).into()
 }
 
 fn text(e: anyhow::Error) -> String {

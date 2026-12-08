@@ -52,6 +52,25 @@ async fn a_grant_denied_says_so() {
     assert_eq!(said["grant"], "deny", "{said}");
 }
 
+/// `kampr mcp` asks for the grant in Claude's own terminal as well, and Claude tells the node about
+/// that form as it does any other (#637). It is the card's own question, so it is not a second card.
+#[tokio::test]
+async fn kampr_mcps_own_form_is_not_a_second_card_beside_the_grant() {
+    let mut c = Hooked::start().await;
+    c.watch(false).await;
+    let held = c.fire(grant_request());
+    let card = c.question().await;
+    let form = c.fire(json!({
+        "hook_event_name": "Elicitation", "mcp_server_name": "kampr", "mode": "form",
+        "message": "Claude on dev wants to reach your herd",
+        "requested_schema": { "type": "object", "properties": { "mode": { "type": "string" } } }
+    }));
+    c.ran(&form).await;
+    c.answer_to(&card, "yolo", None).await;
+    c.ran(&held).await;
+    c.cleared().await;
+}
+
 /// The grant is asked as `kampr mcp` starts, while the operator may still be typing their first
 /// prompt to that Claude: the turn starting or ending is not an answer either.
 #[tokio::test]

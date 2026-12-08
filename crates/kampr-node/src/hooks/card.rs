@@ -63,6 +63,10 @@ impl Card {
         }
     }
 
+    pub fn grants(&self) -> bool {
+        matches!(self.kind, Kind::Grant(_))
+    }
+
     pub fn elicits(&self) -> bool {
         matches!(self.kind, Kind::Elicit(_))
     }
