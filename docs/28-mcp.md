@@ -174,9 +174,11 @@ the card, not the app opening.
    same resolution a bare `kampr` uses) and sends `KamprGrant`. The node puts a card on the pane
    the agent runs in: "Claude in ~/dev/kampr on dev wants to reach your herd". Its options are the
    four modes and Deny, so choosing how much to allow is the same press as allowing it. It is
-   Kampr's card, not Claude's, so it stays until somebody answers it. A tool call waits up to 10
-   minutes for it, as long as an approval waits, then tells the agent the operator has not
-   answered yet.
+   Kampr's card, not Claude's, so it stays until somebody answers it: Claude's dialogs and turns
+   do not release it, and it usually goes up while the operator is typing their first prompt. A
+   tool call waits up to 10 minutes for it, as long as an approval waits, then tells the agent the
+   operator has not answered yet. An ask that came to nothing (denied, or the node restarting) is
+   asked again by the agent's next tool call, not kept for the life of `kampr mcp`.
 3. **Allowed.** `kampr mcp` mints an `agent` pairing with the operator's credential, redeems it
    as "Claude on dev", sets the chosen mode, and keeps the token in `client.toml` beside the machine's other device
    tokens. The agent can read that file, and that is no new exposure: it could already read the

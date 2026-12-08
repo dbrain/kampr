@@ -650,7 +650,7 @@ impl Hooks {
             // The main agent's turn ends, and a finished background task starts the next, while a
             // background subagent's request is still held (#657).
             "UserPromptSubmit" => {
-                self.release(&pane, |ask| !ask.card.subagent());
+                self.release(&pane, |ask| ask.card.ends_with_turn());
                 self.quiet(&pane);
                 self.forget_turn(&pane);
                 if let Some(prompt) = event["prompt"].as_str() {
@@ -659,13 +659,13 @@ impl Hooks {
                 }
             }
             "Stop" => {
-                self.release(&pane, |ask| !ask.card.subagent());
+                self.release(&pane, |ask| ask.card.ends_with_turn());
                 self.quiet(&pane);
                 self.forget_turn(&pane);
                 self.background(&pane, &event);
             }
             "StopFailure" => {
-                self.release(&pane, |ask| !ask.card.subagent());
+                self.release(&pane, |ask| ask.card.ends_with_turn());
                 self.quiet(&pane);
                 let kind = event["error"].as_str().unwrap_or_default();
                 let text = event["last_assistant_message"].as_str().unwrap_or_default();

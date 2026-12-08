@@ -15,18 +15,20 @@ use rmcp::ServiceExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Serves MCP on stdio. The grant is asked for at once and in the background, so the operator's
-/// card is up before the agent's first call needs it.
+/// Serves MCP on stdio.
 pub async fn serve(config_dir: PathBuf, state_dir: Option<PathBuf>, asking: Asking) -> anyhow::Result<()> {
-    let (tx, rx) = tokio::sync::watch::channel(None);
-    tokio::spawn(async move {
-        let link = grant::link(&config_dir, state_dir.as_deref(), &asking)
-            .await
-            .map(Arc::new)
-            .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(Some(link));
+    let asked = Arc::new((config_dir, state_dir, asking));
+    let kampr = Kampr::asking(move || {
+        let asked = asked.clone();
+        async move {
+            let (config_dir, state_dir, asking) = &*asked;
+            grant::link(config_dir, state_dir.as_deref(), asking)
+                .await
+                .map(Arc::new)
+                .map_err(|e| format!("{e:#}"))
+        }
     });
-    let service = Kampr::pending(rx).serve(rmcp::transport::stdio()).await?;
+    let service = kampr.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

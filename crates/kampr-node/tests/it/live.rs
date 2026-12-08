@@ -7977,8 +7977,17 @@ async fn a_workspace_created_from_the_client_is_a_pane_you_can_type_into() {
         "the new pane arrived with no grid at all: {reset}"
     );
     // A shell that has printed its prompt and nothing else puts every non-blank row at the very
-    // top of a 40-row grid, with the caret on row 0 — the shape the phone reported as blank.
-    assert_eq!(reset["cursor"]["row"], 0, "{reset}");
+    // top of a 40-row grid, with the caret on the prompt's last line — the shape the phone
+    // reported as blank. The prompt is the machine's own, so how many lines it takes is not fixed.
+    let drawn = reset["rows_data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["runs"].as_array().is_some_and(|runs| !runs.is_empty()))
+        .filter_map(|r| r["row"].as_u64())
+        .max();
+    assert!(drawn.is_some_and(|last| last < 4), "{reset}");
+    assert_eq!(reset["cursor"]["row"].as_u64(), drawn, "{reset}");
 
     let marker = "kampr-new-workspace-marker";
     send(

@@ -5,11 +5,14 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
 type Granted = Option<Result<Arc<Link>, String>>;
+type Ask = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Arc<Link>, String>> + Send>> + Send + Sync>;
 
 /// How long a call waits for the operator to answer the grant card: as long as an approval waits,
 /// because both are a person finding their phone.
@@ -79,21 +82,42 @@ pub struct StopArgs {
 
 #[derive(Clone)]
 pub struct Kampr {
-    link: watch::Receiver<Granted>,
+    granted: Arc<watch::Sender<Granted>>,
+    ask: Option<Ask>,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router]
 impl Kampr {
     pub fn new(link: Arc<Link>) -> Self {
-        Self::pending(watch::channel(Some(Ok(link))).1)
-    }
-
-    pub fn pending(link: watch::Receiver<Granted>) -> Self {
         Self {
-            link,
+            granted: Arc::new(watch::channel(Some(Ok(link))).0),
+            ask: None,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// Asks for the grant at once, so the operator's card is up before the first call needs it.
+    pub fn asking<F, Fut>(ask: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Arc<Link>, String>> + Send + 'static,
+    {
+        let kampr = Self {
+            granted: Arc::new(watch::channel(None).0),
+            ask: Some(Arc::new(move || Box::pin(ask()))),
+            tool_router: Self::tool_router(),
+        };
+        kampr.ask_again();
+        kampr
+    }
+
+    fn ask_again(&self) {
+        let Some(ask) = self.ask.clone() else { return };
+        let granted = self.granted.clone();
+        tokio::spawn(async move {
+            granted.send_replace(Some(ask().await));
+        });
     }
 
     #[tool(description = "The machines in the herd, and whether each can be reached.")]
@@ -235,7 +259,18 @@ impl Kampr {
     }
 
     async fn link(&self) -> Result<Arc<Link>, String> {
-        let mut link = self.link.clone();
+        // Only the call that clears a failed ask starts the next one, so calls made together ask once.
+        let failed = self.granted.send_if_modified(|granted| {
+            let failed = matches!(granted, Some(Err(_)));
+            if failed {
+                *granted = None;
+            }
+            failed
+        });
+        if failed {
+            self.ask_again();
+        }
+        let mut link = self.granted.subscribe();
         match tokio::time::timeout(GRANT_PATIENCE, link.wait_for(Option::is_some)).await {
             Ok(Ok(granted)) => granted.clone().unwrap_or_else(|| Err("no grant".into())),
             _ => Err(

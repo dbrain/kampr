@@ -74,6 +74,12 @@ impl Card {
         !self.subagent() && !matches!(self.kind, Kind::Elicit(_) | Kind::Grant(_))
     }
 
+    /// What the main agent's turn moving on lets go: not a background subagent's request (#657),
+    /// and not a grant, which `kampr mcp` asks as it starts, whatever the turn is doing.
+    pub fn ends_with_turn(&self) -> bool {
+        !self.subagent() && !matches!(self.kind, Kind::Grant(_))
+    }
+
     pub fn subagent(&self) -> bool {
         self.by.is_some()
     }

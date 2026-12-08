@@ -52,6 +52,24 @@ async fn a_grant_denied_says_so() {
     assert_eq!(said["grant"], "deny", "{said}");
 }
 
+/// The grant is asked as `kampr mcp` starts, while the operator may still be typing their first
+/// prompt to that Claude: the turn starting or ending is not an answer either.
+#[tokio::test]
+async fn a_grant_outlasts_claudes_turns() {
+    let mut c = Hooked::start().await;
+    c.watch(false).await;
+    let held = c.fire(grant_request());
+    let card = c.question().await;
+    for event in ["UserPromptSubmit", "Stop", "StopFailure"] {
+        c.fire(json!({ "hook_event_name": event, "prompt": "next" }));
+    }
+    c.settle(Duration::from_millis(500)).await;
+    assert!(!c.exited(&held), "the grant was let go unanswered");
+    c.answer_to(&card, "ask_new", None).await;
+    let ran = c.ran(&held).await;
+    assert!(ran.out.contains("ask_new"), "{ran:?}");
+}
+
 /// Claude's own dialog coming and going on the pane is not an answer to the grant, which stays
 /// until somebody gives one.
 #[tokio::test]

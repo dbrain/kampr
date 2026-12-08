@@ -19,17 +19,14 @@ struct Agent {
 impl Agent {
     async fn start() -> Self {
         let f = Fixture::start().await;
-        let session = kampr_client::Session {
-            origin: f.herd.c.h.origin.clone(),
-            token: f.herd.c.h.token_for(Role::Agent).await,
-            via: kampr_client::Via::Profile { name: "agent".into() },
-        };
-        let link = kampr_mcp::Link::open(session, "attachment".into(), Some("~/dev/kampr".into()))
-            .await
-            .expect("a link to the hub");
+        let link = open(agent_session(&f).await).await.expect("a link to the hub");
+        Self::serving(f, kampr_mcp::Kampr::new(link)).await
+    }
+
+    async fn serving(f: Fixture, kampr: kampr_mcp::Kampr) -> Self {
         let (server, client) = tokio::io::duplex(1 << 16);
         tokio::spawn(async move {
-            let served = kampr_mcp::Kampr::new(Arc::new(link)).serve(server).await?;
+            let served = kampr.serve(server).await?;
             served.waiting().await?;
             anyhow::Ok(())
         });
@@ -65,6 +62,49 @@ impl Agent {
             .to_string();
         (id, said)
     }
+}
+
+async fn agent_session(f: &Fixture) -> kampr_client::Session {
+    kampr_client::Session {
+        origin: f.herd.c.h.origin.clone(),
+        token: f.herd.c.h.token_for(Role::Agent).await,
+        via: kampr_client::Via::Profile { name: "agent".into() },
+    }
+}
+
+async fn open(session: kampr_client::Session) -> Result<Arc<kampr_mcp::Link>, String> {
+    kampr_mcp::Link::open(session, "attachment".into(), Some("~/dev/kampr".into()))
+        .await
+        .map(Arc::new)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The grant is asked as `kampr mcp` starts, before any call, and an ask that came to nothing
+/// (the card let go, the node restarting) is asked again by the next call rather than kept as
+/// that agent's answer for as long as it runs.
+#[tokio::test]
+async fn a_grant_that_came_to_nothing_is_asked_again_by_the_next_call() {
+    let f = Fixture::start().await;
+    let session = agent_session(&f).await;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = asked.clone();
+    let kampr = kampr_mcp::Kampr::asking(move || {
+        let first = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        let session = session.clone();
+        async move {
+            match first {
+                true => Err("nobody could be asked".to_string()),
+                false => open(session).await,
+            }
+        }
+    });
+    let agent = Agent::serving(f, kampr).await;
+
+    // The first call may join the ask that fails or start the next one itself; the second never
+    // sees the failure.
+    agent.call("kampr_nodes", json!({})).await;
+    agent.ok("kampr_nodes", json!({})).await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
 async fn call(mcp: &RunningService<rmcp::RoleClient, ()>, tool: &'static str, args: Value) -> (String, bool) {
