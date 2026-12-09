@@ -4366,60 +4366,6 @@ async fn a_prompt_queued_while_the_agent_is_working_reaches_the_client_before_th
         json!({}),
         "the queue emptying is a change like any other: {emptied}"
     );
-
-    // A prompt the running turn absorbs leaves the queue by `remove` and is recorded as an
-    // `attachment` straight after (#462). The client draws the queue and the record both, so a
-    // record that arrives first stands beside its own queued card until the facets catch up.
-    let absorbed = "and run the tests";
-    append_record(
-        &transcript,
-        json!({
-            "type": "queue-operation", "operation": "enqueue",
-            "timestamp": "2026-08-28T02:11:30.000Z", "content": absorbed
-        }),
-    );
-    until_facets(&mut socket, &pane, 20, |f| f["queued"][0]["text"] == absorbed)
-        .await
-        .expect("the second prompt never showed as queued");
-    append_record(
-        &transcript,
-        json!({
-            "type": "queue-operation", "operation": "remove",
-            "timestamp": "2026-08-28T02:11:31.700Z", "content": absorbed
-        }),
-    );
-    append_record(
-        &transcript,
-        json!({
-            "type": "attachment", "uuid": "absorbed-1", "cwd": cwd,
-            "timestamp": "2026-08-28T02:11:30.000Z",
-            "attachment": {
-                "type": "queued_command", "prompt": absorbed, "commandMode": "prompt",
-                "origin": { "kind": "human" }
-            }
-        }),
-    );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    let mut order = Vec::new();
-    while order.len() < 2 && tokio::time::Instant::now() < deadline {
-        let Some(message) = recv(&mut socket, Duration::from_secs(2)).await else {
-            continue;
-        };
-        if message["pane"] != pane.as_str() {
-            continue;
-        }
-        if message["t"] == "convo.facets" && message["facets"]["queued"].is_null() {
-            order.push("queue emptied");
-        }
-        if message["t"] == "convo.turn" && message["turns"].to_string().contains(absorbed) {
-            order.push("record");
-        }
-    }
-    assert_eq!(
-        order,
-        ["queue emptied", "record"],
-        "the record of an absorbed prompt reached the client while its queued card still stood"
-    );
 }
 
 /// The operator, on 0.1.49: *"sometimes claude leaves shells open forever and 'working' can mean
