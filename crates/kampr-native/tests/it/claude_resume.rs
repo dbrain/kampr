@@ -10,14 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `~/.claude/sessions/<pid>.json` with `procStart` (field 22 of its stat), and a transcript unless
+/// `~/.claude/sessions/<pid>.json` with `procStart` (field 22 of its stat, or `ps`'s `lstart` at UTC on
+/// macOS), and a transcript unless
 /// `NO_TRANSCRIPT`. With `ARGV` it also reports itself over `OSC 7577`. It runs until `QUIT` exists.
 const CLAUDE: &str = r#"#!/bin/sh
 d="$(dirname "$0")/../home/.claude"
 mkdir -p "$d/sessions" "$d/projects/p"
 [ -n "$NO_TRANSCRIPT" ] || : > "$d/projects/p/$SID.jsonl"
 printf '{"pid":%s,"sessionId":"%s","cwd":"%s","procStart":"%s"}' $$ "$SID" "$PWD" \
-  "$(cut -d' ' -f22 /proc/$$/stat)" > "$d/sessions/$$.json"
+  "$(cut -d' ' -f22 /proc/$$/stat 2>/dev/null || LC_ALL=C TZ=UTC ps -o lstart= -p $$)" > "$d/sessions/$$.json"
 if [ -n "$ARGV" ]; then
   body="pid=$$:time=$(date +%s):argv=$ARGV"
   mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256sum | cut -d' ' -f1)
