@@ -38,6 +38,8 @@ fn fleet(cohort: &str, state: &str) -> FleetEntry {
         quiet_seconds: (state == "quiet").then_some(45),
         blind: false,
         started_unix: 1_700_000_000,
+        label: None,
+        shell: None,
     }
 }
 

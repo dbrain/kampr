@@ -342,5 +342,39 @@
     "t": "manage",
     "op": "claude.hooks.decline",
     "at": "01JNODE/w3:p2"
+  },
+  "history.list": {
+    "t": "manage",
+    "op": "history.list",
+    "node": "01JNODE",
+    "query": "cargo",
+    "grant": "01JGRANT",
+    "before": 1765260042,
+    "limit": 50
+  },
+  "history.list.ids": {
+    "t": "manage",
+    "op": "history.list",
+    "node": "01JNODE",
+    "ids": [
+      "01JNODE/n:01k8native"
+    ]
+  },
+  "history.search": {
+    "t": "manage",
+    "op": "history.search",
+    "node": "01JNODE",
+    "query": "error: linking",
+    "include_ended": true,
+    "limit": 20
+  },
+  "pane.tags": {
+    "t": "manage",
+    "op": "pane.tags",
+    "at": "01JNODE/w3:p2",
+    "tags": [
+      "deploy",
+      "api"
+    ]
   }
 }

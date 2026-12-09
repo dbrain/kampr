@@ -47,6 +47,7 @@ pub fn prefix() -> Vec<Default> {
         (Bind::Do(ToggleMouse), &["m"]),
         (Bind::Do(ClearMosaic), &["shift+m"]),
         (Bind::Do(LastPane), &["space"]),
+        (Bind::Do(ClearFocus), &["u"]),
         (Bind::Do(PanReset), &["0"]),
         (Bind::Do(FocusPane(Dir::Left)), &["h"]),
         (Bind::Do(FocusPane(Dir::Down)), &["j"]),
@@ -97,6 +98,8 @@ pub fn navigate() -> Vec<Default> {
         (Bind::Do(HostMenu), &[".", "m"]),
         (Bind::Do(QuickSession), &["n"]),
         (Bind::Do(MakeOnHost), &["shift+n"]),
+        (Bind::Do(FocusMachine), &["f"]),
+        (Bind::Do(ClearFocus), &["u"]),
     ];
     table.extend(
         DIGITS

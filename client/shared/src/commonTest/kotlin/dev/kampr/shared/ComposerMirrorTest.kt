@@ -251,6 +251,21 @@ class ComposerMirrorTest {
         assertEquals(listOf("\r"), mirror.submit("push", now = 60))
     }
 
+    // **A reading of a box that has since gone is not the pane's line.** Claude can still be drawing
+    // the sent line when the send's own keys are settling, and then lose its box for a few frames
+    // as the turn starts. That reading, adopted once the quiet ended, put the sent words back in the
+    // reply box; the box drawn again is published again, and that one is taken up.
+    @Test
+    fun aReadingOfTheSentLineFromABoxSinceGoneIsNotPutBack() {
+        val mirror = inStep()
+        mirror.typed("", "any gaps", live = true, now = 0)
+        assertEquals(listOf("\r"), mirror.submit("any gaps", now = 100))
+        assertNull(mirror.heard(drawn("any gaps"), box = "", now = 150))
+        assertNull(mirror.heard(null, box = "", now = 200))
+        assertNull(mirror.settled(box = "", now = 5_000), "the sent words came back")
+        assertEquals("any gaps", mirror.heard(drawn("any gaps"), box = "", now = 6_000))
+    }
+
     // A file goes where the reply box's caret is: the pane's caret is walked there first, and the
     // node types it at that caret. Only into a box in step that may type.
     @Test

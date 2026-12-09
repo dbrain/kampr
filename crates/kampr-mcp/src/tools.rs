@@ -1,6 +1,7 @@
 use crate::gate::{Answers, Gate, Gated};
-use crate::link::Link;
+use crate::link::{Link, Stopped};
 use crate::report;
+use crate::run::Run;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::InputResponses;
 use rmcp::handler::server::wrapper::Parameters;
@@ -21,23 +22,40 @@ const LINES_MOST: usize = 2000;
 const MATCHES_MOST: usize = 32;
 
 const INSTRUCTIONS: &str = "Run commands on the machines in the operator's Kampr herd, without ssh. \
-Each command runs in a session on the machine you name, which keeps going if you stop waiting, \
-keeps its output for kampr_output and kampr_grep, and shows up in the operator's Kampr app, where \
-they can watch it or take it over. kampr_run waits for the command to finish or ask something; \
-answer a question with kampr_send. A password prompt is never yours to answer: tell the operator. \
-Remove sessions you no longer need with kampr_stop.";
+Each command runs in a session on the machine you name, which keeps going if you stop waiting \
+and shows up in the operator's Kampr app, where they can watch it or take it over. kampr_run waits \
+for the command to finish or ask something; answer a question with kampr_send. A password prompt \
+is never yours to answer: tell the operator. Every kampr_run is a session the operator sees, so \
+batch related steps into one command (cd ~/src/app && make && ./run-tests) rather than one call \
+each. When later commands need what earlier ones left behind (a directory, an activated venv, \
+exported variables), start a shell with shell: true and pass its session as in on the calls after; \
+otherwise run one-off commands. A finished session leaves the herd for its machine's history a \
+couple of minutes after it ends, and its output stays there for kampr_output and kampr_grep. Stop \
+one you no longer need, a shell included, with kampr_stop.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RunArgs {
-    /// The machine to run on, by its name in the herd (see kampr_nodes).
-    pub node: String,
-    /// A line for a non-interactive shell: pipes, &&, quotes and globs mean what they mean there.
+    /// The machine to run on, by its name in the herd (see kampr_nodes). Not needed with `in`.
+    pub node: Option<String>,
+    /// A line for bash: pipes, &&, quotes and globs mean what they mean there. Put related steps in
+    /// one line (cd dir && make && ./test) rather than one call each.
     pub command: String,
     /// The directory to run it in. Defaults to the machine's home directory.
     pub cwd: Option<String>,
+    /// Run it in a new shell that stays at its prompt afterwards, so later calls can pass this
+    /// session as `in` and keep the directory, environment and venv it leaves. Only when that state
+    /// matters: a one-off is the default.
+    pub shell: Option<bool>,
+    /// A shell this agent started with `shell: true`, by its session id: the command is typed into
+    /// it at its prompt. Refused while something is still running there.
+    #[serde(rename = "in")]
+    pub inside: Option<String>,
     /// How long to wait for it to finish or ask something, in seconds (default 30, at most 600).
     /// A command still running then keeps running; kampr_wait waits again.
     pub wait_secs: Option<u64>,
+    /// Short words to file the session under in the operator's app: lowercase letters, digits,
+    /// -, _ and ., at most 32 characters each.
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -147,8 +165,10 @@ impl Kampr {
 
     #[tool(
         description = "Run a command on a machine in the herd and wait for it to finish or ask \
-        something. Returns the session id, its state and its last lines. The command keeps running \
-        if the wait ends first."
+        something. Returns the session id, its state (with the exit code) and its last lines. The \
+        command keeps running if the wait ends first. Batch related steps into one command. With \
+        shell: true it runs in a new shell that stays open; pass that session as in to run later \
+        commands in the same shell, where cd, venvs and exported variables persist."
     )]
     async fn kampr_run(
         &self,
@@ -157,17 +177,63 @@ impl Kampr {
         Parameters(args): Parameters<RunArgs>,
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
-        let node = link.node(&args.node).map_err(text)?;
-        let id = link
-            .run(&node, &args.command, args.cwd.as_deref())
+        let tags = args.tags.as_deref().unwrap_or_default();
+        let id = match (&args.inside, args.shell.unwrap_or(false)) {
+            (Some(_), true) => {
+                return Err("shell starts a new shell and in names one already running: pass one".into());
+            }
+            (Some(_), false) if args.cwd.is_some() || !tags.is_empty() => {
+                return Err(
+                    "a shell keeps the directory and tags it started with; cd in the command instead".into(),
+                );
+            }
+            (Some(id), false) => id.clone(),
+            (None, shell) => {
+                let named = args
+                    .node
+                    .as_deref()
+                    .ok_or("kampr_run needs node, or in to run in a shell")?;
+                let node = link.node(named).map_err(text)?;
+                let cwd = args.cwd.as_deref();
+                match shell {
+                    true => link.shell(&node, cwd, tags).await.map_err(text)?,
+                    false => {
+                        let id = link.run(&node, &args.command, cwd, tags).await.map_err(text)?;
+                        return self.settled(&link, &id, args.wait_secs).await.map(done);
+                    }
+                }
+            }
+        };
+        let typed = link.type_in(&id, &args.command).await.map_err(text)?;
+        let run = link
+            .settle_in(&id, &typed, wait(args.wait_secs))
             .await
             .map_err(text)?;
-        self.settled(&link, &id, args.wait_secs).await.map(done)
+        let finished = match &run {
+            Run::Live(pane) => pane
+                .fleet
+                .as_ref()
+                .and_then(|f| f.shell)
+                .is_some_and(|s| s.prompts > typed.prompts()),
+            Run::Ended(_) => false,
+        };
+        let lines = match finished {
+            true => link.printed(&id, &typed).await,
+            false => link.lines(&id, LINES_DEFAULT).await,
+        };
+        Ok(done(report::typed(
+            &link.node_name(run.node_id()),
+            &run,
+            &args.command,
+            finished,
+            &lines,
+        )))
     }
 
     #[tool(
         description = "Wait for a session to finish or ask something, then return its state and \
-        last lines."
+        last lines. A session that has already finished, in the herd or in its machine's history, \
+        answers at once."
     )]
     async fn kampr_wait(
         &self,
@@ -179,7 +245,10 @@ impl Kampr {
         self.settled(&link, &args.session, args.wait_secs).await.map(done)
     }
 
-    #[tool(description = "The last lines a session printed, scrollback included.")]
+    #[tool(
+        description = "The last lines a session printed, scrollback included, whether it is \
+        running or has finished."
+    )]
     async fn kampr_output(
         &self,
         ctx: RequestContext<RoleServer>,
@@ -187,19 +256,19 @@ impl Kampr {
         Parameters(args): Parameters<OutputArgs>,
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
-        let pane = link.pane(&args.session).map_err(text)?;
+        let run = link.session(&args.session).await.map_err(text)?;
         let count = args.lines.unwrap_or(LINES_DEFAULT).clamp(1, LINES_MOST);
-        let lines = link.lines(&pane.id, count).await;
+        let lines = link.lines(run.id(), count).await;
         Ok(done(report::session(
-            &link.node_name(&pane.node_id),
-            &pane,
+            &link.node_name(run.node_id()),
+            &run,
             &lines,
         )))
     }
 
     #[tool(
         description = "Search the whole output of one session, or of every session this agent \
-        started, newest match first."
+        started, running or finished, newest match first."
     )]
     async fn kampr_grep(
         &self,
@@ -209,8 +278,8 @@ impl Kampr {
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
         let sessions: Vec<String> = match &args.session {
-            Some(id) => vec![link.pane(id).map_err(text)?.id],
-            None => link.own().into_iter().map(|p| p.id).collect(),
+            Some(id) => vec![link.session(id).await.map_err(text)?.id().to_string()],
+            None => link.own().await.iter().map(|r| r.id().to_string()).collect(),
         };
         let mut out = Vec::new();
         for id in sessions {
@@ -244,7 +313,15 @@ impl Kampr {
         Parameters(args): Parameters<SendArgs>,
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
-        let pane = link.pane(&args.session).map_err(text)?;
+        let pane = match link.session(&args.session).await.map_err(text)? {
+            Run::Live(pane) => *pane,
+            Run::Ended(entry) => {
+                return Err(format!(
+                    "{} has ended and left the herd, so nothing can be typed into it",
+                    entry.id
+                ));
+            }
+        };
         let mut typed = args.text;
         if args.enter.unwrap_or(true) {
             typed.push('\r');
@@ -253,26 +330,29 @@ impl Kampr {
         Ok(done(format!("typed into {}", pane.id)))
     }
 
-    #[tool(description = "The sessions this agent started, with how each stands.")]
+    #[tool(
+        description = "The sessions this agent started, with how each stands: the running ones \
+        and the most recent finished ones, which say when they ended."
+    )]
     async fn kampr_ls(
         &self,
         ctx: RequestContext<RoleServer>,
         InputResponses(said): InputResponses,
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
-        let own = link.own();
+        let own = link.own().await;
         if own.is_empty() {
             return Ok(done("this agent has no sessions".into()));
         }
         Ok(done(
             own.iter()
-                .map(|p| {
-                    let command = p.fleet.as_ref().map_or("", |f| f.command.as_str());
+                .map(|r| {
                     format!(
-                        "{} on {}: {}\n  $ {command}",
-                        p.id,
-                        link.node_name(&p.node_id),
-                        report::state(p)
+                        "{} on {}: {}\n  $ {}",
+                        r.id(),
+                        link.node_name(r.node_id()),
+                        report::state(r),
+                        r.command()
                     )
                 })
                 .collect::<Vec<_>>()
@@ -280,7 +360,10 @@ impl Kampr {
         ))
     }
 
-    #[tool(description = "End a session if it is still running, and remove it from the herd.")]
+    #[tool(
+        description = "End a session if it is still running, and remove it from the herd. Its \
+        output stays in its machine's history for kampr_output and kampr_grep."
+    )]
     async fn kampr_stop(
         &self,
         ctx: RequestContext<RoleServer>,
@@ -288,15 +371,23 @@ impl Kampr {
         Parameters(args): Parameters<StopArgs>,
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
-        link.stop(&args.session).await.map_err(text)?;
-        Ok(done(format!("{} is gone", args.session)))
+        let said = match link.stop(&args.session).await.map_err(text)? {
+            Stopped::Now => format!(
+                "{} is gone from the herd; its output stays searchable",
+                args.session
+            ),
+            Stopped::AlreadyEnded => format!(
+                "{} had already ended and left the herd; its output stays searchable",
+                args.session
+            ),
+        };
+        Ok(done(said))
     }
 
     async fn settled(&self, link: &Link, id: &str, wait_secs: Option<u64>) -> Result<String, String> {
-        let within = Duration::from_secs(wait_secs.unwrap_or(WAIT_DEFAULT).min(WAIT_MOST));
-        let pane = link.settle(id, within).await.map_err(text)?;
-        let lines = link.lines(&pane.id, LINES_DEFAULT).await;
-        Ok(report::session(&link.node_name(&pane.node_id), &pane, &lines))
+        let run = link.settle(id, wait(wait_secs)).await.map_err(text)?;
+        let lines = link.lines(run.id(), LINES_DEFAULT).await;
+        Ok(report::session(&link.node_name(run.node_id()), &run, &lines))
     }
 }
 
@@ -307,6 +398,10 @@ impl ServerHandler for Kampr {
             .with_server_info(Implementation::new("kampr", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
+}
+
+fn wait(secs: Option<u64>) -> Duration {
+    Duration::from_secs(secs.unwrap_or(WAIT_DEFAULT).min(WAIT_MOST))
 }
 
 fn done(text: String) -> CallToolResponse {

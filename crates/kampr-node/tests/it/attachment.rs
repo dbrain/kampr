@@ -321,6 +321,10 @@ impl Harness {
     }
 
     pub(crate) async fn token_for(&self, role: Role) -> String {
+        self.token_named(role, "attachment").await
+    }
+
+    pub(crate) async fn token_named(&self, role: Role, name: &str) -> String {
         let pairing = self
             .node
             .auth
@@ -330,7 +334,7 @@ impl Harness {
         if !pairing.armed {
             assert!(self.node.auth.arm_pairing(&pairing.code).await.expect("armed"));
         }
-        let body = json!({ "code": pairing.code, "device_name": "attachment" });
+        let body = json!({ "code": pairing.code, "device_name": name });
         let (_, body) = request(&self.origin, "POST", "/auth/pair", &[], Some(&body.to_string())).await;
         serde_json::from_str::<Value>(body.trim()).expect("json")["token"]
             .as_str()

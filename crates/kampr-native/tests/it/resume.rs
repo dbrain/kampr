@@ -15,7 +15,7 @@ const SOON: Duration = Duration::from_secs(20);
 /// by commas) and write it. `REPORT_TIME`, `FORGE` and `EXTRA` bend it for the cases that must fail.
 const REPORTER: &str = r#"
 while [ -n "$GO" ] && [ ! -e "$GO" ]; do sleep 0.1; done
-[ -n "$TOKEN_OUT" ] && printenv OSC7577_TOKEN > "$TOKEN_OUT"
+[ -n "$TOKEN_OUT" ] && { printenv OSC7577_TOKEN > "$TOKEN_OUT.part"; mv "$TOKEN_OUT.part" "$TOKEN_OUT"; }
 emit() {
   m=$(printf '%s:%s' "$1" "$2" | sha256sum | cut -d' ' -f1)
   printf '\033]7577;%s:mac=%s\033\\' "$1" "$m"

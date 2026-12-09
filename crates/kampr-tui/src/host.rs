@@ -24,6 +24,7 @@ pub enum Took {
     /// Folds or unfolds what there is to resume.
     Fold,
     InstallMcp,
+    FocusMachine,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
@@ -68,6 +69,12 @@ fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
     [
         ('n', "New session", "a shell, now", true),
         ('N', "New…", "a command, an agent, a worktree", true),
+        (
+            'f',
+            "Focus on this machine",
+            "only it in the sidebar, until cleared",
+            true,
+        ),
         ('c', "Claude without a terminal", "", offers.claude),
         ('u', "muffit session", "", offers.muffit),
         (
@@ -116,6 +123,7 @@ impl HostMenu {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('.') | KeyCode::Char('m') => Took::Close,
             KeyCode::Char('n') => Took::Quick,
             KeyCode::Char('N') => Took::New,
+            KeyCode::Char('f') => Took::FocusMachine,
             KeyCode::Char('c') if offers.claude => Took::Claude,
             KeyCode::Char('u') if offers.muffit => Took::Muffit,
             KeyCode::Char('i') if offers.mcp => Took::InstallMcp,

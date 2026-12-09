@@ -203,7 +203,12 @@ native session. Two checks keep another uid out of it:
   keeper serves only your uid, and a client refuses a socket served by any other.
 
 Session logs are on tmpfs in the same private directory and hold everything the program printed, as
-herdr's scrollback does in memory. They end with the session or a reboot.
+herdr's scrollback does in memory. **They outlive the session on disk**: under `[history] keep = true`,
+the default, an ended session's log is copied into the history directory (`<state dir>/history`,
+0700) and kept until it is pruned, 3 days or 2 GiB by default ([docs/30](./30-history-and-filters.md)).
+A token or key a program printed is therefore readable there after a reboot, by your uid and by
+whoever can read the state directory. `keep = false` restores the old behaviour, deleting the log
+with the session.
 Only under `[native] resume_shells = true`, which is off by default, is what a session last showed (500
 rows, 256 KiB) also kept in the state directory, 0600 in a 0700 directory, so it can be offered after one
 ([docs/25](./25-program-resume.md)). Closing, forgetting or dismissing it deletes it, and a node that

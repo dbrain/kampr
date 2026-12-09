@@ -100,7 +100,7 @@ impl Session {
     pub(super) fn agent_op_write(&self, op: &ManageOp) -> Option<AgentWrite> {
         let here = || self.node.node_id().to_string();
         match op.op.as_str() {
-            "docker.detail" => None,
+            name if name == "docker.detail" || crate::history::reads(name) => None,
             "fleet.run" => Some(AgentWrite::Judged {
                 asked: Asked {
                     action: Action::Start,

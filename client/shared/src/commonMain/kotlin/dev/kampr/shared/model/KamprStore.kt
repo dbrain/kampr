@@ -164,7 +164,14 @@ class KamprStore {
 
     fun pane(id: String): PaneState = paneStates.getOrPut(id) { PaneState(id, styles) }
 
-    fun paneInfo(id: String): PaneInfo? = herdNow.panes.firstOrNull { it.id == id }
+    fun paneInfo(id: String): PaneInfo? = herdNow.panes.firstOrNull { it.id == id } ?: archived[id]
+
+    // Sessions the archive answered for (docs/30): out of the herd, still opened by their id.
+    private var archived by mutableStateOf<Map<String, PaneInfo>>(emptyMap())
+
+    fun archive(panes: List<PaneInfo>) {
+        if (panes.isNotEmpty()) archived = archived + panes.associateBy { it.id }
+    }
 
     fun blocked(): List<PaneInfo> = _herd.value.panes.filter { statusOf(it) == AgentStatus.Blocked }
 

@@ -41,8 +41,15 @@ pub(super) async fn run(
         holder: &kampr_keep::view_holder(device),
         config: &node.config,
         claude_settings: claude_settings.as_deref(),
+        tags: node.sessions.tags(),
     };
-    let Managed { reply, settle } = manager.run(op).await?;
+    let Managed { reply, settle } = match crate::history::is_history_op(&op.op) {
+        true => Managed {
+            reply: crate::history::run(node, session, op).await?,
+            settle: None,
+        },
+        false => manager.run(op).await?,
+    };
     // A session is named rather than addressed, so its name is the id; everything
     // else herdr creates is a container this node qualifies with its own id. A Kampr
     // session is the machine's, so it is named under the primary whatever was asked.

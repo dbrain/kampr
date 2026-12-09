@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,8 @@ fun PaletteHost(
     onPick: (PaletteTarget) -> Unit,
     modifier: Modifier = Modifier,
     deck: CommandDeck = remember { CommandDeck() },
+    offers: (String) -> List<PaletteItem> = { emptyList() },
+    output: PaletteOutput? = null,
     content: @Composable () -> Unit,
 ) {
     val palette = deck.palette
@@ -75,6 +78,8 @@ fun PaletteHost(
                     },
                     onDismiss = { deck.palette = null },
                     prefill = palette,
+                    offers = offers,
+                    output = output,
                 )
             }
         }
@@ -114,7 +119,14 @@ fun PaletteAction(target: Dp = TOUCH, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, onDismiss: () -> Unit, prefill: String = "") {
+fun CommandPalette(
+    items: List<PaletteItem>,
+    onPick: (PaletteTarget) -> Unit,
+    onDismiss: () -> Unit,
+    prefill: String = "",
+    offers: (String) -> List<PaletteItem> = { emptyList() },
+    output: PaletteOutput? = null,
+) {
     val tokens = Kampr.tokens
     var query by remember { mutableStateOf(prefill) }
     var selected by remember { mutableStateOf(0) }
@@ -122,8 +134,11 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
 
     // Every command is on the list, since a phone has no other way to browse them; the digits still
     // stop at nine.
-    fun rows() = paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) }
+    fun rows() = offers(query) + paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) }
     val shown = remember(items, query) { rows() }
+    val hits = output?.rows.orEmpty()
+    LaunchedEffect(output, query) { output?.typed(query) }
+    DisposableEffect(output) { onDispose { output?.typed("") } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) {
         repeat(FOCUS_FRAMES) {
@@ -142,7 +157,10 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
     }
 
     fun pick(index: Int) {
-        if (!jumped) rows().getOrNull(index)?.let { onPick(it.target) }
+        if (jumped) return
+        val listed = rows()
+        listed.getOrNull(index)?.let { return onPick(it.target) }
+        output?.rows?.getOrNull(index - listed.size)?.let { onPick(PaletteTarget.Hit(it.hit, output.asked ?: query)) }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -163,7 +181,7 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
                     when {
                         event.key == Key.Escape -> onDismiss()
                         event.key == Key.Enter || event.key == Key.NumPadEnter -> pick(selected)
-                        event.key == Key.DirectionDown -> selected = (selected + 1).coerceAtMost(rows().lastIndex.coerceAtLeast(0))
+                        event.key == Key.DirectionDown -> selected = (selected + 1).coerceAtMost((rows().size + hits.size - 1).coerceAtLeast(0))
                         event.key == Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
                         digit >= 0 && bare && !event.isShiftPressed -> pick(digit)
                         else -> return@onPreviewKeyEvent false
@@ -193,7 +211,7 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
                     }
                 },
             )
-            if (shown.isEmpty()) {
+            if (shown.isEmpty() && hits.isEmpty()) {
                 KText("Nothing matches.", tokens.type.caption, tokens.color.mute, Modifier.padding(8.dp))
             }
             Column(
@@ -203,6 +221,7 @@ fun CommandPalette(items: List<PaletteItem>, onPick: (PaletteTarget) -> Unit, on
                 shown.forEachIndexed { index, item ->
                     PaletteRow(index, item, index == selected) { onPick(item.target) }
                 }
+                output?.let { OutputSection(it, shown.size, selected) { row -> onPick(PaletteTarget.Hit(row.hit, it.asked ?: query)) } }
             }
             KText(
                 if (commands) "1–9 run · ↑↓ move · Enter run · Esc close" else "1–9 jump · ↑↓ move · Enter open · > commands · Esc close",
@@ -231,7 +250,7 @@ private fun PaletteRow(index: Int, item: PaletteItem, selected: Boolean, onClick
             .bringIntoViewRequester(into)
             .fillMaxWidth()
             .let { if (selected) it.background(tokens.color.raise, shape) else it }
-            .action(listOfNotNull("${index + 1}: ${item.title}", item.detail, item.chord).joinToString(", "), onClick, shape, role = Role.Button, selected = selected)
+            .action(listOfNotNull("${index + 1}: ${item.title}", item.detail, item.chord, "hidden by a filter".takeIf { item.hidden }).joinToString(", "), onClick, shape, role = Role.Button, selected = selected)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -246,6 +265,7 @@ private fun PaletteRow(index: Int, item: PaletteItem, selected: Boolean, onClick
                 KText(item.detail, tokens.type.meta, tokens.color.mute, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
         }
+        if (item.hidden) KText("hidden", tokens.type.micro, tokens.color.mute)
         item.chord?.let { ChordCap(it) }
     }
 }

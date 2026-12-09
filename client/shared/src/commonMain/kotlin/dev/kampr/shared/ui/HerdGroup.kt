@@ -82,14 +82,7 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
 
             Area.Background -> {
                 for (pane in group.background.filterNot { it.isAgents }) PaneItem(pane, ctx)
-                for ((grant, runs) in group.agents) {
-                    WorkspaceHeading(
-                        "Agents · $grant",
-                        Modifier.padding(start = look.inset, top = look.headingTop, bottom = look.headingBottom),
-                        spoken = "Agent $grant",
-                    )
-                    for (pane in runs) PaneItem(pane, ctx)
-                }
+                for (agent in group.agents) AgentSection(group.node.id, agent, ctx)
             }
         }
         // The terminals area is the host's whole reach, so every adopted node's rows come with it;

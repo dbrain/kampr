@@ -62,6 +62,16 @@ fn text(row: &Row) -> String {
         Row::Stopped { open, count, .. } => {
             format!("stopped {} {count}", if *open { "open" } else { "shut" })
         }
+        Row::Agents {
+            open,
+            name,
+            running,
+            count,
+            ..
+        } => format!(
+            "agents {} {name} {running}/{count}",
+            if *open { "open" } else { "shut" }
+        ),
         Row::Project(project) => format!("project {project}"),
         Row::Container { entry, .. } => format!("container {}", entry.name),
         Row::Note(note) => format!("note {note}"),
@@ -786,25 +796,105 @@ fn a_heading_names_the_tab_only_in_a_workspace_with_several() {
     );
 }
 
-/// docs/28: an agent's runs are the agent's. They sit in the machine's background list under the
-/// grant that started them, never on the desk and never on the fleet board.
-#[test]
-fn an_agents_runs_are_in_the_background_list_under_its_grant() {
-    let mut run = native("01JA/fleet:01R", "native", None);
+fn agent_run(id: &str, label: Option<&str>, state: &str) -> Value {
+    let mut run = native(id, "native", None);
     run["fleet"] = json!({
-        "cohort": "c1", "grant": "Claude on dev", "command": "make test", "state": "running",
-        "started_unix": NOW,
+        "cohort": "c1", "grant": "Claude on dev", "label": label, "command": "make test",
+        "state": state, "started_unix": NOW,
     });
-    let herd = herd(json!([host("01JA", "front")]), json!([term("01JA/w1:p1"), run]));
+    run
+}
+
+/// docs/28: an agent's shell at its prompt is `idle`: neither running nor asking, so it is in nothing
+/// that counts either — not the agent's running count, the triage list, a waiting or working
+/// filter, or the fleet board — and its row says idle.
+#[test]
+fn an_idle_agent_shell_is_neither_running_nor_asking() {
+    let mut shell = agent_run("01JA/fleet:SH", Some("~/dev/kampr"), "idle");
+    shell["agent_status"] = json!("idle");
+    shell["fleet"]["shell"] = json!({ "prompts": 3, "exit_code": 0 });
+    let herd = herd(json!([host("01JA", "front")]), json!([shell]));
+    let mut hosts = showing(&[("01JA", Area::Background)]);
+    assert_eq!(
+        drawn(&herd, &hosts),
+        ["host front", "agents shut Claude on dev · ~/dev/kampr 0/1"]
+    );
+    hosts.flip_agents("01JA", "Claude on dev", Some("~/dev/kampr"));
+    let rows = sidebar::rows(&herd, Order::Grouped, None, &hosts, NOW, |_| None);
+    let status = rows.iter().find_map(|r| match r {
+        Row::Nested(inner) => match inner.as_ref() {
+            Row::Pane { status, .. } => Some(*status),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(status, Some(kampr_core::provider::AgentStatus::Idle));
+
+    let entry = &herd.panes[0];
+    assert_eq!(
+        entry
+            .fleet
+            .as_ref()
+            .and_then(|f| f.shell.as_ref())
+            .map(|s| s.prompts),
+        Some(3)
+    );
+    assert!(sidebar::triage(&herd).is_empty(), "triage");
+    assert!(herd.cohorts().is_empty(), "the fleet board");
+    for word in ["is:waiting", "is:working"] {
+        let clauses = kampr_tui::filter::parse(word).expect("a filter");
+        let subject = kampr_tui::filter::Subject::Pane {
+            entry,
+            machine: "front",
+        };
+        assert!(!kampr_tui::filter::admits(&clauses, &subject), "{word}");
+    }
+}
+
+/// docs/28: an agent's runs are the agent's. They sit in the machine's background list, one folded
+/// row per agent — its grant and the session label of the socket that started them, with how many
+/// are still going — never on the desk and never on the fleet board.
+#[test]
+fn an_agents_runs_are_one_folded_row_in_the_background_list() {
+    let herd = herd(
+        json!([host("01JA", "front")]),
+        json!([
+            term("01JA/w1:p1"),
+            agent_run("01JA/fleet:01R", Some("~/dev/kampr"), "running"),
+            agent_run("01JA/fleet:02R", Some("~/dev/kampr"), "exited"),
+            agent_run("01JA/fleet:03R", Some("~/dev/muffit"), "exited"),
+            agent_run("01JA/fleet:04R", None, "waiting"),
+        ]),
+    );
+    let mut hosts = showing(&[("01JA", Area::Background)]);
 
     assert_eq!(drawn(&herd, &Hosts::default()), ["host front", "pane 01JA/w1:p1"]);
     assert_eq!(
-        drawn(&herd, &showing(&[("01JA", Area::Background)])),
+        drawn(&herd, &hosts),
         [
             "host front",
-            "project Agents · Claude on dev",
-            "pane 01JA/fleet:01R"
+            "agents shut Claude on dev · ~/dev/kampr 1/2",
+            "agents shut Claude on dev · ~/dev/muffit 0/1",
+            "agents shut Claude on dev 1/1",
         ]
+    );
+    hosts.flip_agents("01JA", "Claude on dev", Some("~/dev/kampr"));
+    assert_eq!(
+        drawn(&herd, &hosts),
+        [
+            "host front",
+            "agents open Claude on dev · ~/dev/kampr 1/2",
+            "│pane 01JA/fleet:01R",
+            "│pane 01JA/fleet:02R",
+            "agents shut Claude on dev · ~/dev/muffit 0/1",
+            "agents shut Claude on dev 1/1",
+        ]
+    );
+    let rows = sidebar::rows(&herd, Order::Grouped, None, &hosts, NOW, |_| None);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, Row::Agents { .. }) && r.selectable()),
+        "an agent's row cannot be opened"
     );
     assert!(
         herd.cohorts().is_empty(),

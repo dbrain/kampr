@@ -22,9 +22,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, SystemTime};
 use tokio::sync::watch;
 
-const PREFIX: &str = "fleet:";
+use kampr_native::FLEET_PREFIX as PREFIX;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Geometry {
@@ -41,6 +42,13 @@ impl Default for Geometry {
     }
 }
 
+/// The agent a run is started for (docs/28): its grant, and its socket's session label.
+#[derive(Debug, Clone, Copy)]
+pub struct Agent<'a> {
+    pub grant: &'a str,
+    pub label: Option<&'a str>,
+}
+
 pub struct FleetProvider {
     inner: Arc<Inner>,
 }
@@ -54,6 +62,8 @@ struct Inner {
     path: Option<FleetPath>,
     /// The shell a [`Job::Shell`] is handed to, resolved beside the `PATH` and for the same reason.
     shell: String,
+    /// How long an agent's run stays after it exits (docs/30); `None` keeps it until forgotten.
+    linger: Option<Duration>,
 }
 
 struct Run {
@@ -67,7 +77,11 @@ struct Run {
 impl FleetProvider {
     /// `native.root` is this provider's own; every session under it with a cohort is a run, and is
     /// served again from wherever it got to.
-    pub fn new(native: Result<NativeConfig>, configured_path: Option<String>) -> Self {
+    pub fn new(
+        native: Result<NativeConfig>,
+        configured_path: Option<String>,
+        linger: Option<Duration>,
+    ) -> Self {
         let inner = Arc::new(Inner {
             native: native
                 .and_then(NativeProvider::new)
@@ -76,6 +90,7 @@ impl FleetProvider {
             topology: watch::channel(0).0,
             path: crate::env::fleet_path(configured_path),
             shell: kampr_core::login::shell(),
+            linger,
         });
         if let Ok(native) = &inner.native {
             for session in kampr_keep::list(native.root()).unwrap_or_default() {
@@ -95,7 +110,7 @@ impl FleetProvider {
         job: &Job,
         cwd: Option<&str>,
         geometry: Geometry,
-        grant: Option<&str>,
+        agent: Option<Agent<'_>>,
     ) -> Result<String> {
         if job.is_empty() {
             bail!("a fleet run needs a command");
@@ -103,9 +118,14 @@ impl FleetProvider {
         let native = self.inner.native()?;
         let argv = job.argv(&self.inner.shell);
         let path = self.inner.path.as_ref().map(|p| p.value.clone());
-        if let Job::Argv(_) = job {
+        if let Job::Argv(_) | Job::Interactive = job {
             found_on(&argv[0], path.as_deref())?;
         }
+        let env = path
+            .map(|p| ("PATH".to_string(), p))
+            .into_iter()
+            .chain(job.env())
+            .collect();
         let pane = native
             .create(NewSession {
                 argv,
@@ -113,9 +133,10 @@ impl FleetProvider {
                 label: Some(job.line()),
                 cols: geometry.cols,
                 rows: geometry.rows,
-                env: path.map(|p| ("PATH".to_string(), p)).into_iter().collect(),
+                env,
                 cohort: Some(cohort.to_string()),
-                grant: grant.map(str::to_string),
+                grant: agent.map(|a| a.grant.to_string()),
+                agent_label: agent.and_then(|a| a.label).map(str::to_string),
                 workspace: None,
                 container: None,
             })
@@ -138,14 +159,12 @@ impl FleetProvider {
     /// would leave it with nobody able to answer it.
     pub fn forget(&self, pane_id: &str) -> Result<()> {
         let run = self.inner.run(pane_id)?;
-        if !run.info.lock().expect("info").state.finished() {
-            bail!("{pane_id} is still running");
-        }
-        self.inner.native()?.forget(&run.native)?;
-        run.forgotten.store(true, Ordering::Relaxed);
-        self.inner.runs.lock().expect("runs").remove(pane_id);
-        self.inner.bump();
-        Ok(())
+        self.inner.forget(&run)
+    }
+
+    /// Where the runs are kept, for a search of what they printed.
+    pub fn root(&self) -> Option<&Path> {
+        self.inner.native().ok().map(NativeProvider::root)
     }
 
     pub fn cohort(&self, cohort: &str) -> Vec<PaneInfo> {
@@ -154,6 +173,23 @@ impl FleetProvider {
             .into_iter()
             .filter(|p| p.fleet.as_ref().is_some_and(|f| f.cohort == cohort))
             .collect()
+    }
+
+    /// An agent's live run, which the operator's view sizes as it sizes any session Kampr keeps:
+    /// its native session, and the size it was started at to give back. A board's run keeps the
+    /// geometry it started with ([`Geometry`]).
+    pub fn sized(&self, pane_id: &str) -> Option<(&NativeProvider, String, Geometry)> {
+        let run = self.inner.run(pane_id).ok()?;
+        let info = run.info.lock().expect("info");
+        if info.grant.is_none() || info.state.finished() {
+            return None;
+        }
+        Some((self.inner.native().ok()?, run.native.clone(), run.geometry))
+    }
+
+    /// Tells the herd a run's size changed.
+    pub fn resized(&self) {
+        self.inner.bump();
     }
 
     fn native_of(&self, pane_id: &str) -> Result<(&NativeProvider, String)> {
@@ -165,6 +201,48 @@ impl FleetProvider {
 impl Inner {
     fn native(&self) -> Result<&NativeProvider> {
         self.native.as_ref().map_err(|e| anyhow!("{e}"))
+    }
+
+    fn forget(&self, run: &Run) -> Result<()> {
+        if !run.info.lock().expect("info").state.finished() {
+            bail!("{} is still running", run.pane_id);
+        }
+        self.native()?.forget(&run.native)?;
+        run.forgotten.store(true, Ordering::Relaxed);
+        self.runs.lock().expect("runs").remove(&run.pane_id);
+        self.bump();
+        Ok(())
+    }
+
+    /// An agent's run goes `linger` after its end; a board's stays where its result is read.
+    fn leaves(inner: &Arc<Self>, run: Arc<Run>, ended: SystemTime) {
+        let Some(linger) = inner.linger else {
+            return;
+        };
+        if run.info.lock().expect("info").grant.is_none() {
+            return;
+        }
+        let wait = (ended + linger)
+            .duration_since(SystemTime::now())
+            .unwrap_or_default();
+        let weak = Arc::downgrade(inner);
+        let spawned = std::thread::Builder::new()
+            .name(format!("kampr-fleet-linger-{}", run.pane_id))
+            .spawn(move || {
+                std::thread::sleep(wait);
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                if run.forgotten.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Err(e) = inner.forget(&run) {
+                    tracing::warn!(pane = %run.pane_id, error = %format!("{e:#}"), "an agent's run did not leave");
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "cannot time an agent's run out of the herd");
+        }
     }
 
     fn adopt(inner: &Arc<Self>, session: SessionDir) -> Option<Arc<Run>> {
@@ -191,6 +269,8 @@ impl Inner {
                 blind: ended.is_none(),
                 state: ended.clone().unwrap_or(State::Running),
                 started_unix: spec.created_unix as i64,
+                label: spec.agent_label.clone(),
+                shell: None,
             }),
             geometry: Geometry {
                 cols: spec.cols,
@@ -200,6 +280,10 @@ impl Inner {
         });
         inner.runs.lock().expect("runs").insert(pane_id, run.clone());
         inner.bump();
+        if let Some(exit) = session.exit() {
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(exit.at_unix);
+            Self::leaves(inner, run.clone(), at);
+        }
         if ended.is_none() {
             let weak = Arc::downgrade(inner);
             let driven = run.clone();
@@ -217,7 +301,7 @@ impl Inner {
             .lock()
             .expect("runs")
             .values()
-            .map(|run| run.pane_info())
+            .map(|run| run.pane_info(self.native.as_ref().ok()))
             .collect();
         panes.sort_by(|a, b| a.pane_id.cmp(&b.pane_id));
         panes
@@ -253,6 +337,7 @@ fn drive(inner: Weak<Inner>, run: Arc<Run>, mut ladder: Ladder) {
             let mut info = run.info.lock().expect("info");
             match event {
                 Seen::Readable => info.blind = false,
+                Seen::Shell(prompts) => info.shell = Some(prompts),
                 Seen::State(state) => {
                     finished |= state.finished();
                     info.state = state;
@@ -262,6 +347,7 @@ fn drive(inner: Weak<Inner>, run: Arc<Run>, mut ladder: Ladder) {
             inner.bump();
         }
         if finished {
+            Inner::leaves(&inner, run, SystemTime::now());
             return;
         }
         drop(inner);
@@ -278,8 +364,12 @@ const BLIND: &str = "on this OS the node cannot read whether it is waiting — i
      rather than as a question. Answers still reach it.";
 
 impl Run {
-    fn pane_info(&self) -> PaneInfo {
+    fn pane_info(&self, native: Option<&NativeProvider>) -> PaneInfo {
         let fleet = self.info.lock().expect("info").clone();
+        let (cols, rows) = native
+            .filter(|_| fleet.grant.is_some())
+            .and_then(|n| n.size(&self.native))
+            .unwrap_or((self.geometry.cols, self.geometry.rows));
         PaneInfo {
             pane_id: self.pane_id.clone(),
             label: Some(fleet.command.clone()),
@@ -288,11 +378,12 @@ impl Run {
             agent_status: match &fleet.state {
                 State::Waiting(_) => AgentStatus::Blocked,
                 State::Running => AgentStatus::Working,
+                State::Idle => AgentStatus::Idle,
                 State::Quiet { .. } => AgentStatus::Unknown,
                 State::Exited { .. } => AgentStatus::Done,
             },
-            cols: Some(self.geometry.cols),
-            rows: self.geometry.rows,
+            cols: Some(cols),
+            rows,
             cmd: Some(
                 fleet
                     .command

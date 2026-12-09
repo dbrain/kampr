@@ -60,6 +60,9 @@ pub async fn record_run(store: &Store, op: &ManageOp, now: i64) -> bool {
     // — quotes, pipes and all. Splitting it into words to look argv-shaped would render
     // `echo "hello world"` as `echo hello world` and lose the thing that made it one argument.
     let args = job.words();
+    if args.is_empty() {
+        return false;
+    }
     if kampr_core::secretish::secretish(&args).is_some() {
         return false;
     }

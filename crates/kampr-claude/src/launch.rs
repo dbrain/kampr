@@ -112,6 +112,7 @@ pub fn spec(plan: &Plan, login: impl IntoIterator<Item = (String, String)>) -> R
             .unwrap_or(0),
         cohort: None,
         grant: None,
+        agent_label: None,
         workspace: None,
         container: None,
     })

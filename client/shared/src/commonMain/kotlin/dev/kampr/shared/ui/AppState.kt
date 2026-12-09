@@ -61,6 +61,7 @@ import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.DockerAction
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.OutputHit
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SplitDirection
@@ -245,6 +246,8 @@ class AppState(
     }
 
     val resumes = ResumeOffers({ connection.send(it) }, { opening(it) }, { store.noteRefusal(it) })
+
+    val filtering = Filtering(prefs, store, scope) { connection.send(it) }
 
     private fun askResumes(herd: Herd) {
         if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes, herd.panes)
@@ -733,13 +736,28 @@ class AppState(
     var findingOn: String? by mutableStateOf(null)
         private set
 
-    fun openFind(paneId: String) {
+    // What the find bar opens with, when it was opened to look for something already chosen.
+    var findQuery: String by mutableStateOf("")
+        private set
+
+    fun openFind(paneId: String, query: String = "") {
         findingOn = paneId
+        findQuery = query
+        find(paneId, query)
     }
 
     fun closeFind() {
         findingOn = null
+        findQuery = ""
         store.clearFound()
+    }
+
+    // A line Ctrl+K found in a session's output: the session, with the find bar already on it. One
+    // that ended is not in the herd, so its record is asked for by id to name it.
+    fun openHit(hit: OutputHit, query: String) {
+        if (hit.ended && store.paneInfo(hit.pane) == null) filtering.history.fetch(hit.pane)
+        openPane(hit.pane)
+        openFind(hit.pane, query)
     }
 
     // The node searches, not this client: the ring here is a window on the pane's history and
@@ -1072,8 +1090,10 @@ class AppState(
                     matches.disconnected()
                     toldNode.clear()
                     resumes.disconnected()
+                    filtering.disconnected()
                 } else {
                     askResumes(store.herd.value)
+                    filtering.herd(store.herd.value)
                     answerLinked()
                 }
             }
@@ -1092,12 +1112,14 @@ class AppState(
                 reconcileNotifications(it)
                 keepDismissed(dismissed.prune(it))
                 askResumes(it)
+                filtering.herd(it)
             }
         }
         scope.launch { store.managed.collect { ack -> ack?.let(::quickSessionAcked) } }
         scope.launch { store.acks.collect(containers::acked) }
         scope.launch { store.acks.collect(resumes::acked) }
         scope.launch { store.acks.collect(::mcpInstalled) }
+        scope.launch { store.acks.collect(filtering::acked) }
     }
 }
 

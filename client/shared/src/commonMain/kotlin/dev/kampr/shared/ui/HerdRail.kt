@@ -119,7 +119,7 @@ fun HerdRail(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val ctx = HerdRowsCtx(HerdLook.Sidebar, now, null, folds, onFold, onOpenPane, activePaneId)
-            for (group in herd.tree()) RailGroup(group, ctx)
+            for (group in LocalHerdFilters.current.listed(herd).tree()) RailGroup(group, ctx)
         }
         Box(
             Modifier
@@ -153,9 +153,9 @@ private fun RailGroup(group: NodeGroup, ctx: HerdRowsCtx) {
 
         Area.Background -> {
             for (p in group.background.filterNot { it.isAgents }) pane(p)
-            for ((grant, runs) in group.agents) {
-                Box(Modifier.height(6.dp).named("Agent $grant"))
-                for (p in runs) pane(p)
+            for (agent in group.agents) {
+                Box(Modifier.height(6.dp).named(agentSpoken(agent)))
+                if (ctx.folds.open(node, agent.fold)) for (p in agent.runs) pane(p)
             }
         }
 

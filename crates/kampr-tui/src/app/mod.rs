@@ -5,8 +5,10 @@ mod chrome;
 mod copy;
 mod declared;
 mod docker;
+mod filters;
 mod headless;
 mod hidden;
+mod history;
 mod host;
 mod strip;
 mod tiles;
@@ -15,6 +17,7 @@ mod worker;
 pub use chrome::{Chips, Layout, Placed};
 
 use crate::convo::Convo;
+use crate::filter::Subject;
 use crate::image::Images;
 use crate::input::Router;
 use crate::manage::Manage;
@@ -161,6 +164,14 @@ pub(super) enum Asker {
     Operator,
     Claim(Claim),
     Release,
+    /// `history.search` for one generation of the goto box's query, of the node named.
+    Search {
+        generation: u64,
+        node: String,
+    },
+    History {
+        node: String,
+    },
 }
 
 pub(super) struct Acked {
@@ -211,6 +222,15 @@ pub struct App {
     views: HashMap<String, View>,
     sidebar_open: bool,
     prefs: crate::prefs::Prefs,
+    /// The filters [`Self::prefs`] keeps, read, and the focus held until it is cleared (docs/30 §2).
+    standing: Vec<crate::filter::Clause>,
+    held: Vec<crate::filter::Clause>,
+    outputs: crate::outputs::Outputs,
+    /// `history.list` by node, while `is:ended` is in force, and whether it has been asked.
+    ended: HashMap<String, Vec<kampr_client::HistoryEntry>>,
+    listing: bool,
+    /// Panes opened from the archive, by their title: read-only, and open though not in the herd.
+    archived: HashMap<String, String>,
     /// Where [`Self::prefs`] is kept, once this client has been told: a test's `App` writes
     /// nothing.
     remembered: Option<std::path::PathBuf>,
@@ -321,6 +341,12 @@ impl App {
             views: HashMap::new(),
             sidebar_open: true,
             prefs: crate::prefs::Prefs::default(),
+            standing: Vec::new(),
+            held: Vec::new(),
+            outputs: crate::outputs::Outputs::default(),
+            ended: HashMap::new(),
+            listing: false,
+            archived: HashMap::new(),
             remembered: None,
             pairing: None,
             switch: None,
@@ -375,6 +401,7 @@ impl App {
 
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
+        self.read_standing();
         self.router = Router::with(self.options.keys(self.prefs.keys.as_ref()));
         self.convo.launch_keys = self.router.keys.keys("open-launched");
         self.convo.swap_keys = self.router.keys.swapping();
@@ -509,12 +536,22 @@ impl App {
                     name: name.replace('-', " "),
                     place: keys,
                     mark: crate::switcher::Mark::Command,
+                    hidden: false,
                 })
                 .collect();
         }
+        let asked = crate::filter::parse(self.switcher.query());
+        let in_force = self.in_force();
         let recent = self.recent();
         let state = self.client.state();
         let herd = &state.herd;
+        let machine = |node: &str| herd.node(node).map_or("", |n| n.name.as_str());
+        let wanted = |subject: &Subject<'_>| {
+            asked
+                .as_ref()
+                .is_none_or(|clauses| crate::filter::admits(clauses, subject))
+        };
+        let hidden = |subject: &Subject<'_>| !crate::filter::admits(&in_force, subject);
         let mut panes: Vec<&kampr_core::wire::PaneEntry> = recent
             .iter()
             .filter(|pane| self.focus.as_deref() != Some(pane.as_str()))
@@ -528,23 +565,37 @@ impl App {
         );
         let mut seen = HashSet::new();
         panes.retain(|p| seen.insert(p.id.as_str()));
-        let mut items: Vec<crate::switcher::Item> = panes
-            .into_iter()
-            .filter(|p| herd.node(&p.node_id).is_none_or(|n| n.is_serving()))
-            .map(|p| crate::switcher::Item {
-                to: crate::switcher::Pick::Pane(p.id.clone()),
-                name: sidebar::row_name(p, false),
-                place: {
-                    let node = herd.node(&p.node_id).map(|n| n.name.as_str()).unwrap_or("");
-                    match p.workspace.as_deref().or(p.cwd.as_deref().map(sidebar::short)) {
-                        Some(space) => format!("{space} · {node}"),
-                        None => node.to_string(),
-                    }
-                },
-                mark: crate::switcher::Mark::Agent(p.agent_status),
-            })
-            .collect();
+        let mut items = asked
+            .as_deref()
+            .map(|clauses| self.filter_offers(clauses))
+            .unwrap_or_default();
+        items.extend(
+            panes
+                .into_iter()
+                .filter(|p| herd.node(&p.node_id).is_none_or(|n| n.is_serving()))
+                .filter_map(|p| {
+                    let node = machine(&p.node_id);
+                    let subject = Subject::Pane {
+                        entry: p,
+                        machine: node,
+                    };
+                    wanted(&subject).then(|| crate::switcher::Item {
+                        to: crate::switcher::Pick::Pane(p.id.clone()),
+                        name: sidebar::row_name(p, false),
+                        place: match p.workspace.as_deref().or(p.cwd.as_deref().map(sidebar::short)) {
+                            Some(space) => format!("{space} · {node}"),
+                            None => node.to_string(),
+                        },
+                        mark: crate::switcher::Mark::Agent(p.agent_status),
+                        hidden: hidden(&subject),
+                    })
+                }),
+        );
         for node in herd.ordered_nodes().into_iter().filter(|n| n.is_serving()) {
+            let subject = Subject::Container { machine: &node.name };
+            if !wanted(&subject) {
+                continue;
+            }
             for c in &node.containers {
                 let compose: Vec<&str> = [c.project.as_deref(), c.service.as_deref()]
                     .into_iter()
@@ -565,8 +616,13 @@ impl App {
                     mark: crate::switcher::Mark::Container {
                         running: c.state == "running",
                     },
+                    hidden: hidden(&subject),
                 });
             }
+        }
+        drop(state);
+        if asked.is_none() {
+            items.extend(self.output_items());
         }
         items
     }
@@ -850,6 +906,7 @@ impl App {
             Click::Divide { divider, to } => self.divide(divider, to),
             Click::Edge { width, done } => self.edge(width, done),
             Click::Sidebar(hit) => self.hit(hit),
+            Click::Unfilter(term) => self.unfilter(term),
         }
     }
 
@@ -1149,7 +1206,7 @@ impl App {
         let alive = self
             .focus
             .as_ref()
-            .is_some_and(|id| self.client.state().herd.pane(id).is_some());
+            .is_some_and(|id| self.archived.contains_key(id) || self.client.state().herd.pane(id).is_some());
         if alive {
             return;
         }
@@ -1182,6 +1239,9 @@ impl App {
     /// mosaic some other way — pinning a second pane beside this one — is covered by focusing into
     /// it rather than by remembering to say so twice.
     fn focus(&mut self, pane: String) {
+        if let Some(title) = self.ended_title(&pane) {
+            self.archived.insert(pane.clone(), title);
+        }
         if self.focus.as_deref() != Some(pane.as_str()) {
             self.teardown();
             self.last = self.focus.take();

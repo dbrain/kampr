@@ -114,6 +114,11 @@ fn pane(question: Question) -> PaneEntry {
             quiet_seconds: Some(3),
             blind: true,
             started_unix: 1,
+            label: Some("~/dev/kampr".into()),
+            shell: Some(kampr_core::wire::FleetShell {
+                prompts: 2,
+                exit_code: Some(1),
+            }),
         }),
         cmd: Some("claude".into()),
         argv: Some("claude --x".into()),
@@ -155,6 +160,7 @@ fn pane(question: Question) -> PaneEntry {
             app_cursor: true,
             alt_screen: true,
         }),
+        tags: vec!["deploy".into()],
     }
 }
 

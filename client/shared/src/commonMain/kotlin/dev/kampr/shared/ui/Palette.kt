@@ -1,15 +1,21 @@
 package dev.kampr.shared.ui
 
 import dev.kampr.shared.model.AgentStatus
+import dev.kampr.shared.model.Filter
+import dev.kampr.shared.model.FilterTerm
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.TermKind
+import dev.kampr.shared.model.filtered
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.homeRelative
 import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.paneTitle
+import dev.kampr.shared.model.parseTerm
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.anchorPane
 import dev.kampr.shared.wire.ContainerInfo
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.OutputHit
 import dev.kampr.shared.wire.PaneInfo
 
 sealed interface PaletteTarget {
@@ -19,6 +25,13 @@ sealed interface PaletteTarget {
     data class Files(val place: FilesPlace) : PaletteTarget
     data class Container(val nodeId: String, val containerId: String) : PaletteTarget
     data class Run(val command: Command) : PaletteTarget
+
+    // docs/30: a filter term typed into the palette, kept until cleared or for good.
+    data class Focus(val term: FilterTerm) : PaletteTarget
+    data class Stand(val term: FilterTerm) : PaletteTarget
+
+    // A line found in a session's output, opened with the find bar on what was typed.
+    data class Hit(val hit: OutputHit, val query: String) : PaletteTarget
 }
 
 data class PaletteField(val text: String, val weight: Int)
@@ -30,18 +43,23 @@ data class PaletteItem(
     val fields: List<PaletteField>,
     val status: AgentStatus? = null,
     val chord: String? = null,
+    // Listed because the palette shows everything, though a filter keeps it off the list.
+    val hidden: Boolean = false,
 )
 
 // Nine, because a result is picked by its digit and there is no tenth digit to press.
 const val PALETTE_SHOWN = 9
 
-fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boolean): List<PaletteItem> {
+fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boolean, filter: Filter = Filter()): List<PaletteItem> {
     val nodes = herd.orderedNodes()
     val names = nodes.associate { it.id to it.name }
     val listed = herd.groups().flatMap { it.panes }
     val fleet = herd.panes.filter { it.fleet != null }
-    val panes = (listed + fleet).map { paneItem(it, names[it.nodeId] ?: it.nodeId) }
-    val containers = nodes.flatMap { node -> node.containers.map { containerItem(it, node) } }
+    val shown = herd.filtered(filter, emptyList())
+    val shownPanes = shown.panes.mapTo(HashSet()) { it.id }
+    val shownContainers = shown.nodes.flatMapTo(HashSet()) { node -> node.containers.map { node.id to it.id } }
+    val panes = (listed + fleet).map { paneItem(it, names[it.nodeId] ?: it.nodeId).copy(hidden = it.id !in shownPanes) }
+    val containers = nodes.flatMap { node -> node.containers.map { containerItem(it, node).copy(hidden = (node.id to it.id) !in shownContainers) } }
     val places = buildList {
         add(place("Fleet", "one command across the herd", Screen.Fleet, "fleet run broadcast"))
         if (mosaic) add(place("Mosaic", "several panes at once", Screen.Mosaic, "grid tile split"))
@@ -76,6 +94,39 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
         }
     }
     return panes + containers + places
+}
+
+// A query that is one filter term offers it: the focus always, and for an exclude the standing
+// version too. Above every name match, because the query was not a name.
+fun filterOffers(query: String): List<PaletteItem> {
+    val term = parseTerm(query) ?: return emptyList()
+    val what = termWords(term)
+    return listOfNotNull(
+        PaletteItem(
+            if (term.exclude) "Hide $what for now" else "Focus on $what",
+            "until it is cleared",
+            PaletteTarget.Focus(term),
+            emptyList(),
+        ),
+        PaletteItem("Always hide $what", "on this device", PaletteTarget.Stand(term), emptyList()).takeIf { term.exclude },
+    )
+}
+
+private fun termWords(term: FilterTerm): String = when (term.kind) {
+    TermKind.Machine -> term.value
+
+    TermKind.Tag -> "#${term.value}"
+
+    TermKind.Agent -> "${term.value}'s runs"
+
+    TermKind.Is -> when (term.value) {
+        "terminal" -> "terminals"
+        "docker" -> "containers"
+        "agent" -> "agent runs"
+        "waiting" -> "what is waiting"
+        "working" -> "what is working"
+        else -> "ended sessions"
+    }
 }
 
 fun commandItems(deck: CommandDeck): List<PaletteItem> = deck.offered().map { command ->

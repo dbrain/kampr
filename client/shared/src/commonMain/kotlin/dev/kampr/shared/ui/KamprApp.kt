@@ -178,6 +178,7 @@ fun KamprApp(
                 LocalFleet provides remember(state) { { state.go(Screen.Fleet) } },
                 LocalKeystrokeMs provides state.store.keystrokeMs.collectAsState().value,
                 LocalCovered provides (state.sheet != null || state.files.isNotEmpty() || state.map.open),
+                LocalHerdFilters provides state.filtering,
             ) {
                 PaletteHost(
                     items = {
@@ -186,6 +187,7 @@ fun KamprApp(
                             mosaic = mosaic.available,
                             canCreate = state.store.canManage,
                             canBrowse = !state.store.readOnly,
+                            filter = state.filtering.filters.active,
                         )
                     },
                     onPick = { target ->
@@ -196,10 +198,15 @@ fun KamprApp(
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
                             is PaletteTarget.Run -> Unit
+                            is PaletteTarget.Focus -> state.filtering.focus(target.term)
+                            is PaletteTarget.Stand -> state.filtering.stand(target.term)
+                            is PaletteTarget.Hit -> state.openHit(target.hit, target.query)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                     deck = deck,
+                    offers = ::filterOffers,
+                    output = state.filtering.takeIf { it.search.output },
                 ) {
                     AppScaffold(state, breakpoint, surfaces, mosaic, now, auth, connectionStatus, deepLink)
                 }
@@ -394,7 +401,17 @@ internal fun AppScaffold(
 
                 Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now)
 
-                Screen.Appearance -> AppearanceScreen(state.theme.id, state.themeMode, state::selectTheme, state::selectMode, state::selectTerminalFont, state::selectCodeFont, onBack = { state.go(Screen.Setup) })
+                Screen.Appearance -> AppearanceScreen(
+                    state.theme.id,
+                    state.themeMode,
+                    state::selectTheme,
+                    state::selectMode,
+                    state::selectTerminalFont,
+                    state::selectCodeFont,
+                    onBack = { state.go(Screen.Setup) },
+                    search = state.filtering.search,
+                    onSearch = state.filtering::useSearch,
+                )
 
                 Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
 

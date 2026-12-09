@@ -228,6 +228,7 @@ impl Manage {
             Target::Pane => {
                 let mut rows = claude_rows(herd, entry);
                 rows.extend(pane_rows(entry, self.matched));
+                rows.extend(tag_row(herd, entry));
                 rows.extend(kept_rows(herd, entry).into_iter().map(|row| Row {
                     key: row.key.filter(|k| *k != 'h'),
                     ..row
@@ -1130,6 +1131,11 @@ impl Manage {
                 }
             }
             Stage::Ask { ask, buf } => match key.code {
+                KeyCode::Enter if ask.field == TAGS => {
+                    let mut op = ask.op.clone();
+                    op[TAGS] = json!(words(buf.text()));
+                    Taken::Next(Next::Send(op))
+                }
                 KeyCode::Enter => {
                     let text = buf.text().trim().to_string();
                     let mut op = ask.op.clone();
@@ -1505,6 +1511,35 @@ fn pane_rows(entry: &PaneEntry, matched: Matched) -> Vec<Row> {
 }
 
 const WORKTREE_DIRTY: &str = "worktree_dirty";
+
+/// The one answer that is a list: `pane.tags` replaces them all, so nothing typed is none.
+const TAGS: &str = "tags";
+
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|word| word.trim_start_matches('#').to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn tag_row(herd: &Herd, entry: &PaneEntry) -> Option<Row> {
+    let said: Vec<String> = entry.tags.iter().map(|tag| format!("#{tag}")).collect();
+    takes(herd, &entry.node_id, "pane.tags").then(|| Row {
+        key: Some('#'),
+        label: "tags".into(),
+        note: "words to find it by: #tag in the goto box".into(),
+        next: Next::Ask(Ask {
+            prompt: match said.is_empty() {
+                true => "It has no tags. Tag it with what?".into(),
+                false => format!("Tagged {}. Tag it with what instead?", said.join(" ")),
+            },
+            hint: "words split by spaces · enter with nothing typed takes them all off".into(),
+            op: json!({ "op": "pane.tags", "at": entry.id }),
+            field: TAGS,
+            empty: Empty::Omit,
+        }),
+    })
+}
 
 /// How long an unanswered op is treated as under way: git works on a checkout far longer than
 /// `usual`.

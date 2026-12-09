@@ -13,6 +13,9 @@ data class Herd(
     val panes: List<PaneInfo> = emptyList(),
     val stale: Boolean = false,
     val known: Boolean = false,
+    // Archived sessions a filter asked for (docs/30), listed after each machine's live panes in the
+    // order given. Never part of the herd the node sent.
+    val ended: List<PaneInfo> = emptyList(),
 ) {
     fun applyPatch(patch: ServerMsg.HerdPatch): Herd {
         val nodeById = nodes.associateByTo(LinkedHashMap()) { it.id }
@@ -45,7 +48,17 @@ data class NodeGroup(val node: NodeInfo, val panes: List<PaneInfo>, val children
     // runs (docs/28) are here too: they have terminals, and none of them is on the desk.
     val background: List<PaneInfo> get() = panes.filter { !it.hasTerminal || it.isAgents }
 
-    val agents: Map<String, List<PaneInfo>> get() = panes.filter { it.isAgents }.groupBy { it.fleet!!.grant!! }
+    val agents: List<AgentRuns> get() = panes.filter { it.isAgents }
+        .groupBy { it.fleet!!.grant!! to it.fleet.label }
+        .map { (agent, runs) -> AgentRuns(agent.first, agent.second, runs) }
+}
+
+// One agent's runs on one machine: the grant it holds and the session label of its socket.
+@Immutable
+data class AgentRuns(val grant: String, val label: String?, val runs: List<PaneInfo>) {
+    val name: String get() = label?.let { "$grant · $it" } ?: grant
+    val running: Int get() = runs.count { run -> run.fleet?.let { !it.isFinished && !it.isIdle } == true }
+    val fold: Fold get() = Fold.agents(grant, label)
 }
 
 val PaneInfo.isAgents: Boolean get() = fleet?.isAgents == true
@@ -86,7 +99,8 @@ fun statusOf(pane: PaneInfo): AgentStatus = when (pane.agentStatus) {
 // and are listed with the machine they run on.
 fun Herd.groups(): List<NodeGroup> {
     val byNode = panes.filter { it.fleet == null || it.isAgents }.groupBy { it.nodeId }
-    return orderedNodes().map { NodeGroup(it, byNode[it.id].orEmpty().sortedWith(paneOrder)) }
+    val endedByNode = ended.groupBy { it.nodeId }
+    return orderedNodes().map { NodeGroup(it, byNode[it.id].orEmpty().sortedWith(paneOrder) + endedByNode[it.id].orEmpty()) }
 }
 
 // Kept in step with `NodeEntry::cmp_listed`, which MachineOrderTest and its Rust twin both pin.

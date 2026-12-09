@@ -65,24 +65,58 @@ expensive. The full history stays on the node, where `kampr_grep` and `kampr_out
 | Tool | Does | Built on |
 |---|---|---|
 | `kampr_nodes` | Machines in the herd, and whether each can be reached | herd listing |
-| `kampr_run` | Start a command on a node in a cwd and wait (30 s by default, 600 at most) for it to finish or ask something. Returns state, exit code and a tail | `fleet.run` |
-| `kampr_wait` | Wait on a session until it exits or is waiting | pane state |
-| `kampr_output` | The last lines of a session, scrollback included | `watch` with scrollback |
-| `kampr_grep` | Search one session's history, or every session the agent started | `find` |
+| `kampr_run` | Start a command on a node in a cwd, with optional `tags`, and wait (30 s by default, 600 at most) for it to finish or ask something. Returns state, exit code and a tail. `shell: true` runs it in a new shell that stays open; `in` types it into such a shell (§"Shells") | `fleet.run`, `input` |
+| `kampr_wait` | Wait on a session until it exits or is waiting; one already in history answers at once | pane state, then `history.list` |
+| `kampr_output` | The last lines of a session, scrollback included, live or in history | `watch` with scrollback |
+| `kampr_grep` | Search one session's output, or every session the agent started, live and in history | `find` |
 | `kampr_send` | Type into a session, Enter after it unless told not to | `input` |
-| `kampr_ls` | The agent's sessions and their states | herd listing |
-| `kampr_stop` | Stop if running, then forget, one of its sessions | `fleet.stop` / `fleet.forget` |
+| `kampr_ls` | The agent's sessions and their states: the live ones, and its 20 newest in history, with when they ended | herd listing, `history.list {grant}` |
+| `kampr_stop` | Stop if running, then forget (into the history, docs/30), one of its sessions; one already in history is left there | `fleet.stop` / `fleet.forget` |
 
 **An agent's session is a fleet run carrying its grant** (`fleet.grant`, docs/04). A fleet run
 already had what an agent needs: the kernel's waiting check with the question's shape (docs/13), a
-shell that is never interactive, so the termios bits are honest, and a finished run kept in the
-herd until it is forgotten, so its output stays greppable after it exits. Moving the ladder into
+shell that is never interactive, so the termios bits are honest, and a finished run that stays in
+the herd `[history] linger_secs` (120) after it exits, so a `kampr_run` still waiting reads its end,
+and is then archived on disk with its output, still greppable under the same pane id (docs/30). Moving the ladder into
 every native session, as this doc first planned, would have bought nothing for the agent.
 
 What the grant changes is where it is listed. A client files an agent's run in the machine's
-background area under an **Agents · <grant>** header, never on the Fleet board and never on the
-desk. Clicking it opens its terminal, live or finished, and a person can type into it and take it
-over.
+background area under one folded row per agent, **<grant> · <session label>** (the label of the
+socket that started it, `FleetEntry.label`), with how many of its runs are still going; never on
+the Fleet board and never on the desk. Clicking a run opens its terminal. A live one is sized to
+the view like any session and a person can type into it and take it over; a finished one is read
+as it ended. The node sizes a live agent run by `pane.size` as it sizes a native session, and a
+release gives back the size it started at; a board's run keeps its geometry. The tool descriptions
+and the server's instructions ask the agent to batch related steps into one command
+(`cd x && make && ./test`), so the folded row holds few runs.
+
+### Shells
+
+A one-off is the default, and most of what an agent runs needs nothing more. When later commands
+need what earlier ones left (a directory, an activated venv, exported variables), `kampr_run` with
+`shell: true` starts a **shell**: a fleet run whose job is `bash --noprofile --norc --noediting -i`,
+left at its prompt, and types the command into it. Later calls pass its session as `in`, and each
+is typed at the prompt in turn. `cwd` and `tags` belong to the shell and are refused with `in`.
+
+**How the node knows a command finished.** The shell's `PROMPT_COMMAND` prints `OSC 133 ; D ;
+$?` before every prompt. No terminal draws it, so the operator watching sees an ordinary prompt,
+and the fleet ladder reads it from the run's log as it reads everything else: `fleet.shell.prompts`
+counts the prompts and `exit_code` is the latest status (docs/04). A command is done when the count
+moves, and its output is the lines between the one it was typed on and the next prompt. `state` is
+`idle` while nothing but the prompt has been written since the latest report; anything entered puts
+the shell back on the ladder, so a command in it that asks something is `waiting` like any run,
+with its question.
+
+Why bash and no rc file: the prompt is the protocol, so it has to be one Kampr sets, whatever the
+operator's own shell is; and an interactive shell with readline or ble.sh on the tty turns ECHO off
+at idle (#333), which would blind the ladder's termios rung. `--noediting` keeps the line
+discipline as honest as on a `-c` run. Aliases and functions are missing, as they are from a
+one-off. `HISTFILE` is empty, so an agent's commands stay out of the operator's history.
+
+`in` is refused, with nothing typed, on a session that is not one of this agent's own shells, on a
+one-off, on one that has ended, and on a shell that is not `idle`, so two commands never interleave.
+A shell does not exit when a command does, so it stays in the herd until `kampr_stop` or an
+`exit` typed into it, and lingers like any run only after that.
 
 A `secret`-shaped question (a sudo password, say) is never answered by the agent. The hub refuses
 an agent device's `input`, `paste` and `answer` on such a pane, and the tools tell the agent to
@@ -236,7 +270,7 @@ DTrace and Endpoint Security (root, SIP or an entitlement).
 
 ## Phases
 
-1. **Built.** `kampr mcp` with the eight tools; role `agent`; the grant card on first use; runs
+1. **Built.** `kampr mcp` with the eight tools, and shells (`kampr_run`'s `shell` and `in`) since; role `agent`; the grant card on first use; runs
    labelled with their grant and listed under Agents in both clients; the secret refusal; the
    macOS waiting rung. The live test is `kampr-node/tests/it/mcp.rs`: an agent device on a hub
    runs, answers, waits on, greps and stops a job on the peer behind it, over MCP itself.
@@ -257,9 +291,6 @@ says which agent asked instead).
 
 ## Open questions
 
-- **How long agent history lasts.** A run is kept until the agent forgets it, but native history is
-  tmpfs that a reboot clears, and an agent that never calls `kampr_stop` leaves its runs listed.
-  A retention window per grant may be wanted once there are many.
 - **Is a grant per Claude session or per machine?** Per machine, with each socket's session label
   on its approvals and audit lines. A grant per session would let modes differ between two
   Claudes, at the cost of a card for every new Claude.

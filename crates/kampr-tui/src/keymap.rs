@@ -125,6 +125,9 @@ pub enum Action {
     MakeOnHost,
     /// The navigator's machine among the others, for every client of the hub.
     MoveMachine(i8),
+    /// The sidebar narrowed to the navigator's machine until the focus is cleared (docs/30 §2).
+    FocusMachine,
+    ClearFocus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

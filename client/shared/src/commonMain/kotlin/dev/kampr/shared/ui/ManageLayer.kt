@@ -237,6 +237,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
             found = found,
             onSearch = { state.find(paneId, it) },
             onDismiss = state::closeFind,
+            initial = state.findQuery,
         )
     }
     when (val sheet = state.sheet) {
@@ -306,6 +307,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 onOpen = { state.openPane(pane.id) },
                 onDismiss = state::closeSheet,
                 desk = herd.hasDesk(pane.nodeId),
+                tags = herd.nodes.any { it.id == pane.nodeId && ManageOp.PaneTags.OP in it.ops },
             )
         }
 

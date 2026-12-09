@@ -594,6 +594,7 @@ server herd .panes[].fleet.cohort: string
 server herd .panes[].fleet.command: string
 server herd .panes[].fleet.exit_code: integer
 server herd .panes[].fleet.grant: string
+server herd .panes[].fleet.label: string
 server herd .panes[].fleet.question.context: array
 server herd .panes[].fleet.question.context[]: string
 server herd .panes[].fleet.question.inferred: bool
@@ -610,6 +611,9 @@ server herd .panes[].fleet.question.shape.shape: string
 server herd .panes[].fleet.question.shape: object
 server herd .panes[].fleet.question: object
 server herd .panes[].fleet.quiet_seconds: integer
+server herd .panes[].fleet.shell.exit_code: integer
+server herd .panes[].fleet.shell.prompts: integer
+server herd .panes[].fleet.shell: object
 server herd .panes[].fleet.signal: integer
 server herd .panes[].fleet.started_unix: integer
 server herd .panes[].fleet.state: string
@@ -644,6 +648,8 @@ server herd .panes[].session_id: string
 server herd .panes[].size_holder: string
 server herd .panes[].tab: string
 server herd .panes[].tab_id: string
+server herd .panes[].tags: array
+server herd .panes[].tags[]: string
 server herd .panes[].tile.group: string
 server herd .panes[].tile.path: array
 server herd .panes[].tile.path[].ratio: integer
@@ -724,6 +730,7 @@ server herd.patch .added.panes[].fleet.cohort: string
 server herd.patch .added.panes[].fleet.command: string
 server herd.patch .added.panes[].fleet.exit_code: integer
 server herd.patch .added.panes[].fleet.grant: string
+server herd.patch .added.panes[].fleet.label: string
 server herd.patch .added.panes[].fleet.question.context: array
 server herd.patch .added.panes[].fleet.question.context[]: string
 server herd.patch .added.panes[].fleet.question.inferred: bool
@@ -740,6 +747,9 @@ server herd.patch .added.panes[].fleet.question.shape.shape: string
 server herd.patch .added.panes[].fleet.question.shape: object
 server herd.patch .added.panes[].fleet.question: object
 server herd.patch .added.panes[].fleet.quiet_seconds: integer
+server herd.patch .added.panes[].fleet.shell.exit_code: integer
+server herd.patch .added.panes[].fleet.shell.prompts: integer
+server herd.patch .added.panes[].fleet.shell: object
 server herd.patch .added.panes[].fleet.signal: integer
 server herd.patch .added.panes[].fleet.started_unix: integer
 server herd.patch .added.panes[].fleet.state: string
@@ -774,6 +784,8 @@ server herd.patch .added.panes[].session_id: string
 server herd.patch .added.panes[].size_holder: string
 server herd.patch .added.panes[].tab: string
 server herd.patch .added.panes[].tab_id: string
+server herd.patch .added.panes[].tags: array
+server herd.patch .added.panes[].tags[]: string
 server herd.patch .added.panes[].tile.group: string
 server herd.patch .added.panes[].tile.path: array
 server herd.patch .added.panes[].tile.path[].ratio: integer
@@ -853,6 +865,7 @@ server herd.patch .changed.panes[].fleet.cohort: string
 server herd.patch .changed.panes[].fleet.command: string
 server herd.patch .changed.panes[].fleet.exit_code: integer
 server herd.patch .changed.panes[].fleet.grant: string
+server herd.patch .changed.panes[].fleet.label: string
 server herd.patch .changed.panes[].fleet.question.context: array
 server herd.patch .changed.panes[].fleet.question.context[]: string
 server herd.patch .changed.panes[].fleet.question.inferred: bool
@@ -869,6 +882,9 @@ server herd.patch .changed.panes[].fleet.question.shape.shape: string
 server herd.patch .changed.panes[].fleet.question.shape: object
 server herd.patch .changed.panes[].fleet.question: object
 server herd.patch .changed.panes[].fleet.quiet_seconds: integer
+server herd.patch .changed.panes[].fleet.shell.exit_code: integer
+server herd.patch .changed.panes[].fleet.shell.prompts: integer
+server herd.patch .changed.panes[].fleet.shell: object
 server herd.patch .changed.panes[].fleet.signal: integer
 server herd.patch .changed.panes[].fleet.started_unix: integer
 server herd.patch .changed.panes[].fleet.state: string
@@ -903,6 +919,8 @@ server herd.patch .changed.panes[].session_id: string
 server herd.patch .changed.panes[].size_holder: string
 server herd.patch .changed.panes[].tab: string
 server herd.patch .changed.panes[].tab_id: string
+server herd.patch .changed.panes[].tags: array
+server herd.patch .changed.panes[].tags[]: string
 server herd.patch .changed.panes[].tile.group: string
 server herd.patch .changed.panes[].tile.path: array
 server herd.patch .changed.panes[].tile.path[].ratio: integer

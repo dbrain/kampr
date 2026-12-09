@@ -89,6 +89,8 @@ pub struct Layout {
     /// The sidebar's last column, which a drag resizes it by.
     pub edge: Option<Rect>,
     pub hits: Vec<(sidebar::Hit, Rect)>,
+    /// The chips above the sidebar, by the term each takes off; `None` is the whole focus.
+    pub filters: Vec<(Option<String>, Rect)>,
 }
 
 impl Layout {
@@ -111,6 +113,8 @@ pub(super) fn rows_of(area: Rect, from: usize, count: usize) -> Vec<Rect> {
 impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
         self.settle_manage();
+        self.ask_outputs();
+        self.list_ended();
         self.settle_pairing();
         self.follow_route();
         self.tick_docker();
@@ -183,7 +187,10 @@ impl App {
         }
         if self.switcher.active() {
             let items = self.switch_items();
-            layout.switcher = self.switcher.render(frame.buffer_mut(), area, &items, &t);
+            let note = self.outputs.note();
+            layout.switcher = self
+                .switcher
+                .render(frame.buffer_mut(), area, &items, note.as_deref(), &t);
         }
         if let Some(invite) = self.invite.as_mut() {
             invite.render(frame.buffer_mut(), area, &t);
@@ -192,6 +199,7 @@ impl App {
     }
 
     fn draw_sidebar(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
+        let area = self.draw_filters(frame, area, &mut layout.filters);
         layout.sidebar = area;
         let rows = self.rows();
         let height = area.height as usize;
@@ -319,7 +327,13 @@ impl App {
             let entry = state.herd.pane(pane).cloned();
             let held = state.pane(pane);
             (
-                entry.as_ref().map(label).unwrap_or_else(|| pane.to_string()),
+                entry
+                    .as_ref()
+                    .map(label)
+                    .unwrap_or_else(|| match self.archived.get(pane) {
+                        Some(title) => format!("{title} · ended"),
+                        None => pane.to_string(),
+                    }),
                 entry.as_ref().and_then(|e| e.detail.clone()),
                 held.is_some_and(|p| p.stale()),
                 held.is_some_and(|p| p.painted()),

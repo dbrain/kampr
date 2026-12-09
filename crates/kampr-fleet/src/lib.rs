@@ -10,6 +10,7 @@
 pub mod env;
 pub mod job;
 mod ladder;
+mod prompts;
 pub mod provider;
 mod sampled;
 mod tail;
@@ -19,5 +20,5 @@ pub use env::{FleetPath, PathOrigin, PathSearch, fleet_path};
 pub use job::Job;
 pub use kampr_core::question::{self as prompt, Question, Shape};
 pub use ladder::State;
-pub use provider::{FleetProvider, Geometry};
+pub use provider::{Agent, FleetProvider, Geometry};
 pub use waiting::Waiting;

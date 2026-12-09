@@ -110,7 +110,9 @@ async fn a_shell_into_a_container_is_a_native_pane_that_names_it() {
     client.type_text(&id, "echo in-$(hostname)\r").await;
     client.shows(&id, &format!("in-{hostname}")).await;
     client.type_text(&id, "exit 4\r").await;
-    let ended = client.pane(&id, |p| p["exited"]["code"] == 4).await;
+    client.gone(&id).await;
+    let ended = super::archive::archived(&mut client, &id).await;
+    assert_eq!(ended["exit"]["code"], 4, "{ended}");
     assert_eq!(
         ended["container"],
         running.0.as_str(),

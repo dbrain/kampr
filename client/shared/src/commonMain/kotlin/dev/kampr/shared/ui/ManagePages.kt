@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.tagsOf
 import dev.kampr.shared.theme.Kampr
 
 val DIALOG_WIDTH = 480.dp
@@ -48,6 +49,33 @@ fun ColumnScope.RenamePage(
         if (clearable) KText("Leave it empty to go back to the name the $kind gives itself.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
     }
     SheetActions("Rename", { rename(label.text.toString()) }, onCancel = onBack, enabled = allowed, confirmLabel = "Save the new name for this $kind")
+}
+
+// Typed as words, kept as docs/30's tags: what does not fit the grammar is dropped as the field is
+// saved, and the line under it says what will be kept.
+@Composable
+fun ColumnScope.TagsPage(
+    subject: String,
+    tags: List<String>,
+    compact: Boolean,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    val tokens = Kampr.tokens
+    val field = remember(tags) { TextFieldState(tags.joinToString(" ")) }
+    val kept = tagsOf(field.text.toString())
+    SheetHeader("Tags", subject, onBack, onDismiss, compact)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        KField("deploy ci", field, style = tokens.type.body, label = "Tags for this pane, separated by spaces", onSubmit = { onSave(tagsOf(it)) })
+        KText(
+            if (kept.isEmpty()) "No tags. Saving clears them." else kept.joinToString(" ") { "#$it" },
+            tokens.type.captionSmall,
+            tokens.color.mute,
+            maxLines = 3,
+        )
+    }
+    SheetActions("Save", { onSave(kept) }, onCancel = onBack, confirmLabel = "Save these tags")
 }
 
 @Composable

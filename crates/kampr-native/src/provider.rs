@@ -1,3 +1,4 @@
+use crate::archive::Archive;
 use crate::layout::{Layouts, tab_of};
 use crate::live::{self, Live};
 use crate::procs;
@@ -33,6 +34,7 @@ const LOST_DEPTH: usize = 64;
 /// The herdr provider's cap on listed hits, for the same reason: `total` still counts them all.
 const LISTED: usize = 32;
 const ORPHANED: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+const REPLAYED: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The node's screen-reading dialog detector, handed in because it lives above this crate.
 pub type Blocked = Arc<dyn Fn(Option<&str>, &str) -> bool + Send + Sync>;
@@ -59,6 +61,10 @@ pub struct NativeConfig {
     pub hook_env: Vec<(String, String)>,
     /// `None` is the same as `Mode::Off`: no session gets a token and nothing is stored.
     pub resume: Option<Resume>,
+    /// Where a session goes when it would otherwise be deleted (docs/30); `None` deletes it.
+    pub archive: Option<Arc<Archive>>,
+    /// Serves sessions that have ended and lists none: the archive's own view of itself.
+    pub read_only: bool,
 }
 
 impl NativeConfig {
@@ -81,6 +87,8 @@ impl NativeConfig {
             forget_ended: false,
             hook_env: Vec::new(),
             resume: None,
+            archive: None,
+            read_only: false,
         })
     }
 }
@@ -95,6 +103,7 @@ pub struct NewSession {
     pub env: Vec<(String, String)>,
     pub cohort: Option<String>,
     pub grant: Option<String>,
+    pub agent_label: Option<String>,
     /// A workspace id, as `resolve_workspace` or `new_workspace` answered it.
     pub workspace: Option<String>,
     pub container: Option<String>,
@@ -151,7 +160,22 @@ impl NativeProvider {
             streams: Mutex::new(Vec::new()),
             config,
         });
-        inner.rescan();
+        if inner.config.read_only {
+            return Ok(Self {
+                inner,
+                watch: Mutex::new(None),
+                saver: Mutex::new(None),
+            });
+        }
+        inner.adopt_running();
+        if inner.config.forget_ended {
+            // An archive is a copy off tmpfs, which a node start is not held up by.
+            let sweeping = inner.clone();
+            std::thread::Builder::new()
+                .name("kampr-native-sweep".into())
+                .spawn(move || sweeping.sweep_all())
+                .context("a sweep thread")?;
+        }
         let weak: Weak<Inner> = Arc::downgrade(&inner);
         let watch = watcher::spawn(inner.config.root.clone(), move |changes: BTreeSet<Change>| {
             if let Some(inner) = weak.upgrade() {
@@ -234,6 +258,7 @@ impl NativeProvider {
         }
         spec.cohort = new.cohort;
         spec.grant = new.grant;
+        spec.agent_label = new.agent_label;
         spec.workspace = new.workspace;
         spec.container = new.container;
         let token = resume::issue(self.inner.config.resume.as_ref(), &mut spec);
@@ -329,7 +354,8 @@ impl NativeProvider {
     pub async fn resume_all(&self) {
         for record in self.resumable() {
             let session = record.id.split('/').next().unwrap_or_default();
-            if !resume::gone(&self.inner.config.root, session) {
+            // An archived session ended with a status, which is not a machine taking it away.
+            if !resume::gone(&self.inner.config.root, session) || self.inner.archived(session) {
                 continue;
             }
             if let Err(e) = self.resume(&record.id).await {
@@ -698,9 +724,24 @@ impl Inner {
 
     /// The directory first: a save that finds it gone keeps nothing, and one before that is removed.
     fn forget(&self, session: &SessionDir) -> Result<()> {
-        let removed = self.remove(session);
+        let removed = self.leave(session);
         self.unresume(session.id());
         removed
+    }
+
+    /// Archived on its way out, unlike a lost session a resume replaces, which the new one starts
+    /// with the screen of.
+    fn leave(&self, session: &SessionDir) -> Result<()> {
+        if let Some(archive) = &self.config.archive
+            && let Err(e) = archive.keep(session)
+        {
+            tracing::warn!(session = session.id(), error = %e, "cannot keep an ended session in the history");
+        }
+        self.remove(session)
+    }
+
+    fn archived(&self, session: &str) -> bool {
+        self.config.archive.as_ref().is_some_and(|a| a.has(session))
     }
 
     fn remove(&self, session: &SessionDir) -> Result<()> {
@@ -716,22 +757,28 @@ impl Inner {
         Ok(())
     }
 
-    /// A session that ended because somebody closed it, or whose program finished cleanly, has
-    /// nothing left to say, as a herdr pane is gone when its shell exits. A failure is kept so its
-    /// status can be read, until somebody forgets it.
+    /// An ended session leaves the herd at once, as a herdr pane is gone when its shell exits,
+    /// whatever its status: a shell's is its last command's (docs/30). Its status is the history's
+    /// to show. One a signal took keeps its resume record, which is only ever offered.
     fn sweep(&self, session: &SessionDir) {
-        if !self.config.forget_ended {
+        if !self.config.forget_ended || session.exit().is_none() {
             return;
         }
-        let Some(exit) = session.exit() else {
-            return;
+        let left = match resume::standing_of(session) {
+            resume::Standing::Lost(_) => self.leave(session),
+            _ => self.forget(session),
         };
-        if exit.code != Some(0) && !session.path().join(CLOSED).exists() {
-            return;
-        }
-        if let Err(e) = self.forget(session) {
+        if let Err(e) = left {
             tracing::warn!(session = session.id(), error = %format!("{e:#}"), "cannot forget an ended session");
         }
+    }
+
+    fn sweep_all(&self) {
+        for session in kampr_keep::list(&self.config.root).unwrap_or_default() {
+            self.sweep(&session);
+        }
+        self.sweep_orphans();
+        self.bump();
     }
 
     fn sweep_orphans(&self) {
@@ -743,16 +790,16 @@ impl Inner {
     }
 
     fn rescan(&self) {
+        if self.config.forget_ended {
+            self.sweep_all();
+        }
+        self.adopt_running();
+    }
+
+    fn adopt_running(&self) {
         let Ok(found) = kampr_keep::list(&self.config.root) else {
             return;
         };
-        for session in &found {
-            self.sweep(session);
-        }
-        if self.config.forget_ended {
-            self.sweep_orphans();
-        }
-        let found: Vec<SessionDir> = found.into_iter().filter(|s| s.path().exists()).collect();
         let ids: BTreeSet<String> = found.iter().map(|s| s.id().to_string()).collect();
         // An ended session is replayed when somebody looks at it, not at every node start.
         for session in found.into_iter().filter(|s| s.exit().is_none()) {
@@ -933,10 +980,15 @@ impl Provider for NativeProvider {
     async fn list_panes(&self) -> Result<Vec<PaneInfo>> {
         let inner = self.inner.clone();
         Ok(tokio::task::spawn_blocking(move || {
+            if inner.config.read_only {
+                return Vec::new();
+            }
             let sessions = kampr_keep::list(&inner.config.root).unwrap_or_default();
             let lives = inner.lives.lock().unwrap().clone();
             let mut panes: Vec<PaneInfo> = sessions
                 .iter()
+                // Ended is gone from the herd, however long the copy into the history takes.
+                .filter(|session| !inner.config.forget_ended || session.exit().is_none())
                 .filter_map(|session| inner.pane_info(session, lives.get(session.id()).map(Arc::as_ref)))
                 .collect();
             let mut layouts = inner.layouts.lock().unwrap();
@@ -989,6 +1041,9 @@ impl Provider for NativeProvider {
     }
 
     async fn write_pane(&self, pane_id: &str, input: Input) -> Result<()> {
+        if self.inner.config.read_only {
+            bail!("{pane_id} has ended");
+        }
         let live = self.live(pane_id)?;
         // A master borrowed before the end still takes writes, so they would vanish unrefused.
         if let Some(exit) = live.dir.exit() {
@@ -1049,6 +1104,7 @@ impl Provider for NativeProvider {
         if query.is_empty() {
             return Ok(None);
         }
+        replayed(self.live(split_view(pane_id).0)?).await;
         let mut found = match self.view(pane_id)? {
             Some((live, view)) => live.with_screen(|s| view.lock().unwrap().find(s, query, backward, from)),
             None => self.live(pane_id)?.with_screen(|s| s.find(query, backward, from)),
@@ -1134,6 +1190,15 @@ fn quoted(arg: &str) -> String {
     {
         true => arg.to_string(),
         false => format!("'{}'", arg.replace('\'', r"'\''")),
+    }
+}
+
+/// The first look at a session that has ended replays its log, and a search of the half-read
+/// screen finds nothing that is there.
+async fn replayed(live: Arc<Live>) {
+    let deadline = tokio::time::Instant::now() + REPLAYED;
+    while live.reading().is_none() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
 

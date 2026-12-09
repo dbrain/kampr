@@ -15,6 +15,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 mod adopt;
+mod archive;
 mod arrange;
 mod claude;
 mod clear;
@@ -26,6 +27,7 @@ mod hooks;
 mod modes;
 mod ops_held;
 mod paste;
+mod put_back;
 mod reboot;
 mod reflow;
 mod resume;
@@ -180,6 +182,11 @@ impl Harness {
     }
 
     async fn client_as(&self, role: Role) -> Client {
+        self.client_labelled(role, None).await
+    }
+
+    /// `session` is the label the socket gives in `/ws?session=`, already URL-encoded.
+    pub(crate) async fn client_labelled(&self, role: Role, session: Option<&str>) -> Client {
         let pairing = self
             .node
             .auth
@@ -194,7 +201,10 @@ impl Harness {
             .as_str()
             .expect("a token")
             .to_string();
-        let url = self.origin.replacen("http", "ws", 1) + "/ws";
+        let mut url = self.origin.replacen("http", "ws", 1) + "/ws";
+        if let Some(session) = session {
+            url = format!("{url}?session={session}");
+        }
         let mut request = tungstenite::client::IntoClientRequest::into_client_request(url).unwrap();
         request.headers_mut().insert(
             "sec-websocket-protocol",
@@ -337,7 +347,7 @@ impl Client {
         .await
     }
 
-    async fn manage(&mut self, op: Value) -> Value {
+    pub(crate) async fn manage(&mut self, op: Value) -> Value {
         let mut op = op;
         op["t"] = json!("manage");
         self.send(op).await;
@@ -852,10 +862,10 @@ async fn a_session_closed_on_purpose_leaves_the_herd_once_it_ends() {
     assert!(removed(session_of(&h.root(), &id).path()));
 }
 
-/// A program that finished cleanly is gone, as a herdr pane is when its shell exits. One that
-/// failed is kept, so its exit status can be read, until somebody forgets it.
+/// Clean or failed, a program that ended leaves the herd at once, as a herdr pane is gone when its
+/// shell exits, and its exit status goes to history (docs/30).
 #[tokio::test]
-async fn a_clean_exit_leaves_the_herd_and_a_failed_one_stays_until_forgotten() {
+async fn a_clean_exit_and_a_failed_one_both_leave_the_herd_for_history() {
     let h = Harness::start().await;
     let mut client = h.client().await;
     let clean = client.create(&["sh", "-c", "read x; exit 0"], json!({})).await;
@@ -864,22 +874,23 @@ async fn a_clean_exit_leaves_the_herd_and_a_failed_one_stays_until_forgotten() {
         client.pane(id, |p| p["cmd"].is_null()).await;
         client.type_text(id, "\r").await;
     }
-    client.gone(&clean).await;
-    assert!(removed(session_of(&h.root(), &clean).path()));
-
-    let pane = client.pane(&failed, |p| p.get("exited").is_some()).await;
-    assert_eq!(pane["exited"], json!({ "code": 3 }), "{pane}");
-    assert_ne!(pane["agent_status"], "working", "{pane}");
-    let forgot = client
-        .manage(json!({ "op": "native.forget", "at": failed }))
-        .await;
-    assert_eq!(forgot["ok"], json!(true), "{forgot}");
-    client.gone(&failed).await;
-    assert!(removed(session_of(&h.root(), &failed).path()));
+    for id in [&clean, &failed] {
+        client.gone(id).await;
+        assert!(removed(session_of(&h.root(), id).path()));
+    }
+    let listed = archive::history(&mut client, json!({})).await;
+    let exit_of = |id: &str| {
+        listed["history"]
+            .as_array()
+            .and_then(|all| all.iter().find(|e| e["id"] == id))
+            .map(|e| e["exit"].clone())
+    };
+    assert_eq!(exit_of(&clean), Some(json!({ "code": 0 })), "{listed}");
+    assert_eq!(exit_of(&failed), Some(json!({ "code": 3 })), "{listed}");
 }
 
 #[tokio::test]
-async fn a_session_that_ended_cleanly_while_no_node_ran_is_gone_when_one_starts() {
+async fn sessions_that_ended_while_no_node_ran_leave_for_history_when_one_starts() {
     let home = Harness::home();
     let root = home.path().join("native");
     let ended = |code: i32| {
@@ -902,9 +913,14 @@ async fn a_session_that_ended_cleanly_while_no_node_ran_is_gone_when_one_starts(
 
     let h = Harness::start_in(home).await;
     let mut client = h.client().await;
-    client.pane(&failed, |p| p.get("exited").is_some()).await;
-    assert!(!client.panes.contains_key(&clean), "{:?}", client.panes.keys());
-    assert!(removed(session_of(&h.root(), &clean).path()));
+    client
+        .until("the herd", |c| (!c.nodes.is_empty()).then_some(()))
+        .await;
+    for id in [&clean, &failed] {
+        assert!(removed(session_of(&h.root(), id).path()), "{id}");
+        assert!(!client.panes.contains_key(id), "{:?}", client.panes.keys());
+        archive::archived(&mut client, id).await;
+    }
 }
 
 #[tokio::test]
@@ -1536,6 +1552,86 @@ async fn a_transcript_and_its_title_reach_the_herd_as_they_are_written() {
     );
 }
 
+/// **Claude 2.1.339 relaunches itself under the `claude` it was started as** (code mode), so the
+/// pane's harness process is a wrapper with no marker and the session is named by its child. With
+/// nothing written yet, the directory's newest transcript is somebody else's, and the herd kept it
+/// — title and `updated_at` both — for as long as the pane lived (pleader, 2026-12-09).
+#[tokio::test]
+async fn a_claude_its_wrapper_relaunched_is_not_titled_after_the_directorys_last_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::start().await;
+    let home = h.home.as_ref().unwrap().path().to_path_buf();
+    let inner = unwritten_claude(&h.work());
+    let child = h.work().join("relaunched");
+    std::fs::rename(&inner, &child).unwrap();
+    let wrapper = h.work().join("claude");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\n{} \"$@\" &\nwait\n", child.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let cwd = h.work().canonicalize().unwrap().display().to_string();
+    let project = home.join(".claude/projects").join(cwd.replace('/', "-"));
+    std::fs::create_dir_all(&project).unwrap();
+    // Stamped ahead, so it reads as a run still going after this pane's harness started.
+    let stamp = |ahead: i64| {
+        (time::OffsetDateTime::now_utc() + time::Duration::seconds(ahead))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    };
+    let transcript = |records: &[Value]| records.iter().map(|r| format!("{r}\n")).collect::<String>();
+    let other = "99999999-9999-4999-8999-999999999999";
+    std::fs::write(
+        project.join(format!("{other}.jsonl")),
+        transcript(&[
+            json!({ "type": "user", "uuid": "d-1", "cwd": cwd, "timestamp": stamp(30),
+                    "message": { "role": "user", "content": "elsewhere" } }),
+            json!({ "type": "ai-title", "aiTitle": "somebody else's", "sessionId": other }),
+        ]),
+    )
+    .unwrap();
+
+    let id = "88888888-8888-4888-8888-888888888888";
+    let mut client = h.client().await;
+    let pane = client
+        .create(
+            &[&wrapper.display().to_string(), &home.display().to_string(), id],
+            json!({ "cwd": h.work().display().to_string() }),
+        )
+        .await;
+    let markers = home.join(".claude/sessions");
+    client
+        .until("the relaunched child's marker", |_| {
+            std::fs::read_dir(&markers).ok()?.next().map(|_| ())
+        })
+        .await;
+    let quiet = tokio::time::Instant::now() + Duration::from_millis(1500);
+    while let left = quiet.saturating_duration_since(tokio::time::Instant::now())
+        && !left.is_zero()
+    {
+        client.pump(left).await;
+    }
+    let before = client.pane(&pane, |p| p["agent"] == "claude").await;
+    assert_eq!(
+        (&before["has_conversation"], &before["title"]),
+        (&json!(false), &Value::Null),
+        "a session that has written nothing took the directory's last run: {before}"
+    );
+
+    std::fs::write(
+        project.join(format!("{id}.jsonl")),
+        transcript(&[
+            json!({ "type": "user", "uuid": "u-1", "cwd": cwd, "timestamp": stamp(0),
+                    "message": { "role": "user", "content": "hello" } }),
+            json!({ "type": "ai-title", "aiTitle": "its own", "sessionId": id }),
+        ]),
+    )
+    .unwrap();
+    client.pane(&pane, |p| p["title"] == "its own").await;
+}
+
 /// **The moves are counted from the native screen, not asked of herdr.** A cursor dialog read as no
 /// dialog at all gets the bare digit Claude used to be sent, and a commit with no question standing
 /// is refused; either way the keys the harness reads are not these four.
@@ -1730,7 +1826,7 @@ async fn a_paste_the_pane_will_not_take_is_answered_as_refused() {
     let id = client.create(&["sh", "-c", "cat; exit 1"], json!({})).await;
     client.watch(&id, false).await;
     client.type_text(&id, "\u{4}").await;
-    client.pane(&id, |p| p.get("exited").is_some()).await;
+    client.gone(&id).await;
 
     client
         .send(json!({ "t": "paste", "pane": id, "b64": "aGk=", "name": "notes.txt", "typed": true, "id": "c1" }))
@@ -1779,7 +1875,7 @@ async fn a_node_with_no_herdr_is_serving_and_every_native_failure_says_what_fail
     client.pane(&id, |p| p["cols"] == 90 && p["rows"] == 28).await;
 
     client.type_text(&id, "\u{4}").await;
-    client.pane(&id, |p| p.get("exited").is_some()).await;
+    client.gone(&id).await;
     client.type_text(&id, "too late\r").await;
     let refused = client
         .until("the refused write", |c| {
@@ -1872,6 +1968,26 @@ async fn a_fleet_run_survives_a_node_restart_with_its_screen_and_its_answers() {
     client.shows(&id, "before the restart").await;
     client.type_text(&id, "y\r").await;
     client.shows(&id, "got y").await;
+}
+
+/// The operator, of a run `kampr_run` started on a machine with no herdr: *"clicking on it shows me
+/// the herdr driving this pane is not accessible"*. A fleet run is a native session and needs none.
+#[tokio::test]
+async fn a_finished_fleet_run_on_a_node_with_no_herdr_is_watched_without_blaming_herdr() {
+    let h = Harness::start().await;
+    let mut client = h.client().await;
+    let ack = client
+        .manage(json!({ "op": "fleet.run", "node": NODE, "cohort": "agent", "command": "echo the run said this" }))
+        .await;
+    assert_eq!(ack["ok"], json!(true), "{ack}");
+    let id = ack["id"].as_str().expect("an id").to_string();
+    client.pane(&id, |p| p["fleet"]["state"] == "exited").await;
+
+    client.watch(&id, false).await;
+    client.shows(&id, "the run said this").await;
+    while client.pump(Duration::from_millis(300)).await {}
+    let errors: Vec<&Value> = client.others.iter().filter(|v| v["t"] == "error").collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// What `kampr update` does to a keeper's binary: a new file renamed over the old path.

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+pub mod history;
 pub mod muffit;
 pub mod ssh;
 
@@ -53,6 +54,10 @@ pub struct Config {
     pub hooks: Hooks,
     #[serde(default)]
     pub claude: Claude,
+    #[serde(default)]
+    pub history: history::History,
+    #[serde(default)]
+    pub search: history::Search,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh: Vec<ssh::SshHost>,
 }
@@ -570,6 +575,8 @@ impl Config {
             docker: Docker::default(),
             hooks: Hooks::default(),
             claude: Claude::default(),
+            history: history::History::default(),
+            search: history::Search::default(),
             ssh: Vec::new(),
         }
     }

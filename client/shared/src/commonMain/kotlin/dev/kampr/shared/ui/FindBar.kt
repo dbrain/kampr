@@ -35,9 +35,10 @@ fun FindSheet(
     found: ServerMsg.Found?,
     onSearch: (String) -> Unit,
     onDismiss: () -> Unit,
+    initial: String = "",
 ) {
     val tokens = Kampr.tokens
-    var query by remember(paneId) { mutableStateOf("") }
+    var query by remember(paneId, initial) { mutableStateOf(initial) }
     BottomSheet(breakpoint, onDismiss) {
         SheetHeader("Find in scrollback", subject, null, onDismiss, breakpoint != Breakpoint.Portrait)
         Column(

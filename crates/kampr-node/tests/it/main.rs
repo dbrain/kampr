@@ -15,6 +15,7 @@ mod files;
 mod fleet_book;
 mod forwarded;
 mod headless;
+mod history_mesh;
 mod hub_enrolment;
 mod limits;
 mod live;

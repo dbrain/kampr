@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +45,12 @@ pub struct Host {
     pub area: Area,
     pub stopped: bool,
     pub resumes_folded: bool,
+    /// The agents opened here (docs/28), each its grant and session label.
+    pub agents: BTreeSet<String>,
+}
+
+fn agent_key(grant: &str, label: Option<&str>) -> String {
+    format!("{grant}\u{1f}{}", label.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -67,6 +73,20 @@ impl Hosts {
     pub fn flip_stopped(&mut self, node: &str) {
         let host = self.0.entry(node.to_string()).or_default();
         host.stopped = !host.stopped;
+    }
+
+    pub fn agents_open(&self, node: &str, grant: &str, label: Option<&str>) -> bool {
+        self.0
+            .get(node)
+            .is_some_and(|h| h.agents.contains(&agent_key(grant, label)))
+    }
+
+    pub fn flip_agents(&mut self, node: &str, grant: &str, label: Option<&str>) {
+        let agents = &mut self.0.entry(node.to_string()).or_default().agents;
+        let key = agent_key(grant, label);
+        if !agents.remove(&key) {
+            agents.insert(key);
+        }
     }
 
     pub fn resumes_folded(&self, node: &str) -> bool {

@@ -1319,6 +1319,48 @@ async fn a_desk_holds_the_pane_it_is_looking_at_and_says_how_to_stop() {
     conn.sent_nothing().await;
 }
 
+/// docs/28: a live agent run is the operator's to take over, so a desk holds it like any session. A
+/// board run keeps the geometry its cohort started at, and a finished run has nothing left to size.
+#[tokio::test]
+async fn a_desk_holds_a_live_agent_run_and_not_a_board_run_or_a_finished_one() {
+    let at = "01JNODE/fleet:01R";
+    for (grant, state, held) in [
+        (Some("Claude on dev"), "running", true),
+        (Some("Claude on dev"), "exited", false),
+        (None, "running", false),
+    ] {
+        let mut fake = Fake::start().await;
+        let client = Arc::new(fake.client());
+        let mut events = client.events();
+        let mut conn = fake.accept().await;
+        let mut run = pane(at, "fleet", None, "working");
+        run["fleet"] = json!({
+            "cohort": "c1", "grant": grant, "command": "make test", "state": state, "started_unix": 1
+        });
+        conn.greet(
+            json!([node("01JNODE", "comingclean", true)]),
+            json!([run]),
+            "full",
+            true,
+        );
+        until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+        let mut app = app(&client);
+        bare(&mut app);
+
+        app.match_view(Some(at), 120, 40);
+        tokio::time::sleep(HUSH).await;
+        app.match_view(Some(at), 120, 40);
+        if held {
+            let claimed = conn.op().await;
+            assert_eq!(claimed["op"], "pane.size", "{grant:?} {state}");
+            assert_eq!(claimed["at"], at);
+            assert_eq!(claimed["mode"], "match");
+        } else {
+            conn.sent_nothing().await;
+        }
+    }
+}
+
 /// A pane being given back as the window moves on is nobody's op: neither its ack nor its refusal
 /// is a sentence over the pane that was moved to, and it answers nothing the operator asked.
 #[tokio::test]

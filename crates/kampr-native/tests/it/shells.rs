@@ -442,11 +442,12 @@ async fn a_shell_that_was_closed_or_left_is_not_offered_and_nothing_of_it_is_kep
     for pane in &panes[..3] {
         until("its file to go", || (!root.kept(pane).exists()).then_some(())).await;
     }
-    // Killed is neither closed nor left, and its file goes when somebody forgets the pane.
+    // Killed is neither closed nor left: it leaves the herd (docs/30) and is offered, and its
+    // file goes when somebody dismisses the offer.
     let child = root.dir(&panes[3]).keeper().unwrap().child;
     unsafe { libc::kill(child as i32, libc::SIGKILL) };
-    until("the offer", || offered(&provider, &panes[3])).await;
-    provider.forget(&panes[3]).unwrap();
+    let offer = until("the offer", || offered(&provider, &panes[3])).await;
+    provider.dismiss(&offer.id).unwrap();
     assert!(!root.kept(&panes[3]).exists());
 
     drop(provider);

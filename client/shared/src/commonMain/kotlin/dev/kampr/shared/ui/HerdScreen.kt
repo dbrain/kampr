@@ -33,6 +33,7 @@ import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.TriageItem
+import dev.kampr.shared.model.isAgents
 import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.tree
 import dev.kampr.shared.theme.Kampr
@@ -56,7 +57,7 @@ fun HerdPortrait(
     asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
-    val groups = herd.tree()
+    val groups = LocalHerdFilters.current.listed(herd).tree()
     var listing by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -73,6 +74,7 @@ fun HerdPortrait(
                 }
             }
             PaletteBar(hint = false, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+            FilterLine(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 11.dp))
             }
@@ -86,7 +88,7 @@ fun HerdPortrait(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    HerdEmpty(connection, compact = false)
+                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = false) else NothingMatches()
                 }
             } else {
                 Column(Modifier.weight(1f).verticalScroll(scroll)) {
@@ -126,7 +128,7 @@ fun HerdLandscape(
     asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
-    val groups = herd.tree()
+    val groups = LocalHerdFilters.current.listed(herd).tree()
     var listing by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -153,6 +155,7 @@ fun HerdLandscape(
                     )
                 }
             }
+            FilterLine(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
             }
@@ -161,7 +164,7 @@ fun HerdLandscape(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    HerdEmpty(connection, compact = true)
+                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = true) else NothingMatches()
                 }
             } else {
                 BoxWithConstraints(Modifier.weight(1f)) {
@@ -212,7 +215,7 @@ private fun NodeGroup.rows(folds: Folds): Int {
     val listed = when (folds.area(this)) {
         Area.Terminals -> terminals.size
         Area.Containers -> node.containers.size
-        Area.Background -> background.size
+        Area.Background -> background.count { !it.isAgents } + agents.sumOf { 1 + if (folds.open(node.id, it.fold)) it.runs.size else 0 }
     }
     return listed + 1 + children.sumOf { it.rows(folds) }
 }
@@ -241,7 +244,7 @@ fun HerdSidebar(
     asks: Asks = NO_ASKS,
 ) {
     val tokens = Kampr.tokens
-    val groups = herd.tree()
+    val groups = LocalHerdFilters.current.listed(herd).tree()
     var listing by remember { mutableStateOf(false) }
     if (collapsed) {
         HerdRail(
@@ -304,6 +307,7 @@ fun HerdSidebar(
                 }
             }
             PaletteBar(hint = true, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+            FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             }
@@ -317,7 +321,7 @@ fun HerdSidebar(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    HerdEmpty(connection, compact = true)
+                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = true) else NothingMatches()
                 }
             } else {
                 Column(Modifier.weight(1f).verticalScroll(scroll)) {

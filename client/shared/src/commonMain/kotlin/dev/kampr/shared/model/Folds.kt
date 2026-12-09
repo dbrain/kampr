@@ -2,9 +2,24 @@ package dev.kampr.shared.model
 
 import androidx.compose.runtime.Immutable
 
-enum class Fold(val key: String, val openByDefault: Boolean) {
-    Stopped("stopped", false),
-    Resume("resume", true),
+@Immutable
+data class Fold(val key: String, val openByDefault: Boolean) {
+    companion object {
+        val Stopped = Fold("stopped", false)
+        val Resume = Fold("resume", true)
+
+        // One agent's runs on a machine (docs/28). Folded until opened: an agent that runs a
+        // command a minute would otherwise bury the machine's list under one row each.
+        fun agents(grant: String, label: String?): Fold = Fold(AGENTS + clean(grant) + UNIT + clean(label.orEmpty()), false)
+
+        private const val UNIT = '\u001f'
+        private const val AGENTS = "agents" + UNIT
+
+        // A tab or a newline is the encoding's own separator, and a label is a path anybody named.
+        private fun clean(text: String) = text.replace('\t', ' ').replace('\n', ' ')
+
+        fun known(key: String): Boolean = key == Stopped.key || key == Resume.key || key.startsWith(AGENTS)
+    }
 }
 
 // Which of a host's lists is showing. Terminals is always there; the other two only on a host that
@@ -46,7 +61,7 @@ data class Folds(private val set: Map<String, Boolean> = emptyMap(), private val
         fun decode(text: String?): Folds {
             val lines = text.orEmpty().lines().map { it.split('\t') }.filter { it.size == 3 }
             return Folds(
-                lines.filter { parts -> Fold.entries.any { it.key == parts[1] } }
+                lines.filter { Fold.known(it[1]) }
                     .associate { keyOf(it[0], it[1]) to (it[2] == "1") },
                 lines.filter { it[1] == AREA }
                     .mapNotNull { parts -> Area.entries.firstOrNull { it.key == parts[2] }?.let { parts[0] to it } }

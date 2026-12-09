@@ -1061,11 +1061,16 @@ impl Session {
             self.watch_peer(pane, scrollback, conversation, reflow).await;
             return;
         };
-        if self.node.herd().pane(target).is_none() {
+        // An archived session has left the herd and is still watched, from its copy (docs/30).
+        let herdrs = match self.node.herd().pane(target) {
+            Some(p) => Some(p.provider.is_none() && p.fleet.is_none()),
+            None => session.archived(&local).then_some(false),
+        };
+        let Some(herdrs) = herdrs else {
             self.wire
                 .error(ErrorCode::UnknownPane, "no such pane", Some(pane));
             return;
-        }
+        };
         if let Some(convo) = session.conversation(&local)
             && !convo.terminal
         {
@@ -1073,7 +1078,7 @@ impl Session {
                 .await;
             return;
         }
-        if !session.online() && !local.starts_with(kampr_native::PREFIX) {
+        if herdrs && !session.online() {
             self.wire.error(
                 ErrorCode::NodeOffline,
                 "the herdr serving this pane is not reachable",
@@ -2724,7 +2729,7 @@ impl Session {
         };
         // A refused op is acknowledged too: a client that clears its in-flight state on the ack —
         // which is what the protocol tells it to do — hangs forever on an `error` alone.
-        if !self.device.role.writes() {
+        if !self.device.role.writes() && !crate::history::reads(&op.op) {
             self.audit_refused(
                 "manage",
                 op.at.as_deref(),
@@ -2742,9 +2747,12 @@ impl Session {
         }
         // Only the hub knows the device behind a relayed op, so a peer takes its word and nobody
         // else's.
-        if self.caller != Caller::Hub {
+        // `history.list`'s `grant` is a filter, and a read says nothing about who it is for.
+        if self.caller != Caller::Hub && !crate::history::reads(&op.op) {
             op.grant = (self.device.role == Role::Agent).then(|| self.device.name.clone());
             raw["grant"] = json!(op.grant);
+            op.agent_label = op.grant.as_ref().and(self.label.clone());
+            raw["agent_label"] = json!(op.agent_label);
         }
         if self.device.role == Role::Agent
             && let Some(write) = self.agent_op_write(&op)
@@ -2753,8 +2761,9 @@ impl Session {
             self.refused_op(&op, rid.as_ref(), refusal);
             return;
         }
-        // Read-only and polled every 3 s while a sheet is open (docs/19), so not audited.
-        if op.op != "docker.detail" {
+        // Read-only and polled every 3 s while a sheet is open (docs/19), so not audited; a search
+        // goes out on every pause in typing.
+        if op.op != "docker.detail" && !crate::history::reads(&op.op) {
             // `op` and a label say that something ran. `cwd`, `env`, `args`, `path` and `branch`
             // are what it ran, where, and against which tree — which is the whole question the
             // log exists to answer.
@@ -3237,7 +3246,7 @@ fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: 
 
 fn manage_detail(op: &ManageOp) -> Value {
     let mut detail = json!({ "op": op.op });
-    let fields: [(&str, Value); 21] = [
+    let fields: [(&str, Value); 22] = [
         ("node", json!(op.node)),
         ("nodes", json!(op.nodes)),
         ("id", json!(op.id)),
@@ -3262,6 +3271,7 @@ fn manage_detail(op: &ManageOp) -> Value {
         ("beside", json!(op.beside)),
         ("with", json!(op.with)),
         ("force", json!(op.force)),
+        ("shell", json!(op.shell)),
     ];
     for (key, value) in fields {
         if !value.is_null() {

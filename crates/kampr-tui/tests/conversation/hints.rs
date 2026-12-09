@@ -13,7 +13,7 @@ const DIRECT: [(&str, &str); 3] = [
     ("direct-toggle-view", "ctrl+alt+f3"),
 ];
 const HELD: [&str; 4] = ["ctrl+alt+", "ctrl+alt+shift+", "alt+shift+", "ctrl+shift+"];
-const NAVIGATOR: [&str; 18] = [
+const NAVIGATOR: [&str; 19] = [
     "leave",
     "open",
     "move-up",
@@ -32,6 +32,7 @@ const NAVIGATOR: [&str; 18] = [
     "next-list",
     "host-menu",
     "new-session",
+    "focus-machine",
 ];
 
 fn names() -> BTreeSet<String> {
@@ -249,11 +250,14 @@ async fn with_every_key_moved_nothing_drawn_names_a_default() {
     says(&mut at.app, &format!("{} help", chord("help")));
     press(&mut at.app, &chord("help"));
     let mut help = String::new();
-    for _ in 0..8 {
+    for _ in 0..10 {
         help.push_str(&says(&mut at.app, "the prefix is ctrl+alt+f1"));
         at.app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     }
-    assert!(help.contains(&chord("container-adopt")), "{help}");
+    assert!(
+        help.contains("kampr doctor"),
+        "the whole of the help was read:\n{help}"
+    );
 
     let mut empty = desk(&config, json!([]), json!([])).await;
     after_prefix(&mut empty.app, "navigate-mode");

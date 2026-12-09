@@ -1,5 +1,6 @@
+use crate::run::Run;
 use anyhow::{anyhow, bail};
-use kampr_client::{Client, Event, ManageError, Managed, Session, State};
+use kampr_client::{Client, Event, HistoryEntry, ManageError, Managed, Session, State};
 use kampr_core::wire::{ApprovalState, FindMatch, NodeEntry, PaneEntry};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -11,7 +12,12 @@ use tokio::time::Instant;
 const GREETED: Duration = Duration::from_secs(10);
 const LISTED: Duration = Duration::from_secs(10);
 const PAINTED: Duration = Duration::from_secs(3);
+const PROMPTED: Duration = Duration::from_secs(15);
 const ANSWERED: Duration = Duration::from_secs(5);
+/// How long a run that has just left the herd may take to show up in its machine's history.
+const ARCHIVED: Duration = Duration::from_secs(5);
+/// The most of this agent's ended runs it is shown, newest first.
+const ENDED_SHOWN: usize = 20;
 /// How long a refusal of typed input has to arrive before the input is taken as delivered.
 const HEARD: Duration = Duration::from_millis(800);
 /// As long as the hub keeps an approval pending (`kampr_node::approvals::PATIENCE`).
@@ -21,6 +27,24 @@ pub(crate) const APPROVAL: Duration = Duration::from_secs(600);
 #[derive(Debug, thiserror::Error)]
 #[error("the herd refused this agent's grant: it was revoked, or it ran out")]
 pub struct Refused;
+
+/// Where a command typed into a shell stands: the prompts the shell had drawn and the lines it had
+/// printed before it.
+pub struct Typed {
+    prompts: u32,
+    lines: usize,
+}
+
+impl Typed {
+    pub fn prompts(&self) -> u32 {
+        self.prompts
+    }
+}
+
+pub enum Stopped {
+    Now,
+    AlreadyEnded,
+}
 
 /// One agent's socket to the herd, as the grant's own device.
 pub struct Link {
@@ -84,18 +108,46 @@ impl Link {
             .map_or_else(|| id.to_string(), |n| n.name.clone())
     }
 
-    pub fn pane(&self, id: &str) -> anyhow::Result<PaneEntry> {
+    pub async fn session(&self, id: &str) -> anyhow::Result<Run> {
+        let live = self.client.state().herd.pane(id).cloned();
+        match live {
+            Some(pane) => Ok(Run::Live(Box::new(pane))),
+            None => self.ended(id).await.map(|e| Run::Ended(Box::new(e))),
+        }
+    }
+
+    async fn ended(&self, id: &str) -> anyhow::Result<HistoryEntry> {
+        let node = id
+            .rsplit_once('/')
+            .map(|(node, _)| node)
+            .filter(|node| self.keeps_history(node))
+            .ok_or_else(|| anyhow!("{id} is not a session in the herd"))?;
+        let deadline = Instant::now() + ARCHIVED;
+        loop {
+            let listed = self
+                .manage(json!({ "op": "history.list", "node": node, "ids": [id] }))
+                .await?;
+            if let Some(entry) = listed.history.into_iter().flatten().find(|e| e.id == id) {
+                return Ok(entry);
+            }
+            if Instant::now() >= deadline {
+                bail!("{id} is not a session in the herd, nor in its machine's history");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    fn keeps_history(&self, node: &str) -> bool {
         self.client
             .state()
             .herd
-            .pane(id)
-            .cloned()
-            .ok_or_else(|| anyhow!("{id} is not a session in the herd"))
+            .node(node)
+            .is_some_and(|n| n.ops.iter().any(|op| op == "history.list"))
     }
 
-    /// The sessions this grant started, in the order they were started.
-    pub fn own(&self) -> Vec<PaneEntry> {
-        let mut own: Vec<PaneEntry> = self
+    /// The sessions this grant started, live and ended, in the order they were started.
+    pub async fn own(&self) -> Vec<Run> {
+        let live: Vec<PaneEntry> = self
             .client
             .state()
             .herd
@@ -104,41 +156,179 @@ impl Link {
             .filter(|p| p.fleet.as_ref().and_then(|f| f.grant.as_deref()) == Some(self.grant.as_str()))
             .cloned()
             .collect();
-        own.sort_by_key(|p| p.fleet.as_ref().map(|f| f.started_unix));
+        let asked = self
+            .nodes()
+            .into_iter()
+            .filter(|n| n.is_reachable() && self.keeps_history(&n.id))
+            .map(|n| {
+                self.manage(json!({
+                    "op": "history.list", "node": n.id, "grant": self.grant, "limit": ENDED_SHOWN,
+                }))
+            });
+        // A machine that cannot answer leaves its ended runs out rather than the whole listing.
+        let mut ended: Vec<HistoryEntry> = futures_util::future::join_all(asked)
+            .await
+            .into_iter()
+            .filter_map(|listed| listed.ok()?.history)
+            .flatten()
+            .filter(|e| !live.iter().any(|p| p.id == e.id))
+            .collect();
+        ended.sort_by_key(|e| std::cmp::Reverse(e.ended_unix));
+        ended.truncate(ENDED_SHOWN);
+        let mut own: Vec<Run> = live
+            .into_iter()
+            .map(|p| Run::Live(Box::new(p)))
+            .chain(ended.into_iter().map(|e| Run::Ended(Box::new(e))))
+            .collect();
+        own.sort_by_key(Run::started_unix);
         own
     }
 
-    pub async fn run(&self, node: &NodeEntry, command: &str, cwd: Option<&str>) -> anyhow::Result<String> {
+    pub async fn run(
+        &self,
+        node: &NodeEntry,
+        command: &str,
+        cwd: Option<&str>,
+        tags: &[String],
+    ) -> anyhow::Result<String> {
+        self.start(node, json!({ "command": command }), cwd, tags).await
+    }
+
+    /// Starts a shell for later commands and waits for its first prompt.
+    pub async fn shell(
+        &self,
+        node: &NodeEntry,
+        cwd: Option<&str>,
+        tags: &[String],
+    ) -> anyhow::Result<String> {
+        let id = self.start(node, json!({ "shell": true }), cwd, tags).await?;
+        self.until(LISTED, |s| {
+            let fleet = s.herd.pane(&id)?.fleet.as_ref()?;
+            (fleet.state == "idle").then_some(())
+        })
+        .await
+        .ok_or_else(|| anyhow!("{id} started and its shell never reached a prompt"))?;
+        Ok(id)
+    }
+
+    /// Types a command into one of this agent's shells at its prompt, and says where its output
+    /// will start and which prompt it will end at.
+    pub async fn type_in(&self, id: &str, command: &str) -> anyhow::Result<Typed> {
+        let pane = match self.session(id).await? {
+            Run::Live(pane) => pane,
+            Run::Ended(_) => bail!("{id} has ended and left the herd; start another shell"),
+        };
+        let fleet = pane
+            .fleet
+            .as_ref()
+            .ok_or_else(|| anyhow!("{id} is not a session an agent started"))?;
+        if fleet.grant.as_deref() != Some(self.grant.as_str()) {
+            bail!("{id} is not one of this agent's shells, so nothing was typed into it");
+        }
+        let Some(shell) = fleet.shell else {
+            bail!("{id} is a one-off command, not a shell; start a shell with shell: true");
+        };
+        if fleet.state != "idle" {
+            bail!(
+                "{id} is busy ({}), so nothing was typed into it; wait for it with kampr_wait, \
+                 or run this in another shell",
+                crate::report::state(&Run::Live(pane.clone()))
+            );
+        }
+        let before = self.at_prompt(id, 0).await.len();
+        self.input(id, &format!("{command}\r")).await?;
+        Ok(Typed {
+            prompts: shell.prompts,
+            lines: before,
+        })
+    }
+
+    /// Until the command typed at `typed` has finished, or asks something, or `within` passes.
+    pub async fn settle_in(&self, id: &str, typed: &Typed, within: Duration) -> anyhow::Result<Run> {
+        let settled = |s: &State| match s.herd.pane(id) {
+            None => Some(None),
+            Some(pane) => {
+                let fleet = pane.fleet.as_ref()?;
+                let ended = fleet.shell.is_some_and(|sh| sh.prompts > typed.prompts);
+                (ended || matches!(fleet.state.as_str(), "waiting" | "exited")).then(|| Some(pane.clone()))
+            }
+        };
+        match self.until(within, settled).await {
+            Some(Some(pane)) => Ok(Run::Live(Box::new(pane))),
+            _ => self.session(id).await,
+        }
+    }
+
+    /// What a command typed into a shell printed, once the shell has drawn its next prompt: the
+    /// lines after the one it was typed on, and before that prompt.
+    pub async fn printed(&self, id: &str, typed: &Typed) -> Vec<String> {
+        let lines = self.at_prompt(id, typed.lines + 1).await;
+        match typed.lines {
+            from if from > 0 && lines.len() > from => lines[from..lines.len() - 1].to_vec(),
+            _ => lines,
+        }
+    }
+
+    /// The node knows a shell is at its prompt from the log, before this client's copy of the
+    /// screen shows it, so lines counted or sliced on the herd's word alone come out short.
+    async fn at_prompt(&self, id: &str, at_least: usize) -> Vec<String> {
+        let deadline = Instant::now() + PROMPTED;
+        loop {
+            let lines = self.lines(id, usize::MAX).await;
+            let drawn = lines.len() >= at_least.max(1) && lines.last().is_some_and(|l| l.ends_with('$'));
+            if drawn || Instant::now() >= deadline {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn start(
+        &self,
+        node: &NodeEntry,
+        job: Value,
+        cwd: Option<&str>,
+        tags: &[String],
+    ) -> anyhow::Result<String> {
         let mut op = json!({
             "op": "fleet.run",
             "node": node.id,
             "cohort": ulid::Ulid::generate().to_string(),
-            "command": command,
         });
+        if let (Value::Object(op), Value::Object(job)) = (&mut op, job) {
+            op.extend(job);
+        }
         if let Some(cwd) = cwd {
             op["cwd"] = json!(cwd);
+        }
+        if !tags.is_empty() {
+            op["tags"] = json!(tags);
         }
         let ack = self.manage(op).await?;
         let id = ack
             .id
             .ok_or_else(|| anyhow!("{} started the run and named no session", node.name))?;
-        self.watch(&id);
+        // A watch sent before the hub's herd has the pane is answered "no such pane", and is not
+        // sent again: the pane would never be painted for this link.
         self.until(LISTED, |s| s.herd.pane(&id).map(|_| ()))
             .await
             .ok_or_else(|| anyhow!("{id} never appeared in the herd"))?;
+        self.watch(&id);
         Ok(id)
     }
 
     /// Until the session ends or asks something, or `within` passes.
-    pub async fn settle(&self, id: &str, within: Duration) -> anyhow::Result<PaneEntry> {
-        let settled = |s: &State| {
-            let pane = s.herd.pane(id)?;
-            let state = pane.fleet.as_ref()?.state.as_str();
-            matches!(state, "waiting" | "exited").then(|| pane.clone())
+    pub async fn settle(&self, id: &str, within: Duration) -> anyhow::Result<Run> {
+        let settled = |s: &State| match s.herd.pane(id) {
+            None => Some(None),
+            Some(pane) => {
+                let state = pane.fleet.as_ref()?.state.as_str();
+                matches!(state, "waiting" | "exited" | "idle").then(|| Some(pane.clone()))
+            }
         };
         match self.until(within, settled).await {
-            Some(pane) => Ok(pane),
-            None => self.pane(id),
+            Some(Some(pane)) => Ok(Run::Live(Box::new(pane))),
+            _ => self.session(id).await,
         }
     }
 
@@ -177,7 +367,9 @@ impl Link {
                 Ok(Ok(Event::Found {
                     pane, matches, total, ..
                 })) if pane == id => return Ok((total, matches)),
-                Ok(Ok(Event::Error(failure))) if failure.pane.as_deref() == Some(id) => {
+                Ok(Ok(Event::Error(failure)))
+                    if failure.pane.as_deref() == Some(id) && !notice(&failure.code) =>
+                {
                     bail!(failure.message)
                 }
                 Ok(Ok(_) | Err(RecvError::Lagged(_))) => {}
@@ -212,7 +404,9 @@ impl Link {
         let deadline = Instant::now() + HEARD;
         loop {
             match tokio::time::timeout_at(deadline, events.recv()).await {
-                Ok(Ok(Event::Error(failure))) if failure.pane.as_deref() == Some(id) => {
+                Ok(Ok(Event::Error(failure)))
+                    if failure.pane.as_deref() == Some(id) && !notice(&failure.code) =>
+                {
                     match (failure.code.as_str(), failure.approval) {
                         ("approval_required", Some(approval)) => return Ok(Some(approval)),
                         _ => bail!(failure.message),
@@ -253,9 +447,13 @@ impl Link {
         }
     }
 
-    /// Ends a session if it is still going, then removes it from the herd.
-    pub async fn stop(&self, id: &str) -> anyhow::Result<()> {
-        let pane = self.pane(id)?;
+    /// Ends a session if it is still going, then removes it from the herd into its machine's
+    /// history.
+    pub async fn stop(&self, id: &str) -> anyhow::Result<Stopped> {
+        let Run::Live(pane) = self.session(id).await? else {
+            self.unwatched(id);
+            return Ok(Stopped::AlreadyEnded);
+        };
         let running = pane.fleet.as_ref().is_some_and(|f| f.state != "exited");
         if running {
             self.manage(json!({ "op": "fleet.stop", "at": id })).await?;
@@ -270,9 +468,14 @@ impl Link {
         self.until(LISTED, |s| s.herd.pane(id).is_none().then_some(()))
             .await
             .ok_or_else(|| anyhow!("{id} was forgotten and is still in the herd"))?;
-        self.client.unwatch(id);
-        self.watched.lock().expect("watched").remove(id);
-        Ok(())
+        self.unwatched(id);
+        Ok(Stopped::Now)
+    }
+
+    fn unwatched(&self, id: &str) {
+        if self.watched.lock().expect("watched").remove(id) {
+            self.client.unwatch(id);
+        }
     }
 
     fn watch(&self, id: &str) {
@@ -294,6 +497,12 @@ impl Link {
             }
         }
     }
+}
+
+/// A notice about the pane's stream, such as a run not yet proven readable (probe #334), which
+/// arrives on whatever the agent happened to be doing and refuses nothing.
+fn notice(code: &str) -> bool {
+    code == "stream_unavailable"
 }
 
 fn text(cells: &[kampr_term::Cell]) -> String {

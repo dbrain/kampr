@@ -145,18 +145,39 @@ pub(super) fn background<Q: Fn(&str) -> Option<String>>(
     for pane in conversations {
         push_pane(rows, pane, Spot::default(), look.questions);
     }
-    let mut by_grant: Vec<(&str, Vec<&PaneEntry>)> = Vec::new();
+    type Agent<'a> = ((&'a str, Option<&'a str>), Vec<&'a PaneEntry>);
+    let mut by_agent: Vec<Agent<'_>> = Vec::new();
     for pane in agents {
-        let named = grant(pane).unwrap_or_default();
-        match by_grant.iter_mut().find(|(g, _)| *g == named) {
+        let key = (
+            grant(pane).unwrap_or_default(),
+            pane.fleet.as_ref().and_then(|f| f.label.as_deref()),
+        );
+        match by_agent.iter_mut().find(|(k, _)| *k == key) {
             Some((_, runs)) => runs.push(pane),
-            None => by_grant.push((named, vec![pane])),
+            None => by_agent.push((key, vec![pane])),
         }
     }
-    for (named, runs) in by_grant {
-        rows.push(Row::Project(format!("Agents · {named}")));
-        for pane in runs {
-            push_pane(rows, pane, Spot::default(), look.questions);
+    let node = &branch.group.node.id;
+    for ((grant, label), runs) in by_agent {
+        let open = look.hosts.agents_open(node, grant, label);
+        rows.push(Row::Agents {
+            node: node.clone(),
+            grant: grant.to_string(),
+            label: label.map(str::to_string),
+            name: label.map_or_else(|| grant.to_string(), |l| format!("{grant} · {l}")),
+            open,
+            running: runs
+                .iter()
+                .filter(|p| p.fleet.as_ref().is_some_and(crate::kind::busy))
+                .count(),
+            count: runs.len(),
+        });
+        if open {
+            let mut under = Vec::new();
+            for pane in runs {
+                push_pane(&mut under, pane, Spot::default(), look.questions);
+            }
+            rows.extend(under.into_iter().map(|r| Row::Nested(Box::new(r))));
         }
     }
 }
@@ -298,6 +319,32 @@ pub(super) fn stopped_line<'a>(
         false => format!("   +{count} stopped"),
     };
     Line::from(spread((text, lifted.fg(t.dim)), None, width, base)).style(base)
+}
+
+pub(super) fn agents_line<'a>(
+    name: &str,
+    open: bool,
+    running: usize,
+    count: usize,
+    t: &Theme,
+    base: Style,
+    width: u16,
+) -> Line<'a> {
+    let fold = if open { "▾" } else { "▸" };
+    let tally = match running {
+        0 => format!("{count} "),
+        n => format!("{n} running · {count} "),
+    };
+    let room = (width as usize).saturating_sub(tally.chars().count() + 4);
+    let text = format!(" {fold} {}", crate::sidebar::elide(name, room));
+    let colour = if running > 0 { t.working } else { t.mute };
+    Line::from(spread(
+        (text, base.fg(t.mute).add_modifier(Modifier::BOLD)),
+        Some((tally, base.fg(colour))),
+        width,
+        base,
+    ))
+    .style(base)
 }
 
 pub(super) fn container_line<'a>(

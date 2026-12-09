@@ -44,7 +44,7 @@ impl Fleet {
             .prefix("kf")
             .tempdir_in("/tmp")
             .expect("a root");
-        let provider = FleetProvider::new(Ok(config(root.path())), path.clone());
+        let provider = FleetProvider::new(Ok(config(root.path())), path.clone(), None);
         Self {
             provider,
             root: Some(root),
@@ -57,7 +57,7 @@ impl Fleet {
         let root = self.root.take().expect("a root");
         let path = self.path.take();
         drop(self);
-        let provider = FleetProvider::new(Ok(config(root.path())), path.clone());
+        let provider = FleetProvider::new(Ok(config(root.path())), path.clone(), None);
         Self {
             provider,
             root: Some(root),

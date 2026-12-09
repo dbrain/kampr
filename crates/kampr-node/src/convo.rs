@@ -36,6 +36,10 @@ const SUB_PAGE: usize = 200;
 /// How soon after one stop another is taken for a new one.
 const STOP_AGAIN: Duration = Duration::from_secs(2);
 
+/// How long after a stop the box is read for the prompt it took back: the turn is cut within
+/// 0.22 s and the status follows within 1.2 s (#700).
+const PUT_BACK_WITHIN: Duration = Duration::from_secs(5);
+
 /// How often a followed transcript is re-read where no watch could be put on it, and how often the
 /// launched conversation a reader opens is looked for (the session sets it and says nothing).
 const POLL: Duration = Duration::from_millis(400);
@@ -1016,6 +1020,26 @@ pub async fn pump(
                 if line.is_none() && desk_blank < kampr_journal::GONE_AFTER {
                     desk_read.owe_after(DESK_POLL);
                 }
+                // The box is read until the status has caught up with the stop.
+                if let Some(words) = line.as_ref().map(|l| l.text.clone())
+                    && stopped.is_some_and(|at| at.elapsed() < PUT_BACK_WITHIN)
+                {
+                    if status_of(&herd, &herd_pane) == AgentStatus::Working {
+                        desk_read.owe_after(DESK_POLL);
+                    } else if journal
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .is_some_and(|j| j.put_back(&words))
+                    {
+                        stopped = None;
+                        if let Ok((turns, _)) = drain(&journal).await
+                            && !emit(kampr_core::conversation::Update::Turns(turns))
+                        {
+                            return;
+                        }
+                    }
+                }
                 if let Some(moved) = desk.moved(line)
                     && !emit(kampr_core::conversation::Update::Composer(moved))
                 {
@@ -1255,6 +1279,7 @@ pub async fn pump(
                             && stopped.is_none_or(|at| at.elapsed() >= STOP_AGAIN)
                         {
                             stopped = Some(Instant::now());
+                            desk_read.owe();
                             let escape = Input::Keys(vec!["Escape".into()]);
                             if let Written::Done(Err(e)) = panes.send(&local, escape, Source::Terminal).await
                                 && !emit(kampr_core::conversation::Update::Failed(format!("{e:#}")))

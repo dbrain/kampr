@@ -141,6 +141,7 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
     val tokens = Kampr.tokens
     val node = group.node
     val manage = LocalManage.current
+    val focusing = LocalHerdFilters.current
     val keystrokes = LocalKeystrokeMs.current
     val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt)
     var open by remember(node.id) { mutableStateOf(false) }
@@ -150,6 +151,10 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
             val close = { open = false }
             val rows: @Composable ColumnScope.() -> Unit = {
                 NodeStatus(node, latency)
+                MenuRow("Focus on this machine", {
+                    close()
+                    focusing.focusMachine(node)
+                }, KamprIcons.search, label = "Show only ${node.name}")
                 if (manage.browses && node.isReachable) {
                     MenuRow("Browse files", {
                         close()

@@ -56,6 +56,8 @@ pub struct SessionNode {
     pub adopted: Option<Arc<crate::adopt::Ledger>>,
     pub registry: Arc<PaneRegistry>,
     pub home: PathBuf,
+    /// Where this session's Kampr sessions go once they have ended (docs/30).
+    pub archive: Option<Arc<kampr_native::Archive>>,
 }
 
 #[derive(Clone)]
@@ -78,6 +80,7 @@ impl SessionNode {
     ) -> Arc<Self> {
         let (docker, adopted) = docker.unzip();
         let herdr = Herdr::new(&sockets.herdr);
+        let archive = sockets.history.clone();
         let native = primary.then(|| native_provider(config, &sockets)).flatten();
         let muffit = primary.then(|| muffit_provider(config)).flatten();
         let (claude, claude_provider) = if primary {
@@ -101,12 +104,19 @@ impl SessionNode {
             },
         ));
         let fleet = Arc::new(FleetProvider::new(
-            fleet_root(config, name),
+            fleet_root(config, name, archive.clone()),
             Some(config.fleet.path.clone()).filter(|p| !p.is_empty()),
+            Some(config.history.linger()),
         ));
         // Native and fleet first: each answers `owns` only for its own panes, so herdr stays the
-        // catch-all for everything else.
+        // catch-all for everything else. The archive before them all: an ended session keeps the id
+        // the native provider would claim by its prefix.
         let mut providers: Vec<Arc<dyn kampr_core::Provider>> = Vec::new();
+        match archive.clone().map(kampr_native::ArchiveProvider::new) {
+            Some(Ok(archived)) => providers.push(Arc::new(archived)),
+            Some(Err(e)) => warn!(error = %format!("{e:#}"), "ended sessions cannot be watched on this node"),
+            None => {}
+        }
         if let Some(native) = &native {
             providers.push(native.clone());
         }
@@ -148,7 +158,25 @@ impl SessionNode {
             docker,
             adopted,
             registry,
+            archive,
         })
+    }
+
+    /// A Kampr session that has ended and left the herd, whose pane is still served (docs/30).
+    pub fn archived(&self, local: &str) -> bool {
+        let Some(archive) = &self.archive else {
+            return false;
+        };
+        let local = kampr_core::split_view(local).0;
+        local
+            .strip_prefix(kampr_native::PREFIX)
+            .map(str::to_string)
+            .or_else(|| {
+                local
+                    .strip_prefix(kampr_native::FLEET_PREFIX)
+                    .map(str::to_ascii_lowercase)
+            })
+            .is_some_and(|session| archive.has(&session))
     }
 
     pub fn pane_processes(&self, local: &str) -> Vec<kampr_journal::process::PaneProcess> {
@@ -264,6 +292,7 @@ fn native_provider(config: &Config, sockets: &Sockets) -> Option<Arc<NativeProvi
         };
         native.send_argv = config.naming.send_argv;
         native.forget_ended = true;
+        native.archive = sockets.history.clone();
         native.blocked = Some(Arc::new(|agent: Option<&str>, screen: &str| {
             crate::pending::detect_for(agent, screen).is_some()
         }));
@@ -308,6 +337,7 @@ struct Sockets {
     hooks: PathBuf,
     /// The node's state directory, where what must outlive a boot is kept; empty on a sibling.
     state: PathBuf,
+    history: Option<Arc<kampr_native::Archive>>,
 }
 
 fn docker_source(config: &Config, state_dir: &Path) -> Option<DockerHost> {
@@ -404,10 +434,19 @@ fn upgrade_keepers(native: &Arc<NativeProvider>) {
 }
 
 /// A root per node, so neither the native provider nor a sibling node lists another's runs.
-fn fleet_root(config: &Config, name: &str) -> anyhow::Result<kampr_native::NativeConfig> {
+fn fleet_root(
+    config: &Config,
+    name: &str,
+    archive: Option<Arc<kampr_native::Archive>>,
+) -> anyhow::Result<kampr_native::NativeConfig> {
     let mut native = config.native.resolve()?;
-    let name: String = name
-        .chars()
+    native.root = native.root.join("fleet").join(dir_name(name));
+    native.archive = archive;
+    Ok(native)
+}
+
+pub(crate) fn dir_name(name: &str) -> String {
+    name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || "-_".contains(c) {
                 c
@@ -415,14 +454,14 @@ fn fleet_root(config: &Config, name: &str) -> anyhow::Result<kampr_native::Nativ
                 '_'
             }
         })
-        .collect();
-    native.root = native.root.join("fleet").join(name);
-    Ok(native)
+        .collect()
 }
 
 /// Every herdr session this node serves, with the configured one first.
 pub struct Sessions {
     config: Config,
+    state_dir: PathBuf,
+    tags: Arc<crate::tags::Tags>,
     primary: Arc<SessionNode>,
     all: RwLock<Vec<Arc<SessionNode>>>,
     changed: watch::Sender<u64>,
@@ -444,6 +483,7 @@ impl Sessions {
         let mut config = config.clone();
         config.herdr.enabled = Some(config.herdr.is_on(&socket));
         let config = &config;
+        let tags = crate::tags::Tags::open(state_dir);
         let primary = SessionNode::open(
             config,
             &session_name_of(&socket),
@@ -451,6 +491,7 @@ impl Sessions {
                 herdr: socket,
                 hooks: crate::hooks::socket(config, state_dir),
                 state: state_dir.to_path_buf(),
+                history: crate::history::archive(config, state_dir, None, &config.node_id, &tags),
             },
             true,
             None,
@@ -459,6 +500,8 @@ impl Sessions {
         );
         Arc::new(Self {
             config: config.clone(),
+            state_dir: state_dir.to_path_buf(),
+            tags,
             all: RwLock::new(vec![primary.clone()]),
             primary,
             changed: watch::Sender::new(0),
@@ -467,6 +510,14 @@ impl Sessions {
 
     pub fn primary(&self) -> Arc<SessionNode> {
         self.primary.clone()
+    }
+
+    pub fn tags(&self) -> &Arc<crate::tags::Tags> {
+        &self.tags
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     pub fn all(&self) -> Vec<Arc<SessionNode>> {
@@ -545,6 +596,13 @@ impl Sessions {
                     herdr: socket,
                     hooks: PathBuf::new(),
                     state: PathBuf::new(),
+                    history: crate::history::archive(
+                        &self.config,
+                        &self.state_dir,
+                        Some(&entry.name),
+                        &format!("{}.{}", self.config.node_id, entry.name),
+                        &self.tags,
+                    ),
                 },
                 false,
                 self.primary.native.clone(),
@@ -725,6 +783,7 @@ mod tests {
                 herdr: "/nowhere/herdr.sock".into(),
                 hooks: PathBuf::new(),
                 state: PathBuf::new(),
+                history: None,
             },
             primary,
             None,

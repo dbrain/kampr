@@ -108,6 +108,8 @@ pub fn action_name(action: Action) -> String {
         HostMenu => "host-menu",
         QuickSession => "new-session",
         MakeOnHost => "make-on-host",
+        FocusMachine => "focus-machine",
+        ClearFocus => "clear-focus",
     };
     fixed.into()
 }

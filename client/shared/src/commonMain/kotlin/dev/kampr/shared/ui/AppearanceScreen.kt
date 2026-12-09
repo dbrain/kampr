@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.SearchPrefs
 import dev.kampr.shared.theme.AllThemes
 import dev.kampr.shared.theme.CodeFont
 import dev.kampr.shared.theme.Kampr
@@ -46,6 +47,8 @@ fun AppearanceScreen(
     onCodeFont: (CodeFont) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    search: SearchPrefs = SearchPrefs(),
+    onSearch: (SearchPrefs) -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     BoxWithConstraints(modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -95,6 +98,7 @@ fun AppearanceScreen(
                 GroundPicker(mode, onMode, Modifier.width(grid))
                 TerminalFontPicker(onTerminalFont, Modifier.width(grid))
                 CodeFontPicker(onCodeFont, Modifier.width(grid))
+                SearchSettings(search, onSearch, Modifier.width(grid))
                 AllThemes.chunked(columns).forEach { row ->
                     Row(Modifier.width(grid), horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                         for (spec in row) {

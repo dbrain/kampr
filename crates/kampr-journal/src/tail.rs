@@ -23,6 +23,10 @@ pub trait TranscriptParser: Send {
     fn take_trouble(&mut self) -> Vec<TroubleNews> {
         Vec::new()
     }
+    /// See [`Journal::put_back`]. The default is a harness nobody has seen do it.
+    fn put_back(&mut self, _words: &str) -> bool {
+        false
+    }
 }
 
 pub trait Journal: Send {
@@ -33,6 +37,11 @@ pub trait Journal: Send {
         Vec::new()
     }
     fn page_before(&self, before: Option<&str>, limit: usize) -> Page;
+    /// A turn was stopped and the harness's box now reads `words`: withdraws the newest prompt if
+    /// nothing was written after it and they are its words, because a harness that puts a prompt
+    /// back in its box leaves no record that it did (#700). The withdrawal shows in the next
+    /// [`poll`](Self::poll).
+    fn put_back(&mut self, words: &str) -> bool;
     /// Every turn in the transcript that holds `query`, counted in full and listed up to `cap`.
     /// The client's own search is over the turns it holds; this is over the transcript.
     fn search(&self, query: &str, cap: usize) -> ConvoFound;
@@ -209,6 +218,10 @@ impl Journal for FileJournal {
 
     fn take_trouble(&mut self) -> Vec<TroubleNews> {
         self.parser.take_trouble()
+    }
+
+    fn put_back(&mut self, words: &str) -> bool {
+        self.parser.put_back(words)
     }
 
     fn page_before(&self, before: Option<&str>, limit: usize) -> Page {

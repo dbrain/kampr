@@ -53,6 +53,8 @@ pub fn split_view(key: &str) -> (&str, Option<u16>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FleetState {
     Running,
+    /// An agent's shell at its own prompt, with nothing running in it (docs/28).
+    Idle,
     /// Parked in a read on fd 0, with whatever it last said.
     Waiting(Box<crate::question::Question>),
     /// Silent, with nothing readable behind it. **Not a question.**
@@ -109,6 +111,18 @@ pub struct FleetPane {
     /// off the screen and the board has to say so rather than let the host look idle.
     pub blind: bool,
     pub started_unix: i64,
+    /// The session label of the agent socket that started it (docs/28).
+    pub label: Option<String>,
+    /// Present once an agent's shell has drawn its first prompt.
+    pub shell: Option<ShellPrompts>,
+}
+
+/// What an agent's shell has reported at its prompts: how many it has drawn, and the exit status
+/// it reported at the latest, which is that of the command before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShellPrompts {
+    pub prompts: u32,
+    pub exit_code: Option<i32>,
 }
 
 /// A session Kampr keeps itself (docs/17), with no herdr behind it.

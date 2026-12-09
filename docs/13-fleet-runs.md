@@ -188,7 +188,10 @@ and answers one host at a time.
 A fleet run's *history* is a different thing from a cohort, and keeping them apart is the whole of
 this design. `Herd::cohorts()` derives past runs from the panes that are still live: it dies on
 `fleet.forget`, and it outlives a node restart because a cohort is a set of kept sessions, but not a
-reboot. The **fleet
+reboot. A board run stays until it is forgotten, because the board is where its result is read;
+forgetting it copies it into the node's session history on disk, where its output can still be
+watched and searched (docs/30). An agent's run (one with a `grant`) is archived and leaves by itself
+`[history] linger_secs` after it exits. The **fleet
 book** is a record of command *strings* — five recently run, plus however many the operator kept —
 and it is not a second source of truth about anything running.
 

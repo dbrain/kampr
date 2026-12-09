@@ -16,6 +16,7 @@ mod omp;
 mod plans;
 mod presence;
 mod probe_search;
+mod put_back;
 mod registry;
 mod scratch;
 mod search;

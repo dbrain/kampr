@@ -4722,6 +4722,32 @@ async fn every_client_op_lands_on_a_real_herd() {
     );
     assert_eq!(released["held"], json!(false), "{released}");
 
+    // herdr has nowhere to keep a tag, so the node keeps it beside the pane (docs/30 §4).
+    ok(
+        &mut socket,
+        json!({ "t": "manage", "op": "pane.tags", "at": first_pane, "tags": ["live-probe"] }),
+        15,
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut tagged = false;
+    while tokio::time::Instant::now() < deadline && !tagged {
+        let Some(message) = recv(&mut socket, Duration::from_secs(2)).await else {
+            continue;
+        };
+        let panes = match message["t"].as_str() {
+            Some("herd") => message["panes"].clone(),
+            Some("herd.patch") => message["changed"]["panes"].clone(),
+            _ => continue,
+        };
+        tagged = panes.as_array().is_some_and(|panes| {
+            panes
+                .iter()
+                .any(|p| p["id"] == json!(first_pane) && p["tags"] == json!(["live-probe"]))
+        });
+    }
+    assert!(tagged, "a herdr pane's tags never reached the herd");
+
     // Only a pane's label is nullable, and null is what clears it.
     ok(
         &mut socket,
@@ -5046,6 +5072,10 @@ async fn every_client_op_lands_on_a_real_herd() {
         "docker.remove",
         "docker.adopt",
         "docker.release",
+        "pane.tags",
+        // Read the node's own history, never herdr's; driven in `native::archive`.
+        "history.list",
+        "history.search",
         // Driven against a native Claude in `native::hooks`.
         "claude.hooks.install",
         "claude.hooks.decline",

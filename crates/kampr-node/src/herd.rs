@@ -237,6 +237,8 @@ fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
         && a.tile == b.tile
         && a.container == b.container
         && a.modes == b.modes
+        && a.tags == b.tags
+        && a.fleet == b.fleet
 }
 
 #[cfg(test)]

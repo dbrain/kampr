@@ -6,9 +6,11 @@
 //! command that escalates is as opaque to its keeper as to the node (#334): such a run is reported
 //! blind and read off its screen.
 
+use crate::prompts::Prompts;
 use crate::sampled;
 use crate::tail::Tail;
 use crate::waiting::{Waiting, mode_of, waiting};
+use kampr_core::provider::ShellPrompts;
 use kampr_core::question::{self as prompt, Mode};
 use kampr_keep::{Ending, ProcState, Replay, SessionDir, SizedReader};
 use std::os::fd::{AsFd, OwnedFd};
@@ -44,6 +46,8 @@ pub(crate) enum Seen {
     /// after the fork the child is still the keeper's own un-`exec`ed copy, readable however
     /// privileged the binary it is about to become.
     Readable,
+    /// An agent's shell drew another prompt.
+    Shell(ShellPrompts),
 }
 
 pub(crate) struct Ladder {
@@ -52,6 +56,8 @@ pub(crate) struct Ladder {
     log: Option<SizedReader>,
     buf: Vec<u8>,
     tail: Tail,
+    prompts: Prompts,
+    shell: Option<ShellPrompts>,
     master: Option<OwnedFd>,
     published: State,
     readable_streak: u8,
@@ -75,6 +81,8 @@ impl Ladder {
             log: None,
             buf: vec![0u8; 64 * 1024],
             tail: Tail::default(),
+            prompts: Prompts::default(),
+            shell: None,
             master: None,
             published: State::Running,
             readable_streak: 0,
@@ -102,10 +110,12 @@ impl Ladder {
     pub fn step(&mut self) -> Vec<Seen> {
         if let Some(ended) = self.ended() {
             self.drain();
-            return vec![Seen::State(ended)];
+            let mut seen: Vec<Seen> = self.prompted().into_iter().collect();
+            seen.push(Seen::State(ended));
+            return seen;
         }
         self.drain();
-        let mut seen = Vec::new();
+        let mut seen: Vec<Seen> = self.prompted().into_iter().collect();
 
         let written = self.tail.received();
         if written != self.last_bytes {
@@ -139,13 +149,30 @@ impl Ladder {
         let settled = written == self.settled_bytes;
         self.settled_bytes = written;
 
-        if let Some(next) = self.rung(waiting, settled, mode)
+        let next = match self.prompts.at_prompt() {
+            true => {
+                self.was_waiting = false;
+                Some(State::Idle)
+            }
+            false => self
+                .rung(waiting, settled, mode)
+                .or_else(|| matches!(self.published, State::Idle).then_some(State::Running)),
+        };
+        if let Some(next) = next
             && !same_rung(&self.published, &next)
         {
             self.published = next.clone();
             seen.push(Seen::State(next));
         }
         seen
+    }
+
+    fn prompted(&mut self) -> Option<Seen> {
+        let now = self.prompts.seen();
+        (now != self.shell).then(|| {
+            self.shell = now;
+            now.map(Seen::Shell)
+        })?
     }
 
     fn rung(&mut self, waiting: Waiting, settled: bool, mode: Mode) -> Option<State> {
@@ -220,7 +247,10 @@ impl Ladder {
         };
         loop {
             match log.read(&mut self.buf) {
-                Ok(Replay::Data(n)) => self.tail.push(&self.buf[..n]),
+                Ok(Replay::Data(n)) => {
+                    self.tail.push(&self.buf[..n]);
+                    self.prompts.push(&self.buf[..n]);
+                }
                 Ok(Replay::Resize(_) | Replay::Truncated { .. }) => {}
                 Ok(Replay::CaughtUp) | Err(_) => return,
             }

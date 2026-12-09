@@ -46,6 +46,10 @@ impl Journal for Shown {
         Ok(dress(self.inner.poll()?, &pastes))
     }
 
+    fn put_back(&mut self, words: &str) -> bool {
+        self.inner.put_back(words)
+    }
+
     fn page_before(&self, before: Option<&str>, limit: usize) -> Page {
         let page = self.inner.page_before(before, limit);
         Page {

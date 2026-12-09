@@ -33,7 +33,16 @@ pub enum Job {
     Argv(Vec<String>),
     /// A command line, handed to `<shell> -c`. What `fleet.run`'s `command` means.
     Shell(String),
+    /// An agent's shell, left at its prompt for the commands typed into it (docs/28). Always
+    /// bash, whatever the operator's own shell is, because its prompt is how the ladder learns a
+    /// command finished: `PROMPT_COMMAND` reports each exit status as an `OSC 133` the terminal
+    /// does not draw. It reads no rc file, as a one-off reads none, and `--noediting` keeps
+    /// readline off the tty, so the termios bits stay as honest as on a `-c` run (#333).
+    Interactive,
 }
+
+/// What the agent's shell prints before each prompt; see [`Job::Interactive`].
+const PROMPT_COMMAND: &str = r#"printf '\033]133;D;%s\007' "$?""#;
 
 impl Job {
     /// What the operator typed, for the pane's label, the book and the boards.
@@ -45,6 +54,7 @@ impl Job {
         match self {
             Job::Argv(argv) => argv.join(" "),
             Job::Shell(line) => line.clone(),
+            Job::Interactive => "bash".to_string(),
         }
     }
 
@@ -52,6 +62,7 @@ impl Job {
         match self {
             Job::Argv(argv) => argv.is_empty(),
             Job::Shell(line) => line.trim().is_empty(),
+            Job::Interactive => false,
         }
     }
 
@@ -61,6 +72,24 @@ impl Job {
         match self {
             Job::Argv(argv) => argv.clone(),
             Job::Shell(line) => vec![shell.to_string(), "-c".to_string(), line.clone()],
+            Job::Interactive => ["bash", "--noprofile", "--norc", "--noediting", "-i"]
+                .map(str::to_string)
+                .to_vec(),
+        }
+    }
+
+    /// What the job's environment adds. The empty `HISTFILE` keeps an agent's commands out of
+    /// the operator's own shell history.
+    pub fn env(&self) -> Vec<(String, String)> {
+        match self {
+            Job::Interactive => [
+                ("PROMPT_COMMAND", PROMPT_COMMAND),
+                ("PS1", r"\w \$ "),
+                ("HISTFILE", ""),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec(),
+            _ => Vec::new(),
         }
     }
 
@@ -70,6 +99,7 @@ impl Job {
         match self {
             Job::Argv(argv) => argv.clone(),
             Job::Shell(line) => vec![line.clone()],
+            Job::Interactive => Vec::new(),
         }
     }
 }

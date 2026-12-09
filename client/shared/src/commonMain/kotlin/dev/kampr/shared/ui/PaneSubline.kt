@@ -24,5 +24,6 @@ fun PaneSubline(pane: PaneInfo) {
             KText(facts.joinToString(" · "), tokens.type.micro, if (pane.exited != null) tokens.color.dim else tokens.color.accent)
         }
         KText(homeRelative(pane.cwd ?: ""), tokens.type.meta, tokens.color.mute, Modifier.weight(1f, fill = false), overflow = ELIDE_MIDDLE)
+        if (pane.tags.isNotEmpty()) KText(pane.tags.joinToString(" ") { "#$it" }, tokens.type.micro, tokens.color.mute, maxLines = 1)
     }
 }

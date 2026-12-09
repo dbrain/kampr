@@ -182,6 +182,7 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "program": [ { "id": "us-east", "state": "working", "progress": 40, "app": "deploy",
                               "title": "US East", "msg": "Pushing image" } ],   // ABSENT unless more than a root record
                "program_progress": 40,               // ABSENT unless the record the status folds to is working with a progress
+               "tags": ["deploy", "db.v2"],          // ABSENT when the pane has none — see "Session history"
                "tile": { "group": "01J.../w3:t1",    // ABSENT on a pane in no tree — see "Tiles"
                          "path": [ { "split": "right", "ratio": 600, "second": true },
                                    { "split": "down",  "ratio": 300 } ] },
@@ -2363,7 +2364,10 @@ with the messages every pane takes — and its id is `<node_id>/n:<session id>`.
                                 // the keeper died without recording either
 ```
 
-An ended session **stays listed** until it is forgotten, as a finished fleet run does.
+An ended session **leaves the herd at once**, whatever its status: a shell left with ctrl+d ends
+with its last command's code. Its status goes to the history, and its pane id is still watched,
+searched and read from there, read-only — see "Session history" below. `exited` is on a session the
+herd still lists only while it is on its way out, or when its keeper died with no status recorded.
 
 `cmd` is the PTY's foreground process. `argv` follows `[naming] send_argv` exactly as on a herdr pane,
 and so does `label` when the session was given none: a label made of the command line would be the
@@ -2383,7 +2387,7 @@ PTY's foreground process (`claude`, `codex`, `omp`, `pi`, `agy`).
   "cols":100, "rows":30,              // both or neither, 80x24 when absent
   "desk":true, "at":"01J…/w3:p2" }    // also show it in a herdr pane, beside `at`
 { "t":"manage", "op":"native.close",  "at":"01J…/n:01k8…" }   // hang it up (SIGHUP to its process group)
-{ "t":"manage", "op":"native.forget", "at":"01J…/n:01k8…" }   // delete an ENDED session and its log
+{ "t":"manage", "op":"native.forget", "at":"01J…/n:01k8…" }   // move an ENDED session into the history
 { "t":"manage", "op":"native.desk",   "at":"01J…/n:01k8…" }   // show it in a herdr pane again
 ```
 
@@ -2392,9 +2396,9 @@ PTY's foreground process (`claude`, `codex`, `omp`, `pi`, `agy`).
 is no `at`, never as a split of whatever the desk has focused. A desk herdr cannot give is
 `herdr_unavailable` and makes no session.
 
-A session leaves the herd by itself once it ends after `native.close`, or when its program exits
-with status 0, as a herdr pane does when its shell exits. Any other end is kept, with its `exited`,
-until `native.forget`, which refuses a session that is still running.
+A session leaves the herd by itself once it ends, after `native.close` or with any status, as a
+herdr pane does when its shell exits, and is archived on the way (docs/30). `native.forget` is for
+one whose keeper died without a status, and refuses a session that is still running.
 
 #### Resume after a reboot
 
@@ -2422,7 +2426,7 @@ seconds, and resuming it opens `argv` in `cwd` with the old screen above it as t
 once the shell has started. A client that does not know `shell` shows its `argv` and can still send
 both verbs. Without `resume_shells` none is listed and
 a `/shell` id is `bad_request`, naming the setting. A lost session's pane goes when its shell is resumed;
-one whose program is resumed stays, with what it printed, until `native.forget`. Under
+one whose program is resumed stays, with what it printed, until `native.forget` archives it. Under
 `[native] resume = "auto"` the node starts at start those a boot or a dead keeper took; one whose program
 a signal killed is only listed. Under `"off"` (or as root) nothing is stored and both answer empty or
 refuse. `native.resume.dismiss` spends a record the way a
@@ -2559,6 +2563,68 @@ whenever the claim was made; `hold` is a plain claim that sticks until the next 
 `grow` remember the size they found and put it back on `release`, exactly as ADR 0013 describes.
 Every other op on an `n:` target is refused. **None of these ops start herdr**, and none of them need
 it: a machine whose herdr is stopped still keeps, creates and serves native sessions.
+
+### Session history, output search and tags
+
+[docs/30](./30-history-and-filters.md). Whenever a node would delete a Kampr session (a native
+session that ended, one `native.forget` or `fleet.forget` names, an agent's run past its linger), it
+first copies it into `[history] dir` (default `<state dir>/history/<session>/`), with a
+`record.json`. Under `[history] keep = false` nothing is copied. A resume that replaces a lost
+session copies nothing: the new one starts with its screen. The archive is pruned, oldest
+`ended_unix` first, under `max_size_mb` and `max_age_days`, at every archive and at node start.
+
+- **The id does not change.** `watch` (screen and `scrollback`), `find` and the rows a gap asks for
+  of `<node>/n:<session>` or `<node>/fleet:<SESSION>` are answered from the copy once the session has
+  left the herd. `input` and `paste` to one are refused, `session_unavailable`, "… has ended".
+- **An agent's run lingers.** A fleet run with a `grant` stays in the herd `[history] linger_secs`
+  (120) after it exits, so a `kampr_run` still waiting reads its end, and is then archived. A
+  Fleet board run (no `grant`) stays until `fleet.forget`.
+
+```jsonc
+{ "t":"manage", "op":"history.list", "node":"01J…",
+  "query":"deploy",        // optional: every word in label, command, cwd or tags, any case
+  "grant":"Claude on dev", // optional: one agent's runs
+  "ids":["01J…/n:01k8…"],  // optional: these entries (a pane id, local or global, or a session id)
+  "before":1796000000,     // optional: ended before this, the cursor for the next page
+  "limit":100 }            // optional: 100 when absent, 1000 at most
+// ack: { "t":"managed", "op":"history.list", "ok":true, "more":false, "history":[
+//   { "id":"01J…/n:01k8…", "node_id":"01J…", "session":"01k8…", "kind":"native",   // or "fleet"
+//     "label":"build",                    // ABSENT unless it was given one
+//     "command":"cargo test",             // ABSENT on a native session unless [naming] send_argv
+//     "cwd":"/home/u/dev/x",              // ABSENT if it had none
+//     "cohort":"01JT…", "grant":"Claude on dev",   // fleet runs only, each ABSENT if it had none
+//     "agent_label":"~/dev/kampr",        // the run's fleet.label (docs/28); ABSENT if it had none
+//     "container":"db",                   // ABSENT unless it was a docker.shell
+//     "tags":["deploy"], "started_unix":1795999958, "ended_unix":1796000000,
+//     "exit":{ "code":127 },              // or { "signal":9 }, or {} when unknown
+//     "bytes":123456 } ] }                // newest first
+
+{ "t":"manage", "op":"history.search", "node":"01J…", "query":"connection refused",
+  "include_ended":true,    // optional: the archive as well as live sessions, when [search] allows it
+  "limit":50 }             // optional: at most [search] max_hits
+// ack: { "t":"managed", "op":"history.search", "ok":true, "total":7, "scanned_bytes":482113,
+//        "stopped":"bytes",               // or "timeout"; ABSENT when everything was read
+//        "hits":[ { "pane":"01J…/n:01k8…", "line":"curl: (7) connection refused",
+//                   "ended":true, "title":"build" } ] }
+
+{ "t":"manage", "op":"pane.tags", "at":"01J…/w1:p2", "tags":["deploy","db.v2"] }   // replaces; [] clears
+```
+
+`history.search` reads every Kampr session log on the node, live sessions newest first and then the
+archive newest first, and a line is a hit when it holds every word of `query`, case-insensitive,
+with escape sequences and control characters stripped. It lists at most 3 hits a session and
+`max_hits` in all; `total` counts every matching line it read. It stops at `[search] max_scan_mb`
+(`"stopped":"bytes"`) or `timeout_ms` (`"timeout"`). Under `[search] output = false` it is
+refused and the node does not offer it.
+
+Both history ops are reads: a `readonly` device and an agent grant in any mode may send them, and
+neither is audited. A hub relays them to the node they name, as it does `worktree.list`, and passes
+the reply fields back. `pane.tags` is a write. A tag is lowercase letters, digits, `-`, `_` and `.`,
+at most 32 long and 16 to a pane, kept by the node in `<state dir>/tags.json` for every kind of pane,
+herdr's included; tags of a pane unseen for 7 days are dropped (a herdr that is down does not count
+as its panes unseen). Archiving copies a session's tags into its record, and `pane.tags` on an
+archived id edits the record. A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
+`history.search` where output search is on.
 
 ### Muffit sessions
 
@@ -2745,7 +2811,7 @@ own workspaces:
   "cohort": "01JT…",                  // one fan-out; the same value on every host it reached
   "grant": "Claude on dev",           // ABSENT unless an agent's grant started it (docs/28)
   "command": "pacman -Syu",
-  "state": "waiting",                 // running | waiting | quiet | exited
+  "state": "waiting",                 // running | waiting | quiet | exited | idle (an agent's shell)
   "question": {                       // present exactly when state is "waiting"
     "prompt": ":: Proceed with installation? [Y/n]",
     "context": ["Total Installed Size:  9.69 MiB"],
@@ -2758,7 +2824,9 @@ own workspaces:
   "exit_code": 0,                     // present when state is "exited" AND it exited normally
   "signal": 15,                       // present instead when a signal killed it
   "blind": false,                     // the node cannot read this run's state at all
-  "started_unix": 1774000000
+  "started_unix": 1774000000,
+  "label": "~/dev/kampr",             // ABSENT unless an agent socket with a session label started it
+  "shell": { "prompts": 3, "exit_code": 1 }  // ABSENT unless it is an agent's shell (below)
 }
 ```
 
@@ -2768,6 +2836,23 @@ field is the node's word and never the client's: the node that authenticated the
 `fleet.run` and overwrites whatever a client sent, and a peer takes it only from its hub. An agent
 device is refused `input`, `paste` and `answer` on a pane whose `question.shape` is `secret`,
 with `not_writer`, whatever its grant's mode.
+
+`label` is the session label of the agent socket that started the run (`/ws?session=`, docs/28),
+set beside `grant` by the same node and taken by a peer only from its hub. A client groups an
+agent's runs by node, `grant` and `label`, so two Claudes on one machine are two groups.
+
+**An agent's shell** is a `fleet.run` with `"shell": true` and no command: bash, reading no rc
+file, left at its prompt so the agent can type command after command into it and keep its
+directory and environment (docs/28, `kampr_run`'s `in`). Its prompt reports each exit status as an
+`OSC 133 ; D ; <status>` that no terminal draws, and the node reads that from the run's log:
+`shell` appears with the first prompt, `prompts` counts every prompt drawn (the first included),
+and `exit_code` is the status reported at the latest one. A command typed into the shell has
+finished once `prompts` moves. `state` is `idle` while nothing but the prompt has been written
+since the latest report, and otherwise the ladder's own reading of whatever the shell is running,
+so a command in it that asks something is `waiting` like any run. A shell never exits by itself,
+so it never lingers out of the herd until it is stopped or told `exit`. An agent's live run (shell
+or one-off) is sized by `pane.size` like a native session, so the operator's view fits it; a
+release gives back the size it started at. A board's run keeps its geometry.
 
 **`quiet` is not a kind of `waiting`, and a client must never render it as a question.** A node can
 read whether a job is parked on a read only through the job's keeper, its parent, and only at its
@@ -2802,7 +2887,10 @@ Three ops start and end them, and two more curate what the node *remembers* abou
 { "t":"manage", "op":"fleet.run", "node":"01J…", "cohort":"01JT…",
   "args":["pacman","-Syu"] }                                      // what an older client sends
 { "t":"manage", "op":"fleet.stop",   "at":"01J…/fleet:01JX…" }    // hang it up
-{ "t":"manage", "op":"fleet.forget", "at":"01J…/fleet:01JX…" }    // drop a FINISHED run from the list
+{ "t":"manage", "op":"fleet.forget", "at":"01J…/fleet:01JX…" }    // move a FINISHED run into the history
+{ "t":"manage", "op":"fleet.run", …, "tags":["nightly"] }        // tags, as `pane.tags` takes them
+{ "t":"manage", "op":"fleet.run", "node":"01J…", "cohort":"01JT…",
+  "shell":true, "cwd":"~/dev/kampr" }                             // an agent's shell, at its prompt
 ```
 
 **`command` and `args` are two different things and both are live.** `command` is the line the

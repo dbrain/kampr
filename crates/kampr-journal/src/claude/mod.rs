@@ -1,6 +1,7 @@
 mod facet;
 pub mod notified;
 mod plan;
+mod put_back;
 mod record;
 mod running;
 mod subagent;
@@ -138,8 +139,15 @@ impl JournalAdapter for ClaudeAdapter {
         }
     }
 
+    /// Claude 2.1.339's code mode relaunches the session in a child of the `claude` the pane
+    /// started, and only the child writes a marker.
     fn locate_by_process(&self, process: &PaneProcess) -> Result<PathBuf, JournalError> {
-        let marker = self.read_marker(process)?;
+        let marker = self.read_marker(process).or_else(|missing| {
+            crate::process::children(process.pid)
+                .into_iter()
+                .find_map(|child| self.read_marker(&PaneProcess::look_up(child)).ok())
+                .ok_or(missing)
+        })?;
         marker.transcript.ok_or(JournalError::Unwritten(marker.session))
     }
 
@@ -332,6 +340,21 @@ impl TranscriptParser for ClaudeParser {
     fn take_trouble(&mut self) -> Vec<TroubleNews> {
         std::mem::take(&mut self.trouble)
     }
+
+    fn put_back(&mut self, words: &str) -> bool {
+        let Some(id) = self.cur_ids.last().cloned() else {
+            return false;
+        };
+        let Some(at) = self.store.position(&id) else {
+            return false;
+        };
+        if !put_back::is_its_prompt(&self.store.turns()[at], words) {
+            return false;
+        }
+        put_back::take_back(&id);
+        self.store.retire(&id);
+        true
+    }
 }
 
 impl ClaudeParser {
@@ -395,7 +418,7 @@ impl ClaudeParser {
 
         if !turn.blocks.is_empty() {
             // A record on a line no longer being drawn adds nothing to the drawing.
-            if line.is_none_or(|l| l == self.cur) {
+            if line.is_none_or(|l| l == self.cur) && !put_back::taken_back(&id) {
                 self.store.push(turn);
                 self.cur_ids.push(id.clone());
             }

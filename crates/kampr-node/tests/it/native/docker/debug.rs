@@ -67,7 +67,11 @@ async fn a_container_with_no_shell_gets_a_debug_sidecar_that_goes_when_its_pane_
     client.shows(&id, "p42 1").await;
     assert_eq!(sidecars(&full_id).len(), 1);
     client.type_text(&id, "exit 3\r").await;
-    client.pane(&id, |p| p["exited"]["code"] == 3).await;
+    client.gone(&id).await;
+    assert_eq!(
+        super::super::archive::archived(&mut client, &id).await["exit"]["code"],
+        3
+    );
     none_left(&full_id).await;
 
     let ack = client
@@ -82,6 +86,6 @@ async fn a_container_with_no_shell_gets_a_debug_sidecar_that_goes_when_its_pane_
         .args(["kill", &bare.0])
         .output()
         .expect("docker");
-    client.pane(&id, |p| !p["exited"].is_null()).await;
+    client.gone(&id).await;
     none_left(&full_id).await;
 }

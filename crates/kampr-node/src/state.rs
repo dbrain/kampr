@@ -551,6 +551,7 @@ fn containers(session: &SessionNode) -> Vec<kampr_core::wire::ContainerEntry> {
 /// loop rather than land on nobody.
 struct HerdChanges {
     set: watch::Receiver<u64>,
+    tags: watch::Receiver<u64>,
     each: Vec<SessionChanges>,
     docker: Option<watch::Receiver<u64>>,
     adopted: Option<watch::Receiver<u64>>,
@@ -559,6 +560,7 @@ struct HerdChanges {
 fn herd_changes(sessions: &Sessions) -> HerdChanges {
     HerdChanges {
         set: sessions.changes(),
+        tags: sessions.tags().changes(),
         each: sessions
             .all()
             .iter()
@@ -580,6 +582,7 @@ fn herd_changes(sessions: &Sessions) -> HerdChanges {
 async fn wait_for_change(watches: &mut HerdChanges) {
     let HerdChanges {
         set,
+        tags,
         each,
         docker,
         adopted,
@@ -604,6 +607,7 @@ async fn wait_for_change(watches: &mut HerdChanges) {
     };
     tokio::select! {
         _ = moved(set) => {}
+        _ = moved(tags) => {}
         _ = any => {}
         _ = maybe_moved(docker) => {}
         _ = maybe_moved(adopted) => {}
@@ -884,7 +888,7 @@ async fn build_model(
             parent: None,
             via: None,
             order: None,
-            ops: crate::manage::offered(session.native.is_some()),
+            ops: crate::manage::offered(session.native.is_some(), sessions.config().search.output),
         });
         // A herdr restart keeps its workspaces and panes (probe #70), so an outage marks the node
         // offline and leaves the last-known panes standing rather than emptying the herd under a
@@ -974,12 +978,26 @@ async fn build_model(
                 entry.agent_status = settled_status(entry.agent_status, marker.as_ref(), said);
             }
             entry.updated_at = conversation_moved(spoken, marker.as_ref());
+            entry.tags = sessions.tags().of(&entry.id);
             panes.push(entry);
         }
     }
+    let present: HashSet<String> = panes.iter().map(|p| p.id.clone()).collect();
+    sessions.tags().seen(&present, |pane| tags_judged(sessions, pane));
     conversations.keep(&live, &live_panes, watched);
     names.keep(&titled);
     HerdModel { nodes, panes }
+}
+
+/// Whether a pane missing from the herd is gone, or only out of sight with the herdr that has it.
+fn tags_judged(sessions: &Sessions, pane: &str) -> bool {
+    let Some(session) = sessions.route(pane) else {
+        return false;
+    };
+    let local = session.local_pane(pane).unwrap_or_default();
+    session.online()
+        || local.starts_with(kampr_native::PREFIX)
+        || local.starts_with(kampr_native::FLEET_PREFIX)
 }
 
 /// When the conversation last moved: the last thing said in it, or the run starting if that is

@@ -12,6 +12,7 @@ pub mod convo;
 pub mod copy;
 pub mod docker;
 pub mod field;
+pub mod filter;
 mod find;
 pub mod headless;
 pub mod host;
@@ -25,6 +26,7 @@ pub mod manage;
 pub mod mosaic;
 pub mod mouse;
 pub mod muffit;
+pub mod outputs;
 pub mod pairing;
 pub mod picture;
 pub mod popup;
@@ -356,6 +358,18 @@ static SECTIONS: &[Section] = &[
                 "go to any pane, or a container's panel: type a few letters, enter · empty is the last visited · 1-9 / alt+1-9 · click",
             ),
             (
+                "filter terms in the box",
+                "@machine #tag is:terminal is:docker is:agent is:waiting is:working agent:name, - to hide · focus on them, or always hide",
+            ),
+            (
+                "in the sidebar: {focus-machine}",
+                "only that machine in the sidebar, until cleared · f in its host menu too",
+            ),
+            (
+                "{clear-focus}",
+                "clear the focus · the line above the sidebar shows what is in force, a click on × takes one off",
+            ),
+            (
                 "{commands}",
                 "every command by name, with its keys · > in the box above too",
             ),
@@ -513,6 +527,7 @@ static SECTIONS: &[Section] = &[
             ),
             ("{close-pane}", "close pane"),
             ("{rename-pane}", "rename pane"),
+            ("a pane's menu: #", "its tags, shown beside it in the sidebar"),
             ("{close-tab}", "close tab"),
             ("{new-workspace}", "new workspace"),
             ("{new-worktree}", "new worktree"),

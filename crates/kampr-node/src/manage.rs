@@ -69,6 +69,13 @@ pub struct ManageOp {
     /// the device, never taken from a client: see `Session::manage`.
     #[serde(default)]
     pub grant: Option<String>,
+    /// The session label of the agent socket a `fleet.run` came from (docs/28), set beside
+    /// `grant` and by the same node.
+    #[serde(default)]
+    pub agent_label: Option<String>,
+    /// A `fleet.run` that starts an agent's shell, left at its prompt, rather than a command.
+    #[serde(default)]
+    pub shell: Option<bool>,
     /// A fleet book entry. A field of its own rather than `at`, which is routed: a book entry id
     /// names no host, and putting one in `at` would send `fleet.drop` down a mesh link looking for
     /// the node that owns it.
@@ -122,6 +129,22 @@ pub struct ManageOp {
     /// A Claude hand-over the operator confirmed after a `busy` refusal: stop what it named.
     #[serde(default)]
     pub interrupt: Option<bool>,
+    /// `history.list`'s and `history.search`'s words (docs/30).
+    #[serde(default)]
+    pub query: Option<String>,
+    /// `history.list`: these entries, by pane or session id.
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+    /// `history.list`: ended before this `ended_unix`, the cursor for the next page.
+    #[serde(default)]
+    pub before: Option<u64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub include_ended: Option<bool>,
+    /// `pane.tags`, which replaces a pane's, and `fleet.run`'s.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
@@ -213,6 +236,9 @@ enum Grow {
 /// line the operator's own shell parses. A client sends one or the other, and one that sends both
 /// is a new client whose `args` is only there for something older to render.
 pub fn fleet_job(op: &ManageOp) -> Option<kampr_fleet::Job> {
+    if op.shell == Some(true) {
+        return Some(kampr_fleet::Job::Interactive);
+    }
     if let Some(line) = op.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         return Some(kampr_fleet::Job::Shell(line.to_string()));
     }
@@ -238,17 +264,28 @@ fn fleet_geometry(op: &ManageOp) -> Result<kampr_fleet::Geometry, ManageError> {
 }
 
 /// [`kampr_core::wire::NodeEntry::ops`], sorted.
-pub fn offered(native: bool) -> Vec<String> {
+pub fn offered(native: bool, search: bool) -> Vec<String> {
     let kampr: &[&str] = if native {
         &["native.move", "native.swap"]
     } else {
         &[]
     };
-    kampr
+    let mut ops: Vec<String> = kampr
         .iter()
-        .chain(&["pane.clear", "worktree.list", "worktree.remove"])
+        .chain(&[
+            "history.list",
+            "pane.clear",
+            "pane.tags",
+            "worktree.list",
+            "worktree.remove",
+        ])
         .map(|op| op.to_string())
-        .collect()
+        .collect();
+    if search {
+        ops.push("history.search".into());
+    }
+    ops.sort();
+    ops
 }
 
 fn is_native_op(op: &str) -> bool {
@@ -384,6 +421,7 @@ pub struct Manager<'a> {
     /// The hooks a Claude this node starts is handed in `--settings`, unless the operator said
     /// never.
     pub claude_settings: Option<&'a str>,
+    pub tags: &'a crate::tags::Tags,
 }
 
 /// What a manage op produced, and — for a session op — the wait that has to finish before its
@@ -433,6 +471,10 @@ impl Manager<'_> {
             // opened a terminal on is still a host they can run a command across.
             "fleet.run" | "fleet.stop" | "fleet.forget" => Ok(Managed {
                 reply: self.fleet_op(op).await?,
+                settle: None,
+            }),
+            "pane.size" if let Some(sized) = self.agent_run(op) => Ok(Managed {
+                reply: self.size_agent_run(op, sized).await?,
                 settle: None,
             }),
             _ if crate::docker::is_docker_op(&op.op) => Ok(Managed {
@@ -502,25 +544,40 @@ impl Manager<'_> {
                     )
                 })?;
                 let geometry = fleet_geometry(op)?;
+                let tags = crate::tags::checked(op.tags.as_deref().unwrap_or_default())
+                    .map_err(ManageError::BadRequest)?;
                 let pane = self
                     .fleet
-                    .start(&cohort, &job, op.cwd.as_deref(), geometry, op.grant.as_deref())
+                    .start(
+                        &cohort,
+                        &job,
+                        op.cwd.as_deref(),
+                        geometry,
+                        op.grant.as_deref().map(|grant| kampr_fleet::Agent {
+                            grant,
+                            label: op.agent_label.as_deref(),
+                        }),
+                    )
                     .await
                     .map_err(|e| ManageError::BadRequest(e.to_string()))?;
+                if !tags.is_empty()
+                    && let Err(e) = self.tags.set(&format!("{}/{pane}", self.node_id), tags)
+                {
+                    tracing::warn!(pane, error = %e, "cannot keep a run's tags");
+                }
                 Ok(json!({ "pane_id": pane, "cohort": cohort }))
             }
-            "fleet.stop" => {
+            "fleet.stop" | "fleet.forget" => {
                 let pane = self.fleet_target(op)?;
-                self.fleet
-                    .stop(&pane)
-                    .map_err(|e| ManageError::BadRequest(e.to_string()))?;
-                Ok(json!({ "ok": true }))
-            }
-            "fleet.forget" => {
-                let pane = self.fleet_target(op)?;
-                self.fleet
-                    .forget(&pane)
-                    .map_err(|e| ManageError::BadRequest(e.to_string()))?;
+                let (fleet, forget) = (self.fleet.clone(), op.op == "fleet.forget");
+                // Forgetting copies the run into the history, off the runtime.
+                tokio::task::spawn_blocking(move || match forget {
+                    true => fleet.forget(&pane),
+                    false => fleet.stop(&pane),
+                })
+                .await
+                .map_err(|e| ManageError::BadRequest(e.to_string()))?
+                .map_err(|e| ManageError::BadRequest(e.to_string()))?;
                 Ok(json!({ "ok": true }))
             }
             other => Err(ManageError::BadRequest(format!("{other} is not a fleet op"))),
@@ -693,8 +750,17 @@ impl Manager<'_> {
         }
         let failed = |e: anyhow::Error| ManageError::BadRequest(format!("{e:#}"));
         match op.op.as_str() {
-            "native.close" | "close" => native.close(&pane).map_err(failed)?,
-            "native.forget" => native.forget(&pane).map_err(failed)?,
+            "native.close" | "close" | "native.forget" => {
+                let (native, close) = (native.clone(), op.op != "native.forget");
+                // Either can copy the session into the history, which is not the runtime's work.
+                tokio::task::spawn_blocking(move || match close {
+                    true => native.close(&pane),
+                    false => native.forget(&pane),
+                })
+                .await
+                .map_err(|e| ManageError::BadRequest(e.to_string()))?
+                .map_err(failed)?;
+            }
             "rename" => native.rename(&pane, op.label.as_deref()).map_err(failed)?,
             "pane.size" => return self.size_native(op, &pane, native).await,
             "pane.split" => return self.split_native(op, &pane, native).await,
@@ -906,6 +972,32 @@ impl Manager<'_> {
             "pane_id": pane, "cols": cols, "rows": rows,
             "held": mode == "hold", "kept": measured == Some(rows), "measured_rows": measured,
         }))
+    }
+
+    fn agent_run(&self, op: &ManageOp) -> Option<(&NativeProvider, String, kampr_fleet::Geometry)> {
+        let local = op.at.as_deref()?.strip_prefix(self.node_id)?.strip_prefix('/')?;
+        self.fleet.sized(local)
+    }
+
+    /// An agent's run is sized like any session Kampr keeps, so the operator's view fits it. A
+    /// release of whatever stood, or of the hold it named, gives back the size it was started at:
+    /// with no desk to take it back, the next viewer would otherwise find the last one's.
+    async fn size_agent_run(
+        &self,
+        op: &ManageOp,
+        (native, pane, started): (&NativeProvider, String, kampr_fleet::Geometry),
+    ) -> Result<Value, ManageError> {
+        let reply = self.size_native(op, &pane, native).await?;
+        let released =
+            op.mode.as_deref() == Some("release") && (op.lease.is_none() || reply["was_held"] == true);
+        if released && native.size(&pane) != Some((started.cols, started.rows)) {
+            native
+                .resize(&pane, started.cols, started.rows, "spawn")
+                .await
+                .map_err(|e| ManageError::BadRequest(format!("{e:#}")))?;
+        }
+        self.fleet.resized();
+        Ok(reply)
     }
 
     fn fleet_target(&self, op: &ManageOp) -> Result<String, ManageError> {
@@ -1686,6 +1778,8 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         "pane.size" => SIZE,
         "native.resumable" | "claude.resumable" => &["resumable"],
         "worktree.list" => &["worktrees"],
+        "history.list" => &["history", "more"],
+        "history.search" => &["hits", "total", "scanned_bytes", "stopped"],
         _ => &[],
     };
     fields

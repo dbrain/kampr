@@ -593,6 +593,9 @@ impl App {
 
     fn send(&mut self, text: &str) {
         let Some(pane) = self.focus.clone() else { return };
+        if self.read_only(&pane) {
+            return;
+        }
         if !self.writes() {
             self.note("this device is read-only");
             return;
@@ -607,6 +610,9 @@ impl App {
 
     fn send_keys(&mut self, keys: &[String]) {
         let Some(pane) = self.focus.clone() else { return };
+        if self.read_only(&pane) {
+            return;
+        }
         if !self.writes() {
             self.note("this device is read-only");
             return;
@@ -688,8 +694,9 @@ impl App {
     /// 80x24 floor, and a hold the node ties to this websocket so that a client which dies takes
     /// the hold with it. See [ADR 0013](../../../../docs/adr/0013-a-standing-intent-to-match-the-view.md).
     ///
-    /// **A fleet pane is skipped and needs to be.** It is a pty this node forked for a job of its
-    /// own, sized when the run started, with no operator desk to trample — rule 3's other half.
+    /// **A board run is skipped and needs to be.** It is a pty this node forked for a job of its
+    /// own, sized when the run started, with no operator desk to trample — rule 3's other half. A
+    /// live agent run is held like any session: the operator takes it over (docs/28).
     pub fn match_view(&mut self, pane: Option<&str>, cols: u16, rows: u16) {
         self.matching_step(pane, cols, rows);
         // What the size menu offers, and whether it offers "start" or "stop".
@@ -711,7 +718,7 @@ impl App {
                 .state()
                 .herd
                 .pane(pane)
-                .is_some_and(|entry| entry.fleet.is_none())
+                .is_some_and(|entry| !crate::kind::own_geometry(entry))
     }
 
     fn matching_step(&mut self, pane: Option<&str>, cols: u16, rows: u16) {
@@ -788,7 +795,7 @@ impl App {
         self.spawn_manage(op, Asker::Operator, Some(about));
     }
 
-    fn spawn_manage(&mut self, op: serde_json::Value, asker: Asker, about: Option<String>) {
+    pub(super) fn spawn_manage(&mut self, op: serde_json::Value, asker: Asker, about: Option<String>) {
         let client = self.client.clone();
         let acked = self.acked.clone();
         let name = op["op"].as_str().unwrap_or_default().to_string();
@@ -831,6 +838,15 @@ impl App {
                     continue;
                 }
                 Asker::Release => continue,
+                Asker::Search { generation, node } => {
+                    self.outputs
+                        .answered(generation, &node, ack.hits.unwrap_or_default(), ack.stopped);
+                    continue;
+                }
+                Asker::History { node } => {
+                    self.ended.insert(node, ack.history.unwrap_or_default());
+                    continue;
+                }
             }
             if self.docker_ack(&ack) || self.headless_ack(&ack, about) {
                 continue;
@@ -958,6 +974,8 @@ impl App {
             Docker(op) => self.docker_on_pick(op),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
+            FocusMachine => self.focus_machine_on_pick(),
+            ClearFocus => self.clear_focus(),
             MoveMachine(by) => self.move_machine(by),
             QuickSession => self.add_on_pick(Self::quick_session),
             MakeOnHost => self.add_on_pick(Self::make_menu),
@@ -1367,7 +1385,7 @@ impl App {
 
     /// Sends the query to the node, which is the only thing that can answer it: this client holds
     /// a window on the pane's history and the search is of the whole of it (#511).
-    fn search_scrollback(&mut self, query: &str, backward: bool) {
+    pub(super) fn search_scrollback(&mut self, query: &str, backward: bool) {
         let Some(pane) = self.focus.clone() else {
             self.note("no pane to search");
             return;
@@ -1416,14 +1434,17 @@ impl App {
 
     pub(super) fn rows(&self) -> Vec<Row> {
         let state = self.client.state();
+        let in_force = self.in_force();
+        let narrowed = (!in_force.is_empty()).then(|| crate::filter::narrow(&state.herd, &in_force));
         let mut rows = sidebar::rows(
-            &state.herd,
+            narrowed.as_ref().unwrap_or(&state.herd),
             self.prefs.order,
             self.hub_row(),
             &self.prefs.hosts,
             super::unix_now(),
             |pane| self.convo.pending(pane).and_then(|p| p.question.clone()),
         );
+        self.ended_rows(&mut rows, &state.herd, &in_force);
         if !state.caps().manage || !state.role.writes() {
             rows.iter_mut().for_each(Row::makes_nothing);
         }

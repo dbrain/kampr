@@ -193,6 +193,11 @@ object Wire {
                     ?.let { obj.decodeList<ResumeRecord>("resumable") },
                 worktrees = obj["worktrees"]?.let { obj.decodeList<Worktree>("worktrees") },
                 installed = obj.bool("installed"),
+                history = obj["history"]?.let { obj.decodeList<HistoryEntry>("history") },
+                more = obj.bool("more"),
+                hits = obj["hits"]?.let(::outputHits),
+                total = obj.int("total"),
+                stopped = obj.str("stopped"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)

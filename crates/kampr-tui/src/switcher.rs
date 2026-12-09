@@ -15,8 +15,22 @@ const COMMANDS: &str = ">";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Pane(String),
-    Container { node: String, id: String },
+    Container {
+        node: String,
+        id: String,
+    },
     Run(crate::keymap::Bind),
+    /// docs/30's filter terms, as they read: held until cleared, kept on this desk, or taken off it.
+    Focus(String),
+    Stand(String),
+    Unstand(String),
+    /// A line a session printed (docs/30 §3): its pane, the query to find in it, and the title of a
+    /// session that has ended.
+    Output {
+        pane: String,
+        query: String,
+        ended: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +38,8 @@ pub enum Mark {
     Agent(AgentStatus),
     Container { running: bool },
     Command,
+    Filter,
+    Output,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +48,8 @@ pub struct Item {
     pub name: String,
     pub place: String,
     pub mark: Mark,
+    /// A filter in force keeps it off the sidebar; the box lists it anyway.
+    pub hidden: bool,
 }
 
 /// herdr's `goto` (`prefix g`, #289): a query over every pane and container on every node, matched
@@ -67,6 +85,10 @@ impl Switcher {
         self.query
             .as_ref()
             .is_some_and(|query| query.text().starts_with(COMMANDS))
+    }
+
+    pub fn query(&self) -> &str {
+        self.query.as_ref().map_or("", Field::text)
     }
 
     pub fn active(&self) -> bool {
@@ -154,18 +176,21 @@ impl Switcher {
         buf: &mut Buffer,
         area: Rect,
         items: &[Item],
+        note: Option<&str>,
         t: &crate::theme::Theme,
     ) -> Option<(Rect, Vec<(Rect, Pick)>)> {
         let query = self.query.as_ref()?;
         let found = matches(query.text(), items);
         let width = area.width.saturating_sub(4).min(72);
-        let drawn = width >= 20 && area.height >= 4;
-        self.room.set(if drawn { area.height as usize - 3 } else { 0 });
+        let chrome = 3 + u16::from(note.is_some());
+        let drawn = width >= 20 && area.height > chrome;
+        self.room
+            .set(if drawn { (area.height - chrome) as usize } else { 0 });
         if !drawn {
             return None;
         }
         let shown = self.shown();
-        let height = found.len().clamp(1, shown.len()) as u16 + 3;
+        let height = found.len().clamp(1, shown.len()) as u16 + chrome;
         let popup = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + area.height.saturating_sub(height) / 3,
@@ -208,7 +233,10 @@ impl Switcher {
                 true => format!(" {}", i + 1),
                 false => "  ".to_string(),
             };
-            let place = format!("{} ", item.place);
+            let place = match item.hidden {
+                true => format!("hidden · {} ", item.place),
+                false => format!("{} ", item.place),
+            };
             let room = inner.saturating_sub(place.chars().count() + 7);
             let name: String = item.name.chars().take(room).collect();
             let pad = inner.saturating_sub(7 + name.chars().count() + place.chars().count());
@@ -217,6 +245,7 @@ impl Switcher {
                     .fg(t.accent_hi)
                     .bg(ground)
                     .add_modifier(Modifier::BOLD),
+                false if item.hidden => Style::default().fg(t.mute).bg(ground),
                 false => Style::default().fg(t.text).bg(ground),
             };
             lines.push(
@@ -228,6 +257,8 @@ impl Switcher {
                             Style::default().fg(t.status(status)).bg(ground),
                         ),
                         Mark::Command => Span::styled(" › ", Style::default().fg(t.accent).bg(ground)),
+                        Mark::Filter => Span::styled(" ◇ ", Style::default().fg(t.accent).bg(ground)),
+                        Mark::Output => Span::styled(" ⌕ ", Style::default().fg(t.mute).bg(ground)),
                         Mark::Container { running } => Span::styled(
                             " ▣ ",
                             Style::default()
@@ -241,6 +272,12 @@ impl Switcher {
                 ])
                 .style(Style::default().bg(ground)),
             );
+        }
+        if let Some(note) = note {
+            lines.push(Line::from(Span::styled(
+                format!("   {note}"),
+                Style::default().fg(t.mute).bg(t.surface),
+            )));
         }
         Clear.render(popup, buf);
         Paragraph::new(lines)
@@ -269,19 +306,29 @@ impl Switcher {
     }
 }
 
-/// Best first. An empty query is everything in the order it was handed over.
+/// Best first. An empty query is everything in the order it was handed over, and so is a query of
+/// filter terms, whose items were chosen by the filter rather than by their letters.
 pub fn matches<'a>(query: &str, items: &'a [Item]) -> Vec<&'a Item> {
     let query = query.strip_prefix(COMMANDS).unwrap_or(query);
+    if crate::filter::parse(query).is_some() {
+        return items.iter().collect();
+    }
     let mut scored: Vec<(i32, usize, &Item)> = items
         .iter()
         .enumerate()
+        .filter(|(_, item)| item.mark != Mark::Output)
         .filter_map(|(i, item)| {
             let hay = format!("{} {}", item.name, item.place);
             score(query, &hay).map(|s| (s, i, item))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, item)| item).collect()
+    let output = items.iter().filter(|item| item.mark == Mark::Output);
+    scored
+        .into_iter()
+        .map(|(_, _, item)| item)
+        .chain(output)
+        .collect()
 }
 
 /// Every query character in order, case-insensitively, scored up for runs and for landing on the

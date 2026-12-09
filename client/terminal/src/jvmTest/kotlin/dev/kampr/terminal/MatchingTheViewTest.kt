@@ -37,9 +37,11 @@ import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.ui.keyboardInset
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Cursor
+import dev.kampr.shared.wire.FleetInfo
 import dev.kampr.shared.wire.MIN_PANE_COLS
 import dev.kampr.shared.wire.MIN_PANE_ROWS
 import dev.kampr.shared.wire.ManageOp
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.RowDiff
 import dev.kampr.shared.wire.Run
@@ -68,6 +70,7 @@ private val PHONE = 411.dp to 914.dp
 private class MatchIo(
     private val stored: PanePrefs = PanePrefs(),
     override val growsPanes: Boolean = false,
+    private val pane: PaneInfo? = null,
 ) : PaneIo {
     val sent = mutableListOf<ClientMsg>()
     override fun send(msg: ClientMsg) {
@@ -75,7 +78,15 @@ private class MatchIo(
     }
 
     override fun prefs(paneId: String) = stored
+
+    override fun info(paneId: String) = pane
 }
+
+private fun fleetRun(grant: String?, state: String) = PaneInfo(
+    id = Phone.PANE,
+    nodeId = "n",
+    fleet = FleetInfo(cohort = "c", grant = grant, command = "make test", state = state, exitCode = 0.takeIf { state == "exited" }),
+)
 
 // The same recorder, watching the two calls a session owns rather than the wire underneath them.
 // A view that goes on sending the ops itself cannot be given a linger, and the pane switch that
@@ -821,6 +832,29 @@ class MatchingTheViewTest {
                     once.cols to once.rows,
                     "at ${zoom}x the chip and the switch named different grids",
                 )
+            }
+        }
+    }
+
+    // docs/28: a live agent run is the operator's to type into and take over, so a desk holds it
+    // and a phone grows it like any other session. A board run keeps the geometry its cohort
+    // started at, and a finished run has nothing left to size.
+    @Test
+    fun aLiveAgentRunIsSizedToTheViewAndABoardRunOrAFinishedOneIsNot() {
+        val cases = listOf(
+            Triple("live agent run", fleetRun("Claude on dev", "running"), true),
+            Triple("waiting agent run", fleetRun("Claude on dev", "waiting"), true),
+            Triple("finished agent run", fleetRun("Claude on dev", "exited"), false),
+            Triple("board run", fleetRun(null, "running"), false),
+        )
+        for ((name, info, sized) in cases) {
+            for ((where, size, mode) in listOf(Triple("desk", DESK, SizeMode.Match), Triple("phone", PHONE, SizeMode.Grow))) {
+                runComposeUiTest {
+                    val io = MatchIo(growsPanes = true, pane = info)
+                    terminal(grid(cols = if (where == "desk") 40 else 300, rows = 10), io, size)
+                    val asked = settled(io, mode)
+                    assertEquals(sized, asked != null, "$name on a $where: ${io.sent.sizings()}")
+                }
             }
         }
     }

@@ -45,7 +45,7 @@ import dev.kampr.shared.wire.hasTerminal
 private val MENU_WIDTH = 216.dp
 private val MENU_EDGE = 8.dp
 
-private enum class MenuStep { Verbs, Rename, Close }
+private enum class MenuStep { Verbs, Rename, Tags, Close }
 
 @Composable
 fun PaneMenu(
@@ -57,6 +57,7 @@ fun PaneMenu(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     desk: Boolean = false,
+    tags: Boolean = false,
 ) {
     val title = paneTitle(pane)
     var refusal by remember { mutableStateOf<String?>(null) }
@@ -75,6 +76,7 @@ fun PaneMenu(
     val verbs: @Composable ColumnScope.() -> Unit = {
         MenuRow("Open", onOpen, KamprIcons.open, label = "Open $title")
         if (pane.hasTerminal) MenuRow("Rename…", { step = MenuStep.Rename }, KamprIcons.pencil, label = "Rename $title")
+        if (tags) MenuRow("Tags…", { step = MenuStep.Tags }, KamprIcons.pencil, label = "Tags on $title")
         actions.filterNot { it.confirm }.forEach { action ->
             MenuRow(action.verb.replaceFirstChar(Char::uppercase), { onManage(action.op) }, KamprIcons.desk, label = action.spoken)
         }
@@ -111,6 +113,11 @@ fun PaneMenu(
                 RenamePage(kind, title, pane.label ?: pane.id.substringAfter('/'), clearable = true, compact, back, onDismiss) {
                     onManage(ManageOp.Rename(pane.id, it))
                 }
+                Refusal(refusal)
+            }
+
+            MenuStep.Tags -> {
+                TagsPage(title, pane.tags, compact, back, onDismiss) { onManage(ManageOp.PaneTags(pane.id, it)) }
                 Refusal(refusal)
             }
 

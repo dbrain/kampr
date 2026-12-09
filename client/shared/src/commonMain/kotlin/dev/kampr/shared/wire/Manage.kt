@@ -245,6 +245,7 @@ sealed interface ManageOp {
         val cohort: String,
         val command: String,
         val cwd: String? = null,
+        val tags: List<String> = emptyList(),
     ) : ManageOp {
         override val op: String get() = "fleet.run"
     }
@@ -428,6 +429,44 @@ sealed interface ManageOp {
     data class ClaudeHooksDecline(val at: String) : ManageOp {
         override val op: String get() = "claude.hooks.decline"
     }
+
+    // docs/30. Both reads: a read-only device and an agent's grant may send them.
+    data class HistoryList(
+        val node: String,
+        val query: String? = null,
+        val grant: String? = null,
+        val ids: List<String> = emptyList(),
+        val before: Long? = null,
+        val limit: Int? = null,
+    ) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "history.list"
+        }
+    }
+
+    data class HistorySearch(
+        val node: String,
+        val query: String,
+        val includeEnded: Boolean? = null,
+        val limit: Int? = null,
+    ) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "history.search"
+        }
+    }
+
+    // Replaces the pane's tags whole, so an empty list is how they are cleared.
+    data class PaneTags(val at: String, val tags: List<String>) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "pane.tags"
+        }
+    }
 }
 
 fun ManageOp.fields(): JsonObject = buildJsonObject {
@@ -558,6 +597,7 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             put("cohort", cohort)
             put("command", command)
             opt("cwd", cwd)
+            if (tags.isNotEmpty()) put("tags", strings(tags))
         }
 
         is ManageOp.FleetStop -> put("at", at)
@@ -661,8 +701,31 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
         }
 
         is ManageOp.ClaudeEnd -> put("at", at)
+
+        is ManageOp.HistoryList -> {
+            put("node", node)
+            opt("query", query)
+            opt("grant", grant)
+            if (ids.isNotEmpty()) put("ids", strings(ids))
+            if (before != null) put("before", JsonPrimitive(before))
+            if (limit != null) put("limit", JsonPrimitive(limit))
+        }
+
+        is ManageOp.HistorySearch -> {
+            put("node", node)
+            put("query", query)
+            if (includeEnded != null) put("include_ended", includeEnded)
+            if (limit != null) put("limit", JsonPrimitive(limit))
+        }
+
+        is ManageOp.PaneTags -> {
+            put("at", at)
+            put("tags", strings(tags))
+        }
     }
 }
+
+private fun strings(items: List<String>) = buildJsonArray { items.forEach { add(JsonPrimitive(it)) } }
 
 // One worktree `worktree.list` lists. `open` is a pane whose session is in it, `gone` one whose
 // directory has been deleted, `commits` those no branch or tag has, and `ignored` what git ignores in

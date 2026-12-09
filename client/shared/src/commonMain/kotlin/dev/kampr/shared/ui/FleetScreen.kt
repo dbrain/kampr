@@ -314,7 +314,7 @@ private fun HostRow(
     val tokens = Kampr.tokens
     val fleet = pane.fleet ?: return
     val host = herd.nodes.firstOrNull { it.id == pane.nodeId }?.name ?: pane.nodeId
-    val said = describe(fleet, tokens.color)
+    val said = fleetWord(fleet, tokens.color)
 
     Column(
         modifier = Modifier
@@ -491,12 +491,14 @@ private fun BroadcastConfirm(
     }
 }
 
-private fun describe(fleet: FleetInfo, color: Palette): Pair<String, androidx.compose.ui.graphics.Color> = when {
+internal fun fleetWord(fleet: FleetInfo, color: Palette): Pair<String, androidx.compose.ui.graphics.Color> = when {
     fleet.state == "waiting" -> "needs you" to color.blocked
 
     fleet.state == "running" -> "running" to color.working
 
     fleet.state == "quiet" -> (fleet.quietSeconds?.let { "quiet ${it}s" } ?: "quiet") to color.idle
+
+    fleet.isIdle -> "shell · idle" to color.idle
 
     fleet.succeeded -> "done" to color.done
 

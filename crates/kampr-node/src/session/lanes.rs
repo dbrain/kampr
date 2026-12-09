@@ -50,7 +50,7 @@ impl Lane {
 
 /// Ops that run git over whole checkouts, beside each other as well as beside the loop.
 pub(super) fn unordered(op: &str) -> bool {
-    op.starts_with("worktree.")
+    op.starts_with("worktree.") || crate::history::reads(op)
 }
 
 /// Ops a client orders against the keys it types and the panes it watches, on the loop for that: a

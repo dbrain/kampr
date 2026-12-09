@@ -340,8 +340,9 @@ from the phone can live its whole life with no host at all, as fleet runs alread
 
 The host's + in the herd starts one of these, off the desk and in no workspace: the desk is asked
 for, from the New sheet or `native.desk`. A
-session closed on purpose, or whose program exits 0, is forgotten once it ends; a failure stays,
-with its exit status, until it is forgotten.
+session leaves the herd once it ends, closed on purpose or with any status, since a shell's status
+is only its last command's. It is copied into the node's history first, with its status, and its
+pane is still watched and searched from there (docs/30); `[history] keep = false` deletes it instead.
 
 ### 5. Wire and CLI, all additive
 

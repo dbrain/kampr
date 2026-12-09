@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import dev.kampr.conversation.files.HeldBytes
@@ -52,6 +53,8 @@ class PaneLineSyncTest {
         val view = mutableStateOf(PaneView.Conversation)
 
         fun hear(text: String, caret: Int = text.length) = store.accept(ServerMsg.ConvoComposer(PANE_ID, text, "\u0003", caret, KEYS))
+
+        fun lose() = store.accept(ServerMsg.ConvoComposer(PANE_ID, null, null, null, null))
     }
 
     private fun desk(body: ComposeUiTest.(Desk) -> Unit) = runComposeUiTest {
@@ -130,5 +133,55 @@ class PaneLineSyncTest {
         runOnIdle { desk.hear("push it now") }
         waitForIdle()
         assertEquals("push it now", reply())
+    }
+
+    // A turn stopped before Claude wrote anything puts the prompt back in Claude's box (#700). The
+    // reply box takes it up as the desk's line, once, whether the reading comes while the send's own
+    // keys are still settling or after, and nothing is typed into the pane for it.
+    @Test
+    fun aPromptPutBackInTheBoxReturnsToTheReplyBoxOnce() {
+        for (settling in listOf(false, true)) {
+            desk { desk ->
+                onNodeWithContentDescription(REPLY).performTextInput("any gaps")
+                quiet()
+                Thread.sleep(ComposerMirror.QUIET + 100)
+                runOnIdle { desk.hear("any gaps") }
+                waitForIdle()
+                onNodeWithContentDescription("Send this reply to claude").performClick()
+                waitForIdle()
+                assertEquals(listOf("any gaps", "\r"), desk.io.typed, "settling=$settling")
+                runOnIdle { desk.hear("") }
+                if (!settling) Thread.sleep(ComposerMirror.QUIET + 300)
+                runOnIdle { desk.hear("any gaps") }
+                waitForIdle()
+                Thread.sleep(ComposerMirror.QUIET + 300)
+                mainClock.advanceTimeBy(ComposerMirror.HOLD)
+                waitForIdle()
+                assertEquals("any gaps", reply(), "settling=$settling")
+                quiet()
+                assertEquals(listOf("any gaps", "\r"), desk.io.typed, "settling=$settling")
+            }
+        }
+    }
+
+    // The send still drawn in Claude's box while its keys settle, then the box lost as the turn
+    // starts: the reply box stays empty rather than offering the sent words back (2026-12-09).
+    @Test
+    fun theSentLineStillDrawnAsTheBoxGoesIsNotPutBack() = desk { desk ->
+        onNodeWithContentDescription(REPLY).performTextInput("any gaps")
+        quiet()
+        Thread.sleep(ComposerMirror.QUIET + 100)
+        runOnIdle { desk.hear("any gaps") }
+        waitForIdle()
+        onNodeWithContentDescription("Send this reply to claude").performClick()
+        waitForIdle()
+        runOnIdle { desk.hear("any gaps ") }
+        runOnIdle { desk.lose() }
+        waitForIdle()
+        Thread.sleep(ComposerMirror.QUIET + 300)
+        mainClock.advanceTimeBy(ComposerMirror.HOLD)
+        waitForIdle()
+        assertEquals("", reply())
+        assertEquals(listOf("any gaps", "\r"), desk.io.typed)
     }
 }

@@ -21,6 +21,9 @@ pub const WIDTH: u16 = 38;
 /// The narrowest screen with room for the sidebar beside a pane.
 pub const BESIDE: u16 = 80;
 
+/// The most of a row its pane's tags may take, so the name keeps the rest.
+const TAGS: usize = 14;
+
 /// The header's switch, drawn right-aligned: both words, the live one lit.
 const SWITCH: [Order; 2] = [Order::Grouped, Order::Priority];
 
@@ -99,11 +102,23 @@ pub enum Row {
         docker: bool,
         /// OSC 7501's failure or progress (docs/24).
         program: Option<String>,
+        /// `#deploy #ci`, or empty.
+        tags: String,
     },
     Question(String),
     Stopped {
         node: String,
         open: bool,
+        count: usize,
+    },
+    /// One agent's runs on a machine (docs/28), folded until opened.
+    Agents {
+        node: String,
+        grant: String,
+        label: Option<String>,
+        name: String,
+        open: bool,
+        running: usize,
         count: usize,
     },
     Project(String),
@@ -136,6 +151,11 @@ pub enum Hit {
     Stopped {
         node: String,
     },
+    Agents {
+        node: String,
+        grant: String,
+        label: Option<String>,
+    },
     Container {
         node: String,
         id: String,
@@ -166,6 +186,13 @@ impl Row {
         match self {
             Self::Node { id, .. } => Some(Hit::Host { node: id.clone() }),
             Self::Stopped { node, .. } => Some(Hit::Stopped { node: node.clone() }),
+            Self::Agents {
+                node, grant, label, ..
+            } => Some(Hit::Agents {
+                node: node.clone(),
+                grant: grant.clone(),
+                label: label.clone(),
+            }),
             Self::Container { node, entry } => Some(Hit::Container {
                 node: node.clone(),
                 id: entry.id.clone(),
@@ -556,6 +583,12 @@ fn push_pane(rows: &mut Vec<Row>, pane: &PaneEntry, spot: Spot, questions: &impl
         place: spot.place,
         docker: spot.docker,
         program: crate::program::mark(pane),
+        tags: pane
+            .tags
+            .iter()
+            .map(|tag| format!("#{tag}"))
+            .collect::<Vec<_>>()
+            .join(" "),
     });
     if let Some(question) = questions(&pane.id) {
         rows.push(Row::Question(question));
@@ -746,6 +779,7 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             dir,
             docker,
             program,
+            tags,
             ..
         } => {
             let body = match here {
@@ -772,6 +806,11 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
                         .map(|d| format!("{d} "))
                         .filter(|d| len(&named) + len(d) + 2 <= room)
                 });
+            let right = match (tags.is_empty(), right) {
+                (true, right) => right,
+                (false, None) => Some(format!("{} ", clip(tags, TAGS))),
+                (false, Some(right)) => Some(format!("{} {right}", clip(tags, TAGS))),
+            };
             spans.extend(spread(
                 (named, body),
                 right.map(|mark| (mark, base.fg(t.mute))),
@@ -782,6 +821,13 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
         }
         Row::Blank => Line::from(Span::styled(" ", base)).style(base),
         Row::Stopped { open, count, .. } => docker::stopped_line(*open, *count, t, base, lift(base), width),
+        Row::Agents {
+            name,
+            open,
+            running,
+            count,
+            ..
+        } => docker::agents_line(name, *open, *running, *count, t, base, width),
         Row::Project(project) => Line::from(Span::styled(
             format!(" {}", elide(project, width.saturating_sub(2) as usize)),
             base.fg(t.mute).add_modifier(Modifier::BOLD),
@@ -872,6 +918,7 @@ mod tests {
                     dir: None,
                     docker: false,
                     program: None,
+                    tags: String::new(),
                 },
             ]
         );

@@ -225,9 +225,12 @@ async fn a_node_says_which_of_these_it_takes() {
     assert_eq!(
         node["ops"],
         json!([
+            "history.list",
+            "history.search",
             "native.move",
             "native.swap",
             "pane.clear",
+            "pane.tags",
             "worktree.list",
             "worktree.remove"
         ]),

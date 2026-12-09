@@ -31,6 +31,7 @@ first.** Several deliberate conventions here look like defects without it.
 | What the terminal client draws and sends of the wire, against the web client, and its keys | [`docs/27`](./docs/27-tui-parity.md) |
 | An MCP server so agents run things on other nodes without ssh, and the grants and approvals that govern it (built) | [`docs/28`](./docs/28-mcp.md) |
 | Mounting a node's files on the machine an agent runs on (ideas, parked) | [`docs/29`](./docs/29-mounts.md) |
+| Ended sessions kept on disk and searchable, list filters and focus, tags (built) | [`docs/30`](./docs/30-history-and-filters.md) |
 
 `docs/01`, `02`, `05` and `06` are history, not status.
 

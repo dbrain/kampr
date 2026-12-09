@@ -137,6 +137,11 @@ impl Fake {
     }
 
     pub(crate) fn client(&self) -> Client {
+        self.client_waiting(Duration::from_millis(500))
+    }
+
+    /// A client that waits longer for an ack, for a test whose answers come after a pause of its own.
+    pub(crate) fn client_waiting(&self, manage_timeout: Duration) -> Client {
         Client::with_policy(
             Session {
                 origin: self.origin.clone(),
@@ -151,7 +156,7 @@ impl Fake {
                     max: Duration::from_millis(50),
                 },
                 connect_timeout: Duration::from_secs(2),
-                manage_timeout: Duration::from_millis(500),
+                manage_timeout,
                 event_capacity: 256,
             },
         )

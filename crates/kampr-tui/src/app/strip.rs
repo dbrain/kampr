@@ -165,7 +165,10 @@ impl App {
         }
         let state = self.client.state();
         let Some(entry) = self.focus.as_ref().and_then(|pane| state.herd.pane(pane)) else {
-            return Vec::new();
+            let ended = self.focus.as_ref().and_then(|pane| self.archived.get(pane));
+            return ended
+                .map(|title| vec![Span::styled(format!(" {title} · ended, read-only"), mute)])
+                .unwrap_or_default();
         };
         let glyph = format!(" {} ", sidebar::glyph(entry.agent_status));
         let name = label(entry);

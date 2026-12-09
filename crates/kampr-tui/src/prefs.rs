@@ -18,6 +18,9 @@ pub struct Prefs {
     pub sidebar: Option<u16>,
     /// Most recent first, keyed by the herd's origin: a pane id means nothing on another herd.
     pub recent: BTreeMap<String, Vec<String>>,
+    /// docs/30's standing filters, as their terms read: hidden on this desk until taken off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<String>,
     pub hosts: Hosts,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
@@ -25,6 +28,9 @@ pub struct Prefs {
     pub toast: Option<crate::alert::Setting>,
     #[serde(skip)]
     pub keys: Option<toml::Value>,
+    /// `output_search = false` keeps the goto box from asking nodes what their sessions printed.
+    #[serde(skip)]
+    pub output_search: Option<bool>,
     /// What in the file could not be read, each in a sentence.
     #[serde(skip)]
     pub problems: Vec<String>,
@@ -33,7 +39,7 @@ pub struct Prefs {
     unread: Vec<&'static str>,
 }
 
-const OWN: [&str; 4] = ["order", "sidebar", "recent", "hosts"];
+const OWN: [&str; 5] = ["order", "sidebar", "recent", "hosts", "filters"];
 
 impl Prefs {
     pub fn path(config_dir: &Path) -> PathBuf {
@@ -57,7 +63,9 @@ impl Prefs {
         prefs.sidebar = prefs.field(&mut table, "sidebar");
         prefs.recent = prefs.field(&mut table, "recent").unwrap_or_default();
         prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
+        prefs.filters = prefs.field(&mut table, "filters").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
+        prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.keys = table.remove("keys");
         prefs
     }

@@ -199,6 +199,7 @@ impl App {
                     self.send_manage(op);
                 }
             }
+            Took::FocusMachine => self.focus_machine(&node),
             Took::Fold => {
                 self.prefs.hosts.flip_resumes(&node);
                 self.keep_prefs();

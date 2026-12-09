@@ -64,6 +64,8 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `native.create` with nothing filled in | `+` beside a machine | no | `+` beside a machine or `n` on it in the navigator; `…` or `N` lists everything that machine makes. What a create makes is opened on its ack |
 | `worktree.list`, `worktree.remove`, `pane.clear`, `native.move`, `native.swap` | New sheet, pane actions (no swap) | no | the New menu's `worktree`, then `list`, with the commits and ignored files a removal would take and a worktree whose directory is gone; a removal under way stays on the notice line; the rest are rows of the pane and New menus. Each only where the node's `ops` names it |
 | `herd.order` | Move up / Move down in a machine's menu | no | `shift+k` / `shift+j` on a machine in the navigator, offered under `herd.order`; the selection follows it. Both clients sort the machines the same way |
+| `pane.tags` | pane actions | no | pane menu `#` (right-click a pane) where the node's `ops` names it: the prompt names its tags, words split by spaces replace them, nothing typed takes them off; `#tag` beside the pane in the sidebar |
+| `history.list`, `history.search` (docs/30 §1, §3) | `is:ended`, In output | no | `is:ended` in force asks `history.list` of each node naming it and lists what the filter admits under the live list, newest first. The go-to box asks `history.search` of each node naming it once a query of 3 or more characters has held still for 300 ms, lists the lines under the name matches, drops answers to a query since replaced and says when a node stopped early; `output_search = false` in `tui.toml` turns it off. A hit opens its pane with the in-pane find started; an ended hit or entry opens read-only, and typing into it is refused here |
 | `mcp.install` | Agents screen | no | host menu `i` "Install Kampr MCP into Claude", full devices only; says installed, already installed or the refusal |
 | `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
 
@@ -133,6 +135,14 @@ confirm sentence. Host menu (navigate mode `.`): `c` Claude without a terminal (
 `enter`, then a first prompt and `enter`, or `↓` to a stored conversation and `enter`), `↑`/`↓`
 over the records to resume (three at a time, the picked one's command in full under them), `enter`
 resume, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.
+
+Filters (docs/30 §2) are typed in the go-to box. A query made only of terms lists what they pick out
+under its offers: `Focus on …`, held until cleared, and for terms that only hide, `Always hide …` or
+`Stop always hiding …`, kept as `filters` in `tui.toml`. Any other query lists what a filter hides too,
+marked `hidden`. While anything is in force, one line above the sidebar has a chip per term, standing
+ones dimmed, each with a `×` a click takes off, and `clear` for the focus. `prefix u` (`clear-focus`,
+also `u` in navigate mode) clears the focus; `f` in navigate mode (`focus-machine`) or in a host menu
+focuses on that machine.
 
 A key never runs a row that is out of sight. In a menu, a host menu or the go-to box taller than the
 screen, a letter or digit whose row is scrolled away brings it into view and marks it, and the same key

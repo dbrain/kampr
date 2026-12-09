@@ -66,6 +66,10 @@ class ComposerMirror {
     fun heard(desk: DeskLine?, box: String, now: Long = elapsed(), own: Boolean = false): String? {
         keys = desk?.keys
         desk?.keys?.let { measured = it }
+        // The node publishes a box gone only after it stayed gone (GONE_AFTER) and publishes it
+        // again when it is drawn, so a reading waiting on the quiet is of a box no longer there:
+        // the send's line before its Enter landed, which taken up put the sent words back.
+        if (desk == null) unheard = null
         if (desk == null || desk.keys == null || desk == taken) return null
         val held = line
         if (now < quietUntil && (held == null || !sameWords(held, desk.text))) {

@@ -44,6 +44,9 @@ pub struct Spec {
     /// The agent grant a fleet run was started for (docs/28).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    /// The session label of the agent socket that started a fleet run (docs/28).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     /// The Docker container a `docker.shell` session is a shell into (docs/19). Kept here rather
@@ -67,6 +70,7 @@ impl Spec {
             created_unix: now_unix(),
             cohort: None,
             grant: None,
+            agent_label: None,
             workspace: None,
             container: None,
         }

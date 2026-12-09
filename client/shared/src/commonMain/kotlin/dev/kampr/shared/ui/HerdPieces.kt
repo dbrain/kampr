@@ -99,6 +99,7 @@ fun paneSpoken(pane: PaneInfo, now: Double): String = listOfNotNull(
     pane.cwd,
     "updated ${relativeTime(pane.updatedAt, now)}",
     nativeSpoken(pane),
+    pane.tags.takeIf { it.isNotEmpty() }?.joinToString(" ", prefix = "tagged "),
     watchersPhrase(othersWatching(pane)),
 ).joinToString(", ")
 

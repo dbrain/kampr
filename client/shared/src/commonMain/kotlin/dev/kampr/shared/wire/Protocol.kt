@@ -253,6 +253,8 @@ data class PaneInfo(
     // cannot know — a herdr pane reports none (#686), and an older node sends none — and a client
     // then chooses by `agent` and `cmd`, which is permanent rather than a migration aid.
     val modes: PaneModes? = null,
+    // docs/30's tags, absent on the wire when there are none.
+    val tags: List<String> = emptyList(),
 )
 
 // `mouse` is `none`, `press` (?1000), `drag` (?1002) or `any` (?1003). `mouseSgr` is ?1006,
@@ -349,8 +351,12 @@ data class FleetInfo(
     // The agent grant that started it (docs/28), which files it under the machine's agents rather
     // than on the fleet board.
     val grant: String? = null,
+    // The session label of the agent's socket that started it (docs/28), the cwd `kampr mcp` runs
+    // in: two Claudes on one machine share a grant and are told apart by this.
+    val label: String? = null,
     val command: String = "",
-    // running | waiting | quiet | exited
+    // running | waiting | quiet | exited, or idle: an agent's shell at its prompt (docs/28), which is
+    // neither running nor asking.
     val state: String = "running",
     val question: Question? = null,
     @SerialName("exit_code") val exitCode: Int? = null,
@@ -361,9 +367,11 @@ data class FleetInfo(
     // host look idle.
     val blind: Boolean = false,
     @SerialName("started_unix") val startedUnix: Long = 0,
+    val shell: FleetShell? = null,
 ) {
     val isWaiting: Boolean get() = state == "waiting"
     val isFinished: Boolean get() = state == "exited"
+    val isIdle: Boolean get() = state == "idle"
     val isAgents: Boolean get() = grant != null
 
     // Zero, and no signal. A run the kernel killed is finished and is **not** a success — rounding
@@ -371,6 +379,11 @@ data class FleetInfo(
     val succeeded: Boolean get() = isFinished && exitCode == 0 && signal == null
     val failed: Boolean get() = isFinished && !succeeded
 }
+
+// An agent's shell (docs/28): every prompt it has drawn, its first included, and what the shell
+// reported at the latest.
+@Serializable
+data class FleetShell(val prompts: Int = 0, @SerialName("exit_code") val exitCode: Int? = null)
 
 // One command the node remembers: a run the operator issued, or one they kept.
 //
@@ -957,6 +970,13 @@ sealed interface ServerMsg {
         val worktrees: List<Worktree>? = null,
         // `mcp.install`'s answer: false when Claude on that node already had it.
         val installed: Boolean? = null,
+        // `history.list`'s answer (docs/30), newest first, and whether more lie past its end.
+        val history: List<HistoryEntry>? = null,
+        val more: Boolean? = null,
+        // `history.search`'s. `stopped` is `bytes` or `timeout` when the node gave up early.
+        val hits: List<OutputHit>? = null,
+        val total: Int? = null,
+        val stopped: String? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).

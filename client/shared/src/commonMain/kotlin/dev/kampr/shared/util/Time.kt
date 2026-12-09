@@ -63,6 +63,12 @@ private fun civilFromDays(days: Long): Triple<Int, Int, Int> {
     return Triple(year.toInt(), month.toInt(), day.toInt())
 }
 
+fun isoOfUnix(seconds: Long): String {
+    val (year, month, day) = civilFromDays(floorDiv(seconds, 86_400L))
+    val rest = floorMod(seconds, 86_400L)
+    return "${year.toString().padStart(4, '0')}-${pad2(month.toLong())}-${pad2(day.toLong())}T${pad2(rest / 3600L)}:${pad2(rest % 3600L / 60L)}:${pad2(rest % 60L)}Z"
+}
+
 fun relativeTime(updatedAt: String?, nowMillis: Double): String {
     val at = parseIsoMillis(updatedAt) ?: return "—"
     return elapsed(((nowMillis - at) / 1000.0).toLong())

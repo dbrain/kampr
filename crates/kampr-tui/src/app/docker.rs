@@ -23,6 +23,10 @@ impl App {
                 self.prefs.hosts.flip_stopped(&node);
                 self.keep_prefs();
             }
+            Hit::Agents { node, grant, label } => {
+                self.prefs.hosts.flip_agents(&node, &grant, label.as_deref());
+                self.keep_prefs();
+            }
             Hit::Container { node, id } => self.detail = Some(Detail::new(&node, &id)),
             Hit::Shell { node, id } => {
                 let entry = self.container(&node, &id);
@@ -39,6 +43,8 @@ impl App {
             }
             Pick::Container { node, id } => self.detail = Some(Detail::new(&node, &id)),
             Pick::Run(bind) => self.run_bind(bind),
+            Pick::Output { pane, query, ended } => self.open_found(pane, &query, ended),
+            filtering => self.go_filter(filtering),
         }
     }
 

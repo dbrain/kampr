@@ -107,6 +107,8 @@ pub enum Click {
         done: bool,
     },
     Sidebar(crate::sidebar::Hit),
+    /// A chip above the sidebar: the term it takes off, or the whole focus.
+    Unfilter(Option<String>),
 }
 
 /// What a press on a boundary took hold of, and how far from the boundary itself it landed, so
@@ -292,6 +294,9 @@ impl Mouse {
         }
         if let Some(id) = pick(&layout.kept, at) {
             return Click::Kept(id);
+        }
+        if let Some((term, _)) = layout.filters.iter().find(|(_, rect)| inside(*rect, at)) {
+            return Click::Unfilter(term.clone());
         }
         if layout.order.is_some_and(|rect| inside(rect, at)) {
             return Click::Order;

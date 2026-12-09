@@ -1,5 +1,7 @@
 mod alarm;
 mod answer;
+mod archive;
+mod archived;
 mod attach;
 mod frame;
 mod history;
@@ -17,6 +19,8 @@ mod structure;
 mod watcher;
 mod workspaces;
 
+pub use archive::{Archive, FLEET_PREFIX, RECORD, Record, TagsOf, local_id};
+pub use archived::ArchiveProvider;
 pub use attach::{AttachOptions, Ended, attach, exit_status};
 pub use kampr_keep::Launch;
 pub use layout::{Node as LayoutNode, TAB_PREFIX, tab_of};

@@ -508,10 +508,11 @@ fun TerminalView(
         val (viewCols, viewRows) = viewGrid(restingView(paint, keyboardDown.paint, keyboard), viewCell.width, viewCell.height)
         val roomToMatch = viewCols >= MIN_PANE_COLS && viewRows >= MIN_PANE_ROWS
         val matchAsked = view.matchView ?: io.prefs(pane.id).matchView
-        // A fleet pane is a pty this node forked for a job of its own, with its geometry fixed
-        // when the run started and no operator desk to trample — rule 3's other half. It is not a
-        // herdr pane either, so `pane.size` refuses one outright.
-        val ownPane = io.info(pane.id)?.fleet != null
+        // A board run is a pty this node forked for a job of its own, with its geometry fixed when
+        // the run started and no operator desk to trample — rule 3's other half. A live agent run
+        // is the operator's to take over (docs/28), so it is sized like any session; a finished
+        // one has nothing left to size.
+        val ownPane = io.info(pane.id)?.fleet?.let { !it.isAgents || it.isFinished } == true
         // Below a desk the default is the operator's call rather than nothing: a pane shorter or
         // narrower than the view is enlarged in that dimension and never shrunk in either, so a
         // phone gets the rows its screen has without taking a desk's columns away.

@@ -442,6 +442,9 @@ pub struct PaneEntry {
     /// keeps choosing by `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<crate::modes::PaneModes>,
+    /// The operator's words for the pane (docs/30 §4); absent when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// One record of a pane's `OSC 7501` set; the root record's `id` is empty and `app` is the one it
@@ -500,7 +503,7 @@ pub struct FleetEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
     pub command: String,
-    /// `running`, `waiting`, `quiet` or `exited`.
+    /// `running`, `waiting`, `quiet`, `exited`, or `idle` for an agent's shell at its prompt.
     pub state: String,
     /// Present exactly when `state` is `waiting`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +523,21 @@ pub struct FleetEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blind: bool,
     pub started_unix: i64,
+    /// The session label of the agent socket that started the run (docs/28).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Present on an agent's shell once it has drawn a prompt (docs/28).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<FleetShell>,
+}
+
+/// `prompts` counts every prompt the shell has drawn, its first included, so a command typed into
+/// it has finished once the count moves; `exit_code` is what the shell reported at the latest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetShell {
+    pub prompts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 impl From<&crate::provider::FleetPane> for FleetEntry {
@@ -531,6 +549,7 @@ impl From<&crate::provider::FleetPane> for FleetEntry {
             command: f.command.clone(),
             state: match &f.state {
                 S::Running => "running",
+                S::Idle => "idle",
                 S::Waiting(_) => "waiting",
                 S::Quiet { .. } => "quiet",
                 S::Exited { .. } => "exited",
@@ -542,6 +561,11 @@ impl From<&crate::provider::FleetPane> for FleetEntry {
             quiet_seconds: None,
             blind: f.blind,
             started_unix: f.started_unix,
+            label: f.label.clone(),
+            shell: f.shell.map(|s| FleetShell {
+                prompts: s.prompts,
+                exit_code: s.exit_code,
+            }),
         };
         match &f.state {
             S::Waiting(q) => entry.question = Some((**q).clone()),
@@ -550,7 +574,7 @@ impl From<&crate::provider::FleetPane> for FleetEntry {
                 entry.exit_code = *code;
                 entry.signal = *signal;
             }
-            S::Running => {}
+            S::Running | S::Idle => {}
         }
         entry
     }
@@ -619,6 +643,7 @@ impl PaneEntry {
                 .and_then(|n| n.program.as_ref())
                 .and_then(ProgramRecords::progress),
             modes: p.modes,
+            tags: Vec::new(),
         }
     }
 

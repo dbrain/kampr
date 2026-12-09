@@ -343,6 +343,7 @@ fn fleet_line<'a>(pane: &PaneEntry, node: &str, t: &Theme) -> Line<'a> {
             },
             t.idle,
         ),
+        "idle" => ("○", "shell · idle".to_string(), t.idle),
         "exited" => match (fleet.exit_code, fleet.signal) {
             (Some(0), None) => ("✓", "done".to_string(), t.done),
             (_, Some(sig)) => ("✗", format!("killed · signal {sig}"), t.blocked),

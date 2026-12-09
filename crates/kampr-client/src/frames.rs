@@ -123,6 +123,13 @@ pub struct Managed {
     pub approval: Option<String>,
     /// `mcp.install`: false when Claude already had Kampr's server.
     pub installed: Option<bool>,
+    pub history: Option<Vec<crate::HistoryEntry>>,
+    pub more: Option<bool>,
+    /// `history.search`: what it found, how many in all, what it read, and why it stopped early.
+    pub hits: Option<Vec<crate::history::SearchHit>>,
+    pub total: Option<u64>,
+    pub scanned_bytes: Option<u64>,
+    pub stopped: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
