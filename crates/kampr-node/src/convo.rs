@@ -905,6 +905,22 @@ pub async fn pump(
                     if hooked_live.superseded() {
                         turns.insert(0, kampr_journal::retired());
                     }
+                    // The queue goes first. A prompt the running turn absorbs is recorded right
+                    // after it leaves the queue (#462), and a record that reaches the client
+                    // before the next facets tick stands beside its own queued card.
+                    if let Some(path) = opened.clone()
+                        && let Some(moved) = refold(
+                            &warm,
+                            &path,
+                            describe(&local),
+                            waiting(&panes, &local, queued),
+                            screen_seen,
+                        )
+                        .await
+                        && !emit(kampr_core::conversation::Update::Facets(moved))
+                    {
+                        return;
+                    }
                     holding(&held, &turns);
                     if !emit(kampr_core::conversation::Update::Turns(turns)) {
                         return;
