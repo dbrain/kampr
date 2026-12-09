@@ -1,6 +1,8 @@
 //! `OSC 7577` in a native session (docs/25): the token each session's first process is given, the
 //! reports read against it, the record store they land in and what a restart does with it.
 
+mod claude;
+mod harness;
 mod intake;
 mod restore;
 mod shells;
@@ -8,9 +10,12 @@ mod standing;
 mod store;
 #[cfg(test)]
 mod tests;
+mod watch;
 
+pub(crate) use harness::Harnesses;
+pub use harness::Markers;
 pub(crate) use intake::Intake;
-pub use restore::{Lost, Resumable, offered, start};
+pub use restore::{Lost, Resumable, offered, recorded, start};
 pub(crate) use restore::{Taken, forget, give_back, listed, take};
 pub(crate) use shells::{Shell, Shells, shell_argv};
 pub(crate) use standing::{CLOSED, Standing, gone, of as standing_of, standing};

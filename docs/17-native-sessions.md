@@ -370,7 +370,7 @@ pane is still watched and searched from there (docs/30); `[history] keep = false
   cleared screen is checkpointed at the offset it was cleared at, the checkpoints before it are
   removed, and the `cleared` file names that offset, which is how a running `kampr attach` takes it
   up. A keeper of any age does, but an attach older than this keeps what it painted.
-- `kampr new [--desk] -- <cmd>`, `kampr attach <id>`, `kampr ls`.
+- `kampr new [--desk] -- <cmd>`, `kampr attach <id>`, `kampr ls`, `kampr resume ls` (what a reboot would leave to resume, [docs/25](./25-program-resume.md)).
 - `kampr doctor` gains a `keep` line: sessions kept, units healthy, fd store populated, and any
   keeper still running a binary that has since been replaced (a `USR1` the node has not yet sent).
 

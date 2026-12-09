@@ -26,6 +26,7 @@ fn owner(pid: u32) -> Owner {
         },
         at: 1,
         tried: false,
+        kampr: false,
     }
 }
 

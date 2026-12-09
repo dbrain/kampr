@@ -18,6 +18,10 @@ pub struct Owner {
     /// Set before a resume runs and never cleared: a resume is not retried.
     #[serde(default)]
     pub tried: bool,
+    /// Written by Kampr for a harness it recognised rather than reported by the program, which
+    /// replaces it by reporting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kampr: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

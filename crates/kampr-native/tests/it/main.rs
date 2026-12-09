@@ -1,5 +1,6 @@
 mod answers;
 mod checkpoint;
+mod claude_resume;
 mod desk;
 mod history;
 mod job;

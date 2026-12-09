@@ -3,7 +3,7 @@ use crate::layout::{Layouts, tab_of};
 use crate::live::{self, Live};
 use crate::procs;
 use crate::reflow::{self, Views};
-use crate::resume::{self, CLOSED, Resumable, Resume, Taken};
+use crate::resume::{self, CLOSED, Harnesses, Markers, Resumable, Resume, Taken};
 use crate::saver::{self, Kept, Saver};
 use crate::screen::Screen;
 use crate::watcher::{self, Change};
@@ -65,6 +65,8 @@ pub struct NativeConfig {
     pub archive: Option<Arc<Archive>>,
     /// Serves sessions that have ended and lists none: the archive's own view of itself.
     pub read_only: bool,
+    /// Without them no Claude is recorded for resuming by id.
+    pub markers: Option<Markers>,
 }
 
 impl NativeConfig {
@@ -89,6 +91,7 @@ impl NativeConfig {
             resume: None,
             archive: None,
             read_only: false,
+            markers: None,
         })
     }
 }
@@ -119,6 +122,7 @@ pub(crate) struct Inner {
     pub(crate) config: NativeConfig,
     pub(crate) lives: Mutex<HashMap<String, Arc<Live>>>,
     pub(crate) kept: Mutex<Kept>,
+    pub(crate) harnesses: Option<Harnesses>,
     /// Each token this node issued, by session id, from before its keeper starts: the directory
     /// watcher can adopt a session before `resume.token` can be written into it.
     tokens: Mutex<HashMap<String, kampr_core::resume::Token>>,
@@ -145,9 +149,11 @@ impl NativeProvider {
     pub fn new(config: NativeConfig) -> Result<Self> {
         kampr_keep::make_private_dir(&config.root)
             .with_context(|| format!("creating {}", config.root.display()))?;
+        let closing = Arc::new(AtomicBool::new(false));
         let inner = Arc::new(Inner {
             lives: Mutex::new(HashMap::new()),
             kept: Mutex::new(HashMap::new()),
+            harnesses: Harnesses::new(config.resume.as_ref(), config.markers.clone(), &closing),
             tokens: Mutex::new(HashMap::new()),
             holds: Mutex::new(HashMap::new()),
             lease: AtomicU64::new(1),
@@ -156,7 +162,7 @@ impl NativeProvider {
             views: Views::default(),
             layouts: Mutex::new(Layouts::load(&config.root)),
             workspaces: Mutex::new(Workspaces::load(&config.root)),
-            closing: Arc::new(AtomicBool::new(false)),
+            closing,
             streams: Mutex::new(Vec::new()),
             config,
         });
@@ -213,8 +219,10 @@ impl NativeProvider {
 
     /// The leading space and the `unset` keep the line out of the shell's history (#575).
     pub fn attach_line(&self, session_id: &str) -> String {
-        let argv: Vec<String> = self.resume_argv(session_id).iter().map(|a| quoted(a)).collect();
-        format!(" unset HISTFILE; exec {}\r", argv.join(" "))
+        format!(
+            " unset HISTFILE; exec {}\r",
+            shell_line(&self.resume_argv(session_id))
+        )
     }
 
     pub fn shutdown(&self) {
@@ -225,7 +233,7 @@ impl NativeProvider {
         // does a save.
         drop(self.watch.lock().unwrap().take());
         drop(self.saver.lock().unwrap().take());
-        self.inner.keep_shells(true);
+        self.inner.keep(true);
         for stream in self.inner.streams.lock().unwrap().drain(..) {
             stream.abort();
         }
@@ -306,7 +314,7 @@ impl NativeProvider {
     /// What a boot or a crash left behind that a person can bring back (docs/25): every stored
     /// command, and every shell, whose session no longer stands.
     pub fn resumable(&self) -> Vec<Resumable> {
-        self.inner.keep_shells(false);
+        self.inner.keep(false);
         match &self.inner.config.resume {
             Some(resume) => resume::listed(resume, &self.standing()),
             None => Vec::new(),
@@ -683,16 +691,23 @@ impl Inner {
         self.workspaces.lock().unwrap().again(id, name).ok()
     }
 
-    /// `pane` is what became of `session`: it takes its place in its tab, and the lost session,
-    /// whose screen the new one starts with, goes. A program starts with nothing, so the session it
-    /// died in stays to be read.
+    /// `pane` is what became of `session`: it takes its place in its tab, and the lost session goes.
+    /// A shell starts with the lost screen and Claude draws its conversation again; any other
+    /// program starts with nothing, so the session it died in stays to be read.
     fn replaces(&self, resume: &Resume, session: &str, taken: Taken, pane: &str) {
-        let (Taken::Shell(shell), Some(shells)) = (taken, resume.kept_shells()) else {
-            return;
-        };
         let was = format!("{PREFIX}{session}");
-        shells.renamed(&was, pane);
-        if let Some(tab) = shell.tab {
+        let tab = match taken {
+            Taken::Shell(shell) => {
+                let Some(shells) = resume.kept_shells() else {
+                    return;
+                };
+                shells.renamed(&was, pane);
+                shell.tab
+            }
+            Taken::Program(_, owner) if owner.kampr => self.layouts.lock().unwrap().around(&was),
+            Taken::Program(..) => return,
+        };
+        if let Some(tab) = tab {
             let alive = resume::standing(&self.config.root)
                 .iter()
                 .map(|id| format!("{PREFIX}{id}"))
@@ -1181,6 +1196,11 @@ impl Desk for NativeProvider {
     fn changes(&self) -> watch::Receiver<u64> {
         self.inner.topology.subscribe()
     }
+}
+
+/// `argv` as a line a person could paste into a shell.
+pub fn shell_line(argv: &[String]) -> String {
+    argv.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" ")
 }
 
 fn quoted(arg: &str) -> String {

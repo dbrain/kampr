@@ -2403,7 +2403,8 @@ one whose keeper died without a status, and refuses a session that is still runn
 #### Resume after a reboot
 
 A program in a native session may register the command that brings it back (`OSC 7577`,
-[docs/25](./25-program-resume.md)); a keeper and its log are on tmpfs, the records are not. Under
+[docs/25](./25-program-resume.md)), and the node records `claude --resume <id>` for a Claude it finds
+in one; a keeper and its log are on tmpfs, the records are not. Under
 `[native] resume_shells`, off by default, one that registered nothing is kept as a shell: its directory,
 its place and its last screen. After a
 boot, or the crash of its keeper, what is left is listed and started on request, both routed by `node`:

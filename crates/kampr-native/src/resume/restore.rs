@@ -182,6 +182,21 @@ fn launch_argv(command: &Command) -> Vec<String> {
     argv
 }
 
+/// Every record a reboot now would leave, each with whether its session still runs: what
+/// `kampr resume ls` shows. The node writes them; this only reads.
+pub fn recorded(resume: &Resume, root: &Path) -> Vec<(Resumable, bool)> {
+    let standing = standing(root);
+    listed(resume, &HashSet::new())
+        .into_iter()
+        .map(|r| {
+            let running =
+                r.id.split_once('/')
+                    .is_some_and(|(session, _)| standing.contains(session));
+            (r, running)
+        })
+        .collect()
+}
+
 /// Every record `kampr attach` could offer for a session id or a prefix of one, whose keeper
 /// under `root` is gone.
 pub fn offered(resume: &Resume, root: &Path, session: &str) -> Vec<Resumable> {

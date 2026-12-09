@@ -24,9 +24,10 @@ pub use archived::ArchiveProvider;
 pub use attach::{AttachOptions, Ended, attach, exit_status};
 pub use kampr_keep::Launch;
 pub use layout::{Node as LayoutNode, TAB_PREFIX, tab_of};
-pub use provider::{Blocked, NativeConfig, NativeProvider, NewSession, PREFIX};
+pub use provider::{Blocked, NativeConfig, NativeProvider, NewSession, PREFIX, shell_line};
 pub use resume::{
-    Lost, Mode as ResumeMode, Resumable, Resume, offered as resume_offered, start as resume_start,
+    Lost, Markers, Mode as ResumeMode, Resumable, Resume, offered as resume_offered,
+    recorded as resume_recorded, start as resume_start,
 };
 pub use screen::{Feed, Screen};
 pub use structure::leaves_of;

@@ -200,6 +200,11 @@ enum Command {
         #[command(flatten)]
         dirs: Dirs,
     },
+    /// What would come back after a reboot: the Claude conversations and programs the node keeps
+    Resume {
+        #[command(subcommand)]
+        action: ResumeAction,
+    },
     /// Show a session in this terminal. Closing the terminal detaches; the session keeps running
     Attach {
         #[command(flatten)]
@@ -271,6 +276,15 @@ enum SshAction {
         #[command(flatten)]
         dirs: Dirs,
         name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ResumeAction {
+    /// Every record, the sessions still running included
+    Ls {
+        #[command(flatten)]
+        dirs: Dirs,
     },
 }
 
@@ -370,6 +384,9 @@ fn main() -> Result<()> {
             },
         ),
         Some(Command::Ls { dirs }) => native::ls(&dirs),
+        Some(Command::Resume {
+            action: ResumeAction::Ls { dirs },
+        }) => native::resume_ls(&dirs),
         Some(Command::Attach { dirs, id, restored }) => native::attach(&dirs, &id, restored),
         Some(Command::Serve {
             dirs,
@@ -385,6 +402,7 @@ impl Command {
         matches!(
             self,
             Command::Ls { .. }
+                | Command::Resume { .. }
                 | Command::Url { .. }
                 | Command::Ssh {
                     action: SshAction::List { .. }
@@ -571,6 +589,7 @@ async fn run(cli: Cli) -> Result<()> {
         | Command::Hosted { .. }
         | Command::New { .. }
         | Command::Ls { .. }
+        | Command::Resume { .. }
         | Command::Attach { .. } => {
             unreachable!("served before the runtime starts")
         }

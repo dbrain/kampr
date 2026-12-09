@@ -760,3 +760,63 @@ fn a_restored_attach_offers_the_shell_the_machine_lost_under_what_it_showed() {
     assert!(!file.exists(), "a shell survived its resume");
     assert_eq!(root.sessions().len(), 1);
 }
+
+/// `kampr resume ls` reads what the node recorded: a running session's Claude, and a lost one's.
+#[test]
+fn resume_ls_lists_what_a_reboot_would_leave_running_sessions_included() {
+    let config = tempfile::tempdir().expect("a dir");
+    let state = config.path().join("state");
+    let root = Root::new().with_env("KAMPR_STATE_DIR", state.display().to_string());
+    let empty = root.run(&["resume", "ls"]);
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&empty.stdout).trim(),
+        "nothing would be resumed"
+    );
+
+    let running = root.new_detached("sleep 600");
+    let cwd = config.path().display().to_string();
+    let store = state.join("resume");
+    std::fs::create_dir_all(&store).unwrap();
+    for (session, argv) in [
+        (
+            running.id(),
+            serde_json::json!(["claude", "--resume", "conv-1", "--dangerously-skip-permissions"]),
+        ),
+        ("01lost", serde_json::json!(["nvim", "-S", "it's.vim"])),
+    ] {
+        let record = serde_json::json!({
+            "label": "work", "offset": 0,
+            "owners": [{ "pid": 7, "start": null, "time": 1, "at": 0, "kampr": true,
+                         "command": { "argv": argv, "cwd": cwd } }],
+        });
+        std::fs::write(store.join(format!("{session}.json")), record.to_string()).unwrap();
+    }
+
+    let out = root.run(&["resume", "ls"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let shown = String::from_utf8_lossy(&out.stdout);
+    let line = |session: &str| {
+        shown
+            .lines()
+            .find(|l| l.starts_with(session))
+            .unwrap_or_else(|| panic!("no {session} in {shown}"))
+            .to_string()
+    };
+    let live = line(running.id());
+    assert!(
+        live.contains("running") && live.contains("work") && live.contains(cwd.as_str()),
+        "{live}"
+    );
+    assert!(
+        live.ends_with("claude --resume conv-1 --dangerously-skip-permissions"),
+        "{live}"
+    );
+    let lost = line("01lost");
+    assert!(lost.contains("lost"), "{lost}");
+    assert!(lost.ends_with(r"nvim -S 'it'\''s.vim'"), "{lost}");
+}

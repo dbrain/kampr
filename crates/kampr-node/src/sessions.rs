@@ -6,6 +6,7 @@ use kampr_core::registry::RegistryConfig;
 use kampr_core::{Composite, HerdrConfig, HerdrProvider, PaneRegistry};
 use kampr_fleet::FleetProvider;
 use kampr_herdr::Herdr;
+use kampr_journal::JournalAdapter as _;
 use kampr_muffit::MuffitProvider;
 use kampr_native::NativeProvider;
 use std::collections::HashSet;
@@ -293,6 +294,13 @@ fn native_provider(config: &Config, sockets: &Sockets) -> Option<Arc<NativeProvi
         native.send_argv = config.naming.send_argv;
         native.forget_ended = true;
         native.archive = sockets.history.clone();
+        // Looked up afresh each time, as the journals are: a Claude installed after the node
+        // started should not need a restart to be resumable.
+        let claude = config.journal_home().join(".claude");
+        native.markers = Some(Arc::new(move |process: &kampr_journal::PaneProcess| {
+            let root = kampr_journal::TranscriptRoot::new(&claude).ok()?;
+            kampr_journal::ClaudeAdapter::new(root).marker(std::slice::from_ref(process))
+        }));
         native.blocked = Some(Arc::new(|agent: Option<&str>, screen: &str| {
             crate::pending::detect_for(agent, screen).is_some()
         }));

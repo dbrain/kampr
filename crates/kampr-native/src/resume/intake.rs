@@ -1,4 +1,5 @@
 use super::store::{Owner, Store};
+use super::watch::{lives, watch};
 use super::{Resume, read_token};
 use kampr_core::resume::{Action, Freshness, Token, Verdict, read};
 use kampr_keep::SessionDir;
@@ -8,10 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Between the owner ending and its record going: a keeper that is going down takes its child with
-/// it, and that is not the program deciding it needs no resuming.
-const GRACE: Duration = Duration::from_millis(1500);
-const POLL: Duration = Duration::from_millis(500);
 const KEEPER_WAIT: Duration = Duration::from_secs(2);
 
 /// Reads one session's `OSC 7577` reports against its token and keeps what they accept.
@@ -86,7 +83,7 @@ impl Intake {
                     let known = file
                         .owners
                         .iter()
-                        .position(|o| o.pid == report.pid && o.start == start);
+                        .position(|o| o.pid == report.pid && o.start == start && !o.kampr);
                     if known.is_some_and(|at| file.owners[at].time > report.time) {
                         return None;
                     }
@@ -103,6 +100,7 @@ impl Intake {
                                 command,
                                 at: offset,
                                 tried: false,
+                                kampr: false,
                             });
                             Some((report.pid, start))
                         }
@@ -178,39 +176,15 @@ impl Intake {
 
     fn watch(self: &Arc<Self>, pid: u32, start: Option<String>) {
         let intake = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name(format!("kampr-resume-{}", self.session.id()))
-            .spawn(move || {
-                loop {
-                    while lives(pid, &start) {
-                        if intake.stopped() {
-                            return;
-                        }
-                        std::thread::sleep(POLL);
-                    }
-                    std::thread::sleep(GRACE);
-                    if !lives(pid, &start) {
-                        break;
-                    }
-                }
-                if intake.stopped() || intake.session.exit().is_some() || !intake.session.alive() {
-                    return;
-                }
-                let _ = intake.store.update(intake.session.id(), |file| {
-                    file.owners.retain(|o| !(o.pid == pid && o.start == start))
-                });
-            });
-        if let Err(e) = spawned {
-            tracing::debug!(session = self.session.id(), error = %e, "watching a resume owner");
-        }
+        watch(
+            self.store.clone(),
+            self.session.clone(),
+            pid,
+            start,
+            move || intake.stopped(),
+            || {},
+        );
     }
-}
-
-/// A process mid-`exec` reads with an empty command line for a moment, so one look is no proof
-/// it has gone; the watcher looks again after [`GRACE`].
-fn lives(pid: u32, start: &Option<String>) -> bool {
-    let table = kampr_proc::here();
-    table.argv(pid).is_some() && table.start(pid).map(|s| s.token) == *start
 }
 
 fn now() -> i64 {

@@ -1,5 +1,5 @@
 //! Keeps what each session would be brought back from (docs/25): some seconds after the herd
-//! changes, and while output goes on, never per byte of it.
+//! changes, and while output goes on or a harness runs, never per byte of it.
 
 use crate::live::Live;
 use crate::procs;
@@ -13,6 +13,16 @@ use tokio::sync::oneshot;
 
 const SETTLE: Duration = Duration::from_secs(2);
 const BUSY: Duration = Duration::from_secs(10);
+/// How stale a Claude's conversation id may get when nothing else moves the herd: `/clear` and
+/// `/resume` change it without a trace in the herd.
+const HARNESS: Duration = Duration::from_secs(60);
+
+/// What one look found: a screen still moving, and a harness kept by id.
+#[derive(Default)]
+pub(crate) struct Pass {
+    moved: bool,
+    harness: bool,
+}
 
 /// What the screen was at, and everything else that was kept, by session.
 pub(crate) type Kept = HashMap<String, (crate::live::Reading, Shell)>;
@@ -34,7 +44,10 @@ impl Drop for Saver {
 }
 
 pub(crate) fn spawn(inner: &Arc<Inner>) -> Option<Saver> {
-    inner.config.resume.as_ref()?.kept_shells()?;
+    let shells = inner.config.resume.as_ref().and_then(Resume::kept_shells);
+    if shells.is_none() && inner.harnesses.is_none() {
+        return None;
+    }
     let weak = Arc::downgrade(inner);
     let topology = inner.topology.subscribe();
     let (stop, stopped) = oneshot::channel();
@@ -65,40 +78,55 @@ async fn run(
         }
         topology.borrow_and_update();
         // Output that never pauses moves no status, so it is looked at again by itself.
-        match inner.upgrade().map(|inner| inner.keep_shells(false)) {
-            None => return,
-            Some(true) => {
-                wait = BUSY;
-                continue;
-            }
-            Some(false) => wait = SETTLE,
+        let Some(pass) = inner.upgrade().map(|inner| inner.keep(false)) else {
+            return;
+        };
+        if pass.moved {
+            wait = BUSY;
+            continue;
         }
+        wait = SETTLE;
+        let again = async {
+            match pass.harness {
+                true => tokio::time::sleep(HARNESS).await,
+                false => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = &mut stopped => return,
             changed = topology.changed() => if changed.is_err() { return },
+            () = again => {}
         }
     }
 }
 
 impl Inner {
-    /// Whether any session had something new to keep. `leaving` is a node going away, which is
-    /// the last anybody will see of a session a reboot is about to take.
-    pub(crate) fn keep_shells(&self, leaving: bool) -> bool {
-        let Some(shells) = self.config.resume.as_ref().and_then(Resume::kept_shells) else {
-            return false;
-        };
+    /// `leaving` is a node going away, which is the last anybody will see of a session a reboot is
+    /// about to take.
+    pub(crate) fn keep(&self, leaving: bool) -> Pass {
+        let shells = self.config.resume.as_ref().and_then(Resume::kept_shells);
+        let mut pass = Pass::default();
+        if shells.is_none() && self.harnesses.is_none() {
+            return pass;
+        }
         let lives = self.lives.lock().unwrap().clone();
         let mut kept = self.kept.lock().unwrap();
-        let mut moved = false;
         let mut present = HashSet::new();
         for session in kampr_keep::list(&self.config.root).unwrap_or_default() {
-            let live = lives.get(session.id()).map(Arc::as_ref);
-            moved |= self.keep_shell(&shells, &mut kept, &session, live, leaving);
+            if let Some(harnesses) = &self.harnesses {
+                pass.harness |= harnesses.keep(&session);
+            }
+            if let Some(shells) = &shells {
+                let live = lives.get(session.id()).map(Arc::as_ref);
+                pass.moved |= self.keep_shell(shells, &mut kept, &session, live, leaving);
+            }
             present.insert(session.id().to_string());
         }
         kept.retain(|id, _| present.contains(id));
-        shells.prune(&self.config.root, now());
-        moved
+        if let Some(shells) = shells {
+            shells.prune(&self.config.root, now());
+        }
+        pass
     }
 
     fn keep_shell(

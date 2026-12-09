@@ -1,4 +1,7 @@
+mod records;
 mod resumed;
+
+pub use records::ls as resume_ls;
 
 use crate::dirs::Dirs;
 use anyhow::{Context, Result, bail};
@@ -105,14 +108,20 @@ pub fn ls(dirs: &Dirs) -> Result<()> {
         .filter_map(|s| Some((s, s.spec().ok()?)))
         .map(|(s, spec)| row(s, &spec, now))
         .collect();
-    let header = ["ID", "STATE", "SIZE", "HOSTS", "AGE", "COMMAND"].map(String::from);
-    let mut widths = header.clone().map(|h| h.len());
-    for r in &rows {
+    table(["ID", "STATE", "SIZE", "HOSTS", "AGE", "COMMAND"], &rows);
+    Ok(())
+}
+
+/// Columns padded to their widest cell, the last left ragged.
+fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
+    let header = header.map(String::from);
+    let mut widths = header.clone().map(|h| h.chars().count());
+    for r in rows {
         for (w, cell) in widths.iter_mut().zip(r) {
             *w = (*w).max(cell.chars().count());
         }
     }
-    for r in std::iter::once(&header).chain(&rows) {
+    for r in std::iter::once(&header).chain(rows) {
         let mut line = String::new();
         for (i, cell) in r.iter().enumerate() {
             if i + 1 == r.len() {
@@ -123,7 +132,6 @@ pub fn ls(dirs: &Dirs) -> Result<()> {
         }
         println!("{}", line.trim_end());
     }
-    Ok(())
 }
 
 fn row(session: &SessionDir, spec: &Spec, now: u64) -> [String; 6] {

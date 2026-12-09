@@ -1,24 +1,14 @@
 use crate::dirs::Dirs;
 use anyhow::Result;
 use kampr_keep::SessionDir;
-use kampr_native::{ResumeMode, resume_offered, resume_start};
+use kampr_native::{NativeConfig, Resume, ResumeMode, resume_offered, resume_start};
 use kampr_node::{Config, ConfigError};
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 
 /// A session the machine lost, as its program registered it (docs/25) or as a shell under its last
 /// screen: started again under `auto`, offered under `ask` to a person at the pane, never under `off`.
 pub(super) fn offer(dirs: &Dirs, query: &str) -> Result<Option<SessionDir>> {
-    let (settings, state) = match Config::load(&dirs.config()) {
-        Ok(config) => {
-            let state = config.resolve_state_dir(dirs.state_override());
-            (config.native, state)
-        }
-        Err(ConfigError::Missing(_)) => (kampr_node::config::Native::default(), dirs.state()),
-        Err(e) => return Err(e.into()),
-    };
-    let mut native = settings.resolve()?;
-    let resume = settings.resume_in(&state)?;
-    native.resume = Some(resume.clone());
+    let (native, resume) = configured(dirs)?;
     let Some(record) = resume_offered(&resume, &native.root, query).into_iter().next() else {
         return Ok(None);
     };
@@ -41,4 +31,20 @@ pub(super) fn offer(dirs: &Dirs, query: &str) -> Result<Option<SessionDir>> {
         }
     }
     resume_start(&native, &record.id)
+}
+
+/// Where the node keeps its sessions and its records, as it would find them.
+pub(super) fn configured(dirs: &Dirs) -> Result<(NativeConfig, Resume)> {
+    let (settings, state) = match Config::load(&dirs.config()) {
+        Ok(config) => {
+            let state = config.resolve_state_dir(dirs.state_override());
+            (config.native, state)
+        }
+        Err(ConfigError::Missing(_)) => (kampr_node::config::Native::default(), dirs.state()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut native = settings.resolve()?;
+    let resume = settings.resume_in(&state)?;
+    native.resume = Some(resume.clone());
+    Ok((native, resume))
 }

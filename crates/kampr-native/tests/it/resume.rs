@@ -3,7 +3,7 @@
 
 use kampr_core::provider::Provider;
 use kampr_keep::Launch;
-use kampr_native::{NativeConfig, NativeProvider, NewSession, PREFIX, Resume, ResumeMode};
+use kampr_native::{Markers, NativeConfig, NativeProvider, NewSession, PREFIX, Resume, ResumeMode};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -35,13 +35,13 @@ fn argv_of(args: &[&str]) -> String {
     args.iter().map(|a| b64(a)).collect::<Vec<_>>().join(",")
 }
 
-struct Root {
-    sessions: tempfile::TempDir,
-    state: tempfile::TempDir,
+pub(crate) struct Root {
+    pub(crate) sessions: tempfile::TempDir,
+    pub(crate) state: tempfile::TempDir,
 }
 
 impl Root {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let make = |prefix| {
             tempfile::Builder::new()
                 .prefix(prefix)
@@ -54,7 +54,7 @@ impl Root {
         }
     }
 
-    fn store(&self) -> PathBuf {
+    pub(crate) fn store(&self) -> PathBuf {
         self.state.path().join("resume")
     }
 
@@ -63,6 +63,15 @@ impl Root {
     }
 
     fn provider_as(&self, mode: ResumeMode, shells: bool) -> NativeProvider {
+        self.provider_with(mode, shells, None)
+    }
+
+    pub(crate) fn provider_with(
+        &self,
+        mode: ResumeMode,
+        shells: bool,
+        markers: Option<Markers>,
+    ) -> NativeProvider {
         let mut config = NativeConfig::new(
             Some(self.sessions.path().to_path_buf()),
             Some(kampr_testkit::keeper()),
@@ -74,15 +83,16 @@ impl Root {
             shells,
             dir: self.store(),
         });
+        config.markers = markers;
         NativeProvider::new(config).expect("a provider")
     }
 
-    fn record(&self, pane: &str) -> Option<Value> {
+    pub(crate) fn record(&self, pane: &str) -> Option<Value> {
         let id = pane.strip_prefix(PREFIX)?;
         serde_json::from_slice(&std::fs::read(self.store().join(format!("{id}.json"))).ok()?).ok()
     }
 
-    fn owners(&self, pane: &str) -> Vec<Value> {
+    pub(crate) fn owners(&self, pane: &str) -> Vec<Value> {
         self.record(pane)
             .and_then(|r| r["owners"].as_array().cloned())
             .unwrap_or_default()
@@ -108,7 +118,7 @@ async fn session(provider: &NativeProvider, env: &[(&str, &str)]) -> String {
         .expect("a session")
 }
 
-async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+pub(crate) async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + SOON;
     loop {
         if let Some(found) = probe() {
@@ -119,7 +129,7 @@ async fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-async fn stays_empty(root: &Root, pane: &str, what: &str) {
+pub(crate) async fn stays_empty(root: &Root, pane: &str, what: &str) {
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(root.owners(pane).is_empty(), "{what}: {:?}", root.record(pane));
 }

@@ -78,11 +78,33 @@ threat model says to give the user control, and a boot is when the operator is n
 
 ### Harnesses we already know how to resume
 
-Claude, codex and muffit sessions have an id and a documented resume command (`claude --resume <id>`,
-`muffit --resume <id>`, the codex equivalent). The node can write those records itself for a native
-session whose harness it recognises, with no token, as "reported by Kampr". That is the half that helps
-the operator today, independent of any tool adopting 7577. It is its own phase because it needs per-harness
-probes (does `--resume` need the same cwd? is a `--continue` form needed?).
+Built 2026-12-09 for Claude, which alone says which conversation a process holds: `~/.claude/sessions/<pid>.json`
+names its `sessionId` and `cwd`, with `procStart` to tell a reused pid. The node writes the record
+itself, with no token, beside the ones programs report (`kampr-native/src/resume/harness.rs`).
+
+- **When.** On the saver's cadence (`saver.rs`): two seconds after the node starts and after the herd
+  changes, every minute while any session runs a Claude (`/clear` and `/resume` change the
+  conversation without changing the herd), and at a clean stop. A look is a few `/proc` reads and one
+  small file per Claude. A record is `owners[]` like any other, marked `"kampr": true`.
+- **Seen.** `kampr resume ls` lists every record a reboot now would leave, running sessions included,
+  read from the store (`--state-dir` for an adopted container's node: `/.kampr/state`).
+- **What.** `claude --resume <id>` in the conversation's `cwd`, carrying the flags that decide what it may
+  do and where (`--dangerously-skip-permissions`, `--permission-mode`, `--model`, `--add-dir`, `--settings`,
+  `--mcp-config` and a few more: `resume/claude.rs`). Everything else goes with its value: a prompt
+  would be sent again, and `--continue`, `--session-id` or `--fork-session` would name another
+  conversation. A `-p` run is not recorded, nor a Claude before its first prompt (no transcript yet).
+- **Not recorded** in a shell into a container (the Claude there is not below the keeper; an *adopted*
+  container's own node records its sessions), a headless `c:` pane or a fleet run.
+- **A program's own report wins.** A Claude that reports over `OSC 7577` replaces Kampr's record for its
+  pid, and Kampr writes none beside it.
+- **Going.** Like a reported one: the owner ending with its session still running removes it (the same
+  1.5 s grace, `resume/watch.rs`), and so does finding it ended while no node watched.
+- **Coming back.** Under the same verbs and `auto`. Claude draws its conversation again, so the lost
+  session's pane goes and the new one takes its place in its tab, as a resumed shell does.
+
+The node finds the markers under `[journals] home` (`$HOME` by default), as the conversation pane does.
+Codex and muffit stay open: codex writes no process-to-session map, and muffit's sessions outlive a
+pane anyway.
 
 ## The stale attach (issue 2)
 
@@ -133,8 +155,8 @@ Steps 1 and 2 need no 7577 at all and can ship first.
 
 ## Status (built 2026-11-27)
 
-The token, verification, routing, store and restore are built; Kampr-written records for Claude,
-codex and muffit (the second phase) are not.
+The token, verification, routing, store and restore are built, and Kampr-written records for Claude
+(above, 2026-12-09); codex and muffit have none.
 
 - `kampr-core/src/resume.rs`: the pure parser and `mac` check; the spec's worked example verifies.
   Freshness is `Live { now }` or `Replayed`, so the 60 s window applies to the first live read only.
@@ -205,8 +227,8 @@ running, is offered in the same group under the same verbs, as `<session id>/she
 ## Decisions taken
 
 - **`[native] resume` defaults to `ask`**, not `auto`: a boot is when the operator is not looking.
-- **Kampr-written records for Claude, codex and muffit are a second phase**, deferred; nothing here
-  writes one.
+- **Kampr-written records are on wherever `resume` is**, with no setting of their own: a Claude is the
+  program most worth bringing back.
 - **Hosted herdr panes get the token through `kampr attach`; found herdr panes cannot.** That is
   rule 3's boundary too.
 
@@ -223,4 +245,4 @@ records and sends both: `enter` runs a command only once it has been drawn whole
 all, `r` folds. Both clients ask only a node whose herd entry sets `resume`: 0.1.153 keeps
 sessions and refuses `native.resumable`, which would be an error and an audit entry on every connect.
 
-Still open: the second phase above.
+Still open: codex and muffit.
