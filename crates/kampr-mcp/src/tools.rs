@@ -134,7 +134,10 @@ impl Kampr {
         }
     }
 
-    #[tool(description = "The machines in the herd, and whether each can be reached.")]
+    #[tool(
+        description = "The machines in the herd: whether each can be reached, its IP addresses, \
+        and the TCP ports listening on it (with the command behind each)."
+    )]
     async fn kampr_nodes(
         &self,
         ctx: RequestContext<RoleServer>,
@@ -145,19 +148,7 @@ impl Kampr {
         Ok(done(
             nodes
                 .iter()
-                .map(|n| {
-                    let reach = if n.is_reachable() {
-                        "reachable"
-                    } else {
-                        "unreachable"
-                    };
-                    let here = if n.kind == "local" {
-                        ", this herd's own machine"
-                    } else {
-                        ""
-                    };
-                    format!("{} ({reach}{here})", n.name)
-                })
+                .map(crate::report::node)
                 .collect::<Vec<_>>()
                 .join("\n"),
         ))

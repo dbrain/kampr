@@ -43,6 +43,20 @@ pub fn show(dirs: &Dirs, upstream: Option<String>) -> Result<()> {
     println!("The site. The secret is not in it: Caddy reads KAMPR_GATE from its environment.");
     println!();
     println!("{}", site(&origin, &upstream));
+    if let Some(forward) = forward_origin(&origin) {
+        println!(
+            "The forward site, which serves forwarded ports at <port>-<machine>.{}:",
+            forward.host
+        );
+        println!();
+        println!("{}", forward_site(&forward.address, &upstream));
+        println!(
+            "Its names need a DNS-only wildcard record *.{} pointing where {} points, and Caddy",
+            forward.host, forward.host
+        );
+        println!("needs a DNS challenge to get a wildcard certificate for them.");
+        println!();
+    }
     env_line(&secret);
     println!("And on the Caddy service in docker-compose.yml, then `docker compose up -d caddy`:");
     println!();
@@ -123,23 +137,59 @@ fn env_line(secret: &str) {
     println!();
 }
 
+struct Forward {
+    host: String,
+    address: String,
+}
+
+fn forward_origin(origin: &str) -> Option<Forward> {
+    let url = url::Url::parse(origin).ok()?;
+    let url::Host::Domain(host) = url.host()? else {
+        return None;
+    };
+    if host == "localhost" {
+        return None;
+    }
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(Forward {
+        address: format!("{}://*.{host}{port}", url.scheme()),
+        host: host.to_string(),
+    })
+}
+
 fn site(origin: &str, upstream: &str) -> String {
+    gated_site(origin, &format!("reverse_proxy {upstream}"))
+}
+
+fn forward_site(address: &str, upstream: &str) -> String {
+    gated_site(
+        address,
+        &format!("reverse_proxy {upstream} {{\n\t\t\tflush_interval -1\n\t\t}}"),
+    )
+}
+
+// The cookie is host-only, so /_gate/<secret>/<rest> unlocks and lands on /<rest>: a forward's
+// link goes straight to its ticket. A rest starting with / or \ would redirect off-site.
+fn gated_site(address: &str, proxy: &str) -> String {
     format!(
-        r#"{origin} {{
-	@gate_unlock path /_gate/{{$KAMPR_GATE}}
+        r#"{address} {{
+	@gate_unlock path_regexp gate ^/_gate/{{$KAMPR_GATE}}(?:/([^/\\].*)?)?$
 	@gate_locked {{
 		not header X-Kampr-Gate {{$KAMPR_GATE}}
 		not header Cookie *kampr_gate={{$KAMPR_GATE}}*
 	}}
 	log_skip @gate_unlock
 	route {{
-		header @gate_unlock Set-Cookie "kampr_gate={{$KAMPR_GATE}}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"
-		redir @gate_unlock / 303
+		route @gate_unlock {{
+			header Set-Cookie "kampr_gate={{$KAMPR_GATE}}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"
+			rewrite /{{re.gate.1}}?{{query}}
+			redir {{uri}} 303
+		}}
 		respond @gate_locked 404
 		request_header -X-Kampr-Gate
 		request_header Cookie `(^|;\s*)kampr_gate=[^;]*` ""
 		request_header Cookie `^;\s*` ""
-		reverse_proxy {upstream}
+		{proxy}
 	}}
 }}
 "#

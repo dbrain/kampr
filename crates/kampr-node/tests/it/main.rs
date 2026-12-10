@@ -13,6 +13,7 @@ mod docker_mesh;
 mod done_read;
 mod files;
 mod fleet_book;
+mod forward_mesh;
 mod forwarded;
 mod headless;
 mod history_mesh;

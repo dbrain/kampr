@@ -530,6 +530,8 @@ server hello .role: string
 server hello .t: string
 server hello : object
 server herd .nodes: array
+server herd .nodes[].addrs: array
+server herd .nodes[].addrs[]: string
 server herd .nodes[].build: string
 server herd .nodes[].claude: bool
 server herd .nodes[].containers: array
@@ -569,6 +571,11 @@ server herd .nodes[].ops: array
 server herd .nodes[].ops[]: string
 server herd .nodes[].order: integer
 server herd .nodes[].parent: string
+server herd .nodes[].ports: array
+server herd .nodes[].ports[].command: string
+server herd .nodes[].ports[].pid: integer
+server herd .nodes[].ports[].port: integer
+server herd .nodes[].ports[]: object
 server herd .nodes[].reachable: bool
 server herd .nodes[].resume: bool
 server herd .nodes[].rtt_ms: float
@@ -629,6 +636,8 @@ server herd .panes[].modes.mouse_sgr: bool
 server herd .panes[].modes: object
 server herd .panes[].node_id: string
 server herd .panes[].on_desk: string
+server herd .panes[].ports: array
+server herd .panes[].ports[]: integer
 server herd .panes[].program: array
 server herd .panes[].program[].app: string
 server herd .panes[].program[].id: string
@@ -666,6 +675,8 @@ server herd .panes[]: object
 server herd .t: string
 server herd : object
 server herd.patch .added.nodes: array
+server herd.patch .added.nodes[].addrs: array
+server herd.patch .added.nodes[].addrs[]: string
 server herd.patch .added.nodes[].build: string
 server herd.patch .added.nodes[].claude: bool
 server herd.patch .added.nodes[].containers: array
@@ -705,6 +716,11 @@ server herd.patch .added.nodes[].ops: array
 server herd.patch .added.nodes[].ops[]: string
 server herd.patch .added.nodes[].order: integer
 server herd.patch .added.nodes[].parent: string
+server herd.patch .added.nodes[].ports: array
+server herd.patch .added.nodes[].ports[].command: string
+server herd.patch .added.nodes[].ports[].pid: integer
+server herd.patch .added.nodes[].ports[].port: integer
+server herd.patch .added.nodes[].ports[]: object
 server herd.patch .added.nodes[].reachable: bool
 server herd.patch .added.nodes[].resume: bool
 server herd.patch .added.nodes[].rtt_ms: float
@@ -765,6 +781,8 @@ server herd.patch .added.panes[].modes.mouse_sgr: bool
 server herd.patch .added.panes[].modes: object
 server herd.patch .added.panes[].node_id: string
 server herd.patch .added.panes[].on_desk: string
+server herd.patch .added.panes[].ports: array
+server herd.patch .added.panes[].ports[]: integer
 server herd.patch .added.panes[].program: array
 server herd.patch .added.panes[].program[].app: string
 server herd.patch .added.panes[].program[].id: string
@@ -801,6 +819,8 @@ server herd.patch .added.panes[].workspace_id: string
 server herd.patch .added.panes[]: object
 server herd.patch .added: object
 server herd.patch .changed.nodes: array
+server herd.patch .changed.nodes[].addrs: array
+server herd.patch .changed.nodes[].addrs[]: string
 server herd.patch .changed.nodes[].build: string
 server herd.patch .changed.nodes[].claude: bool
 server herd.patch .changed.nodes[].containers: array
@@ -840,6 +860,11 @@ server herd.patch .changed.nodes[].ops: array
 server herd.patch .changed.nodes[].ops[]: string
 server herd.patch .changed.nodes[].order: integer
 server herd.patch .changed.nodes[].parent: string
+server herd.patch .changed.nodes[].ports: array
+server herd.patch .changed.nodes[].ports[].command: string
+server herd.patch .changed.nodes[].ports[].pid: integer
+server herd.patch .changed.nodes[].ports[].port: integer
+server herd.patch .changed.nodes[].ports[]: object
 server herd.patch .changed.nodes[].reachable: bool
 server herd.patch .changed.nodes[].resume: bool
 server herd.patch .changed.nodes[].rtt_ms: float
@@ -900,6 +925,8 @@ server herd.patch .changed.panes[].modes.mouse_sgr: bool
 server herd.patch .changed.panes[].modes: object
 server herd.patch .changed.panes[].node_id: string
 server herd.patch .changed.panes[].on_desk: string
+server herd.patch .changed.panes[].ports: array
+server herd.patch .changed.panes[].ports[]: integer
 server herd.patch .changed.panes[].program: array
 server herd.patch .changed.panes[].program[].app: string
 server herd.patch .changed.panes[].program[].id: string

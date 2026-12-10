@@ -12,6 +12,7 @@
 
 pub mod dial;
 mod fanout;
+pub mod forward;
 pub mod handshake;
 pub mod peers;
 pub mod shadow;

@@ -109,6 +109,21 @@ fn the_secret_is_kept_private_and_reused_until_it_is_rotated() {
         "the site block is pasted into a Caddyfile:\n{site}"
     );
     assert!(site.contains("reverse_proxy 192.168.1.10:8790"), "{site}");
+    let forward = block(&first, "https://*.kampr.example.com");
+    assert!(
+        forward.contains("log_skip @gate_unlock"),
+        "an access log would keep the unlock link, which is the secret:\n{forward}"
+    );
+    assert!(!forward.contains(&secret), "{forward}");
+    assert!(forward.contains("reverse_proxy 192.168.1.10:8790"), "{forward}");
+    assert!(
+        forward.contains("flush_interval -1"),
+        "a dev server's event stream must not wait in Caddy's buffer:\n{forward}"
+    );
+    assert!(
+        first.contains("DNS-only wildcard record *.kampr.example.com"),
+        "{first}"
+    );
 
     let again = cli.ok(&["gate", "--upstream", "192.168.1.10:8790"]);
     assert_eq!(cli.secret(), secret);
@@ -196,7 +211,11 @@ fn caddy_accepts_the_printed_caddyfile() {
     let cli = Cli::new();
     cli.ok(&["init", "--origin", "https://kampr.example.com"]);
     let out = cli.ok(&["gate", "--upstream", "192.168.1.10:8790"]);
-    let caddyfile = block(&out, "{") + "\n" + &block(&out, "https://kampr.example.com");
+    let caddyfile = block(&out, "{")
+        + "\n"
+        + &block(&out, "https://kampr.example.com")
+        + "\n"
+        + &block(&out, "https://*.kampr.example.com");
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("Caddyfile"), &caddyfile).expect("Caddyfile");
     let validated = caddy_command(
@@ -302,9 +321,13 @@ fn serve(caddy: &Caddy, dir: &Path, gate: &str, port: u16) -> Running {
 }
 
 fn get(port: u16, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    get_at(port, &format!("127.0.0.1:{port}"), path, headers)
+}
+
+fn get_at(port: u16, host: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    let mut request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    let mut request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -341,6 +364,10 @@ fn caddy_with_the_printed_config_lets_in_only_a_request_that_carries_the_gate() 
     let cli = Cli::new();
     cli.ok(&["init", "--origin", &origin]);
     let out = cli.ok(&["gate", "--upstream", &format!("127.0.0.1:{node}")]);
+    assert!(
+        !out.contains("*.127"),
+        "an address has no subdomains to forward on:\n{out}"
+    );
     let secret = cli.secret();
     let global = block(&out, "{").replacen("{\n", "{\n\tadmin off\n", 1);
     let caddyfile = global + "\n" + &block(&out, &origin);
@@ -387,13 +414,76 @@ fn caddy_with_the_printed_config_lets_in_only_a_request_that_carries_the_gate() 
         assert_eq!(cookies, kept, "{sent}");
     }
 
-    let (status, response) = get(port, &format!("/_gate/{secret}"), &[]);
-    assert_eq!(status, 303, "{response}");
-    assert!(response.contains("Location: /\r\n"), "{response}");
-    assert!(
-        response.contains(&format!(
-            "Set-Cookie: {cookie}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"
-        )),
-        "{response}"
+    assert_unlocks(port, &format!("127.0.0.1:{port}"), &secret);
+}
+
+fn assert_unlocks(port: u16, host: &str, secret: &str) {
+    let set_cookie =
+        format!("Set-Cookie: kampr_gate={secret}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax");
+    for (tail, location) in [
+        ("", "/"),
+        ("/", "/"),
+        ("?a=1", "/?a=1"),
+        ("/_kampr/open?t=abc&u=%2F", "/_kampr/open?t=abc&u=%2F"),
+        ("/a%20b/c", "/a%20b/c"),
+        ("//evil.example/x", "/evil.example/x"),
+    ] {
+        let (status, response) = get_at(port, host, &format!("/_gate/{secret}{tail}"), &[]);
+        assert_eq!(status, 303, "{tail}: {response}");
+        assert!(
+            response.contains(&format!("Location: {location}\r\n")),
+            "{tail} must land on {location}:\n{response}"
+        );
+        assert!(response.contains(&set_cookie), "{tail}: {response}");
+    }
+    let (status, _) = get_at(port, host, &format!("/_gate/{secret}/%5Cevil.example"), &[]);
+    assert_eq!(
+        status, 404,
+        "a browser reads /\\host as //host, so that tail must not redirect"
     );
+}
+
+#[test]
+fn caddy_with_the_printed_config_gates_a_forward_host_and_hands_its_host_to_the_node() {
+    let Some(caddy) = caddy() else {
+        eprintln!("skipped: no caddy on PATH and no caddy image in docker");
+        return;
+    };
+    let node = echo_node();
+    let port = free_port();
+    let origin = format!("http://kampr.test:{port}");
+    let cli = Cli::new();
+    cli.ok(&["init", "--origin", &origin]);
+    let out = cli.ok(&["gate", "--upstream", &format!("127.0.0.1:{node}")]);
+    let secret = cli.secret();
+    let global = block(&out, "{").replacen("{\n", "{\n\tadmin off\n", 1);
+    let caddyfile =
+        global + "\n" + &block(&out, &origin) + "\n" + &block(&out, &format!("http://*.kampr.test:{port}"));
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("Caddyfile"), &caddyfile).expect("Caddyfile");
+
+    let _caddy = serve(&caddy, dir.path(), &secret, port);
+    let host = format!("5173-threnody.kampr.test:{port}");
+
+    let (status, _) = get_at(port, &host, "/", &[]);
+    assert_eq!(status, 404, "a stranger reaches no forward");
+    let (status, _) = get_at(port, &host, "/", &[("Cookie", "kampr_gate=wrong")]);
+    assert_eq!(status, 404);
+
+    let (status, response) = get_at(
+        port,
+        &host,
+        "/src/main.ts",
+        &[("Cookie", &format!("a=1; kampr_gate={secret}"))],
+    );
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(forwarded(&response, "Host"), vec![host.as_str()], "{response}");
+    assert_eq!(forwarded(&response, "Cookie"), vec!["a=1"], "{response}");
+    assert!(!response.contains(&secret), "{response}");
+
+    let (status, response) = get_at(port, &host, "/", &[("X-Kampr-Gate", &secret)]);
+    assert_eq!(status, 200, "{response}");
+    assert!(forwarded(&response, "X-Kampr-Gate").is_empty(), "{response}");
+
+    assert_unlocks(port, &host, &secret);
 }

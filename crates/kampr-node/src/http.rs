@@ -123,6 +123,7 @@ pub fn router(node: Arc<Node>) -> Router {
         .route("/api/mesh/invite", post(create_mesh_invite))
         .route("/api/mesh/{id}/revoke", post(revoke_mesh_node))
         .route("/api/warm", get(warm))
+        .route("/api/forward", post(crate::forward::mint))
         .route("/api/attachment/{*locator}", get(attachment).post(mint_stream))
         .route("/api/stream/{ticket}", get(stream))
         // A raw `Body` is never held to axum's 2 MB `DefaultBodyLimit` — that limit lives in the
@@ -155,6 +156,10 @@ pub fn router(node: Arc<Node>) -> Router {
         .layer(secured(X_FRAME_OPTIONS, "DENY"))
         .layer(secured(REFERRER_POLICY, "no-referrer"))
         .layer(tower::util::option_layer(hsts))
+        .layer(axum::middleware::from_fn_with_state(
+            node.clone(),
+            crate::forward::route,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             Arc::new(forwarded::Seen::new(&node.state_dir)),
             forwarded::record,
@@ -373,7 +378,7 @@ fn peer_of(node: &Node, headers: &HeaderMap, connect: Option<&ConnectInfo<Socket
     forwarded::peer(&node.config.server.trust_proxy, headers, connect.map(|c| c.0))
 }
 
-fn bearer(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<String> {
     if let Some(value) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
         && let Some(token) = value.strip_prefix("Bearer ")
     {

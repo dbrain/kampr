@@ -435,6 +435,16 @@ Someone who steals a Kampr token still needs the gate secret. The secret travels
 
 Caddy strips both before proxying, so the node never sees the secret.
 
+**The unlock link takes a tail.** `/_gate/<secret>/<path>` sets the same cookie and redirects to
+`/<path>`, query string included. The cookie belongs to one host, so this is how a forwarded port
+([docs/31](./31-forwarded-ports.md)) unlocks its own host and lands on its ticket in one step. A
+tail that starts with `/` or `\` does not redirect, because a browser would read it as another site.
+
+**Forwarded ports get a site of their own,** `*.kampr.example.com`, gated exactly like the main
+one: no cookie or header, no response. It proxies to the same node with the request's own `Host`,
+which is how the hub tells one forward from another, and flushes at once so a dev server's event
+stream and WebSockets are not held in Caddy's buffer.
+
 **The gate keeps out the internet, not the office.** It is a bearer secret. A corporate proxy that
 inspects TLS sees it, just as it sees everything else you do over that connection, your Kampr
 token included. Even so, it is the only option here that needs nothing installed on the laptop.
@@ -470,6 +480,10 @@ node's address as Caddy reaches it, when the bind address is not that.
   Without it, a client that sends its headers one byte at a time holds a connection open forever.
   There is deliberately no `read_body`: Caddy applies it to the whole request, so it would cut
   every upload that takes longer. The node gives up on a body that stops arriving by itself.
+- **The forward site block**, `*.<host>`, when the origin is a hostname rather than an address.
+  It needs a **DNS-only** wildcard record `*.<host>` pointing where `<host>` points: Caddy
+  terminates TLS, so a proxying DNS service in front would break it. Caddy can only get a wildcard
+  certificate through a DNS challenge, so it needs its DNS provider's module (`acme_dns`).
 - **The site block.** It holds no secret: Caddy reads `{$KAMPR_GATE}` from its environment when it
   loads the Caddyfile. If that variable is unset, Caddy refuses to load the Caddyfile at all, so a
   container started without it serves nothing rather than gating on an empty secret.

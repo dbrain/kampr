@@ -270,6 +270,23 @@ internal fun AppScaffold(
     connectionStatus: ConnectionStatus,
     deepLink: DeepLink?,
 ) {
+    val forwards = state.store.hello.collectAsState().value?.caps?.forward == true
+    CompositionLocalProvider(LocalForwards provides remember(state, forwards) { AppForwards(state, forwards) }) {
+        ScaffoldBody(state, breakpoint, remember(surfaces) { ForwardingSurfaces(surfaces) }, mosaic, now, auth, connectionStatus, deepLink)
+    }
+}
+
+@Composable
+private fun ScaffoldBody(
+    state: AppState,
+    breakpoint: Breakpoint,
+    surfaces: PaneSurfaces,
+    mosaic: MosaicHost,
+    now: Double,
+    auth: AuthSurface,
+    connectionStatus: ConnectionStatus,
+    deepLink: DeepLink?,
+) {
     val tokens = Kampr.tokens
     val served by state.store.herd.collectAsState()
     // One place, so the mark, the spoken status, the triage list and `paneOrder`'s rank all agree
@@ -510,6 +527,7 @@ internal fun AppScaffold(
                 // Every pane at once, so there is no pane here the operator is not on.
                 failure?.let { ErrorStrip(it.message, it.code, state.store::dismissFailure) }
                 refused?.let { RefusedNotice(it.reason) { state.go(Screen.Setup) } }
+                state.note?.takeIf { it.refused }?.let { ErrorStrip(it.message, it.code, state::dismissNote) }
                 state.store.roleNote?.let { RoleNotice(it, state.store::dismissRoleNote) }
                 ManageLayer(state, herd, breakpoint, surfaces)
                 FilesLayer(state, surfaces, filesNav)

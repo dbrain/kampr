@@ -99,6 +99,8 @@ data class Caps(
     // Absent, a file goes as the one `paste` frame and everything else waits behind it.
     @SerialName("paste.chunk") val pasteChunk: Boolean = false,
     val muffit: Boolean = false,
+    // docs/31: `POST /api/forward` is served by the node this client is connected to.
+    val forward: Boolean = false,
 )
 
 // What the client may offer is decided here, never by inspecting the URL: an affordance that
@@ -160,6 +162,9 @@ data class NodeInfo(
     val ops: List<String> = emptyList(),
     // How `parent` reaches this node when it is not one of its containers: `ssh`.
     val via: String? = null,
+    // docs/31 §5. Empty is unknown as well as none: a node too old to scan sends neither.
+    val addrs: List<String> = emptyList(),
+    val ports: List<ListenPort> = emptyList(),
 ) {
     val herdrOn: Boolean get() = herdr != false
 
@@ -255,7 +260,12 @@ data class PaneInfo(
     val modes: PaneModes? = null,
     // docs/30's tags, absent on the wire when there are none.
     val tags: List<String> = emptyList(),
+    // The ports this pane's process tree listens on (docs/31).
+    val ports: List<Int> = emptyList(),
 )
+
+@Serializable
+data class ListenPort(val port: Int, val pid: Int? = null, val command: String? = null)
 
 // `mouse` is `none`, `press` (?1000), `drag` (?1002) or `any` (?1003). `mouseSgr` is ?1006,
 // `altScroll` ?1007, `appCursor` ?1 and `altScreen` ?1049.

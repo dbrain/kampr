@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 
+mod forward;
 mod paste;
 mod upload;
 pub use paste::{PasteEvent, PasteEvents, RelayedPaste};
@@ -564,6 +565,8 @@ impl Peers {
             manages: Mutex::new(HashMap::new()),
             transfers: Mutex::new(HashMap::new()),
             uploads: Mutex::new(HashMap::new()),
+            forwards: Mutex::new(HashMap::new()),
+            forward_slots: Arc::new(tokio::sync::Semaphore::new(crate::forward::FWD_HUB_STREAMS)),
             pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),
@@ -757,6 +760,7 @@ impl Peers {
             "managed" => link.managed(message),
             "att.open" | "att.chunk" | "att.end" | "att.error" => link.attachment(&message),
             "up.more" | "up.ok" | "up.error" => link.upload_event(&message),
+            t if t.starts_with("fwd.") => link.forward_event(&message),
             "paste.more" | "paste.stop" => link.paste_event(&message),
             "hold.lost" => self.hold_lost(link, &message),
             // The one thing in `hello` the handshake did not already establish: whether this
@@ -910,6 +914,7 @@ struct LinkState {
     convo_find: bool,
     grow: bool,
     reflow: bool,
+    forward: bool,
 }
 
 impl LinkState {
@@ -957,6 +962,8 @@ pub struct PeerLink {
     manages: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     transfers: Mutex<HashMap<u64, mpsc::Sender<AttEvent>>>,
     uploads: Mutex<HashMap<u64, mpsc::Sender<upload::UpEvent>>>,
+    forwards: Mutex<HashMap<u64, mpsc::Sender<forward::FwdEvent>>>,
+    forward_slots: Arc<tokio::sync::Semaphore>,
     pastes: Mutex<HashMap<u64, mpsc::Sender<PasteEvent>>>,
     transfer_slots: Arc<tokio::sync::Semaphore>,
     next_request: AtomicU64,
@@ -1084,6 +1091,7 @@ impl PeerLink {
         state.convo_find = message["caps"]["convo.find"].as_bool().unwrap_or(false);
         state.grow = message["caps"]["pane.grow"].as_bool().unwrap_or(false);
         state.reflow = message["caps"]["reflow"].as_bool().unwrap_or(false);
+        state.forward = message["caps"]["forward"].as_bool().unwrap_or(false);
     }
 
     fn serves_find(&self) -> bool {
@@ -1752,6 +1760,8 @@ mod tests {
             manages: Mutex::new(HashMap::new()),
             transfers: Mutex::new(HashMap::new()),
             uploads: Mutex::new(HashMap::new()),
+            forwards: Mutex::new(HashMap::new()),
+            forward_slots: Arc::new(tokio::sync::Semaphore::new(crate::forward::FWD_HUB_STREAMS)),
             pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),

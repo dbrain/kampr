@@ -208,6 +208,8 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.parent == b.parent
         && a.order == b.order
         && a.ops == b.ops
+        && a.addrs == b.addrs
+        && a.ports == b.ports
 }
 
 fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
@@ -239,6 +241,7 @@ fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
         && a.modes == b.modes
         && a.tags == b.tags
         && a.fleet == b.fleet
+        && a.ports == b.ports
 }
 
 #[cfg(test)]
@@ -554,6 +557,8 @@ mod tests {
                 via: None,
                 order: None,
                 ops: Vec::new(),
+                addrs: None,
+                ports: None,
             }],
             panes: Vec::new(),
         }

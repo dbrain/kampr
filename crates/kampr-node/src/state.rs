@@ -70,6 +70,7 @@ pub struct Node {
     /// permit before it starts serving, or a handful of peers would close the door behind them.
     pub handshakes: Arc<Semaphore>,
     pub stream_tickets: crate::stream_tickets::StreamTickets,
+    pub forwards: crate::forward::Forwards,
     pub(crate) children: crate::adopt::Children,
     pub(crate) ssh: crate::ssh::Machines,
     journals: watch::Sender<Arc<Journals>>,
@@ -117,7 +118,9 @@ impl Node {
         let (journals, _) =
             watch::channel(Arc::new(kampr_journal::registry_from_home(&home, ledger.clone())));
         let (available, mut tasks) = crate::update::start(&config, state_dir);
+        let (listening, scanning) = crate::listening::watch();
         tasks.extend([
+            scanning,
             tokio::spawn(refresh_herd(
                 sessions.clone(),
                 peers.clone(),
@@ -129,7 +132,10 @@ impl Node {
                 journals.clone(),
                 ledger,
                 home,
-                available,
+                HerdIn {
+                    update: available,
+                    listening,
+                },
             )),
             tokio::spawn(crate::sessions::discover(sessions.clone())),
         ]);
@@ -151,6 +157,7 @@ impl Node {
         let node = Arc::new(Self {
             state_dir: state_dir.to_path_buf(),
             origin: config.origin(),
+            forwards: crate::forward::Forwards::new(config.forward.domain.as_deref(), &config.origin()),
             allowed_origins: config.allowed_origins(),
             // A configured zero would be a node that answers nothing, which is never what an
             // operator editing a limit meant.
@@ -416,6 +423,12 @@ struct HerdOut {
     order: crate::order::Order,
 }
 
+/// What moves the herd besides its sessions and the mesh.
+struct HerdIn {
+    update: watch::Receiver<Option<String>>,
+    listening: crate::listening::Scans,
+}
+
 async fn refresh_herd(
     sessions: Arc<Sessions>,
     peers: Arc<Peers>,
@@ -423,8 +436,12 @@ async fn refresh_herd(
     journals: watch::Sender<Arc<Journals>>,
     ledger: Arc<Ledger>,
     home: PathBuf,
-    mut update: watch::Receiver<Option<String>>,
+    inputs: HerdIn,
 ) {
+    let HerdIn {
+        mut update,
+        mut listening,
+    } = inputs;
     let mut stamps = Stamps::default();
     let mut mesh = peers.subscribe();
     let conversations = Conversations::default();
@@ -440,7 +457,16 @@ async fn refresh_herd(
         let mut changes = herd_changes(&sessions);
         let journal = journals.borrow().clone();
         let available = update.borrow_and_update().clone();
-        let mut model = build_model(&sessions, &journal, &conversations, &names, available.as_deref()).await;
+        let scan = listening.borrow_and_update().clone();
+        let mut model = build_model(
+            &sessions,
+            &journal,
+            &conversations,
+            &names,
+            available.as_deref(),
+            scan.as_deref(),
+        )
+        .await;
         // One herd, whatever host a pane is on. A peer's own nodes arrive already marked `peer`
         // and stamped with the link's measured round trip, so a pane two hops away *looks* two
         // hops away rather than quietly lagging.
@@ -483,6 +509,7 @@ async fn refresh_herd(
             _ = wait_for_change(&mut changes) => false,
             _ = moved(&mut mesh) => false,
             _ = moved(&mut update) => false,
+            _ = moved(&mut listening) => false,
             _ = out.order.moved() => false,
             _ = files.changed() => true,
             _ = tokio::time::sleep(sweep) => pending && rearmed,
@@ -845,6 +872,7 @@ async fn build_model(
     conversations: &Conversations,
     names: &Names,
     update: Option<&str>,
+    scan: Option<&crate::listening::Listening>,
 ) -> HerdModel {
     let mut nodes = Vec::new();
     let mut panes = Vec::new();
@@ -889,6 +917,8 @@ async fn build_model(
             via: None,
             order: None,
             ops: crate::manage::offered(session.native.is_some(), sessions.config().search.output),
+            addrs: scan.map(|s| s.addrs.clone()),
+            ports: scan.map(|s| s.ports.clone()),
         });
         // A herdr restart keeps its workspaces and panes (probe #70), so an outage marks the node
         // offline and leaves the last-known panes standing rather than emptying the herd under a
@@ -951,6 +981,7 @@ async fn build_model(
                 .with_converses(muffit || journals.serves(info.agent.as_deref()))
                 .with_watchers(watchers)
                 .with_title(title);
+            entry.ports = scan.and_then(|s| s.of_pane(processes.iter().map(|p| p.pid)));
             // The harness's own answer beats the screen. Herdr's status comes from regexes over
             // a pane's rendered output (#355), and its evidence buffer only records titles
             // written *after* it attached the label — never backfilled — so a harness that

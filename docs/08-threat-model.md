@@ -373,6 +373,30 @@ its authorised prefetches, and still only ever sends GETs: an approval is never 
 worker running with no page open, so every yes to an agent's shell comes from an app a person has
 in front of them, and is audited as that device's session.
 
+### 3.9 A page served through a forwarded port
+
+A forward (docs/31) serves a dev server on a machine's loopback at `<port>-<machine>.<domain>`, a
+subdomain of Kampr's own origin, and the page it serves is code Kampr does not vouch for.
+
+- **It reaches nothing of Kampr's.** The hub routes a forward host before anything else, so a page
+  there never reaches `/ws` or `/api` on that host. Its requests to `kampr.oldug.com` carry no
+  credential, because Kampr has no ambient one (`same_origin` in `http.rs`). Writes from it fail
+  the `Origin` check, as from any other origin.
+- **It cannot borrow the operator's passkey.** A subdomain may ask the browser for an assertion
+  against the RP ID `kampr.oldug.com`. webauthn-rs checks the origin exactly, and no subdomain is
+  allowed, so the node refuses the assertion it gets back.
+- **It never sees a Kampr credential.** The session cookie `kampr_fwd` is host-only and HttpOnly,
+  and the hub strips it before the request goes down the link. Caddy has already stripped the gate
+  cookie and header.
+- **What it can do:** send same-site requests to every `*.oldug.com` service, which carry their
+  `SameSite=Lax` cookies, and set cookies on the parent domain. Kampr is unaffected, because a tossed
+  `kampr_gate` sits beside the real one without replacing it, but other services under the apex are
+  exposed to it.
+
+Opening a forward takes a device that may write. The ticket is single-use, lasts 60 s and is bound
+to one host. Every proxied request re-reads the device behind its session, so a revoke or a
+demotion ends the forward on the next request.
+
 ---
 
 ## 4. What each rung of the ladder does and does not protect against

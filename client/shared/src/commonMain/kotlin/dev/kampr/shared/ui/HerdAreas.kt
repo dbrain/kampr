@@ -151,6 +151,7 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
             val close = { open = false }
             val rows: @Composable ColumnScope.() -> Unit = {
                 NodeStatus(node, latency)
+                NodePorts(node, close)
                 MenuRow("Focus on this machine", {
                     close()
                     focusing.focusMachine(node)

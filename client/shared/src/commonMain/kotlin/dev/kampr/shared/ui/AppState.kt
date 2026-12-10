@@ -29,6 +29,8 @@ import dev.kampr.shared.net.AttachmentApi
 import dev.kampr.shared.net.AuthApi
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.Enrolment
+import dev.kampr.shared.net.ForwardApi
+import dev.kampr.shared.net.Forwarded
 import dev.kampr.shared.net.InstallPrompt
 import dev.kampr.shared.net.KamprConnection
 import dev.kampr.shared.net.NodeApi
@@ -181,6 +183,7 @@ private const val RECENT_ADDRESSES = 5
 private const val CREATE_OPEN_WINDOW_MS = 15_000.0
 private const val MCP_INSTALL = "mcp-install:"
 private const val PASSKEY = "passkey"
+private const val FORWARD = "forward"
 
 // A node from before 0.1.119 keeps no sessions and does not say `native`, so its + makes the
 // workspace it always did: a herd is upgraded a host at a time.
@@ -523,6 +526,26 @@ class AppState(
             AttachmentApi(client, target).call()
         } finally {
             client.close()
+        }
+    }
+
+    fun forward(nodeId: String, port: Int, open: (String) -> Unit, refused: () -> Unit = {}) {
+        val target = endpoint ?: return refused()
+        scope.launch {
+            val client = createHttpClient()
+            val outcome = try {
+                ForwardApi(client, target).open(nodeId, port)
+            } finally {
+                client.close()
+            }
+            when (outcome) {
+                is Forwarded.Opened -> open(outcome.url)
+
+                is Forwarded.Refused -> {
+                    refused()
+                    note = Note(outcome.reason, refused = true, FORWARD)
+                }
+            }
         }
     }
 

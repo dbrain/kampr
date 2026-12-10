@@ -161,6 +161,7 @@ fn pane(question: Question) -> PaneEntry {
             alt_screen: true,
         }),
         tags: vec!["deploy".into()],
+        ports: Some(vec![5173]),
     }
 }
 
@@ -209,6 +210,12 @@ fn node() -> NodeEntry {
         via: Some("ssh".into()),
         order: Some(1),
         ops: vec!["native.move".into()],
+        addrs: Some(vec!["192.168.1.6".into()]),
+        ports: Some(vec![ListenPort {
+            port: 5173,
+            pid: Some(4242),
+            command: Some("node".into()),
+        }]),
     }
 }
 

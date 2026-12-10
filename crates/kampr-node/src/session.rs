@@ -139,6 +139,7 @@ const RECHECKED: &[&str] = &[
     "convo.suggest",
     "att.fetch",
     "up.open",
+    "fwd.open",
 ];
 
 /// Every `t` [`ClientMsg`] decodes, kept beside it because the enum's own refusal of an unknown
@@ -324,6 +325,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         taken: HashSet::new(),
         sending: HashMap::new(),
         receiving: HashMap::new(),
+        forwarding: HashMap::new(),
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
@@ -697,6 +699,7 @@ struct Session {
     /// Uploads a hub is pushing into this node, by rid. Dropping one is the cancellation: its task
     /// sees the channel close and removes what it had written.
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
+    forwarding: HashMap<u64, crate::forward::peer::Forwarding>,
     pastes: chunked_paste::Pastes,
     lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
@@ -929,6 +932,7 @@ impl Session {
             Some("up.open" | "up.chunk" | "up.done" | "up.stop") if self.caller == Caller::Hub => {
                 self.upload(&value);
             }
+            Some(t) if t.starts_with("fwd.") && self.caller == Caller::Hub => self.forward(&value),
             Some(known) if CLIENT_VERBS.contains(&known) => {
                 match serde_json::from_value::<ClientMsg>(value) {
                     Ok(ClientMsg::PasteChunk { rid, b64 }) => return self.paste_chunk(rid, &b64).await,
@@ -1915,6 +1919,56 @@ impl Session {
                 self.receiving.remove(&rid);
             }
         }
+    }
+
+    /// A hub carrying a forwarded port's bytes (docs/31 §4). Gated on the hub's own device row,
+    /// like an upload: the hub held the same line against its client's row first.
+    fn forward(&mut self, message: &Value) {
+        let Some(rid) = message["rid"].as_u64() else {
+            return;
+        };
+        if message["t"] != "fwd.open" {
+            let delivered = match (
+                kampr_mesh::forward::Fwd::parse(message),
+                self.forwarding.get(&rid),
+            ) {
+                (Some(event), Some(open)) => open.events.try_send(event).is_ok(),
+                _ => false,
+            };
+            if !delivered && self.forwarding.remove(&rid).is_some() {
+                self.wire.send_json(&json!({ "t": "fwd.stop", "rid": rid }));
+            }
+            return;
+        }
+        let refuse = |wire: &Wire, code: &str| {
+            wire.send_json(&json!({ "t": "fwd.error", "rid": rid, "code": code }));
+        };
+        if !self.device.role.writes() {
+            self.audit_refused("fwd.open", None, ErrorCode::NotWriter, json!({ "rid": rid }));
+            return refuse(&self.wire, "read_only");
+        }
+        self.forwarding.retain(|_, open| !open.events.is_closed());
+        if self.forwarding.len() >= kampr_mesh::forward::FWD_STREAMS {
+            return refuse(&self.wire, "busy");
+        }
+        let (Some(target), Some(port)) = (
+            message["node"].as_str(),
+            message["port"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p != 0),
+        ) else {
+            return refuse(&self.wire, "not_found");
+        };
+        let open = crate::forward::peer::open(crate::forward::peer::Open {
+            node: self.node.clone(),
+            outbox: self.wire.outbox().clone(),
+            rid,
+            target: target.to_string(),
+            port,
+            window: message["window"].as_u64().unwrap_or(1) as u32,
+        });
+        self.forwarding.insert(rid, open);
     }
 
     fn open_upload(&mut self, rid: u64, message: &Value) {
@@ -3348,6 +3402,10 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     if caller == Caller::Hub {
         value["caps"]["attachments"] = json!(true);
         value["caps"]["upload"] = json!(true);
+    }
+    // To a hub: this node answers `fwd.open`. To a client: this node mints forward URLs.
+    if caller == Caller::Hub || node.forwards.domain().is_some() {
+        value["caps"]["forward"] = json!(true);
     }
     let tier = node.auth.tier();
     // A browser needs the application server key before it may call `pushManager.subscribe`, and

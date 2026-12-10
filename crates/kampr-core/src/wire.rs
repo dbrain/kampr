@@ -241,6 +241,22 @@ pub struct NodeEntry {
     /// listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<String>,
+    /// docs/31: the machine's addresses other than loopback and link-local, filled in by the node
+    /// it describes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addrs: Option<Vec<String>>,
+    /// docs/31: TCP ports listening on loopback or a wildcard address, one per port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<ListenPort>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListenPort {
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,6 +461,10 @@ pub struct PaneEntry {
     /// The operator's words for the pane (docs/30 §4); absent when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// docs/31: the ports of [`NodeEntry::ports`] held by a process in this pane's tree; absent
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<u16>>,
 }
 
 /// One record of a pane's `OSC 7501` set; the root record's `id` is empty and `app` is the one it
@@ -644,6 +664,7 @@ impl PaneEntry {
                 .and_then(ProgramRecords::progress),
             modes: p.modes,
             tags: Vec::new(),
+            ports: None,
         }
     }
 

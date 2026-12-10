@@ -60,6 +60,8 @@ pub struct Config {
     pub search: history::Search,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh: Vec<ssh::SshHost>,
+    #[serde(default)]
+    pub forward: Forward,
 }
 
 /// The `[claude]` section: the headless Claude source and its billing safeguards (docs/21).
@@ -71,6 +73,16 @@ pub struct Hooks {
     /// Empty is `hooks.sock` in the node's private runtime directory.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub socket: String,
+}
+
+/// Forwarded ports (docs/31).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Forward {
+    /// Forward hosts are `<port>-<machine>.<domain>`. Absent is the origin's own hostname, and an
+    /// origin that is an address has none, so forwarding is off there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
 }
 
 /// The Docker daemon on this machine (docs/19).
@@ -578,6 +590,7 @@ impl Config {
             history: history::History::default(),
             search: history::Search::default(),
             ssh: Vec::new(),
+            forward: Forward::default(),
         }
     }
 

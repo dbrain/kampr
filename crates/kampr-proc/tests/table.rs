@@ -43,6 +43,7 @@ fn a_child_is_found_with_its_arguments_directory_environment_and_start() {
         .argv(pid)
         .is_some_and(|a| a.last().is_some_and(|l| l == "30"))));
     assert!(table.children(std::process::id()).contains(&pid));
+    assert_eq!(table.parent(pid), Some(std::process::id()));
     assert_eq!(table.argv(pid).expect("argv"), ["sleep", "30"]);
     assert_eq!(table.comm(pid).as_deref(), Some("sleep"));
     assert_eq!(

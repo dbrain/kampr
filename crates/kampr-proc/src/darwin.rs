@@ -13,7 +13,7 @@ const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
 // Read only for its size: the path comes after it.
 #[allow(dead_code)]
 #[repr(C)]
-struct ProcFileInfo {
+pub(crate) struct ProcFileInfo {
     fi_openflags: u32,
     fi_status: u32,
     fi_offset: libc::off_t,
@@ -127,6 +127,10 @@ impl Table for Darwin {
         pids
     }
 
+    fn parent(&self, pid: u32) -> Option<u32> {
+        Some(bsd(pid)?.pbi_ppid).filter(|&p| p > 0)
+    }
+
     fn argv(&self, pid: u32) -> Option<Vec<String>> {
         if bsd(pid)?.pbi_status == libc::SZOMB {
             return None;
@@ -211,22 +215,9 @@ impl Table for Darwin {
     }
 
     fn open_files(&self, pid: u32) -> Option<Vec<PathBuf>> {
-        let count = bsd(pid)?.pbi_nfiles as usize + 16;
-        let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(count);
-        let bytes = (count * size_of::<libc::proc_fdinfo>()) as libc::c_int;
-        let got = unsafe {
-            libc::proc_pidinfo(
-                pid as libc::c_int,
-                libc::PROC_PIDLISTFDS,
-                0,
-                fds.as_mut_ptr().cast(),
-                bytes,
-            )
-        };
-        let listed = usize::try_from(got).ok()? / size_of::<libc::proc_fdinfo>();
-        unsafe { fds.set_len(listed.min(count)) };
         Some(
-            fds.iter()
+            fds(pid)?
+                .iter()
                 .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
                 .filter_map(|fd| vnode_path(pid, fd.proc_fd))
                 .collect(),
@@ -236,6 +227,24 @@ impl Table for Darwin {
     fn stdin(&self, pid: u32) -> Option<PathBuf> {
         vnode_path(pid, 0)
     }
+}
+
+pub(crate) fn fds(pid: u32) -> Option<Vec<libc::proc_fdinfo>> {
+    let count = bsd(pid)?.pbi_nfiles as usize + 16;
+    let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(count);
+    let bytes = (count * size_of::<libc::proc_fdinfo>()) as libc::c_int;
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDLISTFDS,
+            0,
+            fds.as_mut_ptr().cast(),
+            bytes,
+        )
+    };
+    let listed = usize::try_from(got).ok()? / size_of::<libc::proc_fdinfo>();
+    unsafe { fds.set_len(listed.min(count)) };
+    Some(fds)
 }
 
 fn vnode_path(pid: u32, fd: i32) -> Option<PathBuf> {

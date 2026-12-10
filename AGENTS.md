@@ -32,6 +32,7 @@ first.** Several deliberate conventions here look like defects without it.
 | An MCP server so agents run things on other nodes without ssh, and the grants and approvals that govern it (built) | [`docs/28`](./docs/28-mcp.md) |
 | Mounting a node's files on the machine an agent runs on (ideas, parked) | [`docs/29`](./docs/29-mounts.md) |
 | Ended sessions kept on disk and searchable, list filters and focus, tags (built) | [`docs/30`](./docs/30-history-and-filters.md) |
+| Reaching a dev server on another machine's localhost from a phone through the hub (built) | [`docs/31`](./docs/31-forwarded-ports.md) |
 
 `docs/01`, `02`, `05` and `06` are history, not status.
 

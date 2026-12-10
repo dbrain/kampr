@@ -3,12 +3,19 @@
 //! that has gone, one the kernel will not describe to us, and a platform with neither look alike
 //! to a caller, and each of them must degrade to what a node that never looked would do.
 
+mod addrs;
 #[cfg(target_os = "macos")]
 mod darwin;
+#[cfg(target_os = "macos")]
+mod darwin_listen;
+mod listen;
 mod procfs;
+mod procfs_net;
 mod termios;
 mod time;
 
+pub use addrs::addresses;
+pub use listen::{Listener, ephemeral_ports, listening, listening_key};
 pub use procfs::Procfs;
 pub use termios::canonical;
 
@@ -27,6 +34,7 @@ pub struct Start {
 pub trait Table {
     /// Every direct child, in pid order, which is fork order.
     fn children(&self, pid: u32) -> Vec<u32>;
+    fn parent(&self, pid: u32) -> Option<u32>;
     /// `None` for a process that has gone and for one that has exited unreaped: the command line
     /// is the proof of life.
     fn argv(&self, pid: u32) -> Option<Vec<String>>;

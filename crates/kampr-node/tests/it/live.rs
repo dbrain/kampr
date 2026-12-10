@@ -8054,22 +8054,35 @@ async fn a_workspace_created_from_the_client_is_a_pane_you_can_type_into() {
     let workspace = ack["id"].as_str().expect("a workspace id").to_string();
     let pane = patch_adding(&mut socket, &workspace, 30).await;
 
-    send(&mut socket, json!({ "t": "watch", "pane": pane })).await;
-    let reset = until_pane(&mut socket, "grid.reset", &pane, 25).await;
-    assert!(
-        reset["rows"].as_u64().unwrap_or(0) > 0,
-        "the new pane arrived with no grid at all: {reset}"
-    );
+    // A shell slow to start has drawn nothing yet, which is a true screen and says nothing about
+    // which rows are served; a second watch repaints from the live emulator (#209).
+    let last_drawn = |reset: &Value| {
+        reset["rows_data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["runs"].as_array().is_some_and(|runs| !runs.is_empty()))
+            .filter_map(|r| r["row"].as_u64())
+            .max()
+    };
+    let mut tries = 0;
+    let (reset, drawn) = loop {
+        send(&mut socket, json!({ "t": "watch", "pane": pane })).await;
+        let reset = until_pane(&mut socket, "grid.reset", &pane, 25).await;
+        assert!(
+            reset["rows"].as_u64().unwrap_or(0) > 0,
+            "the new pane arrived with no grid at all: {reset}"
+        );
+        tries += 1;
+        match last_drawn(&reset) {
+            Some(drawn) => break (reset, Some(drawn)),
+            None if tries < 50 => tokio::time::sleep(Duration::from_millis(200)).await,
+            None => panic!("the shell drew nothing in 10 s: {reset}"),
+        }
+    };
     // A shell that has printed its prompt and nothing else puts every non-blank row at the very
     // top of a 40-row grid, with the caret on the prompt's last line — the shape the phone
     // reported as blank. The prompt is the machine's own, so how many lines it takes is not fixed.
-    let drawn = reset["rows_data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["runs"].as_array().is_some_and(|runs| !runs.is_empty()))
-        .filter_map(|r| r["row"].as_u64())
-        .max();
     assert!(drawn.is_some_and(|last| last < 4), "{reset}");
     assert_eq!(reset["cursor"]["row"].as_u64(), drawn, "{reset}");
 

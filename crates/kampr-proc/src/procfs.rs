@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 /// Linux's table, at a root a test can lay out by hand.
 #[derive(Debug, Clone)]
 pub struct Procfs {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 impl Default for Procfs {
@@ -66,6 +66,10 @@ impl Table for Procfs {
         pids.sort_unstable();
         pids.dedup();
         pids
+    }
+
+    fn parent(&self, pid: u32) -> Option<u32> {
+        self.stat(pid)?.get(1)?.parse().ok().filter(|&p| p > 0)
     }
 
     fn argv(&self, pid: u32) -> Option<Vec<String>> {

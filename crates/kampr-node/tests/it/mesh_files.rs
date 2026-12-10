@@ -50,7 +50,16 @@ impl Herd {
         tweak: impl FnOnce(&mut Config),
         link: impl FnOnce(Sender) -> O,
     ) -> Self {
-        let c = Client::start().await;
+        Self::start_both(role, |_| {}, tweak, link).await
+    }
+
+    pub(crate) async fn start_both<O: Outgoing>(
+        role: Role,
+        hub: impl FnOnce(&mut Config),
+        tweak: impl FnOnce(&mut Config),
+        link: impl FnOnce(Sender) -> O,
+    ) -> Self {
+        let c = Client::start_with(hub).await;
         let state = tempfile::tempdir().expect("a state dir");
         let home = state.path().join("home");
         std::fs::create_dir_all(&home).expect("a home");

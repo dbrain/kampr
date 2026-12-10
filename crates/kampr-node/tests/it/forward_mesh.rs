@@ -1,0 +1,511 @@
+//! A dev server on a peer's loopback, reached through the hub at a host of its own (docs/31): the
+//! real hub router, a real `Peers` link and the peer's real session on the far end.
+
+use crate::mesh_files::Herd;
+use crate::raw::{self, Reply};
+use futures_util::{SinkExt, StreamExt};
+use kampr_auth::Role;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+
+const DOMAIN: &str = "kampr.test";
+const GATE: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
+
+const BIG: usize = 3 * 1024 * 1024 + 17;
+
+/// Answers every request with what it was sent, `/big` with BIG bytes, and echoes a WebSocket.
+async fn dev_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream));
+        }
+    });
+    port
+}
+
+async fn answer(stream: TcpStream) {
+    let mut peeked = vec![0u8; 8192];
+    let head = loop {
+        let Ok(n) = stream.peek(&mut peeked).await else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&peeked[..n]).to_string();
+        if text.contains("\r\n\r\n") || n == 0 {
+            break text;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    };
+    if head.to_ascii_lowercase().contains("upgrade: websocket") {
+        let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+            return;
+        };
+        while let Some(Ok(message)) = ws.next().await {
+            if let Message::Text(text) = message {
+                let _ = ws.send(Message::text(format!("echo {text}"))).await;
+            }
+        }
+        return;
+    }
+    let mut stream = stream;
+    let mut raw = vec![0u8; head.find("\r\n\r\n").map_or(0, |at| at + 4)];
+    let _ = stream.read_exact(&mut raw).await;
+    let mut lines = head.lines();
+    let path = lines
+        .next()
+        .unwrap_or_default()
+        .split(' ')
+        .nth(1)
+        .unwrap_or_default()
+        .to_string();
+    let header = |name: &str| {
+        head.lines().find_map(|l| {
+            l.split_once(':')
+                .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.trim().to_string())
+        })
+    };
+    let body = match path.as_str() {
+        "/big" => crate::streaming::pattern(BIG),
+        "/moved" => Vec::new(),
+        _ => json!({ "path": path, "host": header("host"), "origin": header("origin"), "cookie": header("cookie"), "forwarded_host": header("x-forwarded-host") }).to_string().into_bytes(),
+    };
+    let port = stream.local_addr().map(|a| a.port()).unwrap_or_default();
+    let status = if path == "/moved" {
+        format!("302 Found\r\nLocation: http://localhost:{port}/next")
+    } else {
+        "200 OK".to_string()
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(reply.as_bytes()).await;
+    let _ = stream.write_all(&body).await;
+}
+
+/// A dev server started with `--https`: a certificate of its own for `localhost`, signed by nobody.
+async fn tls_dev_server() -> u16 {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("a certificate");
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports TLS 1.2 and 1.3")
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .expect("a server config");
+    let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls) = acceptor.accept(stream).await else {
+                    return;
+                };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    match tls.read(&mut byte).await {
+                        Ok(1) => head.push(byte[0]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+                let origin = head.lines().find_map(|l| {
+                    l.split_once(':')
+                        .filter(|(n, _)| n.eq_ignore_ascii_case("origin"))
+                        .map(|(_, v)| v.trim().to_string())
+                });
+                let body = json!({ "path": path, "tls": true, "origin": origin }).to_string();
+                let status = match path.as_str() {
+                    "/moved" => format!("302 Found\r\nLocation: https://localhost:{port}/next"),
+                    _ => "200 OK".to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tls.write_all(reply.as_bytes()).await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    port
+}
+
+fn hub_config(config: &mut kampr_node::Config) {
+    config.forward.domain = Some(DOMAIN.into());
+    std::fs::create_dir_all(&config.config_dir).expect("a config dir");
+    std::fs::write(std::path::Path::new(&config.config_dir).join("gate"), GATE).expect("a gate");
+}
+
+async fn herd() -> Herd {
+    Herd::start_both(Role::Full, hub_config, |_| {}, |out| out).await
+}
+
+/// One request at the hub's own socket, naming `host` the way a proxy in front of it would.
+async fn at(
+    herd: &Herd,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Reply {
+    let mut stream = TcpStream::connect(herd.c.h.origin.trim_start_matches("http://"))
+        .await
+        .expect("connect");
+    let extra: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.expect("read");
+    raw::parse(&raw)
+}
+
+async fn mint(herd: &Herd, token: &str, node: &str, port: u16) -> Reply {
+    let bearer = format!("Bearer {token}");
+    raw::send(
+        &herd.c.h.origin,
+        "POST",
+        "/api/forward",
+        &[("Authorization", &bearer), ("Content-Type", "application/json")],
+        json!({ "node": node, "port": port }).to_string().as_bytes(),
+    )
+    .await
+}
+
+struct Opened {
+    host: String,
+    cookie: String,
+}
+
+/// Mints a forward and walks the URL it names the way a browser would, after Caddy has taken the
+/// gate tail off.
+async fn open(herd: &Herd, token: &str, node: &str, port: u16) -> Opened {
+    let minted = mint(herd, token, node, port).await;
+    assert_eq!(minted.status, 200, "{}", minted.text());
+    let url = minted.json()["url"].as_str().expect("a url").to_string();
+    let rest = url.strip_prefix("http://").expect("the origin's scheme");
+    let (authority, path) = rest.split_once('/').expect("a path");
+    let host = authority.split(':').next().expect("a host").to_string();
+    let gated = format!("_gate/{GATE}/");
+    let path = path
+        .strip_prefix(&gated)
+        .unwrap_or_else(|| panic!("the gate tail leads: {url}"));
+    let landed = at(herd, &host, "GET", &format!("/{path}"), &[], "").await;
+    assert_eq!(landed.status, 303, "{}", landed.text());
+    assert_eq!(landed.header("location"), Some("/"));
+    let set = landed.header("set-cookie").expect("a session cookie").to_string();
+    for attribute in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
+        assert!(set.contains(attribute), "{set}");
+    }
+    assert!(!set.to_ascii_lowercase().contains("domain="), "host-only: {set}");
+    Opened {
+        host,
+        cookie: set.split(';').next().expect("a pair").to_string(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peers_loopback_port_answers_at_its_own_host_through_the_hub() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let opened = open(&herd, &token, &herd.peer_id(), port).await;
+    assert_eq!(opened.host, format!("{port}-peer.{DOMAIN}"));
+
+    let cookies = format!("theirs=1; {}", opened.cookie);
+    let reply = at(
+        &herd,
+        &opened.host,
+        "GET",
+        "/api/node?x=1",
+        &[
+            ("Cookie", &cookies),
+            ("Origin", &format!("https://{}", opened.host)),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let seen = reply.json();
+    assert_eq!(
+        seen["path"], "/api/node?x=1",
+        "a forward host never reaches Kampr's own routes: {seen}"
+    );
+    assert_eq!(seen["host"], format!("localhost:{port}"));
+    assert_eq!(seen["origin"], format!("http://localhost:{port}"));
+    assert_eq!(seen["forwarded_host"], opened.host.as_str());
+    assert_eq!(
+        seen["cookie"], "theirs=1",
+        "the session cookie stays on the hub: {seen}"
+    );
+    assert!(
+        reply.header("content-security-policy").is_none(),
+        "Kampr's CSP is not the dev server's"
+    );
+
+    let big = at(
+        &herd,
+        &opened.host,
+        "GET",
+        "/big",
+        &[("Cookie", &opened.cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(big.status, 200);
+    assert!(
+        big.body == crate::streaming::pattern(BIG),
+        "{} bytes came back",
+        big.body.len()
+    );
+
+    let moved = at(
+        &herd,
+        &opened.host,
+        "GET",
+        "/moved",
+        &[("Cookie", &opened.cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(moved.header("location"), Some("/next"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_server_that_speaks_https_is_reached_over_tls() {
+    let herd = herd().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let hub = herd.c.h.node.node_id().to_string();
+    for node in [herd.peer_id(), hub] {
+        let port = tls_dev_server().await;
+        let opened = open(&herd, &token, &node, port).await;
+        for _ in 0..2 {
+            let reply = at(
+                &herd,
+                &opened.host,
+                "GET",
+                "/page",
+                &[
+                    ("Cookie", &opened.cookie),
+                    ("Origin", &format!("https://{}", opened.host)),
+                ],
+                "",
+            )
+            .await;
+            assert_eq!(reply.status, 200, "{node}: {}", reply.text());
+            let seen = reply.json();
+            assert_eq!(seen["tls"], true, "{seen}");
+            assert_eq!(seen["path"], "/page");
+            assert_eq!(seen["origin"], format!("https://localhost:{port}"));
+        }
+        let moved = at(
+            &herd,
+            &opened.host,
+            "GET",
+            "/moved",
+            &[("Cookie", &opened.cookie)],
+            "",
+        )
+        .await;
+        assert_eq!(moved.header("location"), Some("/next"), "{node}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_websocket_crosses_a_forward_both_ways() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let opened = open(&herd, &token, &herd.peer_id(), port).await;
+    let stream = TcpStream::connect(herd.c.h.origin.trim_start_matches("http://"))
+        .await
+        .expect("connect");
+    let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        format!("ws://{}/hmr", opened.host),
+    )
+    .unwrap();
+    request
+        .headers_mut()
+        .insert("cookie", opened.cookie.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::client_async(request, stream)
+        .await
+        .expect("an upgrade through the forward");
+    for word in ["one", "two"] {
+        ws.send(Message::text(word)).await.expect("sent");
+        let back = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
+            .await
+            .expect("an answer")
+            .expect("open")
+            .expect("a frame");
+        assert_eq!(back.into_text().expect("text").as_str(), format!("echo {word}"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hubs_own_port_is_forwarded_without_a_link() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let hub = herd.c.h.node.node_id().to_string();
+    let opened = open(&herd, &token, &hub, port).await;
+    let reply = at(
+        &herd,
+        &opened.host,
+        "GET",
+        "/here",
+        &[("Cookie", &opened.cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(reply.json()["path"], "/here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_crosses_without_a_session_and_a_ticket_opens_once() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let host = format!("{port}-peer.{DOMAIN}");
+    let bare = at(&herd, &host, "GET", "/", &[], "").await;
+    assert_eq!(bare.status, 401, "{}", bare.text());
+    let forged = at(&herd, &host, "GET", "/", &[("Cookie", "kampr_fwd=forged")], "").await;
+    assert_eq!(forged.status, 401);
+
+    let url = mint(&herd, &token, &herd.peer_id(), port).await.json()["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let open_path = url
+        .split_once(&format!("_gate/{GATE}"))
+        .expect("a tail")
+        .1
+        .to_string();
+    let elsewhere = at(
+        &herd,
+        &format!("{}-peer.{DOMAIN}", port.wrapping_add(1)),
+        "GET",
+        &open_path,
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(
+        elsewhere.status, 401,
+        "a ticket opens only the host it was minted for"
+    );
+    let first = at(&herd, &host, "GET", &open_path, &[], "").await;
+    assert_eq!(first.status, 401, "a ticket tried on the wrong host is spent");
+
+    let url = mint(&herd, &token, &herd.peer_id(), port).await.json()["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let open_path = url
+        .split_once(&format!("_gate/{GATE}"))
+        .expect("a tail")
+        .1
+        .to_string();
+    assert_eq!(at(&herd, &host, "GET", &open_path, &[], "").await.status, 303);
+    assert_eq!(
+        at(&herd, &host, "GET", &open_path, &[], "").await.status,
+        401,
+        "one shot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoking_the_device_ends_its_forward_on_the_next_request() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let opened = open(&herd, &token, &herd.peer_id(), port).await;
+    assert_eq!(
+        at(&herd, &opened.host, "GET", "/", &[("Cookie", &opened.cookie)], "")
+            .await
+            .status,
+        200
+    );
+    assert!(
+        herd.c
+            .h
+            .node
+            .auth
+            .store()
+            .revoke_token(&token, kampr_auth::now())
+            .await
+            .expect("revoked")
+    );
+    assert_eq!(
+        at(&herd, &opened.host, "GET", "/", &[("Cookie", &opened.cookie)], "")
+            .await
+            .status,
+        401
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn minting_refuses_what_it_cannot_honour() {
+    let herd = herd().await;
+    let port = dev_server().await;
+    let full = herd.c.h.token_for(Role::Full).await;
+    let readonly = herd.c.h.token_for(Role::Readonly).await;
+    let cases: [(&str, &str, u16, u16); 4] = [
+        ("read-only device", &readonly, port, 403),
+        ("unknown node", &full, port, 404),
+        ("port zero", &full, 0, 400),
+        ("a peer's port", &full, port, 200),
+    ];
+    for (name, token, port, status) in cases {
+        let node = if name == "unknown node" {
+            "01NOSUCHNODE".to_string()
+        } else {
+            herd.peer_id()
+        };
+        let reply = mint(&herd, token, &node, port).await;
+        assert_eq!(reply.status, status, "{name}: {}", reply.text());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_with_no_forward_domain_mints_nothing() {
+    let herd = Herd::start_both(Role::Full, |_| {}, |_| {}, |out| out).await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    assert_eq!(mint(&herd, &token, &herd.peer_id(), 5173).await.status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_nothing_listens_on_is_a_bad_gateway() {
+    let herd = herd().await;
+    let free = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let token = herd.c.h.token_for(Role::Full).await;
+    let opened = open(&herd, &token, &herd.peer_id(), free).await;
+    let reply = at(&herd, &opened.host, "GET", "/", &[("Cookie", &opened.cookie)], "").await;
+    assert_eq!(reply.status, 502, "{}", reply.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_says_the_hub_serves_forwards() {
+    let herd = herd().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let mut client = crate::paste_mesh::connect_at(&herd, token, "/ws").await;
+    let hello: Value = client.reply("hello").await;
+    assert_eq!(hello["caps"]["forward"], true, "{hello}");
+}

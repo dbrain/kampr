@@ -156,6 +156,8 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "parent": "01J...",         // ABSENT unless a host adopted this node into a container, or runs it over ssh
                "via": "ssh",               // how that parent reaches it; ABSENT for a container
                "order": 0,                 // ABSENT until somebody placed it — see "The machines' order"
+               "addrs": ["192.168.1.6"],   // ABSENT from an older node and before its first scan — see "Ports and addresses"
+               "ports": [ { "port": 5173, "pid": 4242, "command": "node" } ],   // likewise; pid and command ABSENT where unreadable
                "detail": "…" } ],   // ABSENT when the node is up — see below
   "panes": [ { "id": "01J.../w3:p2", "node_id": "01J...",
                "workspace_id": "01J.../w3", "tab_id": "01J.../w3:t1",  // node-qualified, usable as `at`
@@ -183,6 +185,7 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                               "title": "US East", "msg": "Pushing image" } ],   // ABSENT unless more than a root record
                "program_progress": 40,               // ABSENT unless the record the status folds to is working with a progress
                "tags": ["deploy", "db.v2"],          // ABSENT when the pane has none — see "Session history"
+               "ports": [5173],                      // ABSENT when none of the node's ports are this pane's — see "Ports and addresses"
                "tile": { "group": "01J.../w3:t1",    // ABSENT on a pane in no tree — see "Tiles"
                          "path": [ { "split": "right", "ratio": 600, "second": true },
                                    { "split": "down",  "ratio": 300 } ] },
@@ -201,6 +204,15 @@ patch. A lone native session, and a pane from an older node, carry none.
 `herd.patch` carries the same shapes under `added` / `changed` / `removed_ids`, **for nodes as
 well as panes**. A herd going away is a node flipping to `online: false`, so a patch that only
 ever carried panes left an outage invisible.
+
+**Ports and addresses** ([docs/31](./31-forwarded-ports.md) §5). A node scans its machine every
+3 s and republishes only on a change. `ports` lists the TCP ports in `LISTEN` on a loopback or
+wildcard address, one per port, with the owning `pid` and its `command` where the node can read
+them (on Linux, only its own user's processes). `addrs` lists the machine's IP addresses other than
+loopback and link-local. A pane's `ports` are those whose process is in the pane's tree: the
+process itself or one of its ancestors is one of the pane's. Only a node's own entries carry
+them; a hub relays a peer's as the peer sent them, and every named herdr session on one machine
+reports the same machine-wide lists.
 
 **A node is a herdr server, not a machine.** Every named session on a host is a separate herdr
 server with its own socket (probe #49), so each is its own node: the configured session keeps the
@@ -1131,6 +1143,58 @@ hub  → peer  { "t":"up.stop",  "rid":9 }               // the client went: dis
   it.
 - **`caps.upload`** on a peer's `hello` says the build answers `up.open`. A hub never asks one that
   does not; the upload is then `404`.
+
+### Forwarded ports: `POST /api/forward`, forward hosts and `fwd.*`
+
+[docs/31](./31-forwarded-ports.md). A client asks the node it is connected to for a forward, and the
+node answers with a URL to open in a browser:
+
+```
+POST /api/forward   Authorization: Bearer <token>
+{ "node": "01JPEER", "port": 5173 }        // a node or pane id from the herd
+200 { "url": "https://5173-threnody.kampr.oldug.com/_gate/<secret>/_kampr/open?t=<ticket>",
+      "host": "5173-threnody.kampr.oldug.com" }
+```
+
+`403` is a device that may not write, `404` a machine the herd does not hold, `409` a node with no
+forward domain, and `400` port 0. The `/_gate/<secret>` part is present only when the node keeps a
+gate secret (`kampr gate`). Open the URL as it is: the ticket in it is single-use, expires in 60 s,
+and opens only that host.
+
+**`caps.forward`** on a client's `hello` says the node mints forwards. With it absent, a client
+shows no port chips and opens `localhost` links as they are.
+
+A **forward host** is `<port>-<machine>.<domain>`. The node routes on `Host` before any of its own
+routes, so a forward host never reaches `/ws`, `/api` or the static app:
+
+- `GET /_kampr/open?t=<ticket>` redeems the ticket, sets `kampr_fwd` (host-only,
+  `Secure; HttpOnly; SameSite=Lax`) and answers `303` to `/`.
+- Any other request carrying a live `kampr_fwd` is proxied to the dev server. The device behind
+  the session is re-read on every request, so after a revoke or a demotion the next one is `401`.
+- With no session, `401`. When nothing listens on the port, `502`.
+
+On the mesh link a forward is a byte stream, the `att.*` lane in both directions at once:
+
+```
+hub  → peer  { "t":"fwd.open", "rid":4, "node":"01JPEER", "port":5173, "window":4 }
+peer → hub   { "t":"fwd.ok",   "rid":4 }                      // connected; send up to 4 chunks
+peer → hub   { "t":"fwd.error","rid":4, "code":"refused" }    // read_only, busy, not_found
+either       { "t":"fwd.data", "rid":4, "b64":"…" }           // ≤ 64 KiB decoded, only against credit
+either       { "t":"fwd.more", "rid":4, "n":1 }               // one per chunk written on
+either       { "t":"fwd.end",  "rid":4 }                      // this side sends no more (half-close)
+either       { "t":"fwd.stop", "rid":4 }                      // abort
+```
+
+- **The peer gates `fwd.open` on the hub's own device row**, re-read like every writing verb.
+- `node` is the machine that owns the port. A peer that is not it relays the stream to the node
+  further down that is.
+- **`fwd.data` and `fwd.end` ride the bulk lane, and in that order.** Terminal frames overtake
+  both. An `fwd.end` sent on the ordinary lane would overtake the last chunk and cut the response
+  short.
+- A peer carries at most 64 streams towards its hub and answers `busy` past that. The hub queues
+  its own requests at 32 per link, so a page that loads hundreds of modules waits instead of
+  failing.
+- **`caps.forward`** on a peer's `hello` to its hub says the build answers `fwd.open`.
 
 A `tool` block's `state` is `running` | `done` | **`error`**. A tool turn is **revised in place** when
 its result lands: match by turn id and replace, never append, or every tool renders twice.

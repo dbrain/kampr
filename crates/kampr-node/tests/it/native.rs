@@ -27,6 +27,7 @@ mod hooks;
 mod modes;
 mod ops_held;
 mod paste;
+mod ports;
 mod put_back;
 mod reboot;
 mod reflow;

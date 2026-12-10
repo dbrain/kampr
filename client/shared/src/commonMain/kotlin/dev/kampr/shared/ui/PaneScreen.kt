@@ -388,6 +388,7 @@ fun PaneScreenMobile(
                 PaneManageAction(pane.id, target = LANDSCAPE_TOUCH)
             }
             TabStrip(tab, pane.id, onTab, onSideBySide = null, Modifier.absolutePadding(left = safe.left, right = safe.right), onMap)
+            PortStrip(info, Modifier.absolutePadding(left = safe.left, right = safe.right))
             gone?.let { GoneStrip(it, Modifier.fillMaxWidth()) }
         }
 
@@ -564,6 +565,7 @@ fun PaneScreenDesktop(
             ) {
                 KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.asHeading(), maxLines = 1)
                 paneStatuses(pane, info, readOnly, gone, shown) { programsOpen = true }.forEach { it.draw() }
+                PortChips(info)
                 Box(Modifier.weight(1f))
                 if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
                 if (info.switches) {
