@@ -12,9 +12,13 @@ fn listed(node: &Value, port: u16) -> Option<Value> {
 }
 
 /// A port a dev server would pick: free, and below the range the kernel hands out for port 0.
+/// Each call starts past the last one's, because a port found free here is only taken once the
+/// server it is for has started, and `cargo test` runs these side by side in one process.
 fn chosen_port() -> u16 {
+    static TAKEN: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     let ephemeral = kampr_proc::ephemeral_ports();
     let from = 20000 + (std::process::id() % 5000) as u16;
+    let from = from + TAKEN.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
     (from..*ephemeral.start())
         .find(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
         .expect("a free port below the ephemeral range")
@@ -29,10 +33,18 @@ impl Drop for Server {
     }
 }
 
+/// Not `http.server`: on a macOS CI runner it took about 30 s from starting to listening, twice
+/// the wait a test gives it.
+fn listener(port: u16) -> String {
+    format!(
+        "import socket, time; s = socket.socket(); s.bind(('127.0.0.1', {port})); s.listen(); time.sleep(600)"
+    )
+}
+
 fn python_server(port: u16) -> Server {
     Server(
         std::process::Command::new("python3")
-            .args(["-m", "http.server", &port.to_string(), "--bind", "127.0.0.1"])
+            .args(["-c", &listener(port)])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -74,7 +86,7 @@ async fn a_server_started_in_a_session_is_a_port_on_that_pane() {
     let port = chosen_port();
     let h = Harness::start().await;
     let mut client = h.client().await;
-    let serve = format!("python3 -m http.server {port} --bind 127.0.0.1; :");
+    let serve = format!("python3 -c \"{}\"; :", listener(port));
     let id = client.create(&["sh", "-c", &serve], json!({})).await;
     let pane = client
         .pane(&id, |p| p["ports"].as_array().is_some_and(|a| !a.is_empty()))
