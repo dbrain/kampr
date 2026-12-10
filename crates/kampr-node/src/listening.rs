@@ -2,7 +2,7 @@
 
 use kampr_core::wire::ListenPort;
 use kampr_proc::{Listener, Table};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -40,6 +40,7 @@ impl Listening {
                     port: l.port,
                     pid: l.pid,
                     command: l.pid.and_then(|pid| table.name(pid)),
+                    web: None,
                 })
                 .collect(),
             lineage: listeners
@@ -60,6 +61,35 @@ impl Listening {
             .collect();
         (!ports.is_empty()).then_some(ports)
     }
+}
+
+/// What each listener answered when asked, by port and the process holding it: a server restarted
+/// in its place is asked again. A port that does not speak HTTP stays on the machine's list, for an
+/// agent that wants the database, but is no pane's: a pane's ports are what a chip opens.
+pub type Asked = HashMap<(u16, Option<u32>), Option<bool>>;
+
+pub async fn judged(mut scan: Listening, asked: &mut Asked) -> Listening {
+    asked.retain(|key, _| scan.ports.iter().any(|p| (p.port, p.pid) == *key));
+    let fresh: Vec<(u16, Option<u32>)> = scan
+        .ports
+        .iter()
+        .map(|p| (p.port, p.pid))
+        .filter(|key| !asked.contains_key(key))
+        .collect();
+    let answers =
+        futures_util::future::join_all(fresh.iter().map(|(port, _)| crate::forward::web::web(*port))).await;
+    asked.extend(fresh.into_iter().zip(answers));
+    for port in &mut scan.ports {
+        port.web = asked.get(&(port.port, port.pid)).copied().flatten();
+    }
+    let other: HashSet<u16> = scan
+        .ports
+        .iter()
+        .filter(|p| p.web == Some(false))
+        .map(|p| p.port)
+        .collect();
+    scan.lineage.retain(|(port, _)| !other.contains(port));
+    scan
 }
 
 /// A dev server listens where somebody told it to. What binds port 0 (an agent's MCP socket, a
@@ -87,6 +117,7 @@ pub fn watch() -> (Scans, JoinHandle<()>) {
     let (found, scans) = watch::channel(None);
     let task = tokio::spawn(async move {
         let mut key = None;
+        let mut asked = Asked::new();
         loop {
             let known = key.take();
             let read = tokio::task::spawn_blocking(move || {
@@ -103,7 +134,7 @@ pub fn watch() -> (Scans, JoinHandle<()>) {
             };
             key = fresh;
             let now = match full {
-                Some(full) => Some(full),
+                Some(full) => Some(judged(full, &mut asked).await),
                 None => found.borrow().as_deref().map(|held: &Listening| Listening {
                     addrs: addrs.iter().map(ToString::to_string).collect(),
                     ..held.clone()

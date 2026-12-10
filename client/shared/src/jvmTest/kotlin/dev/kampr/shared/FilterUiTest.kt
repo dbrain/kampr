@@ -180,10 +180,16 @@ class FilterUiTest {
     @Test
     fun aQueryThatIsATermOffersItForNowAndForGood() {
         val cases = listOf(
-            "@lap" to listOf("Focus on lap" to PaletteTarget.Focus(term("@lap"))),
+            "@lap" to listOf("Focus on lap" to PaletteTarget.Focus(listOf(term("@lap")))),
+            "@lap @hub" to listOf("Focus on lap or hub" to PaletteTarget.Focus(listOf(term("@lap"), term("@hub")))),
+            "@lap #deploy" to listOf("Focus on lap and #deploy" to PaletteTarget.Focus(listOf(term("@lap"), term("#deploy")))),
+            "-@lap -@hub" to listOf(
+                "Hide lap or hub for now" to PaletteTarget.Focus(listOf(term("-@lap"), term("-@hub"))),
+                "Always hide lap or hub" to PaletteTarget.Stand(listOf(term("-@lap"), term("-@hub"))),
+            ),
             "-is:agent" to listOf(
-                "Hide agent runs for now" to PaletteTarget.Focus(term("-is:agent")),
-                "Always hide agent runs" to PaletteTarget.Stand(term("-is:agent")),
+                "Hide agent runs for now" to PaletteTarget.Focus(listOf(term("-is:agent"))),
+                "Always hide agent runs" to PaletteTarget.Stand(listOf(term("-is:agent"))),
             ),
         )
         for ((query, offered) in cases) {

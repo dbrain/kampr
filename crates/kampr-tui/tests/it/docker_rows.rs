@@ -845,7 +845,7 @@ fn an_idle_agent_shell_is_neither_running_nor_asking() {
         let clauses = kampr_tui::filter::parse(word).expect("a filter");
         let subject = kampr_tui::filter::Subject::Pane {
             entry,
-            machine: "front",
+            machine: kampr_tui::filter::Machine::named("front"),
         };
         assert!(!kampr_tui::filter::admits(&clauses, &subject), "{word}");
     }

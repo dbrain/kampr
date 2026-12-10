@@ -83,7 +83,7 @@ class HistoryAppTest {
         delay(150)
         assertEquals(emptyList(), sent(node, "history.list"), "nothing asks for the archive before is:ended")
 
-        app.filtering.focus(parseTerm("is:ended")!!)
+        app.filtering.focus(listOf(parseTerm("is:ended")!!))
         answerHistory(node, entry("B", 1_765_260_100), entry("A", 1_765_260_000), entry("C", 1_765_260_200))
         until("the archive") { app.filtering.listed(app.store.herd.value).groups().any { it.panes.size == 3 } }
         delay(150)
@@ -96,7 +96,7 @@ class HistoryAppTest {
     fun aMachineIsAskedAgainOnceOneOfItsSessionsHasEnded() = live { app, node ->
         node.push(herd(native("X")))
         until("the herd") { app.store.herd.value.panes.isNotEmpty() }
-        app.filtering.focus(parseTerm("is:ended")!!)
+        app.filtering.focus(listOf(parseTerm("is:ended")!!))
         until("the ask") { sent(node, "history.list").size == 1 }
         node.push(herd(native("X"), native("Y")))
         delay(200)
@@ -109,8 +109,8 @@ class HistoryAppTest {
     fun aFocusOnAnotherMachineAsksNothingOfThisOne() = live { app, node ->
         node.push(herd(peerOps = OFFERS))
         until("the herd") { app.store.herd.value.known }
-        app.filtering.focus(parseTerm("@peer")!!)
-        app.filtering.focus(parseTerm("is:ended")!!)
+        app.filtering.focus(listOf(parseTerm("@peer")!!))
+        app.filtering.focus(listOf(parseTerm("is:ended")!!))
         until("the ask") { sent(node, "history.list").isNotEmpty() }
         delay(150)
         assertEquals(listOf(PEER), sent(node, "history.list").map { it.text("node") })
@@ -122,7 +122,7 @@ class HistoryAppTest {
     fun anArchivedSessionOpensAndStaysOpen() = live(compact = true) { app, node ->
         node.push(herd())
         until("the herd") { app.store.herd.value.known }
-        app.filtering.focus(parseTerm("is:ended")!!)
+        app.filtering.focus(listOf(parseTerm("is:ended")!!))
         answerHistory(node, entry("A", 1_765_260_000, "cargo test"))
         until("the archive") { app.store.paneInfo("$HUB/n:A") != null }
         app.openPane("$HUB/n:A")
@@ -210,8 +210,8 @@ class HistoryAppTest {
     fun theFiltersOutliveTheAppThatSetThem() {
         val prefs = MemoryPrefs()
         live(prefs) { app, _ ->
-            app.filtering.stand(parseTerm("-is:agent")!!)
-            app.filtering.focus(parseTerm("@hub")!!)
+            app.filtering.stand(listOf(parseTerm("-is:agent")!!))
+            app.filtering.focus(listOf(parseTerm("@hub")!!))
         }
         live(prefs) { app, _ ->
             assertEquals(listOf("-is:agent"), app.filtering.filters.standing.map { it.text })

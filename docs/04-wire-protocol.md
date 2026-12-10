@@ -59,6 +59,7 @@ hostname would buy (findings §3.7).
             "pane.grow": true,     // `pane.size` takes `grow`; a client sends none to a node without it
             "paste.chunk": true,   // a `paste` may come as `paste.open` and chunks
             "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
+            "herd.tags": true,     // it takes the `herd.tags` op; a client offers no machine tags without it
             "reflow": true,        // a hub may relay a reflowed watch as a view; see "Relay, and backpressure per hop"
             "docker": true },      // ABSENT without a docker source; see "Docker containers"
   "device": { "id": "01J...", "name": "pixel", "expires_at": 1788000000 },
@@ -111,6 +112,16 @@ sender may never have seen it: a link that has not been up since the hub started
 change reaches every client as a `herd.patch` of the nodes that moved. A client dialling a peer
 directly sees that peer's order.
 
+**Machine tags** ([docs/30](./30-history-and-filters.md) §4) are the hub's in the same way:
+
+```jsonc
+{ "t":"manage", "op":"herd.tags", "node":"01JB…", "tags":["work","gpu"] }   // replaces; [] clears
+```
+
+`node` names the machine tagged and is never routed to. Tags follow `pane.tags`' grammar; a
+missing `node` or a bad tag is `bad_request`. The hub stamps them on `NodeEntry.tags` and clears
+whatever a peer claimed for itself.
+
 ### `role` — this device's role changed mid-connection
 
 ```jsonc
@@ -157,7 +168,8 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "via": "ssh",               // how that parent reaches it; ABSENT for a container
                "order": 0,                 // ABSENT until somebody placed it — see "The machines' order"
                "addrs": ["192.168.1.6"],   // ABSENT from an older node and before its first scan — see "Ports and addresses"
-               "ports": [ { "port": 5173, "pid": 4242, "command": "node" } ],   // likewise; pid and command ABSENT where unreadable
+               "ports": [ { "port": 5173, "pid": 4242, "command": "node", "web": true } ],   // likewise; pid and command ABSENT where unreadable, web until asked
+               "tags": ["work"],           // ABSENT when none — see "The machines' order"
                "detail": "…" } ],   // ABSENT when the node is up — see below
   "panes": [ { "id": "01J.../w3:p2", "node_id": "01J...",
                "workspace_id": "01J.../w3", "tab_id": "01J.../w3:t1",  // node-qualified, usable as `at`
@@ -213,6 +225,9 @@ loopback and link-local. A pane's `ports` are those whose process is in the pane
 process itself or one of its ancestors is one of the pane's. Only a node's own entries carry
 them; a hub relays a peer's as the peer sent them, and every named herdr session on one machine
 reports the same machine-wide lists.
+Each port is asked a plain `HEAD /` once per process holding it: `web: true` answered HTTP or
+TLS, `web: false` answered something else (a database, ssh) and is no pane's, and an absent `web`
+has not answered yet.
 
 **A node is a herdr server, not a machine.** Every named session on a host is a separate herdr
 server with its own socket (probe #49), so each is its own node: the configured session keeps the
@@ -3009,7 +3024,7 @@ herd does not serve — and each carries the `rid` it was sent with. A refusal t
 frames and `ping` do not wait for an ack. `pane.size` and `pane.clear` are answered
 before anything sent after them is read, because what follows is ordered against them: a release names the
 lease the claim before it took, and keys typed after a clear land on the cleared screen. So are the ops
-that are only this node's own files: the fleet book's, `herd.order` and `claude.hooks.*`.
+that are only this node's own files: the fleet book's, `herd.order`, `herd.tags` and `claude.hooks.*`.
 
 Every other op of one socket runs in the order it was sent, one at a time, in one of four lines: the
 `layout.*` ops, the `docker.start`, `stop`, `restart` and `remove` ops, `docker.kill`, which a stop that is

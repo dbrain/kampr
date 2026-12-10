@@ -6,6 +6,7 @@ mod passes;
 pub mod peer;
 mod proxy;
 mod tls;
+pub mod web;
 
 use crate::http::{Authenticated, refuse};
 use crate::state::Node;

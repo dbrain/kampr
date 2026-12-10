@@ -215,7 +215,9 @@ fn node() -> NodeEntry {
             port: 5173,
             pid: Some(4242),
             command: Some("node".into()),
+            web: Some(true),
         }]),
+        tags: vec!["work".into()],
     }
 }
 

@@ -288,6 +288,12 @@ sealed interface ManageOp {
         override val op: String get() = "herd.order"
     }
 
+    // The hub's own as well: `node` names the machine tagged, and is never routed to. An empty
+    // list clears them.
+    data class HerdTags(val node: String, val tags: List<String>) : ManageOp {
+        override val op: String get() = "herd.tags"
+    }
+
     // A session Kampr keeps itself, with no herdr behind it (docs/17). `node` routes it the way it
     // routes every other create, because `at` is only sent with `desk`; a null `command` with no
     // `args` is the host's login shell.
@@ -616,6 +622,11 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
         is ManageOp.FleetDrop -> put("entry", entry)
 
         is ManageOp.HerdOrder -> put("nodes", buildJsonArray { nodes.forEach { add(JsonPrimitive(it)) } })
+
+        is ManageOp.HerdTags -> {
+            put("node", node)
+            put("tags", strings(tags))
+        }
 
         is ManageOp.NativeCreate -> {
             put("node", node)

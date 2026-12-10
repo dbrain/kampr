@@ -17,7 +17,7 @@ import dev.kampr.shared.model.SearchPrefs
 import dev.kampr.shared.model.TermKind
 import dev.kampr.shared.model.filtered
 import dev.kampr.shared.model.paneTitle
-import dev.kampr.shared.model.parseTerm
+import dev.kampr.shared.model.parseTerms
 import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.NodeInfo
@@ -80,15 +80,15 @@ class Filtering(
 
     override fun listed(herd: Herd): Herd = herd.filtered(filters.active, history.ended)
 
-    fun focus(term: FilterTerm) = keep(filters.focusOn(term))
+    fun focus(terms: List<FilterTerm>) = keep(filters.focusOn(terms))
 
-    fun stand(term: FilterTerm) = keep(filters.stand(term))
+    fun stand(terms: List<FilterTerm>) = keep(filters.stand(terms))
 
     override fun drop(term: FilterTerm, standing: Boolean) = keep(filters.drop(term, standing))
 
     override fun clearFocus() = keep(filters.clearFocus())
 
-    override fun focusMachine(node: NodeInfo) = focus(FilterTerm(TermKind.Machine, node.name))
+    override fun focusMachine(node: NodeInfo) = focus(listOf(FilterTerm(TermKind.Machine, node.name)))
 
     private fun keep(next: Filters) {
         filters = next
@@ -101,7 +101,7 @@ class Filtering(
     fun herd(herd: Herd) {
         val active = filters.active
         if (!active.wantsEnded || store.status.value !is ConnectionStatus.Live) return history.stop()
-        history.want(herd.nodes.filter { active.admitsMachine(it.name) }, herd.panes)
+        history.want(herd.nodes.filter { active.admitsMachine(it.name, it.tags) }, herd.panes)
     }
 
     fun disconnected() {
@@ -125,7 +125,7 @@ class Filtering(
     // A filter term or a command is not text anybody printed.
     override fun typed(query: String) {
         val text = query.trim()
-        if (text.startsWith(COMMAND_PREFIX) || parseTerm(text) != null) return output.clear()
+        if (text.startsWith(COMMAND_PREFIX) || parseTerms(text) != null) return output.clear()
         output.type(text, store.herd.value.nodes, search)
     }
 

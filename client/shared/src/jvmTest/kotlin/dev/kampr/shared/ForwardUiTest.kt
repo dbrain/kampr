@@ -9,10 +9,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.ConnectionStatus
@@ -54,7 +56,7 @@ private fun hello(forward: Boolean) = """{"t":"hello","protocol":1,"node_id":"01
 
 private const val HERD_FRAME =
     """{"t":"herd","nodes":[{"id":"01JA","name":"comingclean","kind":"local"},""" +
-        """{"id":"01JB","name":"haymaker","kind":"peer","addrs":["192.168.1.9"],"ports":[{"port":5173,"pid":7,"command":"vite"}]}],""" +
+        """{"id":"01JB","name":"haymaker","kind":"peer","addrs":["192.168.1.9"],"ports":[{"port":5173,"pid":7,"command":"vite","web":true},{"port":5432,"pid":8,"command":"postgres","web":false}]}],""" +
         """"panes":[{"id":"$PEER_PANE","node_id":"01JB","workspace":"web","ports":[5173]},""" +
         """{"id":"$LOCAL_PANE","node_id":"01JA","workspace":"kampr","ports":[8790]}]}"""
 
@@ -155,14 +157,36 @@ class ForwardUiTest {
     }
 
     @Test
-    fun theMachineMenuListsWhatListensThereWithItsCommandAndTheMachinesAddresses() = withApp { _, node, browser ->
+    fun theMachineMenuKeepsItsPortsOneStepDownWithTheirCommandsAndTheMachinesAddresses() = withApp { _, node, browser ->
         onNodeWithContentDescription("More for haymaker").performClick()
+        waitForIdle()
+        assertTrue(onAllNodesWithText("vite", substring = true).fetchSemanticsNodes().isEmpty(), "the ports are on the menu's first page")
+        onNodeWithContentDescription("Ports and addresses on haymaker").performClick()
         waitForIdle()
         assertTrue(onAllNodesWithText("vite", substring = true).fetchSemanticsNodes().isNotEmpty(), "the port's command is not shown")
         assertTrue(onAllNodesWithText("192.168.1.9", substring = true).fetchSemanticsNodes().isNotEmpty(), "the address is not shown")
+        assertTrue(onAllNodesWithText("postgres", substring = true).fetchSemanticsNodes().isEmpty(), "a port that is not HTTP was offered")
         onNodeWithContentDescription(OPEN_PEER).performClick()
         opened(browser, MINTED)
         assertEquals(1, node.asked.count { it.path == "/api/forward" })
+    }
+
+    @Test
+    fun aMachineWithMorePortsThanTheWindowHoldsScrollsToItsLast() {
+        val ports = (3000 until 3060).joinToString(",") { """{"port":$it}""" }
+        val crowded = """{"t":"herd","nodes":[{"id":"01JA","name":"comingclean","kind":"local"},""" +
+            """{"id":"01JB","name":"haymaker","kind":"peer","addrs":["192.168.1.9"],"ports":[$ports]}],"panes":[]}"""
+        for (breakpoint in listOf(Breakpoint.Portrait, Breakpoint.Desktop)) {
+            withApp(breakpoint = breakpoint) { app, _, _ ->
+                app.store.accept(Wire.decode(crowded) ?: error("undecodable herd"))
+                waitForIdle()
+                onNodeWithContentDescription("More for haymaker").performClick()
+                waitForIdle()
+                onNodeWithContentDescription("Ports and addresses on haymaker").performClick()
+                waitForIdle()
+                onNodeWithContentDescription("Open port 3059 on haymaker").performScrollTo().assertIsDisplayed()
+            }
+        }
     }
 
     @Test
@@ -181,6 +205,8 @@ class ForwardUiTest {
         val table = listOf(
             Case(PEER_PANE, "http://localhost:5173/src/App.tsx", true, MINTED, true),
             Case(PEER_PANE, "http://127.0.0.1:5173/", true, MINTED, true),
+            Case(LOCAL_PANE, "http://192.168.1.9:5173/", true, MINTED, true),
+            Case(PEER_PANE, "http://192.168.1.50:5173/", true, "http://192.168.1.50:5173/", false),
             Case(PEER_PANE, "https://example.com/docs", true, "https://example.com/docs", false),
             Case(PEER_PANE, "http://localhost:5173/", false, "http://localhost:5173/", false),
             Case(LOCAL_PANE, "http://localhost:8790/", true, "http://localhost:8790/", false),

@@ -1,6 +1,6 @@
 use kampr_client::Herd;
 use kampr_core::provider::AgentStatus;
-use kampr_core::wire::{ContainerEntry, PaneEntry};
+use kampr_core::wire::{ContainerEntry, NodeEntry, PaneEntry};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,17 +36,38 @@ pub struct Clause {
     pub term: Term,
 }
 
+/// Where a subject is: the machine's name, and the tags its hub's operator gave it (docs/30 §4),
+/// which a `#tag` matches as if every session on it carried them.
+#[derive(Debug, Clone, Copy)]
+pub struct Machine<'a> {
+    pub name: &'a str,
+    pub tags: &'a [String],
+}
+
+impl<'a> Machine<'a> {
+    pub fn of(node: &'a NodeEntry) -> Self {
+        Self {
+            name: &node.name,
+            tags: &node.tags,
+        }
+    }
+
+    pub fn named(name: &'a str) -> Self {
+        Self { name, tags: &[] }
+    }
+}
+
 /// What a term is asked about: a live pane, a container, or a history entry (docs/30 §1).
 pub enum Subject<'a> {
     Pane {
         entry: &'a PaneEntry,
-        machine: &'a str,
+        machine: Machine<'a>,
     },
     Container {
-        machine: &'a str,
+        machine: Machine<'a>,
     },
     Ended {
-        machine: &'a str,
+        machine: Machine<'a>,
         tags: &'a [String],
         grant: Option<&'a str>,
     },
@@ -109,8 +130,8 @@ impl Clause {
             Subject::Ended { tags, grant, .. } => (tags, *grant),
         };
         match &self.term {
-            Term::Machine(name) => machine.to_lowercase().starts_with(name.as_str()),
-            Term::Tag(tag) => tags.iter().any(|t| t == tag),
+            Term::Machine(name) => machine.name.to_lowercase().starts_with(name.as_str()),
+            Term::Tag(tag) => tags.iter().chain(machine.tags).any(|t| t == tag),
             Term::Agent(want) => grant == Some(want.as_str()),
             Term::Is(is) => match (is, subject) {
                 (Is::Ended, Subject::Ended { .. }) | (Is::Docker, Subject::Container { .. }) => true,
@@ -185,10 +206,15 @@ pub fn admits(clauses: &[Clause], subject: &Subject<'_>) -> bool {
     })
 }
 
-/// Whether a machine's heading stays: only the machine terms are asked.
-pub fn admits_machine(clauses: &[Clause], name: &str) -> bool {
-    let machines: Vec<Clause> = clauses.iter().filter(|c| c.kind() == 0).cloned().collect();
-    admits(&machines, &Subject::Container { machine: name })
+/// Whether a machine's heading stays: the machine terms are asked, and a tag the machine carries
+/// that is excluded takes it away whole.
+pub fn admits_machine(clauses: &[Clause], machine: Machine<'_>) -> bool {
+    let machines: Vec<Clause> = clauses
+        .iter()
+        .filter(|c| c.kind() == 0 || (c.exclude && c.kind() == 2))
+        .cloned()
+        .collect();
+    admits(&machines, &Subject::Container { machine })
 }
 
 /// The herd as the sidebar is to draw it: the same shape, less what the filter hides.
@@ -199,17 +225,26 @@ pub fn narrow(herd: &Herd, clauses: &[Clause]) -> Herd {
         known: herd.known,
         stale: herd.stale,
     };
-    for node in herd.nodes.iter().filter(|n| admits_machine(clauses, &n.name)) {
-        let mut node = node.clone();
-        node.containers
-            .retain(|_: &ContainerEntry| admits(clauses, &Subject::Container { machine: &node.name }));
-        narrowed.nodes.push(node);
+    for node in herd
+        .nodes
+        .iter()
+        .filter(|n| admits_machine(clauses, Machine::of(n)))
+    {
+        let containers = admits(
+            clauses,
+            &Subject::Container {
+                machine: Machine::of(node),
+            },
+        );
+        let mut kept = node.clone();
+        kept.containers.retain(|_: &ContainerEntry| containers);
+        narrowed.nodes.push(kept);
     }
     narrowed.panes = herd
         .panes
         .iter()
         .filter(|p| {
-            let machine = herd.node(&p.node_id).map_or("", |n| n.name.as_str());
+            let machine = herd.node(&p.node_id).map_or(Machine::named(""), Machine::of);
             admits(clauses, &Subject::Pane { entry: p, machine })
         })
         .cloned()
@@ -269,14 +304,27 @@ mod tests {
             "fleet": { "cohort": "c", "grant": "ci-bot", "command": "make", "state": "running", "started_unix": 1 }
         }));
         let blocked = entry(serde_json::json!({ "agent": "claude", "agent_status": "blocked" }));
-        let on = |entry, machine| Subject::Pane { entry, machine };
+        let on = |entry, machine| Subject::Pane {
+            entry,
+            machine: Machine::named(machine),
+        };
+        let work = ["work".to_string()];
+        let at_work = |entry| Subject::Pane {
+            entry,
+            machine: Machine {
+                name: "office",
+                tags: &work,
+            },
+        };
         let ended_tags = ["deploy".to_string()];
         let ended = Subject::Ended {
-            machine: "dev",
+            machine: Machine::named("dev"),
             tags: &ended_tags,
             grant: None,
         };
-        let container = Subject::Container { machine: "dev" };
+        let container = Subject::Container {
+            machine: Machine::named("dev"),
+        };
         let table: &[(&str, &Subject<'_>, bool)] = &[
             ("", &on(&shell, "dev"), true),
             ("@de", &on(&shell, "Devbox"), true),
@@ -308,10 +356,39 @@ mod tests {
             ("is:ended #deploy", &ended, true),
             ("is:ended @shed", &ended, false),
             ("is:ended", &on(&shell, "dev"), false),
+            ("#work", &at_work(&run), true),
+            ("#work", &on(&run, "office"), false),
+            ("-#work", &at_work(&shell), false),
+            ("-#work", &on(&shell, "dev"), true),
+            ("#work #deploy", &on(&shell, "dev"), true),
+            ("#work is:agent", &at_work(&shell), false),
         ];
         for (query, subject, want) in table {
             let clauses = parse(query).unwrap_or_default();
             assert_eq!(admits(&clauses, subject), *want, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn an_excluded_machine_tag_takes_the_machine_away_whole() {
+        let work = ["work".to_string()];
+        let office = Machine {
+            name: "office",
+            tags: &work,
+        };
+        for (query, machine, want) in [
+            ("-#work", office, false),
+            ("-#work", Machine::named("dev"), true),
+            ("#work", Machine::named("dev"), true),
+            ("@dev", office, false),
+        ] {
+            let clauses = parse(query).unwrap_or_default();
+            assert_eq!(
+                admits_machine(&clauses, machine),
+                want,
+                "{query} on {}",
+                machine.name
+            );
         }
     }
 }

@@ -226,3 +226,104 @@ async fn a_read_only_device_and_an_unreadable_list_move_nothing() {
     );
     hub.stop();
 }
+
+fn tags_of(herd: &kampr_node::herd::HerdModel, id: &str) -> Option<Vec<String>> {
+    herd.nodes.iter().find(|n| n.id == id).map(|n| n.tags.clone())
+}
+
+async fn tag(socket: &mut Socket, node: Value, tags: Value) -> Value {
+    send(
+        socket,
+        json!({ "t": "manage", "op": "herd.tags", "node": node, "tags": tags, "rid": 9 }),
+    )
+    .await;
+    until(socket, "managed", 10).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machines_tags_are_the_hubs_on_every_client_and_outlive_a_restart_and_a_peers_claim() {
+    let hub_home = Home::new();
+    let front = hub_home.settle("front");
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JPEER", "peer").await;
+    peer.say(json!({ "t": "herd", "panes": [], "nodes": [
+        { "id": "01JPEER", "name": "peer", "kind": "local", "online": true, "tags": ["mine"] } ] }))
+        .await;
+    listed(&hub, &[&front, "01JPEER"]).await;
+    let plain = greeting(&hub).await;
+    let claimed = plain["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|n| n["id"] == "01JPEER")
+        .cloned();
+    assert_eq!(
+        claimed.map(|n| n["tags"].clone()),
+        Some(Value::Null),
+        "a peer tagged itself: {plain}"
+    );
+
+    let mut tagger = hub.connect().await;
+    let hello = until(&mut tagger, "hello", 10).await;
+    assert_eq!(hello["caps"]["herd.tags"], true, "{hello}");
+    until(&mut tagger, "fleet.book", 10).await;
+    while peer.next_within(Duration::from_millis(300)).await.is_some() {}
+
+    let ack = tag(&mut tagger, json!("01JPEER"), json!(["work", "gpu"])).await;
+    assert_eq!((&ack["ok"], &ack["rid"]), (&json!(true), &json!(9)), "{ack}");
+    herd_becomes(&hub.node, 15, |herd| {
+        tags_of(herd, "01JPEER") == Some(vec!["work".into(), "gpu".into()])
+    })
+    .await;
+    let relayed = peer.next_within(Duration::from_millis(500)).await;
+    assert!(
+        relayed.is_none(),
+        "the hub's own tags went to a peer: {relayed:?}"
+    );
+
+    for (node, tags, why) in [
+        (json!("01JPEER"), json!(["Not A Tag"]), "a bad tag"),
+        (json!(null), json!(["work"]), "no node"),
+        (json!(""), json!(["work"]), "a blank node"),
+    ] {
+        let ack = tag(&mut tagger, node, tags).await;
+        assert_eq!(
+            (&ack["ok"], &ack["code"]),
+            (&json!(false), &json!("bad_request")),
+            "{why}: {ack}"
+        );
+    }
+    let readonly = hub.token_for(Role::Readonly).await;
+    let mut reader = hub.socket_for(&readonly).await;
+    until(&mut reader, "fleet.book", 10).await;
+    let ack = tag(&mut reader, json!("01JPEER"), json!([])).await;
+    assert_eq!(
+        (&ack["ok"], &ack["code"]),
+        (&json!(false), &json!("not_writer")),
+        "{ack}"
+    );
+
+    let ack = tag(&mut tagger, json!(front), json!(["home"])).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    herd_becomes(&hub.node, 15, |herd| {
+        tags_of(herd, &front) == Some(vec!["home".into()])
+    })
+    .await;
+    hub.stop();
+
+    let hub = Running::hub(&hub_home, "front").await;
+    let _peer = claiming(&hub, &peer_home, "01JPEER", "peer", true).await;
+    listed(&hub, &[&front, "01JPEER"]).await;
+    herd_becomes(&hub.node, 15, |herd| {
+        tags_of(herd, "01JPEER") == Some(vec!["work".into(), "gpu".into()])
+            && tags_of(herd, &front) == Some(vec!["home".into()])
+    })
+    .await;
+    let mut clearer = hub.connect().await;
+    until(&mut clearer, "fleet.book", 10).await;
+    let ack = tag(&mut clearer, json!("01JPEER"), json!([])).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    herd_becomes(&hub.node, 15, |herd| tags_of(herd, "01JPEER") == Some(vec![])).await;
+    hub.stop();
+}

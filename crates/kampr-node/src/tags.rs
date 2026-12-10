@@ -119,7 +119,7 @@ pub fn checked(tags: &[String]) -> Result<Vec<String>, String> {
         }
     }
     if kept.len() > MOST {
-        return Err(format!("a pane carries at most {MOST} tags"));
+        return Err(format!("at most {MOST} tags"));
     }
     Ok(kept)
 }

@@ -198,8 +198,8 @@ fun KamprApp(
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
                             is PaletteTarget.Run -> Unit
-                            is PaletteTarget.Focus -> state.filtering.focus(target.term)
-                            is PaletteTarget.Stand -> state.filtering.stand(target.term)
+                            is PaletteTarget.Focus -> state.filtering.focus(target.terms)
+                            is PaletteTarget.Stand -> state.filtering.stand(target.terms)
                             is PaletteTarget.Hit -> state.openHit(target.hit, target.query)
                         }
                     },

@@ -248,6 +248,10 @@ pub struct NodeEntry {
     /// docs/31: TCP ports listening on loopback or a wildcard address, one per port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<ListenPort>>,
+    /// docs/30 §4: what this hub's operator tagged the machine with, never a node's own claim. A
+    /// `#tag` filter matches every session on a machine carrying it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +261,10 @@ pub struct ListenPort {
     pub pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Whether it answered HTTP (or TLS) when the node asked it once. `Some(false)` is a port a
+    /// forward cannot carry (a database, ssh); absent is a port that has not said yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -545,7 +545,10 @@ impl App {
         let recent = self.recent();
         let state = self.client.state();
         let herd = &state.herd;
-        let machine = |node: &str| herd.node(node).map_or("", |n| n.name.as_str());
+        let machine = |node: &str| {
+            herd.node(node)
+                .map_or(crate::filter::Machine::named(""), crate::filter::Machine::of)
+        };
         let wanted = |subject: &Subject<'_>| {
             asked
                 .as_ref()
@@ -583,8 +586,8 @@ impl App {
                         to: crate::switcher::Pick::Pane(p.id.clone()),
                         name: sidebar::row_name(p, false),
                         place: match p.workspace.as_deref().or(p.cwd.as_deref().map(sidebar::short)) {
-                            Some(space) => format!("{space} · {node}"),
-                            None => node.to_string(),
+                            Some(space) => format!("{space} · {}", node.name),
+                            None => node.name.to_string(),
                         },
                         mark: crate::switcher::Mark::Agent(p.agent_status),
                         hidden: hidden(&subject),
@@ -592,7 +595,9 @@ impl App {
                 }),
         );
         for node in herd.ordered_nodes().into_iter().filter(|n| n.is_serving()) {
-            let subject = Subject::Container { machine: &node.name };
+            let subject = Subject::Container {
+                machine: crate::filter::Machine::of(node),
+            };
             if !wanted(&subject) {
                 continue;
             }

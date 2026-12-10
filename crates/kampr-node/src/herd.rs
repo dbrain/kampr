@@ -210,6 +210,7 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.ops == b.ops
         && a.addrs == b.addrs
         && a.ports == b.ports
+        && a.tags == b.tags
 }
 
 fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
@@ -556,6 +557,7 @@ mod tests {
                 parent: None,
                 via: None,
                 order: None,
+                tags: Vec::new(),
                 ops: Vec::new(),
                 addrs: None,
                 ports: None,

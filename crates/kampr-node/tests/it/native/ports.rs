@@ -96,3 +96,43 @@ async fn a_server_started_in_a_session_is_a_port_on_that_pane() {
     let command = listed(&node, port).and_then(|p| p["command"].as_str().map(str::to_ascii_lowercase));
     assert!(command.is_some_and(|c| c.starts_with("python")), "{node}");
 }
+
+/// Answers every connection with `reply` once it has been asked something.
+fn answering(port: u16, reply: &str) -> String {
+    format!(
+        "import socket; s = socket.socket(); s.bind(('127.0.0.1', {port})); s.listen(); \
+         [(c.recv(512), c.sendall(b'{reply}'), c.close()) for c, _ in iter(s.accept, None)]"
+    )
+}
+
+#[tokio::test]
+async fn a_port_that_does_not_answer_http_stays_on_the_machine_and_off_its_pane() {
+    let (web, other) = (chosen_port(), chosen_port());
+    let h = Harness::start().await;
+    let mut client = h.client().await;
+    let serve = format!(
+        "python3 -c \"{}\" & python3 -c \"{}\"; wait",
+        answering(web, "HTTP/1.0 200 OK\\r\\n\\r\\n"),
+        answering(other, "SSH-2.0-test\\r\\n"),
+    );
+    let id = client.create(&["sh", "-c", &serve], json!({})).await;
+    let node = client
+        .until("both ports asked", |c| {
+            let node = c.nodes.get(NODE)?;
+            let asked = listed(node, web)?.get("web").is_some() && listed(node, other)?.get("web").is_some();
+            asked.then(|| node.clone())
+        })
+        .await;
+    assert_eq!(
+        listed(&node, web).map(|p| p["web"].clone()),
+        Some(json!(true)),
+        "{node}"
+    );
+    assert_eq!(
+        listed(&node, other).map(|p| p["web"].clone()),
+        Some(json!(false)),
+        "{node}"
+    );
+    let pane = client.pane(&id, |p| p["ports"] == json!([web])).await;
+    assert_eq!(pane["ports"], json!([web]), "{pane}");
+}

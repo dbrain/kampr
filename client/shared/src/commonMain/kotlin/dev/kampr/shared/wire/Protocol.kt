@@ -95,6 +95,7 @@ data class Caps(
     @SerialName("convo.find") val convoFind: Boolean = false,
     @SerialName("pane.grow") val paneGrow: Boolean = false,
     @SerialName("herd.order") val herdOrder: Boolean = false,
+    @SerialName("herd.tags") val herdTags: Boolean = false,
 
     // Absent, a file goes as the one `paste` frame and everything else waits behind it.
     @SerialName("paste.chunk") val pasteChunk: Boolean = false,
@@ -165,6 +166,9 @@ data class NodeInfo(
     // docs/31 §5. Empty is unknown as well as none: a node too old to scan sends neither.
     val addrs: List<String> = emptyList(),
     val ports: List<ListenPort> = emptyList(),
+    // docs/30 §4: what the hub's operator tagged this machine with. A `#tag` matches every
+    // session on it.
+    val tags: List<String> = emptyList(),
 ) {
     val herdrOn: Boolean get() = herdr != false
 
@@ -265,7 +269,11 @@ data class PaneInfo(
 )
 
 @Serializable
-data class ListenPort(val port: Int, val pid: Int? = null, val command: String? = null)
+data class ListenPort(val port: Int, val pid: Int? = null, val command: String? = null, val web: Boolean? = null) {
+    // False is a port that answered something other than HTTP when its node asked: a forward
+    // cannot carry it. Null has not said, and is offered.
+    val forwardable: Boolean get() = web != false
+}
 
 // `mouse` is `none`, `press` (?1000), `drag` (?1002) or `any` (?1003). `mouseSgr` is ?1006,
 // `altScroll` ?1007, `appCursor` ?1 and `altScreen` ?1049.

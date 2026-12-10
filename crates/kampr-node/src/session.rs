@@ -2868,8 +2868,13 @@ impl Session {
             }
             return;
         }
-        if op.op.trim() == crate::order::OP {
-            match crate::order::apply(self.node.auth.store(), &op).await {
+        if op.op.trim() == crate::order::OP || op.op.trim() == crate::order::TAGS_OP {
+            let store = self.node.auth.store();
+            let applied = match op.op.trim() == crate::order::OP {
+                true => crate::order::apply(store, &op).await,
+                false => crate::order::apply_tags(store, &op).await,
+            };
+            match applied {
                 Ok(()) => {
                     let mut ack = json!({ "t": "managed", "op": op.op, "ok": true });
                     if let Some(rid) = &rid {
@@ -3390,6 +3395,7 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     // Read by a client and by a hub alike: without it a file goes as the one `paste` frame.
     value["caps"]["paste.chunk"] = json!(true);
     value["caps"]["herd.order"] = json!(true);
+    value["caps"]["herd.tags"] = json!(true);
     if node.primary().muffit.is_some() {
         value["caps"]["muffit"] = json!(true);
     }

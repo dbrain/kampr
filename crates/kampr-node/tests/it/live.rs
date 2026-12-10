@@ -5104,6 +5104,7 @@ async fn every_client_op_lands_on_a_real_herd() {
         "fleet.drop",
         // The hub's own, driven in `mesh::order`.
         "herd.order",
+        "herd.tags",
         // Driven in tests of their own here and in `native::{worktrees,clear,arrange}`.
         "worktree.list",
         "worktree.remove",

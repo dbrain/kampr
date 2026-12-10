@@ -20,7 +20,7 @@ data class FilterTerm(val kind: TermKind, val value: String, val exclude: Boolea
     fun hits(item: Listed): Boolean = when (kind) {
         TermKind.Machine -> item.machine.lowercase().startsWith(value.lowercase())
         TermKind.Is -> value in item.kinds
-        TermKind.Tag -> value in item.tags
+        TermKind.Tag -> value in item.tags || value in item.machineTags
         TermKind.Agent -> item.grant.equals(value, ignoreCase = true)
     }
 }
@@ -41,8 +41,30 @@ fun parseTerm(text: String): FilterTerm? {
     return term?.copy(exclude = exclude)
 }
 
-// What a term is matched against: a pane, a container or an archived session.
-data class Listed(val machine: String, val kinds: Set<String>, val tags: List<String> = emptyList(), val grant: String? = null)
+// Terms typed together, as Ctrl+K takes them. `agent:` takes the rest of the line, since a grant's
+// name may hold spaces. Null unless every word is a term: anything else is a search.
+fun parseTerms(text: String): List<FilterTerm>? {
+    val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val terms = mutableListOf<FilterTerm>()
+    for ((i, word) in words.withIndex()) {
+        if (word.removePrefix("-").startsWith("agent:", ignoreCase = true)) {
+            terms += parseTerm(words.drop(i).joinToString(" ")) ?: return null
+            break
+        }
+        terms += parseTerm(word) ?: return null
+    }
+    return terms.distinct().ifEmpty { null }
+}
+
+// What a term is matched against: a pane, a container or an archived session. `machineTags` are
+// the machine's (docs/30 §4), which a `#tag` matches as if the item carried them.
+data class Listed(
+    val machine: String,
+    val kinds: Set<String>,
+    val tags: List<String> = emptyList(),
+    val grant: String? = null,
+    val machineTags: List<String> = emptyList(),
+)
 
 // Includes of one kind are alternatives and different kinds must all hold; an exclude removes
 // whatever it matches.
@@ -58,9 +80,10 @@ data class Filter(val terms: List<FilterTerm> = emptyList()) {
 
     fun admits(item: Listed): Boolean = terms.none { it.exclude && it.hits(item) } && includes.values.all { alts -> alts.any { it.hits(item) } }
 
-    fun admitsMachine(name: String): Boolean {
-        val machine = Listed(name, emptySet())
-        return terms.none { it.exclude && it.kind == TermKind.Machine && it.hits(machine) } &&
+    // An excluded tag the machine carries takes it away whole, heading and all.
+    fun admitsMachine(name: String, tags: List<String> = emptyList()): Boolean {
+        val machine = Listed(name, emptySet(), machineTags = tags)
+        return terms.none { it.exclude && (it.kind == TermKind.Machine || it.kind == TermKind.Tag) && it.hits(machine) } &&
             includes[TermKind.Machine].orEmpty().let { alts -> alts.isEmpty() || alts.any { it.hits(machine) } }
     }
 }
@@ -73,10 +96,10 @@ data class Filters(val standing: List<FilterTerm> = emptyList(), val focus: List
 
     val any: Boolean get() = standing.isNotEmpty() || focus.isNotEmpty()
 
-    // A second machine focus replaces the first: "just this machine" is what the press means.
-    fun focusOn(term: FilterTerm): Filters = copy(focus = focus.filterNot { it.kind == term.kind && it.exclude == term.exclude } + term)
+    // A new machine focus replaces the old: "just these machines" is what the press means.
+    fun focusOn(terms: List<FilterTerm>): Filters = copy(focus = focus.filterNot { old -> terms.any { it.kind == old.kind && it.exclude == old.exclude } } + terms)
 
-    fun stand(term: FilterTerm): Filters = copy(standing = standing.filterNot { it == term } + term, focus = focus - term)
+    fun stand(terms: List<FilterTerm>): Filters = copy(standing = standing.filterNot { it in terms } + terms, focus = focus - terms.toSet())
 
     fun drop(term: FilterTerm, standing: Boolean): Filters = if (standing) copy(standing = this.standing - term) else copy(focus = focus - term)
 

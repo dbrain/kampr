@@ -16,6 +16,9 @@ pub fn node(n: &NodeEntry) -> String {
         ""
     };
     let mut line = format!("{} ({reach}{here})", n.name);
+    if !n.tags.is_empty() {
+        line += &format!("; tagged {}", n.tags.join(", "));
+    }
     if let Some(addrs) = &n.addrs {
         line += &match addrs.is_empty() {
             true => "; no addresses".into(),
@@ -25,9 +28,17 @@ pub fn node(n: &NodeEntry) -> String {
     if let Some(ports) = &n.ports {
         let listed: Vec<String> = ports
             .iter()
-            .map(|p| match &p.command {
-                Some(command) => format!("{} ({command})", p.port),
-                None => p.port.to_string(),
+            .map(|p| {
+                let about: Vec<&str> = p
+                    .command
+                    .as_deref()
+                    .into_iter()
+                    .chain((p.web == Some(false)).then_some("not HTTP"))
+                    .collect();
+                match about.is_empty() {
+                    true => p.port.to_string(),
+                    false => format!("{} ({})", p.port, about.join(", ")),
+                }
             })
             .collect();
         line += &match listed.is_empty() {
@@ -182,6 +193,17 @@ mod tests {
                     ],
                 }),
                 "shed (reachable); addresses 192.168.1.6, fd00::6; listening on 22, 5173 (node)",
+            ),
+            (
+                json!({
+                    "tags": ["work", "gpu"],
+                    "ports": [
+                        { "port": 5432, "command": "postgres", "web": false },
+                        { "port": 6379, "web": false },
+                        { "port": 5173, "command": "node", "web": true },
+                    ],
+                }),
+                "shed (reachable); tagged work, gpu; listening on 5432 (postgres, not HTTP), 6379 (not HTTP), 5173 (node)",
             ),
         ] {
             assert_eq!(node(&entry(fields.clone())), want, "{fields}");

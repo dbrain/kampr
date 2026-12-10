@@ -8,10 +8,12 @@ each such port at a name of its own and carries the traffic down that link.
 ## 1. What the operator sees
 
 - **A port chip on the pane.** A pane whose processes listen on a TCP port shows the port as a chip.
-- **A Ports list per machine.** The machine sheet lists every port it listens on, with the command
-  behind each, plus the machine's addresses.
+- **A Ports list per machine.** One step down from the machine menu, behind a Ports row with
+  the count: every port it listens on that answers HTTP, lowest first, with the command behind each, plus the
+  machine's addresses.
 - **Printed localhost links.** A `http://localhost:<port>` link printed in a pane on another machine
-  opens through the forward instead of failing.
+  opens through the forward instead of failing. So does a link to any machine's own LAN address
+  (`vite --host` prints one), wherever it was printed.
 
 Tapping any of these opens `https://<port>-<machine>.kampr.oldug.com/` in the browser, and the dev
 server answers as if the phone were on that machine. WebSockets cross too, so hot reload works.
@@ -125,9 +127,17 @@ asked again. `Origin` is rewritten with the scheme the server speaks.
   build daemons); the node's own ports; and ports below 1024 whose owner the node may not see
   (sshd, cups, a resolver). A container's published port has no visible owner either, but sits
   above 1024 and stays.
+- **Only ports that speak HTTP are offered.** The node asks each port a plain `HEAD /` once per
+  process holding it. An answer starting `HTTP/` or a TLS alert is `web: true`; any other answer
+  (Postgres, Redis, an ssh banner) is `web: false`; a close with nothing said is tried once more
+  with a TLS handshake. A port silent for 2 s (a dev server still building its first page) stays
+  unjudged and offered. A `web: false` port is no pane's and is left off the Ports list, but stays
+  on `NodeEntry` and in `kampr_nodes`, marked "not HTTP", for an agent that wants the database.
 - **Addresses, per machine.** `addrs` on `NodeEntry` lists the machine's non-loopback,
   non-link-local IP addresses. `kampr_nodes` in `kampr mcp` reports them with the ports, so an
   agent testing across devices knows where each machine is.
 - **Printed URLs, per pane.** A link whose host is `localhost`, `127.0.0.1` or `0.0.0.0` opens
-  through the forward unless the client is itself on that machine.
+  through the forward to the pane's machine, and one whose host is in a machine's `addrs` to that
+  machine, unless the client is itself on it. The forward still dials loopback there, so a server
+  bound to that one address and not to loopback or a wildcard is not reached.
 - **`caps.forward`** in `hello` tells a client that the node it is connected to serves forwards.

@@ -51,16 +51,32 @@ fun PortStrip(info: PaneInfo?, modifier: Modifier = Modifier) {
     }
 }
 
-// The machine menu's half: what listens there, and where the machine is. Addresses are text to
-// copy, since an agent or a phone on the LAN may want the machine itself rather than a forward.
+// A machine listens on more than anybody wants on the menu's first page, so its ports wait a step down.
 @Composable
-fun ColumnScope.NodePorts(node: NodeInfo, close: () -> Unit) {
+fun NodePortsRow(node: NodeInfo, open: () -> Unit) {
+    val ports = if (LocalForwards.current.enabled) node.ports.count { it.forwardable } else 0
+    if (ports == 0 && node.addrs.isEmpty()) return
+    MenuRow(
+        if (ports > 0) "Ports" else "Addresses",
+        open,
+        KamprIcons.chevronRight,
+        label = "Ports and addresses on ${node.name}",
+        detail = if (ports > 0) ports.toString() else null,
+    )
+}
+
+// What listens on the machine that a forward can carry, and where the machine is. Addresses are text to copy, since an
+// agent or a phone on the LAN may want the machine itself rather than a forward.
+@Composable
+fun ColumnScope.NodePorts(node: NodeInfo, close: () -> Unit, back: () -> Unit) {
     val forwards = LocalForwards.current
     val browser = LocalUriHandler.current
     val tokens = Kampr.tokens
-    if (forwards.enabled && node.ports.isNotEmpty()) {
+    MenuRow("Back", back, KamprIcons.chevronLeft, label = "Back to the menu for ${node.name}")
+    val offered = node.ports.filter { it.forwardable }.sortedBy { it.port }
+    if (forwards.enabled && offered.isNotEmpty()) {
         KText("Ports", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(start = 20.dp, top = 8.dp, bottom = 2.dp))
-        for (listen in node.ports) {
+        for (listen in offered) {
             MenuRow(
                 listen.port.toString(),
                 {

@@ -215,6 +215,7 @@ fn unmet(id: &str, name: &str, parent: &str) -> NodeEntry {
         parent: Some(parent.into()),
         via: Some(VIA.into()),
         order: None,
+        tags: Vec::new(),
         ops: Vec::new(),
         addrs: None,
         ports: None,

@@ -1,12 +1,16 @@
 use crate::manage::{ManageError, ManageOp};
 use kampr_auth::{Auth, Store};
 use kampr_core::wire::NodeEntry;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;
 
 /// Checked before a manage op is routed: the order is this hub's, so one naming a peer must not be
 /// relayed to it.
 pub const OP: &str = "herd.order";
+
+/// docs/30 §4: a machine's tags are this hub's as well, and kept beside the order.
+pub const TAGS_OP: &str = "herd.tags";
 
 const MAX_NODES: usize = 256;
 const MAX_ID_BYTES: usize = 128;
@@ -26,6 +30,20 @@ pub async fn apply(store: &Store, op: &ManageOp) -> Result<(), ManageError> {
     let failed = |e: kampr_auth::StoreError| ManageError::BadRequest(e.to_string());
     let kept = store.herd_order().await.map_err(failed)?;
     store.set_herd_order(&merged(&kept, sent)).await.map_err(failed)
+}
+
+pub async fn apply_tags(store: &Store, op: &ManageOp) -> Result<(), ManageError> {
+    let node = op
+        .node
+        .as_deref()
+        .filter(|id| !id.is_empty() && id.len() <= MAX_ID_BYTES)
+        .ok_or_else(|| ManageError::BadRequest("herd.tags needs `node`, a node id".into()))?;
+    let tags =
+        crate::tags::checked(op.tags.as_deref().unwrap_or_default()).map_err(ManageError::BadRequest)?;
+    store
+        .set_machine_tags(node, &tags)
+        .await
+        .map_err(|e| ManageError::BadRequest(e.to_string()))
 }
 
 /// A machine the sender could not see, because its link has not been up since this hub started,
@@ -57,6 +75,7 @@ pub struct Order {
     auth: Arc<Auth>,
     changed: watch::Receiver<u64>,
     nodes: Vec<String>,
+    tags: HashMap<String, Vec<String>>,
     read: bool,
 }
 
@@ -66,6 +85,7 @@ impl Order {
             auth,
             changed,
             nodes: Vec::new(),
+            tags: HashMap::new(),
             read: false,
         }
     }
@@ -81,12 +101,16 @@ impl Order {
         self.read &= !self.changed.has_changed().unwrap_or(false);
         if !self.read {
             self.changed.borrow_and_update();
-            match self.auth.store().herd_order().await {
-                Ok(order) => {
+            let store = self.auth.store();
+            match (store.herd_order().await, store.machine_tags().await) {
+                (Ok(order), Ok(tags)) => {
                     self.nodes = order;
+                    self.tags = tags;
                     self.read = true;
                 }
-                Err(e) => tracing::warn!(error = %e, "could not read the machines' order"),
+                (Err(e), _) | (_, Err(e)) => {
+                    tracing::warn!(error = %e, "could not read the machines' order and tags")
+                }
             }
         }
         for node in nodes.iter_mut() {
@@ -95,6 +119,7 @@ impl Order {
                 .iter()
                 .position(|id| *id == node.id)
                 .map(|at| at as u32);
+            node.tags = self.tags.get(&node.id).cloned().unwrap_or_default();
         }
         nodes.sort_by(NodeEntry::cmp_listed);
     }

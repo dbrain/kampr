@@ -7,9 +7,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.model.PaneState
-import dev.kampr.shared.model.forwardedPort
-import dev.kampr.shared.model.runsOn
+import dev.kampr.shared.model.forwardOf
 import dev.kampr.shared.platform.ReservedTab
 import dev.kampr.shared.platform.reserveTab
 import dev.kampr.shared.wire.PaneInfo
@@ -20,8 +20,8 @@ interface Forwards {
 
     fun nameOf(nodeId: String): String = nodeId
 
-    // The port a link should be opened through, or null to open it as it is.
-    fun portOf(nodeId: String, link: String): Int? = null
+    // Where a link printed on `nodeId` should be opened through, or null to open it as it is.
+    fun targetOf(nodeId: String, link: String): ForwardTarget? = null
 
     fun open(nodeId: String, port: Int, browser: UriHandler) = Unit
 }
@@ -39,7 +39,7 @@ internal class AppForwards(
 
     override fun nameOf(nodeId: String): String = node(nodeId)?.name ?: nodeId
 
-    override fun portOf(nodeId: String, link: String): Int? = if (enabled) forwardedPort(link, runsOn(state.endpoint?.host, node(nodeId))) else null
+    override fun targetOf(nodeId: String, link: String): ForwardTarget? = if (enabled) forwardOf(link, nodeId, state.store.herd.value.nodes, state.endpoint?.host) else null
 
     override fun open(nodeId: String, port: Int, browser: UriHandler) {
         if (!enabled) return
@@ -58,8 +58,8 @@ private fun ForwardedLinks(info: PaneInfo?, content: @Composable () -> Unit) {
     val handler = remember(nodeId, forwards, browser) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val port = forwards.portOf(nodeId, uri) ?: return browser.openUri(uri)
-                forwards.open(nodeId, port, browser)
+                val target = forwards.targetOf(nodeId, uri) ?: return browser.openUri(uri)
+                forwards.open(target.nodeId, target.port, browser)
             }
         }
     }

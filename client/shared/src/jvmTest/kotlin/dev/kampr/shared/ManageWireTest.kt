@@ -107,6 +107,7 @@ class ManageWireTest {
         "fleet.save.entry" to ManageOp.FleetSave(entry = "01JBOOK"),
         "fleet.drop" to ManageOp.FleetDrop("01JBOOK"),
         "herd.order" to ManageOp.HerdOrder(listOf("01JPEER", "01JNODE")),
+        "herd.tags" to ManageOp.HerdTags("01JPEER", listOf("work", "gpu")),
         "native.create" to ManageOp.NativeCreate(
             node = "01JNODE",
             command = "claude --resume",

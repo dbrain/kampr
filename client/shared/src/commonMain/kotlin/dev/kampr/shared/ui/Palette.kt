@@ -10,7 +10,7 @@ import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.homeRelative
 import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.paneTitle
-import dev.kampr.shared.model.parseTerm
+import dev.kampr.shared.model.parseTerms
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.anchorPane
 import dev.kampr.shared.wire.ContainerInfo
@@ -27,8 +27,8 @@ sealed interface PaletteTarget {
     data class Run(val command: Command) : PaletteTarget
 
     // docs/30: a filter term typed into the palette, kept until cleared or for good.
-    data class Focus(val term: FilterTerm) : PaletteTarget
-    data class Stand(val term: FilterTerm) : PaletteTarget
+    data class Focus(val terms: List<FilterTerm>) : PaletteTarget
+    data class Stand(val terms: List<FilterTerm>) : PaletteTarget
 
     // A line found in a session's output, opened with the find bar on what was typed.
     data class Hit(val hit: OutputHit, val query: String) : PaletteTarget
@@ -96,19 +96,20 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
     return panes + containers + places
 }
 
-// A query that is one filter term offers it: the focus always, and for an exclude the standing
-// version too. Above every name match, because the query was not a name.
+// A query that is filter terms offers them: the focus always, and when they all exclude the
+// standing version too. Above every name match, because the query was not a name.
 fun filterOffers(query: String): List<PaletteItem> {
-    val term = parseTerm(query) ?: return emptyList()
-    val what = termWords(term)
+    val terms = parseTerms(query) ?: return emptyList()
+    val what = terms.groupBy { it.kind }.values.joinToString(" and ") { alts -> alts.joinToString(" or ", transform = ::termWords) }
+    val hides = terms.all { it.exclude }
     return listOfNotNull(
         PaletteItem(
-            if (term.exclude) "Hide $what for now" else "Focus on $what",
+            if (hides) "Hide $what for now" else "Focus on $what",
             "until it is cleared",
-            PaletteTarget.Focus(term),
+            PaletteTarget.Focus(terms),
             emptyList(),
         ),
-        PaletteItem("Always hide $what", "on this device", PaletteTarget.Stand(term), emptyList()).takeIf { term.exclude },
+        PaletteItem("Always hide $what", "on this device", PaletteTarget.Stand(terms), emptyList()).takeIf { hides },
     )
 }
 

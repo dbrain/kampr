@@ -35,14 +35,25 @@ impl Schemes {
 }
 
 /// Asks in plain HTTP: a TLS server answers with an alert, a close, or (Go) a 400 that says why.
-pub async fn speaks_tls(mut stream: impl AsyncRead + AsyncWrite + Unpin, port: u16) -> bool {
-    let ask = format!("HEAD / HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(ask.as_bytes()).await.is_err() {
-        return false;
+pub async fn speaks_tls(stream: impl AsyncRead + AsyncWrite + Unpin, port: u16) -> bool {
+    match ask(stream, port, PROBE).await {
+        Some((seen, ended)) => tls_answer(&seen, ended),
+        None => false,
     }
+}
+
+/// A plain `HEAD /` and the first bytes of whatever comes back, and whether the server then
+/// closed. None when the question could not be written.
+pub async fn ask(
+    mut stream: impl AsyncRead + AsyncWrite + Unpin,
+    port: u16,
+    within: Duration,
+) -> Option<(Vec<u8>, bool)> {
+    let ask = format!("HEAD / HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n");
+    stream.write_all(ask.as_bytes()).await.ok()?;
     let mut seen = Vec::new();
     let mut ended = false;
-    let _ = tokio::time::timeout(PROBE, async {
+    let _ = tokio::time::timeout(within, async {
         let mut buf = [0u8; 512];
         while seen.len() < 512 {
             match stream.read(&mut buf).await {
@@ -55,7 +66,7 @@ pub async fn speaks_tls(mut stream: impl AsyncRead + AsyncWrite + Unpin, port: u
         }
     })
     .await;
-    tls_answer(&seen, ended)
+    Some((seen, ended))
 }
 
 fn tls_answer(seen: &[u8], ended: bool) -> bool {

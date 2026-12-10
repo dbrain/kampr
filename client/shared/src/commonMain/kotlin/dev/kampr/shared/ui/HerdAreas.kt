@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,42 +142,44 @@ private fun TwoCells(text: String, tint: Color) {
 fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
     val tokens = Kampr.tokens
     val node = group.node
-    val manage = LocalManage.current
-    val focusing = LocalHerdFilters.current
     val keystrokes = LocalKeystrokeMs.current
     val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt)
     var open by remember(node.id) { mutableStateOf(false) }
+    var page by remember(node.id) { mutableStateOf(NodePage.Menu) }
+    val manage = LocalManage.current
     Box {
         GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth) { open = true }
         if (open) {
-            val close = { open = false }
+            val close = {
+                open = false
+                page = NodePage.Menu
+            }
+            val breakpoint = when (ctx.look) {
+                HerdLook.Sidebar -> Breakpoint.Desktop
+                HerdLook.Portrait -> Breakpoint.Portrait
+                HerdLook.Landscape -> Breakpoint.Landscape
+            }
+            // A question with a field is a dialog wherever it is asked, as a pane's tags are.
+            if (page == NodePage.Tags) {
+                Popup(popupPositionProvider = WholeWindow, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+                    BottomSheet(breakpoint, close, wideWidth = DIALOG_WIDTH) {
+                        TagsPage(node.name, node.tags, breakpoint != Breakpoint.Portrait, { page = NodePage.Menu }, close, what = "machine") {
+                            manage.tagMachine(node.id, it)
+                            close()
+                        }
+                    }
+                }
+                return@Box
+            }
+            // A machine can listen on more ports than the window is tall.
             val rows: @Composable ColumnScope.() -> Unit = {
-                NodeStatus(node, latency)
-                NodePorts(node, close)
-                MenuRow("Focus on this machine", {
-                    close()
-                    focusing.focusMachine(node)
-                }, KamprIcons.search, label = "Show only ${node.name}")
-                if (manage.browses && node.isReachable) {
-                    MenuRow("Browse files", {
-                        close()
-                        manage.browse(node)
-                    }, KamprIcons.folder, label = "Browse files on ${node.name}")
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (page == NodePage.Ports) {
+                        NodePorts(node, close) { page = NodePage.Menu }
+                    } else {
+                        NodeMenu(node, latency, close, { page = NodePage.Ports }) { page = NodePage.Tags }
+                    }
                 }
-                if (manage.enabled && node.isReachable) {
-                    MenuRow("New with options…", {
-                        close()
-                        manage.newOn(node.id)
-                    }, KamprIcons.plus, label = "New on ${node.name}, with every option")
-                }
-                if (manage.installsMcp && node.isReachable) {
-                    MenuRow("Install Kampr MCP into Claude", {
-                        close()
-                        manage.installMcp(node.id)
-                    }, KamprIcons.plus, label = "Install Kampr MCP into Claude on ${node.name}")
-                }
-                MoveRow(node, -1, "Move up", KamprIcons.chevronUp, close)
-                MoveRow(node, 1, "Move down", KamprIcons.chevronDown, close)
             }
             if (ctx.look == HerdLook.Sidebar) {
                 val below = with(LocalDensity.current) { ctx.look.control.roundToPx() }
@@ -189,7 +193,6 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
                 }
             } else {
                 Popup(popupPositionProvider = WholeWindow, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
-                    val breakpoint = if (ctx.look == HerdLook.Portrait) Breakpoint.Portrait else Breakpoint.Landscape
                     BottomSheet(breakpoint, close) {
                         SheetHeader(node.name, null, null, close, breakpoint != Breakpoint.Portrait, dismiss = "Close the menu")
                         Column(Modifier.padding(bottom = 12.dp), content = rows)
@@ -199,6 +202,49 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
         }
     }
 }
+
+@Composable
+private fun ColumnScope.NodeMenu(node: NodeInfo, latency: String, close: () -> Unit, ports: () -> Unit, tags: () -> Unit) {
+    val manage = LocalManage.current
+    val focusing = LocalHerdFilters.current
+    NodeStatus(node, latency)
+    NodePortsRow(node, ports)
+    if (manage.tagsMachines) {
+        MenuRow(
+            "Tags…",
+            tags,
+            KamprIcons.pencil,
+            label = "Tags on ${node.name}",
+            detail = node.tags.joinToString(" ") { "#$it" }.ifEmpty { null },
+        )
+    }
+    MenuRow("Focus on this machine", {
+        close()
+        focusing.focusMachine(node)
+    }, KamprIcons.search, label = "Show only ${node.name}")
+    if (manage.browses && node.isReachable) {
+        MenuRow("Browse files", {
+            close()
+            manage.browse(node)
+        }, KamprIcons.folder, label = "Browse files on ${node.name}")
+    }
+    if (manage.enabled && node.isReachable) {
+        MenuRow("New with options…", {
+            close()
+            manage.newOn(node.id)
+        }, KamprIcons.plus, label = "New on ${node.name}, with every option")
+    }
+    if (manage.installsMcp && node.isReachable) {
+        MenuRow("Install Kampr MCP into Claude", {
+            close()
+            manage.installMcp(node.id)
+        }, KamprIcons.plus, label = "Install Kampr MCP into Claude on ${node.name}")
+    }
+    MoveRow(node, -1, "Move up", KamprIcons.chevronUp, close)
+    MoveRow(node, 1, "Move down", KamprIcons.chevronDown, close)
+}
+
+private enum class NodePage { Menu, Ports, Tags }
 
 @Composable
 private fun MoveRow(node: NodeInfo, by: Int, text: String, icon: Icon, close: () -> Unit) {

@@ -232,6 +232,12 @@
     "op": "herd.order",
     "nodes": ["01JPEER", "01JNODE"]
   },
+  "herd.tags": {
+    "t": "manage",
+    "op": "herd.tags",
+    "node": "01JPEER",
+    "tags": ["work", "gpu"]
+  },
   "native.create": {
     "t": "manage",
     "op": "native.create",

@@ -90,8 +90,9 @@ hold. An exclude removes whatever it matches.
 ### Where it is set and shown
 
 - **Ctrl+K / Cmd+K shows everything.** A match that a filter hides is still listed, marked hidden.
-  A query that is a filter term offers it: `@dev` offers "Focus on dev", `-is:agent` offers
-  "Always hide agent runs" (standing) as well as the focus.
+  A query made only of filter terms offers them: `@dev` offers "Focus on dev", `@dev @box` offers
+  "Focus on dev or box", and an all-exclude query such as `-is:agent` offers "Always hide agent runs"
+  (standing) as well as the focus. A new focus replaces the focus terms of the same kinds.
 - **The session list** has one line above it while anything is in force: a chip per term with its
   own ×, standing filters dimmed, and *Clear* for the focus. Nothing is shown when no filter is in
   force.
@@ -131,6 +132,12 @@ characters, at most 16 on a pane.
   a `tags` argument.
 - The operator edits them from the pane's menu.
 
+**A machine has tags too.** They are the hub's, like the machines' order (`herd.tags {node, tags}`,
+kept in its database), and set from the machine's … menu. `#work` matches every session and
+container on a machine tagged `work`, as well as sessions tagged `work` anywhere, and `-#work`
+takes a work machine away whole, heading included. The terminal client filters by them the same
+way but has no editor for them yet.
+
 ## Configuration
 
 ```toml
@@ -162,6 +169,8 @@ asking (300 ms), and the shortest query sent (3 characters).
 | `manage {op: "pane.tags", at, tags}` | `managed` ok |
 | `manage {op: "fleet.run", …, tags?}` | as before |
 | `PaneEntry.tags` | absent when empty |
+| `manage {op: "herd.tags", node, tags}` | `managed` ok; the hub's, never routed |
+| `NodeEntry.tags` | the machine's, stamped by the hub; absent when empty |
 | `NodeEntry.ops` | names `history.list` and `pane.tags` on a node that has them, and `history.search` where output search is on |
 
 Both history ops are reads: a read-only device and an agent's grant may send them. A hub relays

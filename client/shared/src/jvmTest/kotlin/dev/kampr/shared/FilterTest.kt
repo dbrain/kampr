@@ -9,6 +9,7 @@ import dev.kampr.shared.model.asPane
 import dev.kampr.shared.model.filtered
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.parseTerm
+import dev.kampr.shared.model.parseTerms
 import dev.kampr.shared.model.tagsOf
 import dev.kampr.shared.wire.ContainerInfo
 import dev.kampr.shared.wire.FleetInfo
@@ -71,6 +72,27 @@ class FilterTest {
             assertEquals(term, parseTerm(text), text)
             assertEquals(text, term.text, text)
         }
+    }
+
+    @Test
+    fun termsTypedTogetherParseTogetherOrNotAtAll() {
+        val cases = listOf(
+            "@dev @box" to listOf("@dev", "@box"),
+            " @dev  #deploy -is:agent " to listOf("@dev", "#deploy", "-is:agent"),
+            "@dev agent:Claude on dev" to listOf("@dev", "agent:Claude on dev"),
+            "@dev @dev" to listOf("@dev"),
+            "@dev box" to null,
+            "cargo test" to null,
+            "" to null,
+        )
+        for ((text, expected) in cases) assertEquals(expected?.map { parseTerm(it)!! }, parseTerms(text), text)
+    }
+
+    @Test
+    fun aFocusOnSeveralMachinesShowsEachOfThem() {
+        val filters = Filters().focusOn(listOf(parseTerm("@dev")!!, parseTerm("@box")!!))
+        assertEquals(setOf(SHELL, CLAUDE, RUN, BOX_SHELL, REDIS), shown(filters.active))
+        assertEquals(listOf(parseTerm("@box")!!), filters.focusOn(listOf(parseTerm("@box")!!)).focus, "a new machine focus replaces the old ones")
     }
 
     @Test
@@ -143,13 +165,13 @@ class FilterTest {
         val hide = parseTerm("-is:agent")!!
         val dev = parseTerm("@dev")!!
         val box = parseTerm("@box")!!
-        val filters = Filters().stand(hide).focusOn(dev)
+        val filters = Filters().stand(listOf(hide)).focusOn(listOf(dev))
         assertEquals(listOf(hide, dev), filters.active.terms)
-        assertEquals(listOf(box), filters.focusOn(box).focus, "a second machine focus replaces the first")
-        assertEquals(listOf(dev, parseTerm("is:ended")!!), filters.focusOn(parseTerm("is:ended")!!).focus)
+        assertEquals(listOf(box), filters.focusOn(listOf(box)).focus, "a second machine focus replaces the first")
+        assertEquals(listOf(dev, parseTerm("is:ended")!!), filters.focusOn(listOf(parseTerm("is:ended")!!)).focus)
         assertEquals(Filters(standing = listOf(hide)), filters.clearFocus())
         assertEquals(Filters(focus = listOf(dev)), filters.drop(hide, standing = true))
-        assertEquals(Filters(standing = listOf(hide, dev)), filters.stand(dev), "standing a focused term moves it")
+        assertEquals(Filters(standing = listOf(hide, dev)), filters.stand(listOf(dev)), "standing a focused term moves it")
     }
 
     @Test

@@ -60,6 +60,7 @@ fun ColumnScope.TagsPage(
     compact: Boolean,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
+    what: String = "pane",
     onSave: (List<String>) -> Unit,
 ) {
     val tokens = Kampr.tokens
@@ -67,7 +68,7 @@ fun ColumnScope.TagsPage(
     val kept = tagsOf(field.text.toString())
     SheetHeader("Tags", subject, onBack, onDismiss, compact)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KField("deploy ci", field, style = tokens.type.body, label = "Tags for this pane, separated by spaces", onSubmit = { onSave(tagsOf(it)) })
+        KField("deploy ci", field, style = tokens.type.body, label = "Tags for this $what, separated by spaces", onSubmit = { onSave(tagsOf(it)) })
         KText(
             if (kept.isEmpty()) "No tags. Saving clears them." else kept.joinToString(" ") { "#$it" },
             tokens.type.captionSmall,

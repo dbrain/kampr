@@ -135,16 +135,18 @@ impl App {
         if !asks_ended(in_force) {
             return;
         }
-        let mut found: Vec<(&str, &HistoryEntry)> = self
+        let mut found: Vec<(crate::filter::Machine<'_>, &HistoryEntry)> = self
             .ended
             .iter()
             .flat_map(|(node, entries)| {
-                let machine = herd.node(node).map_or(node.as_str(), |n| n.name.as_str());
+                let machine = herd
+                    .node(node)
+                    .map_or(crate::filter::Machine::named(node), crate::filter::Machine::of);
                 entries.iter().map(move |entry| (machine, entry))
             })
             .filter(|(machine, entry)| {
                 let subject = Subject::Ended {
-                    machine,
+                    machine: *machine,
                     tags: &entry.tags,
                     grant: entry.grant.as_deref(),
                 };
@@ -173,8 +175,8 @@ impl App {
                 .iter_mut()
                 .find(|(key, _)| agent.is_some() && *key == agent)
             {
-                Some((_, runs)) => runs.push((machine, entry)),
-                None => groups.push((agent, vec![(machine, entry)])),
+                Some((_, runs)) => runs.push((machine.name, entry)),
+                None => groups.push((agent, vec![(machine.name, entry)])),
             }
         }
         for (agent, runs) in groups {

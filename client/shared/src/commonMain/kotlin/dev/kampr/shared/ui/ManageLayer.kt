@@ -74,6 +74,8 @@ interface ManageIo {
     // Whether a machine can step `by` places, and the step itself.
     fun movesMachine(nodeId: String, by: Int): Boolean = false
     fun moveMachine(nodeId: String, by: Int) = Unit
+    val tagsMachines: Boolean get() = false
+    fun tagMachine(nodeId: String, tags: List<String>) = Unit
 
     // docs/25: what a boot left on a machine that a person may run again, or drop unrun.
     fun resumable(nodeId: String): List<ResumeRecord> = emptyList()
@@ -140,6 +142,12 @@ class AppManage(private val state: AppState) : ManageIo {
 
     override fun moveMachine(nodeId: String, by: Int) {
         orderAfter(nodeId, by)?.let { state.manage(ManageOp.HerdOrder(it)) }
+    }
+
+    override val tagsMachines: Boolean get() = enabled && state.store.hello.value?.caps?.herdTags == true
+
+    override fun tagMachine(nodeId: String, tags: List<String>) {
+        if (tagsMachines) state.manage(ManageOp.HerdTags(nodeId, tags))
     }
 
     override fun resumable(nodeId: String): List<ResumeRecord> = state.resumes.on(nodeId)

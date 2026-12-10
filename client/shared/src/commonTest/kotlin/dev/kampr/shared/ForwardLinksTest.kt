@@ -1,17 +1,19 @@
 package dev.kampr.shared
 
-import dev.kampr.shared.model.forwardedPort
+import dev.kampr.shared.model.ForwardTarget
+import dev.kampr.shared.model.forwardOf
 import dev.kampr.shared.model.runsOn
 import dev.kampr.shared.wire.NodeInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-private val LOCAL = NodeInfo(id = "01JA", name = "comingclean", kind = "local")
-private val PEER = NodeInfo(id = "01JB", name = "haymaker", kind = "peer")
+private val LOCAL = NodeInfo(id = "01JA", name = "comingclean", kind = "local", addrs = listOf("192.168.1.6"))
+private val PEER = NodeInfo(id = "01JB", name = "haymaker", kind = "peer", addrs = listOf("192.168.1.9", "fd00::9"))
+private val NODES = listOf(LOCAL, PEER)
 
 class ForwardLinksTest {
     @Test
-    fun aLoopbackLinkWithAPortIsThatPortAndAnythingElseIsNot() {
+    fun aLoopbackLinkIsThatPortOnTheMachineThatPrintedItAndAnythingElseIsNot() {
         val table = listOf(
             "http://localhost:5173/" to 5173,
             "http://localhost:5173" to 5173,
@@ -29,18 +31,32 @@ class ForwardLinksTest {
             "http://127.0.0.2:3000/" to null,
             "http://localhost.example.com:5173/" to null,
             "https://example.com:5173/" to null,
-            "http://192.168.1.6:5173/" to null,
             "ftp://localhost:21/" to null,
             "localhost:5173" to null,
             "file:///home/u/index.html" to null,
             "/home/u/src/main.rs" to null,
         )
-        for ((link, port) in table) assertEquals(port, forwardedPort(link, onThatMachine = false), link)
+        for ((link, port) in table) assertEquals(port?.let { ForwardTarget(PEER.id, it) }, forwardOf(link, PEER.id, NODES, null), link)
     }
 
     @Test
-    fun aLinkPrintedOnTheMachineThisClientRunsOnOpensAsItIs() {
-        assertEquals(null, forwardedPort("http://localhost:5173/", onThatMachine = true))
+    fun aLinkToAMachinesOwnAddressIsThatPortOnThatMachineWhicheverPanePrintedIt() {
+        val table = listOf(
+            Triple("http://192.168.1.9:5173/", LOCAL.id, ForwardTarget(PEER.id, 5173)),
+            Triple("http://192.168.1.9:5173/", PEER.id, ForwardTarget(PEER.id, 5173)),
+            Triple("https://[fd00::9]:8443/", LOCAL.id, ForwardTarget(PEER.id, 8443)),
+            Triple("http://192.168.1.6:3000/", PEER.id, ForwardTarget(LOCAL.id, 3000)),
+            Triple("http://192.168.1.7:5173/", PEER.id, null),
+            Triple("http://192.168.1.9/", PEER.id, null),
+        )
+        for ((link, printedOn, want) in table) assertEquals(want, forwardOf(link, printedOn, NODES, null), "$link on $printedOn")
+    }
+
+    @Test
+    fun aLinkToTheMachineThisClientRunsOnOpensAsItIs() {
+        assertEquals(null, forwardOf("http://localhost:5173/", LOCAL.id, NODES, "127.0.0.1:8790"))
+        assertEquals(null, forwardOf("http://192.168.1.6:5173/", PEER.id, NODES, "127.0.0.1:8790"))
+        assertEquals(ForwardTarget(PEER.id, 5173), forwardOf("http://192.168.1.9:5173/", LOCAL.id, NODES, "127.0.0.1:8790"))
     }
 
     @Test

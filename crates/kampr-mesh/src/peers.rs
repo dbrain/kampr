@@ -862,6 +862,7 @@ impl Peers {
                     parent: link.hosted_as(node).parent,
                     via: link.hosted_as(node).via,
                     order: None,
+                    tags: Vec::new(),
                     ..node.clone()
                 });
             }
@@ -880,6 +881,7 @@ impl Peers {
                     rtt_ms: None,
                     detail: Some(remembered.detail.clone()),
                     order: None,
+                    tags: Vec::new(),
                     ..node.clone()
                 });
             }
