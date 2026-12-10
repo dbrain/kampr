@@ -248,9 +248,12 @@ class ComposerMirror {
 
     // A box taller than the harness lets it grow scrolls, and the pane reads only its last words,
     // a newline at the cut sometimes read as a space (#666).
+    // Words, not length: a reading short only of a space Claude does not draw at the end of the line
+    // is the whole box, and its caret stands on that space.
     private fun scrolled(held: String, read: String): Boolean {
         val seen = words(read)
-        return seen.isNotEmpty() && read.length < held.length && words(held).endsWith(seen)
+        val all = words(held)
+        return seen.isNotEmpty() && seen != all && all.endsWith(seen)
     }
 
     private fun words(text: String): String = text.split(WHITESPACE).filter { it.isNotEmpty() }.joinToString(" ")

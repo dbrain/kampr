@@ -202,6 +202,18 @@ class ComposerMirrorTest {
         assertEquals(listOf("\r"), mirror.submit(paste, now = after + 200))
     }
 
+    // The reading drops a space at the end of the line, and the pane's caret standing on it reads as
+    // the end. That is the box's line with a space not drawn, not a box scrolled past its top: the
+    // next words go after the space, or the pane's line glues them to the word before it.
+    @Test
+    fun aTrailingSpaceTheReadingDropsIsStillInThePanesBox() {
+        val mirror = inStep()
+        mirror.typed("", "of sub ", live = true, now = 0)
+        mirror.typed("of sub ", "of sub.com ", live = true, now = 2_000)
+        assertNull(mirror.heard(drawn("of sub.com"), box = "of sub.com ", now = 5_000))
+        assertEquals(listOf(RIGHT, "so I"), mirror.typed("of sub.com ", "of sub.com so I", live = true, now = 6_000))
+    }
+
     // A box that went its own way sends its words in the same pieces.
     @Test
     fun aLongReplyOutOfStepIsSentInPieces() {
