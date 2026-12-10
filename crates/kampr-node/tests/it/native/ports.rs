@@ -62,7 +62,8 @@ async fn a_dev_server_is_on_the_nodes_entry_and_ports_nobody_chose_are_not() {
         })
         .await;
     assert_eq!(entry["pid"], json!(server.0.id()), "{entry}");
-    assert_eq!(entry["command"], json!("python3"), "{entry}");
+    let command = entry["command"].as_str().unwrap_or_default().to_ascii_lowercase();
+    assert!(command.starts_with("python"), "macOS names it Python: {entry}");
     assert!(node["addrs"].is_array(), "{node}");
     assert_eq!(listed(&node, handed_out), None, "an ephemeral port: {node}");
     assert_eq!(listed(&node, own), None, "the node's own port: {node}");
@@ -80,9 +81,6 @@ async fn a_server_started_in_a_session_is_a_port_on_that_pane() {
         .await;
     assert_eq!(pane["ports"], json!([port]), "{pane}");
     let node = client.nodes.get(NODE).cloned().expect("the node");
-    assert_eq!(
-        listed(&node, port).map(|p| p["command"].clone()),
-        Some(json!("python3")),
-        "{node}"
-    );
+    let command = listed(&node, port).and_then(|p| p["command"].as_str().map(str::to_ascii_lowercase));
+    assert!(command.is_some_and(|c| c.starts_with("python")), "{node}");
 }
