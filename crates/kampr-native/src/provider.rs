@@ -755,6 +755,14 @@ impl Inner {
         self.remove(session)
     }
 
+    fn offers(&self, session: &str) -> bool {
+        self.config.resume.as_ref().is_some_and(|resume| {
+            resume::listed(resume, &resume::standing(&self.config.root))
+                .iter()
+                .any(|r| r.id.split_once('/').is_some_and(|(id, _)| id == session))
+        })
+    }
+
     fn archived(&self, session: &str) -> bool {
         self.config.archive.as_ref().is_some_and(|a| a.has(session))
     }
@@ -774,14 +782,22 @@ impl Inner {
 
     /// An ended session leaves the herd at once, as a herdr pane is gone when its shell exits,
     /// whatever its status: a shell's is its last command's (docs/30). Its status is the history's
-    /// to show. One a signal took keeps its resume record, which is only ever offered.
+    /// to show. One a signal took keeps its resume record, which is only ever offered. A lost one
+    /// stays only while a resume is offered for it: a container's restart loses every shell in it,
+    /// and nothing keeps a container's shell to resume.
     fn sweep(&self, session: &SessionDir) {
-        if !self.config.forget_ended || session.exit().is_none() {
+        if !self.config.forget_ended {
             return;
         }
-        let left = match resume::standing_of(session) {
-            resume::Standing::Lost(_) => self.leave(session),
-            _ => self.forget(session),
+        let left = match session.exit() {
+            None if session.ending() == Some(Ending::Lost) && !self.offers(session.id()) => {
+                self.leave(session)
+            }
+            None => return,
+            Some(_) => match resume::standing_of(session) {
+                resume::Standing::Lost(_) => self.leave(session),
+                _ => self.forget(session),
+            },
         };
         if let Err(e) = left {
             tracing::warn!(session = session.id(), error = %format!("{e:#}"), "cannot forget an ended session");

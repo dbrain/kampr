@@ -277,6 +277,13 @@ fun Composer(
     val hard = LocalHardKeyboard.current
     val replyFocus = remember { FocusRequester() }
     CommandHook("reply.focus", enabled) { replyFocus.requestFocus() }
+    // A soft keyboard would rise over the transcript somebody opened to read, and an unfocused
+    // mosaic cell is not enabled, so only the pane being typed at takes the keys.
+    LaunchedEffect(enabled, hard) {
+        if (enabled && hard) {
+            val _ = runCatching { replyFocus.requestFocus() }
+        }
+    }
     val lateAlt = remember { LateAlt() }
     // Stop takes the send's place the moment the box empties, so a second tap meant for the send
     // would land on it.

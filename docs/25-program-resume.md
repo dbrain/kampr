@@ -206,7 +206,9 @@ running, is offered in the same group under the same verbs, as `<session id>/she
   child are gone with no `exit.json` (the keeper's recorded start time tells a reused pid), that a
   restarted keeper could not take up, or whose program was killed by a signal. A session somebody closed,
   or whose program exited with any status, is over: its file goes. One that exited while no node ran,
-  before a reboot, cannot be told from one the reboot took, and is offered.
+  before a reboot, cannot be told from one the reboot took, and is offered. A lost session with
+  nothing offered for it leaves the herd for the history, as an ended one does: a container's
+  restart loses every shell in it and keeps none to resume, and each stayed as a dead terminal.
 - **A dead keeper is noticed.** The node holds a copy of the master of any session typed into, which
   alone keeps a crashed keeper's shell on a terminal nobody reads. It waits four seconds for systemd's
   restart and then lets go, so the shell hangs up and the session reads as lost.

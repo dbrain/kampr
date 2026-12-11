@@ -633,3 +633,22 @@ async fn without_resume_shells_no_screen_is_kept_and_a_container_shell_never_is(
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!root.kept(&docker).exists());
 }
+
+/// The report: a container's restart killed every keeper in it, and with nothing kept to resume them
+/// each shell stayed in the herd as a dead terminal, one more with every restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_session_with_nothing_to_offer_leaves_the_herd_when_the_node_starts() {
+    let root = Root::new();
+    let first = root.provider_as(ResumeMode::Ask, false);
+    let pane = shell(&first).await;
+    root.crash(&pane).await;
+    drop(first);
+
+    let after = root.provider_as(ResumeMode::Ask, false);
+    let dir = root.dir(&pane);
+    until("the lost session to go", || (!dir.path().exists()).then_some(())).await;
+    assert!(
+        info(&after, &pane).await.is_none(),
+        "the lost session is still listed"
+    );
+}
