@@ -101,6 +101,12 @@ impl Client {
         Ok(image["Architecture"].as_str().unwrap_or_default().to_string())
     }
 
+    /// The daemon's own `Architecture`, in uname's spelling (`x86_64`, `aarch64`).
+    pub async fn daemon_architecture(&self) -> Result<String> {
+        let info: serde_json::Value = self.json("/info").await?;
+        Ok(info["Architecture"].as_str().unwrap_or_default().to_string())
+    }
+
     /// Unpacks a tar at `dir` in the container, owned by the container's own user.
     pub async fn put_archive(&self, id: &str, dir: &str, tar: Vec<u8>) -> Result<()> {
         let path = format!(

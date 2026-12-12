@@ -215,6 +215,51 @@ async fn an_adopted_container_is_a_node_of_its_own_until_it_is_released() {
     }
 }
 
+/// A compose rebuild while a container is stopped can delete the image it still runs on; once it
+/// starts again Docker answers 404 for that image, and adopting must not depend on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_whose_image_was_deleted_under_it_is_adopted() {
+    if !available() {
+        return;
+    }
+    match kampr_testkit::static_kampr() {
+        Ok(binary) => STATIC.get_or_init(|| binary),
+        Err(why) => {
+            eprintln!("skipped: no static kampr to copy into a container: {why}");
+            return;
+        }
+    };
+    let image = kampr_testkit::docker::Image::build(&format!(
+        "FROM {}\nLABEL kampr.test=deleted-under-it\n",
+        kampr_testkit::docker::IMAGE
+    ));
+    let running = Container::of(&["--entrypoint", "sh", &image.0, "-c", "sleep 600 & wait"]);
+    docker(&["stop", "-t", "0", &running.0]);
+    docker(&["rmi", "-f", &image.0]);
+    docker(&["start", &running.0]);
+    let gone = Command::new("docker")
+        .args(["image", "inspect", &image.0])
+        .output()
+        .expect("docker");
+    assert!(!gone.status.success(), "the image outlived its deletion");
+
+    let h = Harness::start_with(Harness::home(), adopting).await;
+    let mut client = h.client().await;
+    let ack = client.adopt(&running.0).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    let child = ack["node"].as_str().expect("the child's id").to_string();
+    let node = client.reachable(&child, true).await;
+    assert_eq!(node["parent"], NODE, "{node}");
+
+    let h = h.restart_with(adopting).await;
+    let mut client = h.client().await;
+    let resumed = client.reachable(&child, true).await;
+    assert_eq!(
+        resumed["parent"], NODE,
+        "re-adopted when the host restarted: {resumed}"
+    );
+}
+
 fn sha256_of(path: &str, container: Option<&str>) -> String {
     let out = match container {
         Some(name) => Command::new("docker")

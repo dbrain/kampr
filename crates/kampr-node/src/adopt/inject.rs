@@ -1,7 +1,7 @@
 use super::binary::Binaries;
 use anyhow::Result;
 use kampr_docker::api::Inspect;
-use kampr_docker::{ApiError, Client, archive};
+use kampr_docker::{ApiError, Client, archive, is_not_found};
 use std::path::Path;
 
 pub const BINARY: &str = "/.kampr/kampr";
@@ -12,14 +12,22 @@ const VERSION: &str = "/.kampr/version";
 pub async fn prepare(client: &Client, binaries: &Binaries, container: &Inspect) -> Result<bool, String> {
     let name = container.short_name();
     writable(container)?;
-    let arch = client
-        .image_architecture(&container.image)
+    let arch = architecture(client, container)
         .await
         .map_err(|e| format!("could not read the architecture of {name}'s image: {e:#}"))?;
     let binary = binaries.for_arch(&arch, name).await?;
     ensure(client, container, &binary)
         .await
         .map_err(|e| copy_failed(name, &e))
+}
+
+/// A container stopped while its image is rebuilt can have that image deleted under it and still
+/// start again on its layers, so a missing image falls back to the daemon's, which it runs on.
+async fn architecture(client: &Client, container: &Inspect) -> Result<String> {
+    match client.image_architecture(&container.image).await {
+        Err(e) if is_not_found(&e) => client.daemon_architecture().await,
+        found => found,
+    }
 }
 
 pub fn writable(container: &Inspect) -> Result<(), String> {

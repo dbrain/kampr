@@ -29,7 +29,9 @@ Measured against Engine API 1.56 on the dev box (2026-11-09):
   container with no systemd and no `$XDG_RUNTIME_DIR`, `kampr new` already works: the keeper takes
   `Launch::Detached`, roots at `/tmp/kampr-<uid>/s`, and is reparented to the container's PID 1. A
   PID 1 that does not reap (no `--init`) leaves zombies; `pid_alive` already reads `Z` as dead.
-- Image architecture is `docker image inspect --format {{.Architecture}}` (`amd64`, `arm64`).
+- Image architecture is `docker image inspect --format {{.Architecture}}` (`amd64`, `arm64`). A
+  container stopped during a rebuild can have its image deleted and still start again on its layers;
+  the inspect then answers 404 and the daemon's own `Architecture` (`x86_64`, `aarch64`) stands in.
 
 ## Wire (additive)
 
