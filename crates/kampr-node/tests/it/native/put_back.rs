@@ -155,9 +155,10 @@ async fn a_prompt_stopped_before_any_answer_is_taken_off_the_conversation() {
 
     client.type_text(&pane, "\r").await;
     let sent_again = format!("{SESSION}-p2");
+    // A page served fresh (the node reading the transcript again) carries it as well as a turn does.
     let drawn = |c: &Client| {
         c.others.iter().any(|v| {
-            v["t"] == "convo.turn"
+            (v["t"] == "convo.turn" || v["t"] == "convo")
                 && v["pane"] == pane
                 && v["turns"].as_array().is_some_and(|t| {
                     t.iter()
