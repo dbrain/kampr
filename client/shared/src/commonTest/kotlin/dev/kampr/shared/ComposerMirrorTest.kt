@@ -74,6 +74,36 @@ class ComposerMirrorTest {
         assertEquals("push it", stale.heard(drawn("push it"), box = "push the", now = 10_000))
     }
 
+    // **A reading that is older than the box's own keys is not the desk.** Under load a harness
+    // draws its box seconds after the keys land, past every quiet the box waits out, and a reading
+    // of a line this box had since typed over put half a word back in the box, and the next keys
+    // were typed over the wrong line.
+    @Test
+    fun aLateReadingOfALineTheBoxHasTypedOverIsNotTheDesk() {
+        val halfway = inStep()
+        assertEquals(listOf("ba"), halfway.flush("ba", live = true, now = 0))
+        assertEquals(listOf("se "), halfway.flush("base ", live = true, now = 800))
+        assertNull(halfway.heard(drawn("ba"), box = "base ", now = 4_000), "a late reading put half a word back")
+        assertEquals(listOf("x"), halfway.flush("base x", live = true, now = 4_500))
+    }
+
+    // Once the box's line has come back, or its keys have had far longer than any load makes them
+    // take, a reading of an older line is the desk's again.
+    @Test
+    fun anOlderLineIsTheDesksOnceTheBoxsOwnHasComeBack() {
+        val heard = inStep()
+        heard.flush("ba", live = true, now = 0)
+        heard.flush("base", live = true, now = 800)
+        assertNull(heard.heard(drawn("base"), box = "base", now = 3_000))
+        assertEquals("ba", heard.heard(drawn("ba"), box = "base", now = 6_000))
+
+        val lost = inStep()
+        lost.flush("ba", live = true, now = 0)
+        lost.flush("base", live = true, now = 800)
+        assertNull(lost.heard(drawn("ba"), box = "base", now = 4_000))
+        assertEquals("ba", lost.settled("base", now = 60_000))
+    }
+
     // A box holding a file's label is held on purpose, and the desk's line waits beside it.
     @Test
     fun aBoxHeldOnPurposeIsNeverOverwritten() {

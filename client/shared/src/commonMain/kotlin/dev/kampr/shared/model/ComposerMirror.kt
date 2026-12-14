@@ -35,6 +35,12 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
     private var editedAt = -HOLD
     private var unheard by mutableStateOf<DeskLine?>(null)
 
+    // The lines this box has typed over since its own last came back. A reading of one is the pane
+    // drawing late, however long after the quiet it arrives: under load Claude drew a line typed
+    // over seconds before, and taken for the desk it put half a word back.
+    private val passed = ArrayDeque<String>()
+    private var passedAt = 0L
+
     // A desk line held back until the box's own keys have come back: the only time there is
     // anything for the box to look at again.
     val waiting: Boolean get() = unheard != null
@@ -79,6 +85,11 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
         if (desk == null) unheard = null
         if (desk == null || desk.keys == null || desk == taken) return null
         val held = line
+        if (now - passedAt > STALE_AFTER || (held != null && sameWords(held, desk.text))) passed.clear()
+        if (passed.any { sameWords(it, desk.text) }) {
+            unheard = desk
+            return null
+        }
         if (now < quietUntil && (held == null || !sameWords(held, desk.text))) {
             unheard = desk
             return null
@@ -95,6 +106,7 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
         }
         val inStep = box == (held ?: "")
         learn(held, desk.text)
+        passed.clear()
         line = desk.text
         caret = (desk.caret ?: desk.text.length).coerceIn(0, desk.text.length)
         val typing = now - editedAt < HOLD
@@ -133,6 +145,7 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
         walk(keys, before, shared + removed)?.let(out::add)
         if (removed > 0) out += keys.back.repeat(steps(keys, before, shared, shared + removed))
         out += pieces(inserted, keys)
+        typedOver(before, now)
         line = after
         caret = shared + inserted.length
         quietUntil = now + QUIET + arriving(inserted)
@@ -190,6 +203,12 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
     // a picture draws a token: the next new one the pane's line shows is that file.
     fun placed(text: String) {
         if (text.startsWith(BRACKETED_PASTE)) placing += text
+    }
+
+    private fun typedOver(before: String, now: Long) {
+        if (passed.lastOrNull() != before) passed.addLast(before)
+        if (passed.size > PASSED_KEPT) passed.removeFirst()
+        passedAt = now
     }
 
     private fun learn(before: String?, after: String) {
@@ -316,6 +335,12 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
         // How long words typed here outlast a line the desk changed: past the quiet before they
         // go and the time they take to come back.
         const val HOLD = SYNC_AFTER + QUIET
+
+        // Far past any reading seen under load: keys this late are taken to have been lost, and the
+        // desk's line is believed again.
+        private const val STALE_AFTER = 15_000L
+
+        private const val PASSED_KEPT = 16
 
         private const val SUBMIT = "\r"
 
