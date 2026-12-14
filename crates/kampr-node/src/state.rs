@@ -161,7 +161,11 @@ impl Node {
             state_dir: state_dir.to_path_buf(),
             origin: config.origin(),
             listening: scanned,
-            forwards: crate::forward::Forwards::new(config.forward.domain.as_deref(), &config.origin()),
+            forwards: crate::forward::Forwards::new(
+                config.forward.domain.as_deref(),
+                &config.origin(),
+                state_dir,
+            ),
             allowed_origins: config.allowed_origins(),
             // A configured zero would be a node that answers nothing, which is never what an
             // operator editing a limit meant.

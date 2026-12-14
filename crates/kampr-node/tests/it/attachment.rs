@@ -257,7 +257,7 @@ async fn every_answer_this_route_gives_carries_a_body() {
 pub(crate) struct Harness {
     pub(crate) node: Arc<Node>,
     pub(crate) origin: String,
-    _home: tempfile::TempDir,
+    home: tempfile::TempDir,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -278,6 +278,33 @@ impl Harness {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("a port");
+        Self::on(home, listener, tweak).await
+    }
+
+    /// The same home and port, a new process's worth of node.
+    pub(crate) async fn restart_with(mut self, tweak: impl FnOnce(&mut Config)) -> Self {
+        let home = std::mem::replace(&mut self.home, tempfile::tempdir().expect("a spare"));
+        let bind = self.origin.trim_start_matches("http://").to_string();
+        let node_id = self.node.node_id().to_string();
+        drop(self);
+        let listener = loop {
+            match tokio::net::TcpListener::bind(&bind).await {
+                Ok(listener) => break listener,
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        };
+        Self::on(home, listener, |config| {
+            config.node_id = node_id;
+            tweak(config);
+        })
+        .await
+    }
+
+    async fn on(
+        home: tempfile::TempDir,
+        listener: tokio::net::TcpListener,
+        tweak: impl FnOnce(&mut Config),
+    ) -> Self {
         let port = listener.local_addr().expect("an address").port();
         let config_dir = home.path().join("config");
         let state_dir = home.path().join("state");
@@ -311,7 +338,7 @@ impl Harness {
         Self {
             node,
             origin,
-            _home: home,
+            home,
             server,
         }
     }

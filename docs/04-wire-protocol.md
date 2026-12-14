@@ -1183,9 +1183,12 @@ A **forward host** is `<port>-<machine>.<domain>`. The node routes on `Host` bef
 routes, so a forward host never reaches `/ws`, `/api` or the static app:
 
 - `GET /_kampr/open?t=<ticket>` redeems the ticket, sets `kampr_fwd` (host-only,
-  `Secure; HttpOnly; SameSite=Lax`) and answers `303` to `/`.
+  `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and answers `303` to `/`. The value is a sealed
+  `<key id>.<claims>.<HMAC>` (docs/31 §3), honoured across hub restarts.
 - Any other request carrying a live `kampr_fwd` is proxied to the dev server. The device behind
   the session is re-read on every request, so after a revoke or a demotion the next one is `401`.
+  A seal at least 12 h old is replaced by a `Set-Cookie` on the proxied response; none is honoured
+  7 days after the ticket that opened it.
 - With no session, `401`. When nothing listens on the port, `502`.
 
 On the mesh link a forward is a byte stream, the `att.*` lane in both directions at once:

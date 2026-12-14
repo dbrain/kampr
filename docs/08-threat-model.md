@@ -394,8 +394,11 @@ subdomain of Kampr's own origin, and the page it serves is code Kampr does not v
   exposed to it.
 
 Opening a forward takes a device that may write. The ticket is single-use, lasts 60 s and is bound
-to one host. Every proxied request re-reads the device behind its session, so a revoke or a
-demotion ends the forward on the next request.
+to one host. The session it opens is a signed cookie, good for 24 h, renewed at 12 h and never past
+7 days from the tap that opened it, so it outlives a hub restart. It carries the digest of the device token, never the token. Every proxied
+request re-reads the device behind it, so a revoke or a demotion ends the forward on the next
+request. The signing keys rotate daily in `<state dir>/forward-keys.json`, and deleting that file
+ends every forward at once.
 
 ---
 

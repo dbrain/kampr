@@ -266,11 +266,15 @@ impl Store {
     /// Resolves a bearer token to the device it is bound to. A token whose device is revoked or
     /// expired resolves to nothing, so revoking a device is enough — the tokens need no sweep.
     pub async fn device_for_token(&self, token: &str, now: i64) -> Result<Option<Device>> {
+        self.device_for_token_digest(&secret::digest(token), now).await
+    }
+
+    pub async fn device_for_token_digest(&self, digest: &str, now: i64) -> Result<Option<Device>> {
         let row = sqlx::query(
             "SELECT d.* FROM tokens t JOIN devices d ON d.id = t.device_id
              WHERE t.hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)",
         )
-        .bind(secret::digest(token))
+        .bind(digest)
         .bind(now)
         .fetch_optional(&self.pool)
         .await?;

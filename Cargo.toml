@@ -65,6 +65,7 @@ serde_json = "1.0.154"
 # chrono stays out (RUSTSEC-2026-0543): nothing here takes a timestamp argument.
 rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
 sha2 = "0.11.3"
+hmac = "0.13.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros", "migrate"] }
 tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"

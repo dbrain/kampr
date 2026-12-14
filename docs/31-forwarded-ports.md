@@ -58,10 +58,19 @@ Nothing is forwarded until somebody taps. Listing a port opens nothing.
    `https://5173-threnody.kampr.oldug.com/_gate/<secret>/_kampr/open?t=<ticket>`. Clients need no
    gate logic of their own.
 3. **A forward session (the hub).** `/_kampr/open` redeems the ticket, sets `kampr_fwd`
-   (host-only, `Secure; HttpOnly; SameSite=Lax`) and redirects to `/`. Every proxied request
-   authenticates the device token behind the session again, so **revoking or demoting the device
-   stops the forward on its next request**. Sessions live in memory, expire after 12 h unused and
-   end when the hub restarts. Tapping the chip again starts a new one.
+   (host-only, `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and redirects to `/`. The cookie
+   is sealed, not remembered: an HMAC-SHA256 over the host, machine, port, issue time and the
+   *digest* of the device token, so a restarted hub still honours it and the cookie is not a bearer
+   credential. Every proxied request authenticates the device token behind it again, so **revoking
+   the token or device, or demoting it, stops the forward on its next request**. A seal lasts 24 h;
+   once it is 12 h old the next response carries a fresh one. However often it is renewed, a
+   session ends 7 days after the tap that opened it, so a stolen cookie cannot be kept alive
+   forever. Tapping the chip again starts a new one.
+
+   The keys live in `<state dir>/forward-keys.json` (0600). A new one signs every 24 h and a
+   retired one is dropped once nothing it signed can still be live, 48 h after it was made, so a
+   key lifted from a backup is worth nothing two days on. Deleting the file and restarting the hub
+   ends every open forward at once.
 
 The hub strips `kampr_fwd` before the request goes down the link. The dev server never sees a
 Kampr credential, and Caddy has already removed the gate cookie.

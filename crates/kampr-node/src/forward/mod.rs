@@ -5,6 +5,7 @@ pub mod label;
 mod passes;
 pub mod peer;
 mod proxy;
+pub mod seal;
 mod tls;
 pub mod web;
 
@@ -13,22 +14,25 @@ use crate::state::Node;
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use passes::{Pass, Passes};
+use seal::{Claims, Seal};
 use serde::Deserialize;
 use serde_json::json;
+use std::path::Path;
 use std::sync::Arc;
 
 pub struct Forwards {
     domain: Option<String>,
     passes: Passes,
+    seal: Seal,
     schemes: tls::Schemes,
 }
 
 impl Forwards {
-    pub fn new(configured: Option<&str>, origin: &str) -> Self {
+    pub fn new(configured: Option<&str>, origin: &str, state_dir: &Path) -> Self {
         let domain = configured
             .map(|d| d.trim().trim_matches('.').to_ascii_lowercase())
             .filter(|d| !d.is_empty())
@@ -36,6 +40,7 @@ impl Forwards {
         Self {
             domain,
             passes: Passes::default(),
+            seal: Seal::load(Some(&state_dir.join("forward-keys.json"))),
             schemes: tls::Schemes::default(),
         }
     }
@@ -113,11 +118,20 @@ fn session_cookie(request: &Request) -> Option<String> {
 
 /// Read-only on purpose: every request of a page load would otherwise write the device's
 /// last-seen row.
-async fn still_allowed(node: &Node, token: &str) -> bool {
+async fn still_allowed(node: &Node, token_digest: &str) -> bool {
     matches!(
-        node.auth.store().device_for_token(token, kampr_auth::now()).await,
+        node.auth.store().device_for_token_digest(token_digest, kampr_auth::now()).await,
         Ok(Some(device)) if device.role.writes()
     )
+}
+
+fn set_session(sealed: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{}={sealed}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
+        proxy::SESSION_COOKIE,
+        seal::LIFETIME
+    ))
+    .expect("a sealed cookie is base64url and dots")
 }
 
 async fn serve(node: &Node, host: &str, request: Request) -> Response {
@@ -127,40 +141,50 @@ async fn serve(node: &Node, host: &str, request: Request) -> Response {
             .query()
             .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("t=")))
             .unwrap_or_default();
-        let Some((session, pass)) = node.forwards.passes.redeem(ticket, host) else {
+        let Some(pass) = node.forwards.passes.redeem(ticket, host) else {
             return locked();
         };
-        if !still_allowed(node, &pass.token).await {
-            node.forwards.passes.end(&session);
+        let now = kampr_auth::now();
+        let claims = Claims {
+            token_digest: kampr_auth::secret::digest(&pass.token),
+            host: pass.host,
+            machine: pass.machine,
+            port: pass.port,
+            issued: now,
+            opened: now,
+        };
+        if !still_allowed(node, &claims.token_digest).await {
             return locked();
         }
-        let cookie = format!(
-            "{}={session}; Path=/; Secure; HttpOnly; SameSite=Lax",
-            proxy::SESSION_COOKIE
-        );
+        let Some(sealed) = node.forwards.seal.sign(&claims) else {
+            return refuse(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a key");
+        };
         return (
             StatusCode::SEE_OTHER,
             [
-                (LOCATION, "/".to_string()),
-                (SET_COOKIE, cookie),
-                (CACHE_CONTROL, "no-store".into()),
+                (LOCATION, HeaderValue::from_static("/")),
+                (SET_COOKIE, set_session(&sealed)),
+                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
         )
             .into_response();
     }
-    let Some(session) = session_cookie(&request) else {
+    let Some(cookie) = session_cookie(&request) else {
         return locked();
     };
-    let Some(pass) = node.forwards.passes.session(&session, host) else {
+    let Some((claims, renewed)) = node.forwards.seal.admit(&cookie, host, kampr_auth::now()) else {
         return locked();
     };
-    if !still_allowed(node, &pass.token).await {
-        node.forwards.passes.end(&session);
+    if !still_allowed(node, &claims.token_digest).await {
         return locked();
     }
-    proxy::proxy(node, &pass.machine, pass.port, host, request)
+    let mut response = proxy::proxy(node, &claims.machine, claims.port, host, request)
         .await
-        .into_response()
+        .into_response();
+    if let Some(sealed) = renewed {
+        response.headers_mut().append(SET_COOKIE, set_session(&sealed));
+    }
+    response
 }
 
 #[derive(Deserialize)]

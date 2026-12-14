@@ -1,10 +1,12 @@
 //! A dev server on a peer's loopback, reached through the hub at a host of its own (docs/31): the
 //! real hub router, a real `Peers` link and the peer's real session on the far end.
 
+use crate::attachment::Harness;
 use crate::mesh_files::Herd;
 use crate::raw::{self, Reply};
 use futures_util::{SinkExt, StreamExt};
 use kampr_auth::Role;
+use kampr_node::forward::seal::{Claims, Seal};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -150,16 +152,32 @@ async fn herd() -> Herd {
     Herd::start_both(Role::Full, hub_config, |_| {}, |out| out).await
 }
 
+trait Hub {
+    fn hub(&self) -> &Harness;
+}
+
+impl Hub for Herd {
+    fn hub(&self) -> &Harness {
+        &self.c.h
+    }
+}
+
+impl Hub for Harness {
+    fn hub(&self) -> &Harness {
+        self
+    }
+}
+
 /// One request at the hub's own socket, naming `host` the way a proxy in front of it would.
 async fn at(
-    herd: &Herd,
+    herd: &impl Hub,
     host: &str,
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: &str,
 ) -> Reply {
-    let mut stream = TcpStream::connect(herd.c.h.origin.trim_start_matches("http://"))
+    let mut stream = TcpStream::connect(herd.hub().origin.trim_start_matches("http://"))
         .await
         .expect("connect");
     let extra: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
@@ -173,10 +191,10 @@ async fn at(
     raw::parse(&raw)
 }
 
-async fn mint(herd: &Herd, token: &str, node: &str, port: u16) -> Reply {
+async fn mint(herd: &impl Hub, token: &str, node: &str, port: u16) -> Reply {
     let bearer = format!("Bearer {token}");
     raw::send(
-        &herd.c.h.origin,
+        &herd.hub().origin,
         "POST",
         "/api/forward",
         &[("Authorization", &bearer), ("Content-Type", "application/json")],
@@ -192,7 +210,7 @@ struct Opened {
 
 /// Mints a forward and walks the URL it names the way a browser would, after Caddy has taken the
 /// gate tail off.
-async fn open(herd: &Herd, token: &str, node: &str, port: u16) -> Opened {
+async fn open(herd: &impl Hub, token: &str, node: &str, port: u16) -> Opened {
     let minted = mint(herd, token, node, port).await;
     assert_eq!(minted.status, 200, "{}", minted.text());
     let url = minted.json()["url"].as_str().expect("a url").to_string();
@@ -207,7 +225,7 @@ async fn open(herd: &Herd, token: &str, node: &str, port: u16) -> Opened {
     assert_eq!(landed.status, 303, "{}", landed.text());
     assert_eq!(landed.header("location"), Some("/"));
     let set = landed.header("set-cookie").expect("a session cookie").to_string();
-    for attribute in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
+    for attribute in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=86400"] {
         assert!(set.contains(attribute), "{set}");
     }
     assert!(!set.to_ascii_lowercase().contains("domain="), "host-only: {set}");
@@ -424,6 +442,105 @@ async fn nothing_crosses_without_a_session_and_a_ticket_opens_once() {
         401,
         "one shot"
     );
+}
+
+/// Cookies sealed with the hub's own keys and dated in the past, since a test cannot wait 12 h.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_spent_session_is_renewed_until_a_week_after_it_was_opened() {
+    const HOUR: i64 = 60 * 60;
+    let h = Harness::start_with(hub_config).await;
+    let port = dev_server().await;
+    let token = h.token_for(Role::Full).await;
+    let hub = h.node.node_id().to_string();
+    let opened = open(&h, &token, &hub, port).await;
+    let now = kampr_auth::now();
+    let cases = [
+        ("half spent", now - 13 * HOUR, now - 13 * HOUR, 200, true),
+        ("fresh", now - HOUR, now - HOUR, 200, false),
+        (
+            "opened a week ago",
+            now - 7 * 24 * HOUR,
+            now - 13 * HOUR,
+            401,
+            false,
+        ),
+    ];
+    let mut sealed = Vec::new();
+    let h = h
+        .restart_with(|config| {
+            hub_config(config);
+            let seal = Seal::load(Some(
+                &std::path::Path::new(&config.state_dir).join("forward-keys.json"),
+            ));
+            for (_, first, issued, _, _) in cases {
+                let claims = Claims {
+                    token_digest: kampr_auth::secret::digest(&token),
+                    host: opened.host.clone(),
+                    machine: hub.clone(),
+                    port,
+                    issued,
+                    opened: first,
+                };
+                sealed.push(seal.sign(&claims).expect("sealed"));
+            }
+        })
+        .await;
+    for ((name, _, _, status, renews), cookie) in cases.into_iter().zip(sealed) {
+        let cookie = format!("kampr_fwd={cookie}");
+        let reply = at(&h, &opened.host, "GET", "/", &[("Cookie", &cookie)], "").await;
+        assert_eq!(reply.status, status, "{name}: {}", reply.text());
+        let set = reply.header("set-cookie").map(str::to_string);
+        assert_eq!(set.is_some(), renews, "{name}: {set:?}");
+        let Some(set) = set else { continue };
+        assert!(set.contains("Max-Age=86400") && set.contains("HttpOnly"), "{set}");
+        let fresh = set.split(';').next().expect("a pair").to_string();
+        let again = at(&h, &opened.host, "GET", "/", &[("Cookie", &fresh)], "").await;
+        assert_eq!(again.status, 200, "{name}: the renewed cookie");
+        assert!(
+            again.header("set-cookie").is_none(),
+            "{name}: renewed once, not every request"
+        );
+    }
+}
+
+/// A release restarts the hub, and a phone that had a forward open must not have to tap it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forward_outlives_a_hub_restart_and_opens_only_its_own_host() {
+    let h = Harness::start_with(hub_config).await;
+    let port = dev_server().await;
+    let token = h.token_for(Role::Full).await;
+    let hub = h.node.node_id().to_string();
+    let opened = open(&h, &token, &hub, port).await;
+    let h = h.restart_with(hub_config).await;
+    assert_eq!(h.node.node_id(), hub, "the same hub");
+    let reply = at(
+        &h,
+        &opened.host,
+        "GET",
+        "/after",
+        &[("Cookie", &opened.cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["path"], "/after");
+
+    let other = format!(
+        "{}-{}",
+        port.wrapping_add(1),
+        opened.host.split_once('-').expect("a label").1
+    );
+    let elsewhere = at(&h, &other, "GET", "/", &[("Cookie", &opened.cookie)], "").await;
+    assert_eq!(
+        elsewhere.status, 401,
+        "a session opens only the host it was opened on"
+    );
+
+    let (pair, mac) = opened.cookie.rsplit_once('.').expect("a signed cookie");
+    let flipped = if mac.starts_with('A') { "B" } else { "A" };
+    let forged = format!("{pair}.{flipped}{}", &mac[1..]);
+    let reply = at(&h, &opened.host, "GET", "/", &[("Cookie", &forged)], "").await;
+    assert_eq!(reply.status, 401, "a cookie whose signature does not match");
 }
 
 #[tokio::test(flavor = "multi_thread")]
