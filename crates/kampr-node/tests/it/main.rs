@@ -16,6 +16,7 @@ mod fleet_book;
 mod forward_mesh;
 mod forwarded;
 mod headless;
+mod held_herd;
 mod history_mesh;
 mod hub_enrolment;
 mod limits;

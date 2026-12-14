@@ -156,6 +156,7 @@ impl Peer {
         config.native.root = state.path().join("native").display().to_string();
         config.herdr.sessions = Some(Vec::new());
         let node = Node::start(config, state.path()).await.expect("a node");
+        crate::held_herd::stop_rebuilds(&node).await;
 
         let pane = format!("{}/w1:p1", node.node_id());
         node.publish_herd(HerdModel {

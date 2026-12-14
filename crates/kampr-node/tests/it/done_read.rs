@@ -33,14 +33,7 @@ pub(crate) async fn node_at(home: &Path) -> Arc<Node> {
     config.herdr.binary = home.join("no-such-herdr").display().to_string();
     config.herdr.sessions = Some(Vec::new());
     let node = Node::start(config, &state_dir).await.expect("a node");
-    // The node's own rebuild publishes an empty herd for a node with no herdr, and one landing
-    // after `publish_herd` would take the finished pane away under the test.
-    node.shutdown();
-    let mut settling = node.subscribe_herd();
-    while tokio::time::timeout(Duration::from_millis(200), settling.changed())
-        .await
-        .is_ok()
-    {}
+    crate::held_herd::stop_rebuilds(&node).await;
     node
 }
 
