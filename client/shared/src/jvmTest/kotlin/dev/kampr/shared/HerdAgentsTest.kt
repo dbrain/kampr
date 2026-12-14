@@ -91,13 +91,13 @@ class HerdAgentsTest {
     fun anAgentIsOneFoldedRowUntilItIsOpened() {
         val layouts: List<Pair<String, @androidx.compose.runtime.Composable (Folds, (String, Fold, Boolean) -> Unit) -> Unit>> = listOf(
             "portrait" to { folds, onFold ->
-                HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null, folds = folds, onFold = onFold)
+                HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null, folds = folds, onFold = onFold)
             },
             "landscape" to { folds, onFold ->
-                HerdLandscape(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null, folds = folds, onFold = onFold)
+                HerdLandscape(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null, folds = folds, onFold = onFold)
             },
             "sidebar" to { folds, onFold ->
-                HerdSidebar(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), null, "", "", {}, {}, folds = folds, onFold = onFold)
+                HerdSidebar(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), null, "", "", {}, {}, folds = folds, onFold = onFold)
             },
         )
         for ((name, layout) in layouts) {

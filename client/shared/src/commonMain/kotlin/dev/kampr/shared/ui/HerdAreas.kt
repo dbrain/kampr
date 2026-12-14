@@ -143,13 +143,13 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
     val tokens = Kampr.tokens
     val node = group.node
     val keystrokes = LocalKeystrokeMs.current
-    val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt)
     var open by remember(node.id) { mutableStateOf(false) }
     var page by remember(node.id) { mutableStateOf(NodePage.Menu) }
     val manage = LocalManage.current
     Box {
         GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth) { open = true }
         if (open) {
+            val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt())
             val close = {
                 open = false
                 page = NodePage.Menu

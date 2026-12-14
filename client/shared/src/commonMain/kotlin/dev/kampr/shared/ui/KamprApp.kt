@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +41,6 @@ import dev.kampr.shared.net.GATE_HEADER
 import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.UploadResult
 import dev.kampr.shared.net.UploadSource
-import dev.kampr.shared.net.createHttpClient
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.platform.hardKeyboardAttached
@@ -68,6 +69,7 @@ fun KamprApp(
     val scope = rememberCoroutineScope()
     val state = remember { AppState(scope) }
     LaunchedEffect(state) { state.start() }
+    DisposableEffect(state) { onDispose { state.close() } }
     LaunchedEffect(deepLink) {
         deepLink?.theme?.let { key -> ThemeId.entries.firstOrNull { it.key == key }?.let(state::selectTheme) }
         deepLink?.mode?.let { key -> state.selectMode(modeOf(key)) }
@@ -75,56 +77,29 @@ fun KamprApp(
         deepLink?.approval?.let { state.followApproval(it, Decision.of(deepLink.decision)) }
     }
 
-    var deviceClock by remember { mutableStateOf(wallClockMillis()) }
+    val deviceClock = remember { mutableStateOf(wallClockMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            deviceClock = wallClockMillis()
+            deviceClock.value = wallClockMillis()
             delay(20_000)
         }
     }
-    val now = deviceClock + state.clockOffsetMs
+    val now = remember(state) { { deviceClock.value + state.clockOffsetMs } }
 
-    var setup by remember { mutableStateOf<SetupStatus?>(null) }
-    var devices by remember { mutableStateOf<List<DeviceRecord>>(emptyList()) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
     var authFailure by remember { mutableStateOf<String?>(null) }
-    var deviceRefresh by remember { mutableStateOf(0) }
     val connectionStatus by state.store.status.collectAsState()
-    val live = connectionStatus is ConnectionStatus.Live
-    // Not gated on a live socket: `/api/node` needs no token, and a device that has none yet is
-    // exactly the one that has to be told this node takes a passkey.
-    LaunchedEffect(state.endpoint?.baseUrl, live, deviceRefresh) {
-        val target = state.endpoint
-        if (target == null) {
-            setup = null
-            devices = emptyList()
-            return@LaunchedEffect
-        }
-        val client = createHttpClient()
-        try {
-            val api = AuthApi(client, target)
-            setup = api.status()
-            devices = if (live) api.devices() else emptyList()
-        } finally {
-            client.close()
-        }
-    }
 
     // Every one of these ran through `runCatching{}.getOrNull()` against a route the node has
     // never had, so a refusal and a success looked identical. They do not any more.
     suspend fun <T> withApi(block: suspend (AuthApi) -> T): T? {
         val target = state.endpoint ?: return null
-        val client = createHttpClient()
-        return try {
-            block(AuthApi(client, target))
-        } finally {
-            client.close()
-        }
+        return block(AuthApi(state.http, target))
     }
 
     val auth = AuthSurface(
-        setup = setup,
-        devices = devices,
+        setup = state.setup,
+        devices = state.devices,
         currentDeviceId = state.deviceId,
         pairingCode = pairingCode,
         failure = authFailure,
@@ -138,13 +113,13 @@ fun KamprApp(
         onRevoke = { id ->
             scope.launch {
                 if (withApi { it.revoke(id) } != true) authFailure = "That device was not revoked."
-                deviceRefresh++
+                state.describeNode(again = true)
             }
         },
         onRenew = { id ->
             scope.launch {
                 if (withApi { it.renew(id) } != true) authFailure = "That device was not renewed."
-                deviceRefresh++
+                state.describeNode(again = true)
             }
         },
         onDismissFailure = { authFailure = null },
@@ -265,7 +240,7 @@ internal fun AppScaffold(
     breakpoint: Breakpoint,
     surfaces: PaneSurfaces,
     mosaic: MosaicHost,
-    now: Double,
+    now: () -> Double,
     auth: AuthSurface,
     connectionStatus: ConnectionStatus,
     deepLink: DeepLink?,
@@ -282,22 +257,23 @@ private fun ScaffoldBody(
     breakpoint: Breakpoint,
     surfaces: PaneSurfaces,
     mosaic: MosaicHost,
-    now: Double,
+    now: () -> Double,
     auth: AuthSurface,
     connectionStatus: ConnectionStatus,
     deepLink: DeepLink?,
 ) {
     val tokens = Kampr.tokens
-    val served by state.store.herd.collectAsState()
+    val served = state.store.herd.collectAsState()
     // One place, so the mark, the spoken status, the triage list and `paneOrder`'s rank all agree
     // about a pane whose `done` the operator has already read.
-    val herd = served.withoutReadDone(state.seenDone)
+    val herd by remember(state) { derivedStateOf { served.value.withoutReadDone(state.seenDone) } }
     // A pane id is never reissued, so a pane the herd has dropped is only growth in the set.
-    LaunchedEffect(served.panes.size, served.known) {
-        if (served.known) state.seenDone.keep(served)
+    LaunchedEffect(served.value.panes.size, served.value.known) {
+        if (served.value.known) state.seenDone.keep(served.value)
     }
     val hello by state.store.hello.collectAsState()
-    val localRtt by state.store.localRttMs.collectAsState()
+    val rtt = state.store.localRttMs.collectAsState()
+    val localRtt = remember(rtt) { { rtt.value } }
     val book by state.store.book.collectAsState()
     val security = hello?.security ?: Security()
     // Off the store, not off `hello`: the role can move on a live socket and every affordance
@@ -309,9 +285,16 @@ private fun ScaffoldBody(
     val refused = connectionStatus as? ConnectionStatus.Refused
     // The triage list, at last wired: `KamprStore.blocked()` had no callers, and this is what the
     // roadmap called the one Collie product idea worth stealing wholesale.
-    val triage = state.triage()
-    val approvals by state.store.approvals.collectAsState()
-    val asks = if (state.store.decides) Asks(approvals.waiting(now), herd.nodes, state::decide) else NO_ASKS
+    // `served` is read only to depend on it: the store's own herd is a flow, which no snapshot sees.
+    val triage by remember(state) {
+        derivedStateOf {
+            served.value
+            state.triage()
+        }
+    }
+    val approvals = state.store.approvals.collectAsState()
+    val waiting by remember(state, now) { derivedStateOf { approvals.value.waiting(now()) } }
+    val asks = if (state.store.decides) Asks(waiting, herd.nodes, state::decide) else NO_ASKS
     // Two independent answers, both required: this origin can carry a WebAuthn RP ID, and this
     // platform has an authenticator at all. Absent rather than present-and-failing.
     val offersPasskeys = (security.passkeys || auth.setup?.passkeys == true) && state.passkeysUsable
@@ -409,14 +392,14 @@ private fun ScaffoldBody(
                 Screen.Devices -> DevicesScreen(
                     auth.devices,
                     auth.currentDeviceId,
-                    now,
+                    now(),
                     { state.go(Screen.Setup) },
                     auth.onRevoke,
                     auth.onRenew,
                     onSignOut = auth.onSignOut,
                 )
 
-                Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now)
+                Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now())
 
                 Screen.Appearance -> AppearanceScreen(
                     state.theme.id,

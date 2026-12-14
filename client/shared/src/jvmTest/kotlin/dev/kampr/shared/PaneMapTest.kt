@@ -121,7 +121,7 @@ class PaneMapTest {
                         LocalNavigationEventDispatcherOwner provides window,
                     ) {
                         Box(Modifier.size(w, h).testTag("root")) {
-                            AppScaffold(state, breakpoint, Drawn, NoMosaic, 0.0, AUTH, ConnectionStatus.Live(role), null)
+                            AppScaffold(state, breakpoint, Drawn, NoMosaic, { 0.0 }, AUTH, ConnectionStatus.Live(role), null)
                         }
                     }
                 }

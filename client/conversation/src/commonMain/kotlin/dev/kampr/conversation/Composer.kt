@@ -243,10 +243,13 @@ fun Composer(
         mirror?.heard(desk, text, own = own(text))?.let(::adopt)
     }
     LaunchedEffect(mirror) {
-        while (mirror != null) {
-            delay(SETTLE_EVERY)
-            val text = value.text.toString()
-            mirror.settled(text, own = own(text))?.let(::adopt)
+        if (mirror == null) return@LaunchedEffect
+        snapshotFlow { mirror.waiting }.collectLatest {
+            while (mirror.waiting) {
+                delay(SETTLE_EVERY)
+                val text = value.text.toString()
+                mirror.settled(text, own = own(text))?.let(::adopt)
+            }
         }
     }
     LaunchedEffect(mirror) {

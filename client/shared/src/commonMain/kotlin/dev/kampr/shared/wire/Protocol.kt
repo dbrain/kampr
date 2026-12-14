@@ -102,6 +102,8 @@ data class Caps(
     val muffit: Boolean = false,
     // docs/31: `POST /api/forward` is served by the node this client is connected to.
     val forward: Boolean = false,
+    // docs/19: a container's detail is pushed after one `docker.watch`; absent, it is asked for.
+    @SerialName("docker.watch") val dockerWatch: Boolean = false,
 )
 
 // What the client may offer is decided here, never by inspecting the URL: an affordance that
@@ -1041,6 +1043,12 @@ sealed interface ServerMsg {
 
     data class PasteStop(val rid: Int) : ServerMsg
 
+    // docs/19: what moved in a watched container, under the `rid` its `docker.watch` carried.
+    data class DockerDetail(val rid: Int, val detail: JsonObject) : ServerMsg
+
+    // The watch under `rid` has ended; `unsupported` is a node that answers only when asked.
+    data class DockerError(val rid: Int, val code: String, val message: String) : ServerMsg
+
     // --- The conversation seam's frames (docs/21 Phase 2a). All additive: a node that never
     // sends them leaves a client exactly where it was, and a client that ignores them (this one
     // before this build) keeps working against a node that does.
@@ -1127,6 +1135,10 @@ sealed interface ClientMsg {
     ) : ClientMsg
 
     data class Unwatch(val pane: String) : ClientMsg
+
+    data class DockerWatch(val rid: Int, val node: String, val id: String) : ClientMsg
+
+    data class DockerUnwatch(val rid: Int) : ClientMsg
 
     // `typed` is input from the grid, typed by someone looking at where it lands, and the node
     // never holds it for a harness still booting; a reply leaves it off and is held (#535).

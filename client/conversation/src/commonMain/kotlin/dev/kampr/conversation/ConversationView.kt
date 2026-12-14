@@ -187,7 +187,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     //
     // The queue goes on the very end, after the turn in flight: the harness takes none of it until
     // that turn is done, so drawn above it the queue read as already answered.
-    val turns = remember(pane.revision) {
+    val turns = remember(pane.convoRevision) {
         withLiveEdge(pane.turns.filter { it.isVisible() }, pane.live) + queuedTurns(pane.facets)
     }
     var query by remember { mutableStateOf("") }
@@ -218,7 +218,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     val listState = rememberLazyListState()
     // `derivedStateOf` rather than a keyed `remember`: what is put away is a snapshot list, and
     // the rows are a function of it — a collapsed reply is one row where an open one is a dozen.
-    val rows by remember(pane.revision, query) {
+    val rows by remember(pane.convoRevision, query) {
         derivedStateOf { transcriptRows(turns, query, expanded) }
     }
     // Ticked, and it has to be: the stamps used to be read once per revision, so a transcript
@@ -511,10 +511,10 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                 // Kept in step with the scroll-driven paging beside this, which asks once per
                 // cursor: two asks for the same page are one wasted frame each way.
                 asked = cursor
-                val before = pane.revision
+                val before = pane.convoRevision
                 io.send(ClientMsg.ConvoLoad(pane.id, cursor))
                 withTimeoutOrNull(PAGE_WITHIN_MS) {
-                    snapshotFlow { pane.revision }.first { it != before }
+                    snapshotFlow { pane.convoRevision }.first { it != before }
                 } ?: break
             }
         } finally {

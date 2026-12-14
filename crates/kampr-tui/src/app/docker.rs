@@ -1,5 +1,5 @@
 use super::{App, Screen, unix_now};
-use crate::docker::{Detail, Op, Took, ask};
+use crate::docker::{Detail, Op, Took};
 use crate::sidebar::Hit;
 use crate::switcher::Pick;
 use crossterm::event::KeyEvent;
@@ -187,11 +187,37 @@ impl App {
         if gone {
             self.detail = None;
         }
+        let pushes = self.client.state().caps().docker_watch;
+        let rid = self.docker_rids + 1;
+        if let Some(watch) = self.detail.as_mut().and_then(|d| d.watch(pushes, rid)) {
+            self.docker_rids = rid;
+            self.client.send(watch);
+        }
+        let held = self.detail.as_ref().and_then(Detail::rid);
+        if let Some(open) = self.docker_watched.filter(|open| Some(*open) != held) {
+            self.client
+                .send(serde_json::json!({ "t": "docker.unwatch", "rid": open }));
+        }
+        self.docker_watched = held;
         let now = Instant::now();
         if let Some(detail) = self.detail.as_mut().filter(|d| d.due(now)) {
             detail.asked(now);
-            let body = ask(&detail.node, &detail.id);
+            let body = detail.ask();
             self.send_manage(body);
+        }
+    }
+
+    pub(super) fn docker_pushed(&mut self, frame: &serde_json::Value) {
+        if let Some(detail) = self.detail.as_mut() {
+            detail.pushed(frame, Instant::now());
+        }
+    }
+
+    /// The socket that held the watch is gone, and the node forgot it with the socket.
+    pub(super) fn docker_reconnected(&mut self) {
+        self.docker_watched = None;
+        if let Some(detail) = self.detail.as_mut() {
+            detail.reconnected();
         }
     }
 

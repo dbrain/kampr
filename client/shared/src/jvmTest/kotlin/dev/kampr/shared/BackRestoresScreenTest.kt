@@ -114,7 +114,7 @@ class BackRestoresScreenTest {
                         LocalNavigationEventDispatcherOwner provides window,
                     ) {
                         Box(Modifier.size(411.dp, height)) {
-                            AppScaffold(app, Breakpoint.Portrait, surfaces, NoMosaic, 0.0, AUTH, status, null)
+                            AppScaffold(app, Breakpoint.Portrait, surfaces, NoMosaic, { 0.0 }, AUTH, status, null)
                         }
                     }
                 }

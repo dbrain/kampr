@@ -325,7 +325,7 @@ fun NodeHeader(group: NodeGroup, ctx: HerdRowsCtx, padding: PaddingValues) {
     val tokens = Kampr.tokens
     val node = group.node
     val reach = nodeReach(node)
-    val latency = nodeLatency(node, LocalKeystrokeMs.current, node.rttMs ?: ctx.localRtt)
+    val latency = nodeLatency(node, LocalKeystrokeMs.current, node.rttMs ?: ctx.localRtt())
     Row(
         Modifier
             .fillMaxWidth()

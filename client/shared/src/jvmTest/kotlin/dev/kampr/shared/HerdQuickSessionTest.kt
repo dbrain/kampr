@@ -118,8 +118,8 @@ class HerdQuickSessionTest {
                     HerdSidebar(
                         herd = Herd(nodes = listOf(LOCAL, PEER), known = true),
                         connection = ConnectionStatus.Live("full"),
-                        now = 0.0,
-                        localRtt = 12.0,
+                        now = { 0.0 },
+                        localRtt = { 12.0 },
                         triage = emptyList(),
                         activePaneId = null,
                         deviceName = "this desk",
@@ -142,8 +142,8 @@ class HerdQuickSessionTest {
                     HerdPortrait(
                         Herd(nodes = nodes.toList(), known = true),
                         ConnectionStatus.Live("full"),
-                        0.0,
-                        12.0,
+                        { 0.0 },
+                        { 12.0 },
                         emptyList(),
                         {},
                         null,

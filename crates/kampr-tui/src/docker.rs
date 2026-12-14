@@ -51,10 +51,6 @@ impl Op {
     }
 }
 
-pub fn ask(node: &str, id: &str) -> Value {
-    json!({ "op": "docker.detail", "node": node, "id": id })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Info,
@@ -103,6 +99,10 @@ pub struct Detail {
     follow: bool,
     /// The furthest `top` the last frame could scroll to, so a key knows where the tail was.
     bottom: usize,
+    /// The `docker.watch` this panel is pushed under; none while it asks instead.
+    rid: Option<u64>,
+    /// The node cannot push this container, so the panel asks every few seconds.
+    asking: bool,
 }
 
 impl Detail {
@@ -120,19 +120,73 @@ impl Detail {
             left: 0,
             follow: true,
             bottom: 0,
+            rid: None,
+            asking: false,
         }
     }
 
+    pub fn rid(&self) -> Option<u64> {
+        self.rid
+    }
+
+    /// `None` while the panel is pushed, or asks instead.
+    pub fn watch(&mut self, pushes: bool, rid: u64) -> Option<Value> {
+        if !pushes || self.asking || self.rid.is_some() {
+            return None;
+        }
+        self.rid = Some(rid);
+        Some(json!({ "t": "docker.watch", "rid": rid, "node": self.node, "id": self.id }))
+    }
+
+    /// A frame for another watch is not this panel's. A delta that does not follow what is held
+    /// ends this watch, and the next tick watches again from a whole answer.
+    pub fn pushed(&mut self, frame: &Value, at: Instant) {
+        if self.rid.is_none() || frame["rid"].as_u64() != self.rid {
+            return;
+        }
+        if frame["t"] == "docker.error" {
+            self.rid = None;
+            self.asking = true;
+            if frame["code"] != "unsupported" {
+                self.error = frame["message"].as_str().map(str::to_string);
+            }
+            return;
+        }
+        match kampr_core::docker_detail::merge(self.data.as_ref(), &frame["detail"]) {
+            Some(merged) => {
+                self.data = Some(merged);
+                self.error = None;
+                self.answered = Some(at);
+            }
+            None => self.rid = None,
+        }
+    }
+
+    /// A new socket holds no watch.
+    pub fn reconnected(&mut self) {
+        self.rid = None;
+    }
+
     pub fn due(&self, now: Instant) -> bool {
-        self.asked.is_none() && self.answered.is_none_or(|at| now >= at + REFRESH)
+        self.rid.is_none() && self.asked.is_none() && self.answered.is_none_or(|at| now >= at + REFRESH)
     }
 
     pub fn asked(&mut self, at: Instant) {
         self.asked = Some(at);
     }
 
+    pub fn ask(&self) -> Value {
+        let mut body = json!({ "op": "docker.detail", "node": self.node, "id": self.id });
+        if let Some(cursor) = self.data.as_ref().map(|d| &d["cursor"]).filter(|c| c.is_string()) {
+            body["since"] = cursor.clone();
+        }
+        body
+    }
+
     pub fn answered(&mut self, detail: &Value, at: Instant) {
-        self.data = Some(detail.clone());
+        if let Some(merged) = kampr_core::docker_detail::merge(self.data.as_ref(), detail) {
+            self.data = Some(merged);
+        }
         self.error = None;
         self.asked = None;
         self.answered = Some(at);

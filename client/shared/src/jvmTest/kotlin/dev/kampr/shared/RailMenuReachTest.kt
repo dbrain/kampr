@@ -64,7 +64,7 @@ private object CanManage : ManageIo {
 private fun Rail(connection: ConnectionStatus = ConnectionStatus.Live("full")) {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides CanManage) {
         Box(Modifier.size(RAIL_WIDTH, 700.dp)) {
-            HerdRail(HERD, connection, now = 0.0, activePaneId = null, deviceName = "this phone", deviceDetail = "paired", {}, {}, {})
+            HerdRail(HERD, connection, now = { 0.0 }, activePaneId = null, deviceName = "this phone", deviceDetail = "paired", {}, {}, {})
         }
     }
 }

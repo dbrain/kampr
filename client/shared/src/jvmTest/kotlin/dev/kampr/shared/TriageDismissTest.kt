@@ -118,9 +118,9 @@ class TriageDismissTest {
                             val herd = store.herd.value
                             val live = ConnectionStatus.Live("full")
                             when (layout) {
-                                "portrait" -> HerdPortrait(herd, live, 0.0, null, app.triage(), {}, null, onDismiss = app::dismiss)
-                                "landscape" -> HerdLandscape(herd, live, 0.0, null, app.triage(), {}, null, onDismiss = app::dismiss)
-                                else -> HerdSidebar(herd, live, 0.0, null, app.triage(), null, "d", "d", {}, {}, onDismiss = app::dismiss)
+                                "portrait" -> HerdPortrait(herd, live, { 0.0 }, { null }, app.triage(), {}, null, onDismiss = app::dismiss)
+                                "landscape" -> HerdLandscape(herd, live, { 0.0 }, { null }, app.triage(), {}, null, onDismiss = app::dismiss)
+                                else -> HerdSidebar(herd, live, { 0.0 }, { null }, app.triage(), null, "d", "d", {}, {}, onDismiss = app::dismiss)
                             }
                         }
                     }

@@ -179,6 +179,23 @@ class SoundSurfaceTest {
         }
     }
 
+    // A paused recording has nothing to report, and a transcript can hold a dozen of them.
+    @Test
+    fun a_paused_recording_asks_its_decoder_nothing() = runComposeUiTest {
+        val decoder = Decoder(lasts = 60_000L)
+        setContent { Screen(paneOf(SPOKEN), SoundNode(), decoder) }
+        onNodeWithContentDescription("Play clip.wav").performClick()
+        waitUntilAtLeastOneExists(hasContentDescription("Pause clip.wav"), 5_000)
+        onNodeWithContentDescription("Pause clip.wav").performClick()
+        waitForIdle()
+        mainClock.autoAdvance = false
+        mainClock.advanceTimeBy(1_000)
+        val voice = requireNotNull(decoder.latest)
+        val before = voice.looks
+        mainClock.advanceTimeBy(10_000)
+        assertEquals(before, voice.looks, "a paused recording was polled")
+    }
+
     // A type this device claims and a stream it then cannot read. The reader is told, and is still
     // given the file — which is the floor the operator asked for.
     @Test

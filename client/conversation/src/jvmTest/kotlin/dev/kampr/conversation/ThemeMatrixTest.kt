@@ -142,7 +142,7 @@ class ThemeMatrixTest {
     @Test
     fun herdSheet() = eachGround { ground ->
         sheet(phone.first, phone.second, ground, TypeScale.Phone, "herd") {
-            HerdPortrait(herd, ConnectionStatus.Live("full"), NOW, 4.0, triage, {}, { _, _ -> })
+            HerdPortrait(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, triage, {}, { _, _ -> })
         }
     }
 
@@ -211,7 +211,7 @@ class ThemeMatrixTest {
         sheet(desk.first, desk.second, ground, TypeScale.Desk, "desktop") {
             val (_, pane) = demoPane(RICH_CONVO)
             Row(Modifier.fillMaxSize()) {
-                HerdSidebar(herd, ConnectionStatus.Live("full"), NOW, 4.0, triage, PANE_ID, "studio", "local · 4 ms", {}, {})
+                HerdSidebar(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, triage, PANE_ID, "studio", "local · 4 ms", {}, {})
                 Column(Modifier.fillMaxSize()) {
                     PaneScreenDesktop(
                         pane = pane,

@@ -150,7 +150,7 @@ async fn a_detail_reads_logs_stats_env_and_the_journal() {
     ]);
     let entry = until(&directory, &running.0, |c| c.state == "running").await;
     until_journalled(&directory, &entry.id).await;
-    let detail = kampr_docker::detail(&directory, &entry.id).await.unwrap();
+    let detail = kampr_docker::detail(&directory, &entry.id, None).await.unwrap();
     assert_eq!(detail["name"], running.0.as_str());
     assert!(
         detail["env"]
@@ -179,6 +179,162 @@ async fn a_detail_reads_logs_stats_env_and_the_journal() {
         detail["events"].as_array().unwrap().last().unwrap()["action"],
         "start"
     );
+}
+
+/// A sheet asks every three seconds, and each whole answer is 200 log lines, the environment and
+/// the mounts again: after the first it gets what moved, and what it holds stays exactly what a
+/// whole answer would say.
+#[tokio::test]
+async fn a_detail_asked_with_a_cursor_carries_only_what_moved() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let directory = follow(&dir.path().join("events.jsonl"));
+    until_up(&directory).await;
+    let counting = Container::run(&[
+        "-e",
+        "KT_SEEN=yes",
+        "--",
+        "i=0; while [ $i -lt 40 ]; do echo line-$i; echo err-$i >&2; i=$((i+1)); sleep 0.05; done; sleep 600",
+    ]);
+    let entry = until(&directory, &counting.0, |c| c.state == "running").await;
+    let ask = |since: Option<String>| {
+        let (directory, id) = (directory.clone(), entry.id.clone());
+        async move {
+            kampr_docker::detail(&directory, &id, since.as_deref())
+                .await
+                .unwrap()
+        }
+    };
+    let mut held = ask(None).await;
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let delta = ask(held["cursor"].as_str().map(str::to_string)).await;
+        assert_eq!(delta["delta"], true, "{delta}");
+        assert!(
+            delta.get("env").is_none() && delta.get("mounts").is_none(),
+            "unchanged and sent again: {delta}"
+        );
+        assert!(delta["stats"]["pids"].as_u64().is_some(), "{delta}");
+        held = kampr_core::docker_detail::merge(Some(&held), &delta).expect("follows from what is held");
+    }
+    let quiet = ask(held["cursor"].as_str().map(str::to_string)).await;
+    assert!(
+        quiet["logs"].as_array().is_none_or(Vec::is_empty),
+        "nothing was logged since: {quiet}"
+    );
+    let whole = ask(None).await;
+    let lines = |d: &serde_json::Value| -> Vec<(String, String)> {
+        d["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| (l["stream"].to_string(), l["line"].to_string()))
+            .collect()
+    };
+    assert_eq!(lines(&held).len(), 80, "{held}");
+    assert_eq!(lines(&held), lines(&whole));
+    assert_eq!(held["env"], whole["env"]);
+}
+
+/// Nobody asks after the first: what a sheet holds moves when the container does, and a container
+/// that does nothing sends nothing.
+#[tokio::test]
+async fn a_followed_container_pushes_what_moved_and_nothing_while_it_is_still() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let directory = follow(&dir.path().join("events.jsonl"));
+    until_up(&directory).await;
+    let counting = Container::run(&[
+        "--",
+        "sleep 1; i=0; while [ $i -lt 20 ]; do echo line-$i; i=$((i+1)); sleep 0.1; done; sleep 2; exit 3",
+    ]);
+    let entry = until(&directory, &counting.0, |c| c.state == "running").await;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let followed = tokio::spawn(kampr_docker::follow::follow(
+        directory.clone(),
+        entry.id.clone(),
+        tx,
+    ));
+    let mut held = tokio::time::timeout(SOON, rx.recv())
+        .await
+        .unwrap()
+        .expect("the whole first");
+    assert!(held.get("delta").is_none(), "{held}");
+    let deadline = tokio::time::Instant::now() + SOON;
+    // Its exit, then what the journal makes of it (`crashes`, `last_crash`), each pushed as it
+    // lands; once those are in, a stopped container has nothing more to say.
+    while held["state"] != "exited" || held["last_crash"].is_null() {
+        let next = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("pushed")
+            .expect("open");
+        held = kampr_core::docker_detail::merge(Some(&held), &next).expect("each delta follows the last");
+    }
+    let lines: Vec<&str> = held["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["line"].as_str().unwrap())
+        .collect();
+    let want: Vec<String> = (0..20).map(|n| format!("line-{n}")).collect();
+    assert_eq!(lines, want, "{held}");
+    assert_eq!(held["exit_code"], 3, "{held}");
+    let quiet = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+    assert!(quiet.is_err(), "a stopped container pushed {quiet:?}");
+    followed.abort();
+}
+
+/// Docker's events wake every follower, and one about another container is not news to this one.
+#[tokio::test]
+async fn a_stopped_container_pushes_nothing_when_another_one_moves() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let directory = follow(&dir.path().join("events.jsonl"));
+    until_up(&directory).await;
+    let done = Container::run(&["--", "echo done; exit 0"]);
+    let entry = until(&directory, &done.0, |c| c.state == "exited").await;
+    let deadline = tokio::time::Instant::now() + SOON;
+    while !directory
+        .events_of(&entry.id, 10)
+        .iter()
+        .any(|e| e.action == "die")
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "its die was never journalled"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let followed = tokio::spawn(kampr_docker::follow::follow(
+        directory.clone(),
+        entry.id.clone(),
+        tx,
+    ));
+    tokio::time::timeout(SOON, rx.recv())
+        .await
+        .unwrap()
+        .expect("the whole first");
+    let revision = *directory.subscribe().borrow();
+    let other = Container::run(&["--", "sleep 600"]);
+    until(&directory, &other.0, |c| c.state == "running").await;
+    assert_ne!(
+        *directory.subscribe().borrow(),
+        revision,
+        "the other container never moved the directory"
+    );
+    let pushed = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
+    assert!(
+        pushed.is_err(),
+        "another container's start was pushed as this one's: {pushed:?}"
+    );
+    followed.abort();
 }
 
 #[tokio::test]

@@ -41,6 +41,9 @@ class PaneSession(val paneId: String, val clock: TimeSource = TimeSource.Monoton
     val keyTrace = KeyTrace()
     val echo = LocalEcho()
 
+    // Not state, and only ever read by a test: an idle pane is held to painting nothing.
+    internal var paints = 0
+
     var keyboardOpen by mutableStateOf(false)
         private set
     var focusRequests by mutableIntStateOf(0)

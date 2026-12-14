@@ -103,7 +103,7 @@ private fun List<DpRect>.lefts(): List<Dp> = map { it.left }.distinct().sorted()
 @Composable
 private fun Herd(herd: Herd) {
     Box(Modifier.fillMaxSize()) {
-        HerdLandscape(herd, ConnectionStatus.Live("full"), 0.0, 4.0, emptyList(), {}, null)
+        HerdLandscape(herd, ConnectionStatus.Live("full"), { 0.0 }, { 4.0 }, emptyList(), {}, null)
     }
 }
 

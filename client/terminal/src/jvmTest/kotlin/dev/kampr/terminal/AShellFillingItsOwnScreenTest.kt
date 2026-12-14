@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 // **The jump is the size of whatever scrolled off, and it accumulates.** `TerminalView` derives
 // `originY` — where row zero of the surface is painted — from `rows.total`, which is
 // `historyRows + liveRows`; the renderer indexes rows against that origin inside a `drawBehind`
-// that reads `pane.revision` and so redraws on every frame the ring grows. `historyRows` was a
+// that reads `pane.gridRevision` and so redraws on every frame the ring grows. `historyRows` was a
 // plain `var`, so the ring growing invalidated the *draw* and never the *composition*: the picture
 // was painted a whole batch too low against an origin belonging to the shorter surface, and the
 // next batch added to it. Nothing brought it back, which is the "it stays there".

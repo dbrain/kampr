@@ -2839,7 +2839,23 @@ crash is a `die` with a non-zero exit that nobody asked for: one beside a `kill`
   blk_read, blk_write, pids}` (running only; `mem_used` leaves out page cache, as `docker stats`
   does) and `events[{at, action, exit_code?, signal?, health?}]` (the journal's last 100). It is
   read-only and polled while a sheet is open, so it is served beside the socket's other messages
-  rather than in turn with them, and it is not audited.
+  rather than in turn with them, and it is not audited. With `since`, the `cursor` of an earlier
+  answer, it answers a delta (`delta: true`, `since` echoed): `logs` and `events` only after the
+  cursor, to be appended; the keys in `kept` left out as unchanged; everything else replacing.
+- **`docker.watch`** is a frame of its own, sent to a node whose `hello` has `caps["docker.watch"]`:
+
+  ```jsonc
+  client → node  { "t":"docker.watch", "rid":3, "node":"01J…", "id":"f49c60fac115…" }
+  node → client  { "t":"docker.detail", "rid":3, "detail":{ … } }   // whole, then deltas as above
+  node → client  { "t":"docker.error", "rid":3, "code":"unknown_pane", "message":"…" }   // the end
+  client → node  { "t":"docker.unwatch", "rid":3 }
+  ```
+
+  The node pushes a delta only when the container moved: its output, its events, a health probe,
+  or its usage while it runs. A hub relays the watch by `rid` to the peer that runs it, and ends it
+  with `code: "unsupported"` when that peer's build predates the frame, which a reader answers by
+  asking `docker.detail` instead. A read-only device is refused it with `not_writer`, as it is
+  `docker.detail`. A reader that cannot lay a delta over what it holds unwatches and watches again.
 - **`docker.shell`** starts a native session into the container and acks the pane's `id` as
   `native.create` does, with `shell`: `bash` or `sh` when it runs the container's own (`docker exec
   -it` at its working directory, `bash -l` where there is one), `debug` when the container has no

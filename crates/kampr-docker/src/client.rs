@@ -57,12 +57,31 @@ impl Client {
         self.json(&format!("/containers/{}/json", escape(id))).await
     }
 
-    pub async fn logs(&self, id: &str, tail: usize) -> Result<Vec<u8>> {
+    /// `since` is inclusive: Docker keeps a line stamped exactly then.
+    pub async fn logs(&self, id: &str, tail: usize, since: Option<i128>) -> Result<Vec<u8>> {
+        let since = since.map_or(String::new(), |n| {
+            format!("&since={}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
+        });
         let path = format!(
-            "/containers/{}/logs?tail={tail}&timestamps=1&stdout=1&stderr=1",
+            "/containers/{}/logs?tail={tail}&timestamps=1&stdout=1&stderr=1{since}",
             escape(id)
         );
         Ok(self.call(Method::GET, &path).await?.to_vec())
+    }
+
+    /// The container's output from now on, followed; [`Wakes::next`] says only that some came.
+    pub async fn log_wakes(&self, id: &str) -> Result<Wakes> {
+        let path = format!(
+            "/containers/{}/logs?follow=1&tail=0&stdout=1&stderr=1",
+            escape(id)
+        );
+        let response = tokio::time::timeout(CALL, self.send(Method::GET, &path, Bytes::new())).await??;
+        if !response.status().is_success() {
+            bail!(refused(response.status(), b""));
+        }
+        Ok(Wakes {
+            body: response.into_body(),
+        })
     }
 
     pub async fn stats(&self, id: &str) -> Result<serde_json::Value> {
@@ -278,6 +297,23 @@ impl PathStat {
     pub fn is_executable_file(&self) -> bool {
         const GO_DIR: u32 = 1 << 31;
         self.mode & GO_DIR == 0 && self.mode & 0o111 != 0
+    }
+}
+
+pub struct Wakes {
+    body: Incoming,
+}
+
+impl Wakes {
+    /// `false` once the stream ends, which it does when the container stops.
+    pub async fn next(&mut self) -> bool {
+        loop {
+            match self.body.frame().await {
+                Some(Ok(frame)) if frame.data_ref().is_some_and(|d| !d.is_empty()) => return true,
+                Some(Ok(_)) => continue,
+                _ => return false,
+            }
+        }
     }
 }
 

@@ -844,7 +844,11 @@ impl Live {
             let mut state = self.state.lock().unwrap();
             let fed = state.screen.feed(bytes);
             state.offset = at + bytes.len() as u64;
-            if let Some(diff) = state.screen.frame_diff() {
+            // A diff costs the whole screen, a parse only the bytes. Nobody following loses
+            // nothing: `join` takes the diff that catches `sent` up before it subscribes.
+            if self.events.receiver_count() > 0
+                && let Some(diff) = state.screen.frame_diff()
+            {
                 let _ = self.events.send(PaneEvent::Bytes {
                     full: false,
                     bytes: diff,

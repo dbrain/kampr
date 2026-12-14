@@ -16,3 +16,5 @@ mod resume;
 mod roundtrip;
 mod shells;
 mod status;
+#[cfg(target_os = "linux")]
+mod unfollowed;

@@ -649,6 +649,7 @@ async fn a_revoked_peer_loses_the_link_it_already_had() {
         .await
         .expect("the revocation")
         .expect("the enrolled node");
+    peers.enrolment_written();
 
     settle(&peers, |h| {
         h.nodes.iter().any(|n| {
@@ -678,6 +679,7 @@ async fn a_forgotten_peer_loses_its_link_and_its_place_in_the_herd() {
         .await
         .expect("the store")
         .expect("the enrolled node");
+    peers.enrolment_written();
 
     settle(&peers, |h| h.nodes.is_empty() && h.panes.is_empty()).await;
     assert!(laptop.hung_up().await, "a forgotten peer kept its socket");

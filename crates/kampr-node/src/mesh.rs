@@ -14,6 +14,8 @@ use tracing::{debug, info, warn};
 /// `kampr mesh join` or `leave` writes the row from another process, and that write is what wakes
 /// the read otherwise.
 const HUB_POLL: Duration = Duration::from_secs(10);
+/// How often each link re-reads its own enrolment when the device store could not be watched.
+const ENROLMENT_POLL: Duration = Duration::from_secs(5);
 /// The backstop behind a watched store.
 const HUB_BACKSTOP: Duration = Duration::from_secs(60);
 /// The least time between two reads woken by store writes, which the node's own device bookkeeping
@@ -126,6 +128,24 @@ pub async fn accept(
                 serde_json::json!({ "code": e.code(), "reason": e.to_string() }),
             );
         }
+    }
+}
+
+/// Tells every mesh link the store was written, so a `kampr mesh revoke` run in another process,
+/// which writes nothing but SQLite, cuts its peer off at once. A store that cannot be watched is
+/// announced as written on a timer instead.
+pub async fn announce_enrolment(node: Weak<Node>) {
+    let mut store = match node.upgrade() {
+        Some(node) => crate::device_watch::store(&crate::config::Config::state_db(&node.state_dir)),
+        None => return,
+    };
+    loop {
+        match &mut store {
+            Some(store) => store.changes.changed().await,
+            None => tokio::time::sleep(ENROLMENT_POLL).await,
+        }
+        let Some(node) = node.upgrade() else { return };
+        node.peers.enrolment_written();
     }
 }
 

@@ -53,10 +53,10 @@ fun TerminalMiniature(pane: PaneState, modifier: Modifier = Modifier) {
     val renderer = remember(cache) { GridRenderer(cache, ModeSelector()) }
     val styles = remember(palette) { ResolvedStyles(palette) }
     val rows = remember(pane) { SurfaceRows(pane) }
-    var drawn by remember(pane) { mutableIntStateOf(Snapshot.withoutReadObservation { pane.revision }) }
+    var drawn by remember(pane) { mutableIntStateOf(Snapshot.withoutReadObservation { pane.gridRevision }) }
     LaunchedEffect(pane) {
         while (true) {
-            drawn = snapshotFlow { pane.revision }.first { it != drawn }
+            drawn = snapshotFlow { pane.gridRevision }.first { it != drawn }
             delay(MINIATURE_MS)
         }
     }

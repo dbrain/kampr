@@ -259,6 +259,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     caller: Caller,
     heard: Option<Arc<kampr_mesh::Heard>>,
 ) {
+    let _scanned = node.listening.hold();
     let outbox = Arc::new(Outbox::new(node.config.limits.client_queue));
     let wire = Arc::new(Wire::new(outbox.clone()));
 
@@ -326,6 +327,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         sending: HashMap::new(),
         receiving: HashMap::new(),
         forwarding: HashMap::new(),
+        docker_watches: HashMap::new(),
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
@@ -700,6 +702,7 @@ struct Session {
     /// sees the channel close and removes what it had written.
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
     forwarding: HashMap<u64, crate::forward::peer::Forwarding>,
+    docker_watches: HashMap<u64, crate::mesh::AbortOnDrop>,
     pastes: chunked_paste::Pastes,
     lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
@@ -933,6 +936,12 @@ impl Session {
                 self.upload(&value);
             }
             Some(t) if t.starts_with("fwd.") && self.caller == Caller::Hub => self.forward(&value),
+            Some("docker.watch") => self.docker_watch(&value),
+            Some("docker.unwatch") => {
+                if let Some(rid) = value["rid"].as_u64() {
+                    self.docker_watches.remove(&rid);
+                }
+            }
             Some(known) if CLIENT_VERBS.contains(&known) => {
                 match serde_json::from_value::<ClientMsg>(value) {
                     Ok(ClientMsg::PasteChunk { rid, b64 }) => return self.paste_chunk(rid, &b64).await,
@@ -1969,6 +1978,47 @@ impl Session {
             window: message["window"].as_u64().unwrap_or(1) as u32,
         });
         self.forwarding.insert(rid, open);
+    }
+
+    /// A container's detail pushed under `rid` until `docker.unwatch` or the connection ends
+    /// (docs/19). Read-only devices are refused it as they are `docker.detail`.
+    fn docker_watch(&mut self, message: &Value) {
+        let Some(rid) = message["rid"].as_u64() else {
+            return;
+        };
+        let refuse = |wire: &Wire, code: Value, why: &str| {
+            wire.send_json(&json!({ "t": "docker.error", "rid": rid, "code": code, "message": why }));
+        };
+        if !self.device.role.writes() {
+            return refuse(
+                &self.wire,
+                json!(ErrorCode::NotWriter),
+                "this device is read-only",
+            );
+        }
+        let (Some(target), Some(id)) = (message["node"].as_str(), message["id"].as_str()) else {
+            return refuse(
+                &self.wire,
+                json!(ErrorCode::BadRequest),
+                "docker.watch needs `node` and `id`",
+            );
+        };
+        self.docker_watches.remove(&rid);
+        if self.docker_watches.len() >= crate::docker::watch::PER_SESSION {
+            return refuse(
+                &self.wire,
+                json!("busy"),
+                "this connection follows as many containers as it may",
+            );
+        }
+        let watch = crate::docker::watch::start(
+            self.node.clone(),
+            self.wire.outbox().clone(),
+            rid,
+            target.to_string(),
+            id.to_string(),
+        );
+        self.docker_watches.insert(rid, watch);
     }
 
     fn open_upload(&mut self, rid: u64, message: &Value) {
@@ -3402,6 +3452,9 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     if node.primary().docker.is_some() {
         value["caps"]["docker"] = json!(true);
     }
+    // Answered whether or not this node has a Docker of its own: a hub relays it to the peer that
+    // does. Without it a reader asks `docker.detail` every few seconds instead.
+    value["caps"]["docker.watch"] = json!(true);
     // A hub reads this to decide whether it may keep an `att` on a block it relays. It is said
     // only to a hub because `att.fetch` is answered only for one: a browser has the HTTP route,
     // and the point of that route is that bytes never share a queue with terminal frames.

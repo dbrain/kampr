@@ -3,6 +3,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LogLine {
     pub at: i64,
+    #[serde(skip)]
+    pub nanos: i128,
     pub stream: &'static str,
     pub line: String,
 }
@@ -33,13 +35,14 @@ fn push(out: &mut Vec<LogLine>, stream: &'static str, payload: &[u8]) {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         let stamped = raw
             .split_once(' ')
-            .and_then(|(at, line)| Some((crate::api::unix(at)?, line)));
-        let (at, line) = match stamped {
-            Some((at, line)) => (at, line),
-            None => (out.last().map_or(0, |l: &LogLine| l.at), raw),
+            .and_then(|(at, line)| Some((crate::api::unix_nanos(at)?, line)));
+        let (nanos, line) = match stamped {
+            Some((nanos, line)) => (nanos, line),
+            None => (out.last().map_or(0, |l: &LogLine| l.nanos), raw),
         };
         out.push(LogLine {
-            at,
+            at: (nanos / 1_000_000_000) as i64,
+            nanos,
             stream,
             line: line.to_string(),
         });

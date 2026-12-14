@@ -100,7 +100,7 @@ class ReattachTest {
                                 breakpoint = breakpoint.value,
                                 surfaces = BlankSurfaces,
                                 mosaic = NoMosaic,
-                                now = 0.0,
+                                now = { 0.0 },
                                 auth = AuthSurface(null, emptyList(), null, null, null, {}, {}, {}, {}),
                                 connectionStatus = ConnectionStatus.Live("full"),
                                 deepLink = null,

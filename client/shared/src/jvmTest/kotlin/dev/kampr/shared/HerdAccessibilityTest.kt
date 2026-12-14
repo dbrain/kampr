@@ -98,7 +98,7 @@ class HerdAccessibilityTest {
     @Test
     fun theHerdListSaysWhatEachAgentIsDoing() = runComposeUiTest {
         setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) }
+            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) }
         }
         for (word in listOf("Blocked", "Working", "Done", "Idle")) {
             assertTrue(
@@ -114,7 +114,7 @@ class HerdAccessibilityTest {
     fun aBlockedAgentInterrupts() = runComposeUiTest {
         val triage = listOf(TriageItem(HERD.panes.first(), "Approve edit to server.ts"))
         setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, triage, {}, { _, _ -> }) }
+            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, triage, {}, { _, _ -> }) }
         }
         onNodeWithContentDescription("Needs you", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
@@ -127,7 +127,7 @@ class HerdAccessibilityTest {
             TriageItem(HERD.panes[1], "Allow Bash?", "q2"),
         )
         setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, triage, {}, { _, _ -> }) }
+            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, triage, {}, { _, _ -> }) }
         }
         waitForIdle()
         val approvals = onAllNodesWithContentDescription("Approve, and answer", substring = true).fetchSemanticsNodes()

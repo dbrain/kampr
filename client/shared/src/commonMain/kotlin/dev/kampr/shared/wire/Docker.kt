@@ -134,6 +134,27 @@ fun dockerDetailOf(obj: JsonObject?): DockerDetail? {
     return DockerDetail(entry, more)
 }
 
+private const val DETAIL_LOGS = 200
+private const val DETAIL_EVENTS = 100
+
+// `kampr_core::docker_detail::merge`: a delta keeps what it names in `kept`, appends `logs` and
+// `events`, and replaces the rest. Null for a delta that does not follow from what is held, so two
+// asks in flight never append the same lines twice; the next ask goes from the cursor still held.
+fun mergedDetail(held: JsonObject?, answer: JsonObject): JsonObject? {
+    if (answer["delta"] != JsonPrimitive(true)) return answer
+    val cursor = held?.get("cursor") as? JsonPrimitive ?: return null
+    if (!cursor.isString || answer["since"] != cursor) return null
+    val out = answer.toMutableMap()
+    (answer["kept"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.forEach { key ->
+        held[key]?.let { out[key] = it } ?: out.remove(key)
+    }
+    for ((key, cap) in listOf("logs" to DETAIL_LOGS, "events" to DETAIL_EVENTS)) {
+        val all = (held[key] as? JsonArray).orEmpty() + (answer[key] as? JsonArray).orEmpty()
+        out[key] = JsonArray(all.takeLast(cap))
+    }
+    return JsonObject(out)
+}
+
 fun flat(element: JsonElement?): String? = when (element) {
     null -> null
     is JsonPrimitive -> element.contentOrNull

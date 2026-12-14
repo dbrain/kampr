@@ -1,7 +1,10 @@
 package dev.kampr.shared.model
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.kampr.shared.wire.EditKeys
 import kotlin.time.TimeSource
 
@@ -15,12 +18,12 @@ import kotlin.time.TimeSource
 // taken up unless this box was written in more recently.
 //
 // Every key here follows a press in the box, and taking up the desk's line is a read (rule 3).
-class ComposerMirror {
+class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
     // A member, never a top-level property: on Kotlin/Wasm one top-level initialiser in this file
     // moves the class's Compose `$stable` into the file's lazy initialiser, which the `$stable`
     // getter does not run, so the reply box's first composition and its next read it differently
     // and misread their slots (BrowserComposerFirstFrameTest).
-    private val origin = TimeSource.Monotonic.markNow()
+    private val origin = clock.markNow()
     private var line: String? = null
     private var caret = 0
     private var keys: EditKeys? = null
@@ -30,7 +33,11 @@ class ComposerMirror {
     private var measured: EditKeys? = null
     private var quietUntil = 0L
     private var editedAt = -HOLD
-    private var unheard: DeskLine? = null
+    private var unheard by mutableStateOf<DeskLine?>(null)
+
+    // A desk line held back until the box's own keys have come back: the only time there is
+    // anything for the box to look at again.
+    val waiting: Boolean get() = unheard != null
 
     // The reading `line` was last taken from. A reply box built again (a look at the terminal or
     // at another pane) hears the pane's last reading once more, and one already taken is older

@@ -64,6 +64,9 @@ pub struct Caps {
     /// Absent, a file goes as the one `paste` frame and everything else waits behind it.
     #[serde(rename = "paste.chunk")]
     pub paste_chunk: bool,
+    /// Absent, a container's detail is asked for every few seconds instead of pushed.
+    #[serde(rename = "docker.watch")]
+    pub docker_watch: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -454,4 +457,6 @@ pub enum Event {
     HoldLost {
         pane: String,
     },
+    /// A `docker.detail` or `docker.error` under the `rid` of a `docker.watch`, as it came.
+    Docker(Value),
 }

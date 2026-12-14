@@ -239,6 +239,10 @@ object Wire {
 
             "paste.stop" -> ServerMsg.PasteStop(obj.int("rid") ?: return null)
 
+            "docker.detail" -> ServerMsg.DockerDetail(obj.int("rid") ?: return null, obj["detail"] as? JsonObject ?: return null)
+
+            "docker.error" -> ServerMsg.DockerError(obj.int("rid") ?: return null, obj.str("code").orEmpty(), obj.str("message").orEmpty())
+
             // --- The conversation seam's frames. A node that predates them never sends them, and
             // a `t` this build does not know decodes to null: the additive rule in both directions.
 
@@ -333,6 +337,18 @@ object Wire {
         is ClientMsg.Unwatch -> buildJsonObject {
             put("t", "unwatch")
             put("pane", msg.pane)
+        }
+
+        is ClientMsg.DockerWatch -> buildJsonObject {
+            put("t", "docker.watch")
+            put("rid", msg.rid)
+            put("node", msg.node)
+            put("id", msg.id)
+        }
+
+        is ClientMsg.DockerUnwatch -> buildJsonObject {
+            put("t", "docker.unwatch")
+            put("rid", msg.rid)
         }
 
         is ClientMsg.InputText -> buildJsonObject {

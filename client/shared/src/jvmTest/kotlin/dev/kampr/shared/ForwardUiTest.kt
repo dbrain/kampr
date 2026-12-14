@@ -110,7 +110,7 @@ class ForwardUiTest {
                         LocalUriHandler provides browser,
                     ) {
                         Box(Modifier.size(size.first, size.second)) {
-                            AppScaffold(app, breakpoint, surfaces, NoMosaic, 0.0, AUTH, ConnectionStatus.Live("full"), null)
+                            AppScaffold(app, breakpoint, surfaces, NoMosaic, { 0.0 }, AUTH, ConnectionStatus.Live("full"), null)
                         }
                     }
                 }

@@ -65,7 +65,7 @@ private val ALONE = Herd(nodes = listOf(LOCAL), known = true)
 class HerdNodeListTest {
     @Test
     fun aHerdOfOneNodeReadsAsOneNodeRatherThanOneNodes() = runComposeUiTest {
-        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(ALONE, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) } } }
+        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(ALONE, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) } } }
         waitForIdle()
         assertTrue(
             onAllNodesWithText("1 nodes", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
@@ -79,7 +79,7 @@ class HerdNodeListTest {
 
     @Test
     fun thePillOpensAListOfEveryMachineWithItsRealStatus() = runComposeUiTest {
-        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) } } }
+        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) } } }
         waitForIdle()
         for (row in listOf(LOCAL_ROW, PEER_ROW, DOWN_ROW)) {
             assertTrue(
@@ -110,18 +110,18 @@ class HerdNodeListTest {
         val layouts = listOf<Pair<String, @Composable () -> Unit>>(
             "portrait" to {
                 Box(Modifier.size(420.dp, 900.dp)) {
-                    HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null, onResync = { asked += "portrait" })
+                    HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null, onResync = { asked += "portrait" })
                 }
             },
             "landscape" to {
                 Box(Modifier.size(900.dp, 420.dp)) {
-                    HerdLandscape(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null, onResync = { asked += "landscape" })
+                    HerdLandscape(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null, onResync = { asked += "landscape" })
                 }
             },
             "sidebar" to {
                 Box(Modifier.size(300.dp, 900.dp)) {
                     HerdSidebar(
-                        HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), null, "this device", "full access", {}, {},
+                        HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), null, "this device", "full access", {}, {},
                         onResync = { asked += "sidebar" },
                     )
                 }
@@ -146,7 +146,7 @@ class HerdNodeListTest {
     // by its caller; this one was not, and the report came back as "way too rounded".
     @Test
     fun theRefreshControlIsHandedAWidthRatherThanHuggingItsLabel() = runComposeUiTest {
-        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) } } }
+        setContent { Themed { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) } } }
         waitForIdle()
         onNodeWithContentDescription("nodes online", substring = true).performClick()
         waitForIdle()
@@ -166,11 +166,11 @@ class HerdNodeListTest {
     @Test
     fun everyHerdLayoutOpensAndClosesTheMachineList() {
         val layouts = listOf<Pair<String, @Composable () -> Unit>>(
-            "portrait" to { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) } },
-            "landscape" to { Box(Modifier.size(900.dp, 420.dp)) { HerdLandscape(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null) } },
+            "portrait" to { Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) } },
+            "landscape" to { Box(Modifier.size(900.dp, 420.dp)) { HerdLandscape(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) } },
             "sidebar" to {
                 Box(Modifier.size(300.dp, 900.dp)) {
-                    HerdSidebar(HERD, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), null, "this device", "full access", {}, {})
+                    HerdSidebar(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), null, "this device", "full access", {}, {})
                 }
             },
         )

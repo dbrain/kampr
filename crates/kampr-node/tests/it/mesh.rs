@@ -1327,8 +1327,8 @@ fn offline_detail(node: &Arc<Node>, node_id: &str) -> String {
 }
 
 /// `kampr mesh revoke`, in a process of its own, writing nothing but SQLite — the operator's
-/// actual gesture. Nothing tells the running node, which is the whole reason its keepalive
-/// re-reads the enrolment rather than trusting what the handshake found.
+/// actual gesture. Nothing tells the running node but the file, which is the whole reason it
+/// watches the store and re-reads the enrolment rather than trusting what the handshake found.
 async fn revoke_elsewhere(home: &Home, needle: &str) {
     let db = Config::state_db(&home.state());
     match kampr_binary() {
@@ -2109,6 +2109,36 @@ async fn a_peer_revoked_by_a_client_of_the_hub_is_cut_off_without_waiting_for_a_
     })
     .await;
     let detail = offline_detail(&hub.node, "01JCUTOFF");
+    assert!(detail.contains("revoked"), "the herd says {detail:?}");
+
+    hub.stop();
+}
+
+/// `kampr mesh revoke` from a shell writes SQLite in its own process and tells the hub nothing. The
+/// store's watch is what cuts the link, so it goes within a second or two rather than waiting out
+/// a re-read: armed just after a keepalive, the next one is five seconds away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_revoked_from_a_shell_is_cut_off_as_soon_as_the_store_is_written() {
+    let hub_home = Home::new();
+    let hub = Running::hub(&hub_home, "front").await;
+    let peer_home = Home::new();
+    let mut peer = Scripted::join(&hub, &peer_home, "01JSHELL", "laptop").await;
+    peer.advertise(&[("01JSHELL", "laptop")], &["01JSHELL/w1:p1"])
+        .await;
+    mesh_settles(&hub, 10, |peers| !peers.links().is_empty()).await;
+
+    peer.after_a_keepalive().await;
+    revoke_elsewhere(&hub_home, "01JSHELL").await;
+    assert!(
+        peer.hung_up(2).await,
+        "a revocation written by another process waited for the hub to come round to it",
+    );
+    mesh_settles(&hub, 10, |peers| peers.links().is_empty()).await;
+    herd_becomes(&hub.node, 15, |herd| {
+        herd.nodes.iter().any(|n| n.id == "01JSHELL" && !n.online)
+    })
+    .await;
+    let detail = offline_detail(&hub.node, "01JSHELL");
     assert!(detail.contains("revoked"), "the herd says {detail:?}");
 
     hub.stop();

@@ -19,6 +19,7 @@ mod headless;
 mod history_mesh;
 mod hub_enrolment;
 mod limits;
+mod listening;
 mod live;
 mod manage_wire;
 mod mcp;

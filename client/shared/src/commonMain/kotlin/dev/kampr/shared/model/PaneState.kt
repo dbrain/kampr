@@ -55,7 +55,7 @@ class ScrollbackStore {
     // **Snapshot state, because the surface is as tall as the ring is deep.** `TerminalView`
     // derives the whole geometry from these in its composition body — `originY`, the travel, both
     // floors, whether the wheel belongs to Kampr or to the program — while the renderer that
-    // consumes that geometry indexes rows in a `drawBehind` which `revision` *does* invalidate.
+    // consumes that geometry indexes rows in a `drawBehind` which `gridRevision` *does* invalidate.
     // Held in plain `var`s the two disagreed by exactly one batch every time output scrolled the
     // grid without moving the caret: nothing told the composition the surface had grown, so the
     // picture was drawn a batch too low and stayed there, and the next batch added to it.
@@ -367,7 +367,12 @@ class PaneState(val id: String, val styles: StyleTable) {
     var convoMore by mutableStateOf(false)
         private set
 
-    var revision by mutableIntStateOf(0)
+    // Two, because the grid and the conversation are drawn by different surfaces off different
+    // streams: one count made every conversation frame repaint the grid beside it, and every grid
+    // patch recompose the transcript.
+    var gridRevision by mutableIntStateOf(0)
+        private set
+    var convoRevision by mutableIntStateOf(0)
         private set
 
     // How many times the node's *other* half has reported this pane moving with no frame arriving
@@ -430,7 +435,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         painted = true
         stale = false
         unshownMoves = 0
-        revision++
+        gridRevision++
     }
 
     fun applyPatch(msg: ServerMsg.GridPatch) {
@@ -439,12 +444,12 @@ class PaneState(val id: String, val styles: StyleTable) {
         links += msg.links
         stale = false
         unshownMoves = 0
-        revision++
+        gridRevision++
     }
 
     fun applyScrollback(msg: ServerMsg.Scrollback) {
         scrollback.apply(msg)
-        revision++
+        gridRevision++
     }
 
     fun applyConvo(msg: ServerMsg.Convo) {
@@ -453,7 +458,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         convoCursor = msg.cursor
         convoMore = msg.more
         sends.heard(turns, facets.queued)
-        revision++
+        convoRevision++
     }
 
     // A conversation the pane's agent launched, held apart from the pane's own turns and keyed by
@@ -464,7 +469,7 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun applySubConvo(msg: ServerMsg.Convo) {
         val handle = msg.sub ?: return
         sub(handle).apply(msg)
-        revision++
+        convoRevision++
     }
 
     // What a pane keeps once nobody is looking at it.
@@ -484,7 +489,7 @@ class PaneState(val id: String, val styles: StyleTable) {
             convoMore = true
         }
         convoCursor = turns.firstOrNull()?.id ?: convoCursor
-        revision++
+        convoRevision++
     }
 
     fun sub(handle: String): SubConversation = subs.getOrPut(handle) { SubConversation(handle) }
@@ -506,7 +511,7 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun applyFacets(msg: ServerMsg.ConvoFacets) {
         facets = msg.facets
         sends.heard(turns, facets.queued)
-        revision++
+        convoRevision++
     }
 
     // What is sitting in the pane's own composer, and the key measured to take it out. Null is a
@@ -521,7 +526,7 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     fun applyComposer(msg: ServerMsg.ConvoComposer) {
         desk = if (msg.text == null && msg.keys == null) null else DeskLine(msg.text.orEmpty(), msg.clear, msg.caret, msg.keys)
-        revision++
+        convoRevision++
     }
 
     fun applyConvoTurn(msg: ServerMsg.ConvoTurn) {
@@ -531,7 +536,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         // is the path it would happen on.
         msg.sub?.let { handle ->
             sub(handle).apply(msg.turns)
-            revision++
+            convoRevision++
             return
         }
         // **Not an append.** A revision is what a re-watch is served, and the node's page runs
@@ -562,7 +567,7 @@ class PaneState(val id: String, val styles: StyleTable) {
             convoCursor = null
         }
         sends.heard(turns, facets.queued)
-        revision++
+        convoRevision++
     }
 
     // The last thing the node refused about this pane, in its own words. Held here so it can be
@@ -671,72 +676,72 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun applyAbilities(msg: ServerMsg.ConvoAbilities) {
         abilities = msg.abilities
         openings++
-        revision++
+        convoRevision++
     }
 
     fun applyLive(msg: ServerMsg.ConvoLive) {
         // An empty live is the turn being withdrawn, the same shape `ConvoComposer` uses for an
         // emptied box.
         live = if (msg.live.text.isEmpty() && msg.live.tools.isEmpty()) null else msg.live
-        revision++
+        convoRevision++
     }
 
     fun applyTasks(msg: ServerMsg.ConvoTasks) {
         tasks.clear()
         tasks += msg.tasks
-        revision++
+        convoRevision++
     }
 
     fun applyTaskOutput(msg: ServerMsg.ConvoTask) {
         taskOutput.getOrPut(msg.id) { TaskOutput(msg.id) }.apply(msg)
-        revision++
+        convoRevision++
     }
 
     fun applyState(msg: ServerMsg.ConvoState) {
         runState = msg.state
-        revision++
+        convoRevision++
     }
 
     fun applyTrouble(msg: ServerMsg.ConvoTrouble) {
         trouble = msg.trouble
-        revision++
+        convoRevision++
     }
 
     fun applySession(msg: ServerMsg.ConvoSession) {
         session = msg.facts
-        revision++
+        convoRevision++
     }
 
     fun applyControls(msg: ServerMsg.ConvoControls) {
         controls = msg.controls
-        revision++
+        convoRevision++
     }
 
     fun applyActions(msg: ServerMsg.ConvoActions) {
         actions = msg.actions
-        revision++
+        convoRevision++
     }
 
     fun applyLimits(msg: ServerMsg.ConvoLimits) {
         limits = msg.limits
-        revision++
+        convoRevision++
     }
 
     fun applyContext(msg: ServerMsg.ConvoContext) {
         context = msg.context
-        revision++
+        convoRevision++
     }
 
     fun applySuggested(msg: ServerMsg.ConvoSuggested) {
         suggested = msg.items
         suggestedKind = msg.kind
         suggestedQuery = msg.query
-        revision++
+        convoRevision++
     }
 
     fun applyActed(msg: ServerMsg.ConvoActed) {
         acted = msg
-        revision++
+        convoRevision++
     }
 
     // Words taken back go in front of whatever has been typed since, never over it.

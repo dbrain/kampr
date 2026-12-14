@@ -40,7 +40,7 @@ fun ContainerSection(group: NodeGroup, ctx: HerdRowsCtx) {
     if (node.docker == false) {
         KText("docker is not answering here", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(start = look.inset))
     }
-    for (project in group.listedContainers(stoppedOpen, ctx.now).byProject()) {
+    for (project in group.listedContainers(stoppedOpen, ctx.now()).byProject()) {
         project.project?.let { ProjectCaption(it, ctx) }
         for (container in project.containers) {
             ContainerRow(node.id, container, ctx)
@@ -54,7 +54,7 @@ fun ContainerSection(group: NodeGroup, ctx: HerdRowsCtx) {
             }
         }
     }
-    val stopped = group.shelf(nowSeconds(ctx.now)).stopped.size
+    val stopped = group.shelf(nowSeconds(ctx.now())).stopped.size
     if (stopped > 0) StoppedRow(stopped, stoppedOpen, ctx) { ctx.onFold(node.id, Fold.Stopped, !stoppedOpen) }
 }
 
@@ -108,7 +108,7 @@ fun ContainerRow(nodeId: String, container: ContainerInfo, ctx: HerdRowsCtx) {
     val tokens = Kampr.tokens
     val manage = LocalManage.current
     val shape = RoundedCornerShape(tokens.radii.sm)
-    val spoken = containerSpoken(container, ctx.now)
+    val spoken = containerSpoken(container, ctx.now())
     Row(
         Modifier
             .fillMaxWidth()
@@ -121,7 +121,7 @@ fun ContainerRow(nodeId: String, container: ContainerInfo, ctx: HerdRowsCtx) {
         Mark(containerColor(container), containerShape(container), 7.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             KText(container.name, tokens.type.cardTitleQuiet, tokens.color.text, overflow = ELIDE_MIDDLE)
-            KText(containerPhrase(container, ctx.now), tokens.type.micro, tokens.color.mute)
+            KText(containerPhrase(container, ctx.now()), tokens.type.micro, tokens.color.mute)
         }
         if (container.restarts > 0) KText("↻${container.restarts}", tokens.type.micro, tokens.color.working)
         if (container.health == "unhealthy") KText("unhealthy", tokens.type.micro, tokens.color.blocked)

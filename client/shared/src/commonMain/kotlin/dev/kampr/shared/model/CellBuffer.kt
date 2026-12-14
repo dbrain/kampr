@@ -14,7 +14,7 @@ class CellBuffer(cols: Int, rows: Int) {
     // a desk window dragged wider left the surface laid out at the old width.
     //
     // The cells themselves stay plain arrays: they are read per row inside the draw, they change
-    // on every frame the pane paints, and `revision` is what invalidates that draw. These two are
+    // on every frame the pane paints, and `gridRevision` is what invalidates that draw. These two are
     // read once per operation and change only when the node reshapes the pane.
     var cols: Int by mutableIntStateOf(cols)
         private set

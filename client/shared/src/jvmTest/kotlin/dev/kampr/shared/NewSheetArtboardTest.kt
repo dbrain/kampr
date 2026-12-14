@@ -152,7 +152,7 @@ class NewSheetArtboardTest {
             File(OUT, "herd-with-new.png"),
         ) {
             CompositionLocalProvider(LocalManage provides allowed) {
-                HerdPortrait(herd, ConnectionStatus.Live("full"), 0.0, 0.4, emptyList(), {}, null)
+                HerdPortrait(herd, ConnectionStatus.Live("full"), { 0.0 }, { 0.4 }, emptyList(), {}, null)
             }
         }
         val without = render(
@@ -163,7 +163,7 @@ class NewSheetArtboardTest {
             File(OUT, "herd-without-new.png"),
         ) {
             CompositionLocalProvider(LocalManage provides refused) {
-                HerdPortrait(herd, ConnectionStatus.Live("full"), 0.0, 0.4, emptyList(), {}, null)
+                HerdPortrait(herd, ConnectionStatus.Live("full"), { 0.0 }, { 0.4 }, emptyList(), {}, null)
             }
         }
         assertTrue(

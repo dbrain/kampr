@@ -304,8 +304,11 @@ fn answer(conn: &Conn, rid: &Value, logs: Value) {
             "command": "nginx -g daemon off;", "restart_policy": "unless-stopped",
             "networks": ["shop_default"],
             "ports": ["8080→80/tcp"],
-            "env": ["PATH=/usr/bin"],
-            "mounts": [{ "src": "/srv/www", "dst": "/usr/share/nginx", "mode": "ro" }],
+            "env": ["PATH=/usr/bin", format!("LONG={}§", "a/".repeat(90))],
+            "mounts": [
+                { "src": "/srv/www", "dst": "/usr/share/nginx", "mode": "ro" },
+                { "src": format!("/srv/{}", "deep/".repeat(20)), "dst": "/etc/nginx/conf.d/includes/¶", "mode": "rw" }
+            ],
             "limits": { "memory": 536_870_912u64, "nano_cpus": 0 },
             "stats": {
                 "cpu_pct": 12.5, "mem_used": 500_000_000u64, "mem_limit": 536_870_912u64,
@@ -416,8 +419,8 @@ async fn the_panel_spins_until_the_node_answers_then_holds_its_size_across_tabs(
                 "read 3 MB",
             ],
         ),
-        ('4', vec!["PATH=/usr/bin"]),
-        ('5', vec!["/srv/www → /usr/share/nginx (ro)"]),
+        ('4', vec!["PATH=/usr/bin", "§"]),
+        ('5', vec!["/srv/www → /usr/share/nginx (ro)", "¶"]),
     ];
     for (c, wants) in tabs {
         ch(&mut app, c);
@@ -694,5 +697,99 @@ fn the_detail_asks_again_every_three_seconds_and_never_twice_at_once() {
     assert!(
         detail.due(t0 + Duration::from_secs(7)),
         "a refusal ends the ask too"
+    );
+}
+
+#[test]
+fn the_detail_asks_from_where_the_last_answer_left_off() {
+    let mut detail = Detail::new("01JNODE", "web-id");
+    let t0 = Instant::now();
+    assert!(detail.ask().get("since").is_none(), "{}", detail.ask());
+    detail.answered(
+        &json!({ "name": "web", "cursor": "c1", "logs": [{ "line": "a" }] }),
+        t0,
+    );
+    assert_eq!(detail.ask()["since"], "c1");
+    detail.answered(
+        &json!({ "delta": true, "since": "c1", "cursor": "c2", "logs": [{ "line": "b" }] }),
+        t0,
+    );
+    assert_eq!(detail.ask()["since"], "c2");
+    detail.answered(
+        &json!({ "delta": true, "since": "c1", "cursor": "c3", "logs": [{ "line": "b" }] }),
+        t0,
+    );
+    assert_eq!(
+        detail.ask()["since"],
+        "c2",
+        "a delta from a cursor it no longer holds is dropped"
+    );
+    assert_eq!(detail.ask()["op"], "docker.detail");
+    assert_eq!(detail.ask()["id"], "web-id");
+}
+
+/// A node that says `docker.watch` is watched once: the panel takes what it pushes, asks nothing
+/// every three seconds, and tells it when the panel closes.
+#[tokio::test]
+async fn a_node_that_pushes_is_watched_once_and_told_when_the_panel_closes() {
+    let dir = tempfile::tempdir().expect("a config dir");
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.send(json!({
+        "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "comingclean",
+        "build": "0.1.182", "role": "full", "caps": { "manage": true, "docker.watch": true }
+    }));
+    conn.send(json!({ "t": "herd", "nodes": desk_nodes(), "panes": [term("01JNODE/w1:p1")] }));
+    conn.send(json!({ "t": "prefs", "panes": {} }));
+    until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+    let mut app = launched(&client, dir.path());
+    containers(&mut app);
+    walk_to(&mut app, "web");
+    conn.heard().await;
+    key(&mut app, KeyCode::Enter);
+    painted(&mut app, W, H);
+    let heard = conn.heard().await;
+    let watch = heard
+        .iter()
+        .find(|f| f["t"] == "docker.watch")
+        .cloned()
+        .unwrap_or_else(|| panic!("{heard:?}"));
+    assert_eq!(
+        (&watch["node"], &watch["id"]),
+        (&json!("01JNODE"), &json!("web-id")),
+        "{watch}"
+    );
+    assert!(
+        !heard.iter().any(|f| f["op"] == "docker.detail"),
+        "a pushed panel asked as well: {heard:?}"
+    );
+    conn.send(json!({ "t": "docker.detail", "rid": watch["rid"], "detail": {
+        "id": "web-id", "name": "web", "state": "running", "cursor": "c1",
+        "logs": [{ "stream": "stdout", "line": "pushed-kt" }]
+    }}));
+    let pushed = until(&mut events, |e| matches!(e, Event::Docker(_)).then(|| e.clone())).await;
+    app.absorb(&pushed);
+    ch(&mut app, '2');
+    let screen = painted(&mut app, W, H);
+    assert!(screen.contains("pushed-kt"), "{screen}");
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    painted(&mut app, W, H);
+    let later = conn.heard().await;
+    assert!(
+        !later
+            .iter()
+            .any(|f| f["op"] == "docker.detail" || f["t"] == "docker.watch"),
+        "a pushed panel asked again: {later:?}"
+    );
+    key(&mut app, KeyCode::Esc);
+    painted(&mut app, W, H);
+    let closed = conn.heard().await;
+    assert!(
+        closed
+            .iter()
+            .any(|f| f["t"] == "docker.unwatch" && f["rid"] == watch["rid"]),
+        "{closed:?}"
     );
 }

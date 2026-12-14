@@ -1986,11 +1986,17 @@ fn body<'a>(modal: &Modal, width: usize, t: &Theme) -> Vec<Line<'a>> {
     }
 }
 
+/// A word longer than the line, a path or a `PATH=`, is broken across lines rather than cut.
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(8);
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split_whitespace() {
+    let pieces = text.split_whitespace().flat_map(|word| {
+        let chars: Vec<char> = word.chars().collect();
+        chars.chunks(width).map(String::from_iter).collect::<Vec<_>>()
+    });
+    for word in pieces {
+        let word = word.as_str();
         if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
             lines.push(std::mem::take(&mut line));
         }

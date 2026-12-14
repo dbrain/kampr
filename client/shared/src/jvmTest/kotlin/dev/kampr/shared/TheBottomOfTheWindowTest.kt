@@ -102,7 +102,7 @@ private fun ComposeUiTest.window(
                     breakpoint = breakpoint,
                     surfaces = surfaces,
                     mosaic = NoMosaic,
-                    now = 1_787_000_000_000.0,
+                    now = { 1_787_000_000_000.0 },
                     auth = AuthSurface(null, emptyList(), null, null, null, {}, {}, {}, {}),
                     connectionStatus = connection,
                     deepLink = null,

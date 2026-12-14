@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,10 +28,15 @@ import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.Track
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 // How often a sound is asked how it is doing. Its answers move a clock that shows seconds and put a
 // button back at the end of a clip, so a quarter second is short enough that nobody catches it.
 private const val SOUND_POLL_MILLIS = 250L
+
+// How long a stream is given to start, or to say how long it is, before it is asked nothing more
+// until somebody presses play: the desktop's decoder learns a recording's length only by playing it.
+private const val SOUND_PATIENCE_POLLS = 40
 
 fun clockOf(ms: Long): String {
     val seconds = (ms / 1000).coerceAtLeast(0)
@@ -72,13 +78,26 @@ fun SoundPlayer(
         val resume = resumeAt
         resumeAt = null
         if (resume != null) voice.seek(resume)
-        if (startAtOnce || resume != null) voice.play()
-        while (true) {
-            sounding = voice.playing
-            failed = voice.failed
-            position = voice.positionMs
-            duration = voice.durationMs?.takeIf { it > 0 }
-            delay(SOUND_POLL_MILLIS)
+        if (startAtOnce || resume != null) {
+            voice.play()
+            sounding = true
+        }
+        // Asked only while it plays, is starting to, or has yet to say how long it is: a paused
+        // recording has nothing new to say, and a transcript can hold a dozen of them.
+        snapshotFlow { sounding }.collectLatest { asked ->
+            var patience = SOUND_PATIENCE_POLLS
+            var started = false
+            while (true) {
+                val playing = voice.playing
+                started = started || playing
+                failed = voice.failed
+                position = voice.positionMs
+                duration = voice.durationMs?.takeIf { it > 0 }
+                val waiting = !failed && patience-- > 0
+                sounding = playing || (asked && !started && waiting)
+                if (!sounding && (duration != null || !waiting)) break
+                delay(SOUND_POLL_MILLIS)
+            }
         }
     }
     val length = duration

@@ -51,6 +51,9 @@ pub struct ManageOp {
     pub command: Option<String>,
     #[serde(default)]
     pub branch: Option<String>,
+    /// `docker.detail`: the cursor of the last answer, so this one carries only what moved.
+    #[serde(default)]
+    pub since: Option<String>,
     #[serde(default)]
     pub base: Option<String>,
     #[serde(default)]

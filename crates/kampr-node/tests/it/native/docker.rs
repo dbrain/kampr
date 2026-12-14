@@ -153,6 +153,11 @@ async fn a_detail_rides_its_ack_and_only_the_ops_that_change_something_are_audit
         "{detail}"
     );
     assert!(detail["stats"]["mem_used"].as_u64().unwrap() > 0, "{detail}");
+    let again = client
+        .manage(json!({ "op": "docker.detail", "node": NODE, "id": running.0, "since": detail["cursor"] }))
+        .await;
+    assert_eq!(again["detail"]["delta"], true, "{again}");
+    assert!(again["detail"].get("env").is_none(), "{again}");
 
     let ack = client
         .manage(json!({ "op": "docker.stop", "node": NODE, "id": running.0 }))
@@ -181,6 +186,56 @@ async fn a_detail_rides_its_ack_and_only_the_ops_that_change_something_are_audit
     assert!(
         !audit.contains("docker.detail"),
         "a polled read was audited: {audit}"
+    );
+}
+
+/// One `docker.watch` and the node says what moved; the reader never asks again.
+#[tokio::test]
+async fn a_watched_container_is_pushed_to_its_reader_until_unwatched() {
+    let Some((_h, mut client)) = docker_node().await else {
+        return;
+    };
+    let running = Container::run(&[
+        "-e",
+        "KT_SEEN=yes",
+        "--",
+        "echo first-kt; sleep 2; echo later-kt; sleep 600",
+    ]);
+    client.container(&running.0, |e| e["state"] == "running").await;
+    client
+        .send(json!({ "t": "docker.watch", "rid": 5, "node": NODE, "id": running.0 }))
+        .await;
+    let first = client.reply("docker.detail").await;
+    assert_eq!(first["rid"], 5, "{first}");
+    assert!(
+        first["detail"]["env"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("KT_SEEN=yes")),
+        "{first}"
+    );
+    let later = client
+        .until("the later line pushed", |c| {
+            let at = c.others.iter().position(|v| {
+                v["t"] == "docker.detail"
+                    && v["detail"]["logs"]
+                        .as_array()
+                        .is_some_and(|l| l.iter().any(|l| l["line"] == "later-kt"))
+            })?;
+            Some(c.others.remove(at))
+        })
+        .await;
+    assert_eq!(later["detail"]["delta"], true, "{later}");
+    assert!(later["detail"].get("env").is_none(), "{later}");
+
+    client.send(json!({ "t": "docker.unwatch", "rid": 5 })).await;
+    client.others.clear();
+    client.pump(kampr_docker::follow::TICK * 2).await;
+    while client.pump(Duration::from_millis(100)).await {}
+    assert!(
+        !client.others.iter().any(|v| v["t"] == "docker.detail"),
+        "pushed after unwatch: {:?}",
+        client.others
     );
 }
 

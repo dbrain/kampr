@@ -102,9 +102,9 @@ class AgentsUiTest {
                         Box(Modifier.size(900.dp, 1400.dp)) {
                             val live = ConnectionStatus.Live("full")
                             when (layout) {
-                                "portrait" -> HerdPortrait(HERD, live, 0.0, null, emptyList(), {}, null, asks = asks)
-                                "landscape" -> HerdLandscape(HERD, live, 0.0, null, emptyList(), {}, null, asks = asks)
-                                else -> HerdSidebar(HERD, live, 0.0, null, emptyList(), null, "d", "d", {}, {}, asks = asks)
+                                "portrait" -> HerdPortrait(HERD, live, { 0.0 }, { null }, emptyList(), {}, null, asks = asks)
+                                "landscape" -> HerdLandscape(HERD, live, { 0.0 }, { null }, emptyList(), {}, null, asks = asks)
+                                else -> HerdSidebar(HERD, live, { 0.0 }, { null }, emptyList(), null, "d", "d", {}, {}, asks = asks)
                             }
                         }
                     }
@@ -139,7 +139,7 @@ class AgentsUiTest {
                     setContent {
                         CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalSafeArea provides BARS, LocalManage provides AppManage(app)) {
                             Box(Modifier.size(411.dp, 914.dp)) {
-                                AppScaffold(app, Breakpoint.Portrait, BlankSurfaces, NoMosaic, 0.0, AUTH, ConnectionStatus.Live(role), null)
+                                AppScaffold(app, Breakpoint.Portrait, BlankSurfaces, NoMosaic, { 0.0 }, AUTH, ConnectionStatus.Live(role), null)
                             }
                         }
                     }
@@ -205,7 +205,7 @@ class AgentsUiTest {
                 setContent {
                     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
                         Box(Modifier.size(411.dp, 914.dp)) {
-                            HerdPortrait(HERD, ConnectionStatus.Live("full"), 0.0, null, emptyList(), {}, null)
+                            HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { null }, emptyList(), {}, null)
                         }
                     }
                 }

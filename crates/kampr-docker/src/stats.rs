@@ -13,6 +13,12 @@ pub struct Stats {
     pub pids: u64,
 }
 
+/// Docker answers a container that stopped between the inspect and this read with zeros and the
+/// zero time, which is no usage at all rather than none.
+pub fn sampled(raw: &Value) -> bool {
+    raw["read"].as_str().and_then(crate::api::unix).is_some()
+}
+
 pub fn parse(raw: &Value) -> Stats {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let cpu = &raw["cpu_stats"];
@@ -85,6 +91,14 @@ mod tests {
         let mut raw = fixture();
         raw["memory_stats"]["stats"] = json!({ "total_inactive_file": 1000 });
         assert_eq!(parse(&raw).mem_used, 1568768 - 1000);
+    }
+
+    #[test]
+    fn a_sample_of_a_container_that_has_stopped_is_no_sample() {
+        assert!(sampled(&fixture()));
+        let mut stopped = fixture();
+        stopped["read"] = json!("0001-01-01T00:00:00Z");
+        assert!(!sampled(&stopped));
     }
 
     #[test]

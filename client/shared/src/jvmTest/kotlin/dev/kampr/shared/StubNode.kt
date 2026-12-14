@@ -14,7 +14,7 @@ import kotlin.random.Random
 
 // A ktor client talking to a real socket, because the defect is what survives the socket dying:
 // a fake transport that never dies agrees with the code about a case neither of them has.
-internal class StubNode(private val greeting: String = HELLO) {
+internal class StubNode(@Volatile var greeting: String = HELLO) {
     val received = CopyOnWriteArrayList<String>()
 
     // Every accepted upgrade, so a test can see a socket being dropped and re-dialled rather than
@@ -82,7 +82,7 @@ internal class StubNode(private val greeting: String = HELLO) {
     private fun serve(client: Socket) {
         val input = client.getInputStream()
         val output = client.getOutputStream()
-        val key = handshake(input) ?: return
+        val key = handshake(input) ?: return refuse(client)
         val accept = Base64.getEncoder().encodeToString(
             MessageDigest.getInstance("SHA-1")
                 .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
@@ -112,6 +112,15 @@ internal class StubNode(private val greeting: String = HELLO) {
         if (!text.contains(""""t":"ping"""")) return null
         val n = Regex(""""n":(\d+)""").find(text)?.groupValues?.get(1) ?: return null
         return """{"n":$n,"t":"pong"}"""
+    }
+
+    // A plain request, which the app makes beside its socket: answered at once, so a test that only
+    // counts them is not left with calls hanging on a node that never replies.
+    private fun refuse(client: Socket) {
+        val _ = runCatching {
+            client.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            client.close()
+        }
     }
 
     private fun handshake(input: InputStream): String? {

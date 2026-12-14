@@ -67,7 +67,7 @@ private fun paneSigil(pane: PaneInfo): String {
 fun HerdRail(
     herd: Herd,
     connection: ConnectionStatus,
-    now: Double,
+    now: () -> Double,
     activePaneId: String?,
     deviceName: String,
     deviceDetail: String,
@@ -118,7 +118,7 @@ fun HerdRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, null, folds, onFold, onOpenPane, activePaneId)
+            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, { null }, folds, onFold, onOpenPane, activePaneId)
             for (group in LocalHerdFilters.current.listed(herd).tree()) RailGroup(group, ctx)
         }
         Box(
@@ -141,7 +141,7 @@ fun HerdRail(
 @Composable
 private fun RailGroup(group: NodeGroup, ctx: HerdRowsCtx) {
     val node = group.node.id
-    val pane: @Composable (PaneInfo) -> Unit = { RailPane(it, ctx.now, it.id == ctx.activePaneId) { ctx.onOpenPane(it.id) } }
+    val pane: @Composable (PaneInfo) -> Unit = { RailPane(it, ctx.now(), it.id == ctx.activePaneId) { ctx.onOpenPane(it.id) } }
     val area = ctx.folds.area(group)
     RailNodeMark(group.node)
     when (area) {
@@ -159,8 +159,8 @@ private fun RailGroup(group: NodeGroup, ctx: HerdRowsCtx) {
             }
         }
 
-        Area.Containers -> for (container in group.listedContainers(ctx.folds.open(node, Fold.Stopped), ctx.now)) {
-            RailContainer(node, container, ctx.now)
+        Area.Containers -> for (container in group.listedContainers(ctx.folds.open(node, Fold.Stopped), ctx.now())) {
+            RailContainer(node, container, ctx.now())
             for (p in group.shellsOf(container)) pane(p)
             group.childOf(container)?.let { RailGroup(it, ctx) }
         }

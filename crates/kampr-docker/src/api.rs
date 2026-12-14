@@ -160,6 +160,13 @@ pub fn unix(rfc3339: &str) -> Option<i64> {
     (at > 0).then_some(at)
 }
 
+pub fn unix_nanos(rfc3339: &str) -> Option<i128> {
+    let at = OffsetDateTime::parse(rfc3339, &Rfc3339)
+        .ok()?
+        .unix_timestamp_nanos();
+    (at > 0).then_some(at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

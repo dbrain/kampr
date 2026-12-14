@@ -52,7 +52,8 @@ fun ResumeRecordRow(node: NodeInfo, record: ResumeRecord, ctx: HerdRowsCtx, open
     val tokens = Kampr.tokens
     val manage = LocalManage.current
     val name = nameOf(record)
-    val line = listOfNotNull(whatOf(record, ctx.now), whereOf(record)).joinToString(" · ")
+    val now = ctx.now()
+    val line = listOfNotNull(whatOf(record, now), whereOf(record)).joinToString(" · ")
     var room by remember { mutableIntStateOf(0) }
     // A UI face draws `--` as one dash, which is not what a command would be run with.
     val style = if (record.shell) tokens.type.micro else tokens.type.meta
@@ -65,7 +66,7 @@ fun ResumeRecordRow(node: NodeInfo, record: ResumeRecord, ctx: HerdRowsCtx, open
             Column(
                 Modifier
                     .weight(1f)
-                    .action(resumeSpoken(record, ctx.now), onRead, state = if (open) "expanded" else "collapsed")
+                    .action(resumeSpoken(record, now), onRead, state = if (open) "expanded" else "collapsed")
                     .heightIn(min = if (ctx.look.rows) LANDSCAPE_TOUCH else ctx.look.control)
                     .padding(vertical = 5.dp)
                     .onSizeChanged { room = it.width },
@@ -86,7 +87,7 @@ fun ResumeRecordRow(node: NodeInfo, record: ResumeRecord, ctx: HerdRowsCtx, open
                 manage.dismissResume(node.id, record)
             }
         }
-        if (open) ResumeRead(record, ctx.now) { manage.resume(node.id, record) }
+        if (open) ResumeRead(record, now) { manage.resume(node.id, record) }
     }
 }
 

@@ -16,7 +16,7 @@ import kotlin.test.Test
 // prompt wraps where the caret is.
 //
 // `CellBuffer.cols` is a plain field rather than a Compose state, so nothing about a wider grid
-// recomposes this surface by itself: what carries it is the reset's own `revision`. That coupling
+// recomposes this surface by itself: what carries it is the reset's own `gridRevision`. That coupling
 // is invisible at the call site and is what this pins.
 @OptIn(ExperimentalTestApi::class)
 class ResizedPaneTest {

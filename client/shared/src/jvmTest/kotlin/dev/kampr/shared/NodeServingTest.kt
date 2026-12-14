@@ -93,7 +93,7 @@ class NodeServingTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides phoneTokens()) {
                 Box(Modifier.size(420.dp, 900.dp)) {
-                    HerdPortrait(herd, ConnectionStatus.Live("full"), 0.0, 12.0, emptyList(), {}, null)
+                    HerdPortrait(herd, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null)
                 }
             }
         }

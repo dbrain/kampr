@@ -9,6 +9,8 @@ use kampr_native::NewSession;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub mod watch;
+
 pub fn is_docker_op(op: &str) -> bool {
     op.starts_with("docker.")
 }
@@ -71,7 +73,7 @@ pub async fn served(node: &Arc<Node>, op: &ManageOp, raw: Value) -> Result<Value
         "docker.detail" => {
             let primary = node.primary();
             let docker = source(primary.docker.as_ref()).map_err(refused)?;
-            ack["detail"] = kampr_docker::detail(docker, id)
+            ack["detail"] = kampr_docker::detail(docker, id, op.since.as_deref())
                 .await
                 .map_err(failed(id))
                 .map_err(refused)?;

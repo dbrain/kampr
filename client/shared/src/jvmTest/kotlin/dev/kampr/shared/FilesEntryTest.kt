@@ -68,7 +68,7 @@ class FilesEntryTest {
                 setContent {
                     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalSafeArea provides BARS, LocalManage provides AppManage(app)) {
                         Box(Modifier.size(411.dp, 914.dp)) {
-                            AppScaffold(app, Breakpoint.Portrait, BlankSurfaces, NoMosaic, 0.0, AUTH, ConnectionStatus.Live(role), null)
+                            AppScaffold(app, Breakpoint.Portrait, BlankSurfaces, NoMosaic, { 0.0 }, AUTH, ConnectionStatus.Live(role), null)
                         }
                     }
                 }

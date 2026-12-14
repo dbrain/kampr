@@ -184,22 +184,20 @@ impl Detail {
                 list(&d, "env")
                     .iter()
                     .filter_map(|e| e.as_str())
-                    .map(|e| Line::from(Span::styled(e.to_string(), Style::default().fg(t.text)))),
+                    .flat_map(|e| hanging(e, width, t)),
             ),
-            (Tab::Mounts, _) => lines.extend(list(&d, "mounts").iter().map(|m| {
+            (Tab::Mounts, _) => lines.extend(list(&d, "mounts").iter().flat_map(|m| {
                 let mode = m["mode"]
                     .as_str()
                     .filter(|m| !m.is_empty())
                     .map(|m| format!(" ({m})"))
                     .unwrap_or_default();
-                Line::from(Span::styled(
-                    format!(
-                        "{} → {}{mode}",
-                        m["src"].as_str().unwrap_or_default(),
-                        m["dst"].as_str().unwrap_or_default()
-                    ),
-                    Style::default().fg(t.text),
-                ))
+                let mount = format!(
+                    "{} → {}{mode}",
+                    m["src"].as_str().unwrap_or_default(),
+                    m["dst"].as_str().unwrap_or_default()
+                );
+                hanging(&mount, width, t)
             })),
             (Tab::Info, None) => {}
         }
@@ -226,6 +224,21 @@ impl Detail {
             .map(|line| pan(line, self.left))
             .collect()
     }
+}
+
+/// A setting wrapped to the box, its later lines indented under its first: only logs pan sideways.
+fn hanging(text: &str, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    crate::manage::wrap(text, width.saturating_sub(2))
+        .into_iter()
+        .enumerate()
+        .map(|(n, line)| {
+            let indent = if n == 0 { "" } else { "  " };
+            Line::from(Span::styled(
+                format!("{indent}{line}"),
+                Style::default().fg(t.text),
+            ))
+        })
+        .collect()
 }
 
 /// No wrap: a log line is cut at the box's edge and `left` columns are scrolled off its start.

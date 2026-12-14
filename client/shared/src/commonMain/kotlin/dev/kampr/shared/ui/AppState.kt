@@ -27,6 +27,7 @@ import dev.kampr.shared.model.tabOf
 import dev.kampr.shared.model.unreadDone
 import dev.kampr.shared.net.AttachmentApi
 import dev.kampr.shared.net.AuthApi
+import dev.kampr.shared.net.DeviceRecord
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.Enrolment
 import dev.kampr.shared.net.ForwardApi
@@ -38,6 +39,7 @@ import dev.kampr.shared.net.Pairing
 import dev.kampr.shared.net.PasskeyApi
 import dev.kampr.shared.net.PasskeyOutcome
 import dev.kampr.shared.net.PushApi
+import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.createHttpClient
 import dev.kampr.shared.net.createInstallPrompt
 import dev.kampr.shared.net.createPasskeys
@@ -70,7 +72,9 @@ import dev.kampr.shared.wire.SplitDirection
 import dev.kampr.shared.wire.Wire
 import dev.kampr.shared.wire.talks
 import dev.kampr.shared.wire.waiting
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -202,6 +206,10 @@ class AppState(
     // follows loads from cold.
     val push: PushPlatform = createPushPlatform(),
 ) {
+    // One for the app's life, closed with it: a client per call paid for an engine and a connection
+    // pool on every connect, every attachment and every settings fetch.
+    internal val http: HttpClient = createHttpClient()
+
     val connection = KamprConnection(scope, store)
 
     // ADR 0013's leases, owned by this session rather than by the views that come and go asking for
@@ -243,7 +251,12 @@ class AppState(
     var sheet: Sheet? by mutableStateOf(null)
         private set
 
-    val containers = ContainerWatch(scope, { connection.manage(it) }) {
+    val containers = ContainerWatch(
+        scope,
+        send = { connection.manage(it) },
+        post = { connection.send(it) },
+        pushes = { store.hello.value?.caps?.dockerWatch == true },
+    ) {
         opening(it)
         closeSheet()
     }
@@ -332,6 +345,41 @@ class AppState(
     var clockOffsetMs: Double by mutableStateOf(0.0)
         private set
 
+    // What the node says about itself and the devices it has paired, for the settings screens.
+    var setup: SetupStatus? by mutableStateOf(null)
+        private set
+
+    var devices: List<DeviceRecord> by mutableStateOf(emptyList())
+        private set
+
+    private var described: Pair<Endpoint, ServerMsg.Hello?>? = null
+    private var describing: Job? = null
+
+    // Once per address, token and greeting. A socket that drops and comes back to the same node is
+    // greeted with an equal `hello` and asks again for nothing; a node back on another build, a
+    // device paired or signed out, or a device revoked or renewed from here (`again`) does.
+    // Not gated on a live socket: `/api/node` needs no token, and a device that has none yet is
+    // exactly the one that has to be told this node takes a passkey.
+    fun describeNode(again: Boolean = false) {
+        val target = endpoint
+        val asked = target?.let { it to store.hello.value }
+        if (!again && asked == described) return
+        described = asked
+        describing?.cancel()
+        if (target == null) {
+            setup = null
+            devices = emptyList()
+            return
+        }
+        describing = scope.launch {
+            val api = AuthApi(http, target)
+            setup = api.status()
+            devices = if (target.token != null) api.devices() else emptyList()
+        }
+    }
+
+    fun close() = http.close()
+
     val endpoint: Endpoint?
         get() {
             val saved = prefs.get(KEY_ENDPOINT) ?: return derived
@@ -352,6 +400,7 @@ class AppState(
 
     fun start() {
         watchInstallability()
+        scope.launch { store.hello.collect { describeNode() } }
         val target = endpoint ?: return
         // `useEndpoint` has refused to dial a tokenless address since 0.1.1 — "having nothing to
         // keep is not a reason to dial anyway and retry in silence". This is the other entry point,
@@ -422,15 +471,9 @@ class AppState(
         prefs.set(KEY_DEVICE, null)
         prefs.set(KEY_TOKEN, null)
         push.prepare(null)
+        describeNode()
         if (target.token == null) return
-        scope.launch {
-            val client = createHttpClient()
-            try {
-                AuthApi(client, target).logout()
-            } finally {
-                client.close()
-            }
-        }
+        scope.launch { AuthApi(http, target).logout() }
     }
 
     fun dismissPairingError() {
@@ -471,14 +514,7 @@ class AppState(
         }
     }
 
-    private suspend fun <T> withPasskeys(target: Endpoint, block: suspend (PasskeyApi) -> T): T {
-        val client = createHttpClient()
-        return try {
-            block(PasskeyApi(client, target, passkeys))
-        } finally {
-            client.close()
-        }
-    }
+    private suspend fun <T> withPasskeys(target: Endpoint, block: suspend (PasskeyApi) -> T): T = block(PasskeyApi(http, target, passkeys))
 
     private fun adopt(resolved: Endpoint, device: String?) {
         deviceId = device
@@ -491,17 +527,13 @@ class AppState(
         announcePush(resolved)
         connection.connect(resolved)
         warm(resolved)
+        describeNode()
     }
 
     // A refused code is a refusal. Handing the typed code to the socket as a bearer is what turned
     // one mistyped character into an endless `auth.rejected` loop with nothing at all on screen.
     private suspend fun exchange(target: Endpoint, code: String): Enrolment? {
-        val client = createHttpClient()
-        val outcome = try {
-            AuthApi(client, target).pair(code, deviceName())
-        } finally {
-            client.close()
-        }
+        val outcome = AuthApi(http, target).pair(code, deviceName())
         pairingError = when (outcome) {
             is Pairing.Enrolled -> null
 
@@ -516,28 +548,15 @@ class AppState(
         return (outcome as? Pairing.Enrolled)?.enrolment
     }
 
-    // A one-shot client for a one-shot fetch, the same shape the pairing and warm calls use: an
-    // attachment is asked for by a press, and holding a connection open between presses buys
-    // nothing on a link this is deliberately kept off.
     suspend fun <T> attachments(unconnected: T, call: suspend AttachmentApi.() -> T): T {
         val target = endpoint ?: return unconnected
-        val client = createHttpClient()
-        return try {
-            AttachmentApi(client, target).call()
-        } finally {
-            client.close()
-        }
+        return AttachmentApi(http, target).call()
     }
 
     fun forward(nodeId: String, port: Int, open: (String) -> Unit, refused: () -> Unit = {}) {
         val target = endpoint ?: return refused()
         scope.launch {
-            val client = createHttpClient()
-            val outcome = try {
-                ForwardApi(client, target).open(nodeId, port)
-            } finally {
-                client.close()
-            }
+            val outcome = ForwardApi(http, target).open(nodeId, port)
             when (outcome) {
                 is Forwarded.Opened -> open(outcome.url)
 
@@ -563,26 +582,16 @@ class AppState(
         if (target.token == null) return
         scope.launch {
             val enrolment = push.enrolment() ?: return@launch
-            val client = createHttpClient()
-            try {
-                PushApi(client, target).subscribe(enrolment)
-            } finally {
-                client.close()
-            }
+            PushApi(http, target).subscribe(enrolment)
         }
     }
 
     private fun warm(target: Endpoint) {
         if (target.token == null) return
         scope.launch {
-            val client = createHttpClient()
-            val body = try {
-                val api = NodeApi(client, target)
-                api.clockOffsetMillis()?.let { clockOffsetMs = it }
-                api.warm()
-            } finally {
-                client.close()
-            }
+            val api = NodeApi(http, target)
+            api.clockOffsetMillis()?.let { clockOffsetMs = it }
+            val body = api.warm()
             // Only ahead of the socket, never over it: the live herd is the truth the moment it
             // arrives, and a cached copy landing late would be a herd going backwards.
             if (body != null && !store.herd.value.known) {
@@ -1115,6 +1124,7 @@ class AppState(
                     resumes.disconnected()
                     filtering.disconnected()
                 } else {
+                    containers.reconnected()
                     askResumes(store.herd.value)
                     filtering.herd(store.herd.value)
                     answerLinked()
@@ -1140,6 +1150,15 @@ class AppState(
         }
         scope.launch { store.managed.collect { ack -> ack?.let(::quickSessionAcked) } }
         scope.launch { store.acks.collect(containers::acked) }
+        scope.launch {
+            store.docker.collect {
+                when (it) {
+                    is ServerMsg.DockerDetail -> containers.pushed(it)
+                    is ServerMsg.DockerError -> containers.ended(it)
+                    else -> Unit
+                }
+            }
+        }
         scope.launch { store.acks.collect(resumes::acked) }
         scope.launch { store.acks.collect(::mcpInstalled) }
         scope.launch { store.acks.collect(filtering::acked) }

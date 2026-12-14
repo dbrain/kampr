@@ -71,6 +71,8 @@ pub struct Node {
     pub handshakes: Arc<Semaphore>,
     pub stream_tickets: crate::stream_tickets::StreamTickets,
     pub forwards: crate::forward::Forwards,
+    /// Held by every session for as long as it is served: the port scan runs only while one is.
+    pub listening: crate::listening::Demand,
     pub(crate) children: crate::adopt::Children,
     pub(crate) ssh: crate::ssh::Machines,
     journals: watch::Sender<Arc<Journals>>,
@@ -118,7 +120,8 @@ impl Node {
         let (journals, _) =
             watch::channel(Arc::new(kampr_journal::registry_from_home(&home, ledger.clone())));
         let (available, mut tasks) = crate::update::start(&config, state_dir);
-        let (listening, scanning) = crate::listening::watch();
+        let scanned = crate::listening::Demand::default();
+        let (listening, scanning) = crate::listening::watch(&scanned);
         tasks.extend([
             scanning,
             tokio::spawn(refresh_herd(
@@ -157,6 +160,7 @@ impl Node {
         let node = Arc::new(Self {
             state_dir: state_dir.to_path_buf(),
             origin: config.origin(),
+            listening: scanned,
             forwards: crate::forward::Forwards::new(config.forward.domain.as_deref(), &config.origin()),
             allowed_origins: config.allowed_origins(),
             // A configured zero would be a node that answers nothing, which is never what an
@@ -191,6 +195,12 @@ impl Node {
             .lock()
             .unwrap()
             .push(tokio::spawn(crate::mesh::dial_hubs(Arc::downgrade(&node))));
+        node.tasks
+            .lock()
+            .unwrap()
+            .push(tokio::spawn(crate::mesh::announce_enrolment(Arc::downgrade(
+                &node,
+            ))));
         if let Some(task) = crate::adopt::follow(&node) {
             node.tasks.lock().unwrap().push(task);
         }
@@ -491,7 +501,7 @@ async fn refresh_herd(
         );
         out.order.arrange(&mut model.nodes).await;
         settle(&mut stamps, &out.reads, &mut model);
-        out.herd.send_replace(Arc::new(model));
+        publish(&out.herd, model);
 
         // A transcript appearing on disk is signalled by nothing but the file, so the directories
         // it will appear in are watched, and a watch armed on a new set gets one recheck for a
@@ -521,6 +531,17 @@ async fn refresh_herd(
         // A harness installed after the node started should not need a restart to be seen.
         journals.send_replace(Arc::new(kampr_journal::registry_from_home(&home, ledger.clone())));
     }
+}
+
+/// Only a herd that differs is news: a rebuild woken by a transcript write usually changes nothing.
+fn publish(herd: &watch::Sender<Arc<HerdModel>>, model: HerdModel) {
+    herd.send_if_modified(|current| {
+        let moved = **current != model;
+        if moved {
+            *current = Arc::new(model);
+        }
+        moved
+    });
 }
 
 /// The reads go on after the stamps. A pane no transcript stamps arrives with no `updated_at`,
@@ -1105,6 +1126,34 @@ fn chosen_name(marker: &SessionMarker) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Every subscriber — each client's diff, each open conversation, the hooks, push — wakes on a
+    /// publish, and a transcript being written rebuilds the herd several times a second.
+    #[test]
+    fn a_rebuild_that_changed_nothing_wakes_nobody() {
+        use kampr_core::provider::PaneInfo;
+        let model = |label: &str| super::HerdModel {
+            nodes: Vec::new(),
+            panes: vec![kampr_core::wire::PaneEntry::new(
+                "01J",
+                &PaneInfo {
+                    pane_id: "w1:p1".into(),
+                    label: Some(label.into()),
+                    ..PaneInfo::default()
+                },
+                false,
+            )],
+        };
+        let (herd, mut seen) = tokio::sync::watch::channel(std::sync::Arc::new(super::HerdModel::default()));
+        super::publish(&herd, model("a"));
+        assert!(seen.has_changed().unwrap());
+        seen.borrow_and_update();
+        super::publish(&herd, model("a"));
+        assert!(!seen.has_changed().unwrap(), "the same herd woke its subscribers");
+        super::publish(&herd, model("b"));
+        assert!(seen.has_changed().unwrap(), "a changed herd woke nobody");
+        assert_eq!(seen.borrow().panes[0].label.as_deref(), Some("b"));
+    }
+
     #[test]
     fn a_pane_no_transcript_stamps_is_unread_again_when_it_finishes_again() {
         use kampr_core::provider::{AgentStatus, PaneInfo};

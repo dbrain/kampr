@@ -50,6 +50,7 @@ import dev.kampr.shared.wire.Question
 import dev.kampr.shared.wire.QuestionOption
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SessionInfo
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 
 private val BOTH = listOf(Frame.Portrait, Frame.Desktop)
@@ -65,12 +66,40 @@ private val CAPS = ServerMsg.NodeCaps(
 private val DETAIL = DockerDetail(
     GALLERY_CONTAINERS[0],
     ContainerMore(
-        env = listOf("POSTGRES_DB=kobbler", "POSTGRES_USER=kobbler"),
-        mounts = listOf(DockerMount("/srv/pg", "/var/lib/postgresql", "rw")),
+        command = JsonPrimitive("docker-entrypoint.sh postgres -c shared_buffers=256MB -c max_connections=200"),
+        restartPolicy = JsonPrimitive("unless-stopped"),
+        env = listOf(
+            "POSTGRES_DB=kobbler",
+            "POSTGRES_USER=kobbler",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/18/bin",
+            "GOSU_VERSION=1.17",
+            "LANG=en_US.utf8",
+            "PG_MAJOR=18",
+            "PGDATA=/var/lib/postgresql/data",
+        ),
+        mounts = listOf(
+            DockerMount("/srv/pg", "/var/lib/postgresql", "rw"),
+            DockerMount("/home/dbrain/dev/kobbler/deploy/postgres/init", "/docker-entrypoint-initdb.d", "ro"),
+        ),
         networks = listOf("kobbler_default"),
         healthLog = listOf(HealthProbe(exitCode = 1, output = "pg_isready: no response")),
-        logs = listOf(LogLine("stderr", "FATAL: the database system is starting up")),
-        stats = DockerStats(cpuPct = 12.5, memUsed = 44_040_192, memLimit = 1_073_741_824, pids = 9),
+        logs = listOf(
+            LogLine("stdout", "PostgreSQL Database directory appears to contain a database; Skipping initialization"),
+            LogLine("stderr", "2026-12-13 22:41:07.112 UTC [1] LOG:  starting PostgreSQL 18.6 on x86_64-pc-linux-musl, compiled by gcc (Alpine 14.2.0) 14.2.0, 64-bit"),
+            LogLine("stderr", "2026-12-13 22:41:07.113 UTC [1] LOG:  listening on IPv4 address \"0.0.0.0\", port 5432"),
+            LogLine("stderr", "2026-12-13 22:41:07.120 UTC [29] LOG:  database system was interrupted; last known up at 2026-12-13 22:36:01 UTC"),
+            LogLine("stderr", "FATAL: the database system is starting up"),
+        ),
+        stats = DockerStats(
+            cpuPct = 12.5,
+            memUsed = 44_040_192,
+            memLimit = 1_073_741_824,
+            pids = 9,
+            netRx = 18_874_368,
+            netTx = 2_202_009,
+            blkRead = 104_857_600,
+            blkWrite = 7_340_032,
+        ),
         events = listOf(DockerEvent(GALLERY_NOW_SEC - 300, "oom"), DockerEvent(GALLERY_NOW_SEC - 300, "die", exitCode = 137)),
     ),
 )
@@ -205,6 +234,8 @@ class ModalGalleryArtboardTest {
                 "info" to {},
                 "logs" to { tap("Logs tab") },
                 "stats" to { tap("Stats tab") },
+                "env" to { tap("Env tab") },
+                "mounts" to { tap("Mounts tab") },
             )) {
                 shoot("docker-sheet-$tab", frame, act = act) {
                     HerdBehind(it)
@@ -305,7 +336,7 @@ class ModalGalleryArtboardTest {
         for (frame in BOTH) {
             shoot("node-overflow-popup", frame, act = { tap("More for comingclean") }) {
                 if (it == Frame.Portrait) {
-                    HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), GALLERY_NOW_SEC * 1000.0, 0.4, emptyList(), {}, null)
+                    HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, emptyList(), {}, null)
                 } else {
                     PaneBehind(it)
                 }

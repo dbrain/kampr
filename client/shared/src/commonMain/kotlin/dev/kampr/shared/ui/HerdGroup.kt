@@ -47,8 +47,10 @@ val NO_AREA: OnArea = { _, _ -> }
 // nesting below a container does not grow a parameter per level.
 class HerdRowsCtx(
     val look: HerdLook,
-    val now: Double,
-    val localRtt: Double?,
+    // Read where an age or a ping is drawn, never above it: the clock ticks every twenty seconds and
+    // the ping every ten, and a value here recomposed every row of every machine for each.
+    val now: () -> Double,
+    val localRtt: () -> Double?,
     val folds: Folds,
     val onFold: OnFold,
     val onOpenPane: (String) -> Unit,
@@ -95,9 +97,9 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
 @Composable
 fun PaneItem(pane: PaneInfo, ctx: HerdRowsCtx) {
     if (ctx.look.rows) {
-        PaneRow(pane, ctx.now, pane.id == ctx.activePaneId) { ctx.onOpenPane(pane.id) }
+        PaneRow(pane, ctx.now(), pane.id == ctx.activePaneId) { ctx.onOpenPane(pane.id) }
     } else {
-        PaneCard(pane, ctx.now, { ctx.onOpenPane(pane.id) }, Modifier.fillMaxWidth())
+        PaneCard(pane, ctx.now(), { ctx.onOpenPane(pane.id) }, Modifier.fillMaxWidth())
     }
 }
 

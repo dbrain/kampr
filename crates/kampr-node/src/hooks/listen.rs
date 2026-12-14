@@ -1,10 +1,7 @@
 use super::Hooks;
-use rustix::event::{PollFd, PollFlags, Timespec};
 use std::io::ErrorKind;
-use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -13,13 +10,8 @@ use tokio::sync::oneshot;
 
 const MOST: u64 = 4 << 20;
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
-const LOOK: Duration = Duration::from_millis(250);
 /// How often a node looks for the one holding its socket to have gone.
 const HELD: Duration = Duration::from_secs(1);
-const NOW: Timespec = Timespec {
-    tv_sec: 0,
-    tv_nsec: 0,
-};
 
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if std::os::unix::net::UnixStream::connect(path).is_ok() {
@@ -127,45 +119,157 @@ pub async fn hold(mut stream: UnixStream, answered: oneshot::Receiver<String>) {
     }
 }
 
-struct Stop(Arc<AtomicBool>);
-
-impl Drop for Stop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+// The hook half-closed its end when it sent the event, so a read only ever says EOF from here
+// on; a hangup on the write side is what says the process holding the other end has gone. epoll
+// reports it as an edge, so Linux waits for it on a registration of its own: the stream's own
+// readiness is left alone for the reply's write.
+#[cfg(target_os = "linux")]
+async fn hung_up(stream: &UnixStream) {
+    use std::os::fd::AsFd;
+    use tokio::io::Interest;
+    let Some(watched) = stream
+        .as_fd()
+        .try_clone_to_owned()
+        .ok()
+        .and_then(|fd| UnixStream::from_std(fd.into()).ok())
+    else {
+        return std::future::pending().await;
+    };
+    loop {
+        match watched.ready(Interest::WRITABLE).await {
+            Ok(ready) if ready.is_write_closed() => return,
+            Ok(_) => {
+                let _ = watched.try_io(Interest::WRITABLE, || Err::<(), _>(ErrorKind::WouldBlock.into()));
+            }
+            Err(_) => return std::future::pending().await,
+        }
     }
 }
 
-// The hook half-closed its end when it sent the event, so a read only ever says EOF from here
-// on; POLLHUP on the write side is what says the process holding the other end has gone. macOS
-// raises it only for a poll that asks for writability (and reads the half-close itself as a
-// hangup when asked for readability), and a live peer is always writable, so this samples.
-async fn hung_up(stream: &UnixStream) {
-    let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
-        return std::future::pending().await;
+#[cfg(not(target_os = "linux"))]
+use sampled::hung_up;
+
+#[cfg(not(target_os = "linux"))]
+mod sampled {
+    use rustix::event::{PollFd, PollFlags, Timespec};
+    use std::os::fd::AsFd;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use tokio::net::UnixStream;
+
+    const LOOK: Duration = Duration::from_millis(250);
+    const NOW: Timespec = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
     };
-    let stop = Arc::new(AtomicBool::new(false));
-    let _stop = Stop(stop.clone());
-    let watched = tokio::task::spawn_blocking(move || {
-        while !stop.load(Ordering::Relaxed) {
-            let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
-            if rustix::event::poll(&mut fds, Some(&NOW)).unwrap_or(0) > 0
-                && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
-            {
-                return true;
-            }
-            std::thread::sleep(LOOK);
+
+    struct Stop(Arc<AtomicBool>);
+
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
         }
-        false
-    })
-    .await;
-    if !matches!(watched, Ok(true)) {
-        std::future::pending::<()>().await;
+    }
+
+    // macOS raises POLLHUP only for a poll that asks for writability (and reads the half-close itself
+    // as a hangup when asked for readability), and a live peer is always writable, so this samples.
+    pub(super) async fn hung_up(stream: &UnixStream) {
+        let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
+            return std::future::pending().await;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stop = Stop(stop.clone());
+        let watched = tokio::task::spawn_blocking(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
+                if rustix::event::poll(&mut fds, Some(&NOW)).unwrap_or(0) > 0
+                    && fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
+                {
+                    return true;
+                }
+                std::thread::sleep(LOOK);
+            }
+            false
+        })
+        .await;
+        if !matches!(watched, Ok(true)) {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hook as `kampr hook` leaves it: the event sent and its writing half shut.
+    fn hook() -> (UnixStream, std::os::unix::net::UnixStream) {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        theirs.shutdown(std::net::Shutdown::Write).unwrap();
+        ours.set_nonblocking(true).unwrap();
+        (UnixStream::from_std(ours).unwrap(), theirs)
+    }
+
+    #[tokio::test]
+    async fn a_reply_reaches_a_hook_whose_hangup_is_being_watched() {
+        let (ours, mut theirs) = hook();
+        let (answer, answered) = oneshot::channel();
+        let held = tokio::spawn(hold(ours, answered));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        answer.send("{\"decision\":\"allow\"}".to_string()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), held)
+            .await
+            .expect("the reply was never written")
+            .unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut theirs, &mut reply).unwrap();
+        assert_eq!(reply, "{\"decision\":\"allow\"}");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn threads_and_wakes() -> (usize, u64) {
+        let tasks: Vec<_> = std::fs::read_dir("/proc/self/task").unwrap().flatten().collect();
+        let wakes = tasks
+            .iter()
+            .filter_map(|t| std::fs::read_to_string(t.path().join("status")).ok())
+            .flat_map(|s| {
+                s.lines()
+                    .filter(|l| l.starts_with("voluntary_ctxt_switches"))
+                    .filter_map(|l| l.split_whitespace().last()?.parse::<u64>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .sum();
+        (tasks.len(), wakes)
+    }
+
+    // A hook is held for as long as its dialog stands, which can be an hour, and every pane with
+    // a question up holds one. Reads this process's own threads, which is one test's alone under
+    // nextest.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_held_hook_costs_no_thread_and_no_wakeups_and_its_hangup_is_heard_at_once() {
+        let (ours, theirs) = hook();
+        let (_answer, answered) = oneshot::channel();
+        let (threads, _) = threads_and_wakes();
+        let held = tokio::spawn(hold(ours, answered));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (_, before) = threads_and_wakes();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let (during, after) = threads_and_wakes();
+        assert_eq!(during, threads, "holding a hook took a thread");
+        assert!(
+            after - before <= 3,
+            "{} wakeups while a hook was held",
+            after - before
+        );
+
+        drop(theirs);
+        tokio::time::timeout(Duration::from_millis(500), held)
+            .await
+            .expect("the hook went away and nobody noticed")
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn a_dead_nodes_socket_is_swept_and_a_live_ones_is_not() {

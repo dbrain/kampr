@@ -108,7 +108,7 @@ private fun ComposeUiTest.phone(state: AppState) {
                     breakpoint = Breakpoint.Portrait,
                     surfaces = BlankPaneSurfaces(),
                     mosaic = NoMosaic,
-                    now = NOW,
+                    now = { NOW },
                     auth = AuthSurface(null, emptyList(), null, null, null, {}, {}, {}, {}),
                     connectionStatus = ConnectionStatus.Live("full"),
                     deepLink = null,

@@ -42,8 +42,8 @@ import dev.kampr.shared.theme.Kampr
 fun HerdPortrait(
     herd: Herd,
     connection: ConnectionStatus,
-    now: Double,
-    localRtt: Double?,
+    now: () -> Double,
+    localRtt: () -> Double?,
     triage: List<TriageItem>,
     onOpenPane: (String) -> Unit,
     onApprove: ((String, String?) -> Unit)?,
@@ -113,8 +113,8 @@ fun HerdPortrait(
 fun HerdLandscape(
     herd: Herd,
     connection: ConnectionStatus,
-    now: Double,
-    localRtt: Double?,
+    now: () -> Double,
+    localRtt: () -> Double?,
     triage: List<TriageItem>,
     onOpenPane: (String) -> Unit,
     onApprove: ((String, String?) -> Unit)?,
@@ -224,8 +224,8 @@ private fun NodeGroup.rows(folds: Folds): Int {
 fun HerdSidebar(
     herd: Herd,
     connection: ConnectionStatus,
-    now: Double,
-    localRtt: Double?,
+    now: () -> Double,
+    localRtt: () -> Double?,
     triage: List<TriageItem>,
     activePaneId: String?,
     deviceName: String,

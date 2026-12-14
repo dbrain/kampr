@@ -640,6 +640,7 @@ impl Inner {
             t if let Some((pane, update)) = crate::convo::decode(t, &message) => {
                 self.emit(Event::ConvoUpdate { pane, update });
             }
+            "docker.detail" | "docker.error" => self.emit(Event::Docker(message)),
             "hold.lost" => {
                 if let Some(pane) = message["pane"].as_str() {
                     self.emit(Event::HoldLost {

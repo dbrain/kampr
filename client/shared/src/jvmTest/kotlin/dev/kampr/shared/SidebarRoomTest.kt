@@ -83,8 +83,8 @@ private fun Sidebar(
             HerdSidebar(
                 herd = SIDEBAR_HERD,
                 connection = ConnectionStatus.Live("full"),
-                now = 0.0,
-                localRtt = 12.0,
+                now = { 0.0 },
+                localRtt = { 12.0 },
                 triage = emptyList(),
                 activePaneId = activePaneId,
                 deviceName = "this device",

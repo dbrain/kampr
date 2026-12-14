@@ -25,8 +25,11 @@ internal class Decoder(
 internal class Sounding(val url: String, val headers: Map<String, String>, failed: Boolean, override val durationMs: Long?) : Voice {
     override var playing = false
         private set
-    override var positionMs = 0L
+    var looks = 0
         private set
+    private var at = 0L
+    override val positionMs: Long
+        get() = at.also { looks++ }
     override var failed = failed
         private set
 
@@ -48,7 +51,7 @@ internal class Sounding(val url: String, val headers: Map<String, String>, faile
     }
 
     override fun seek(ms: Long) {
-        positionMs = ms
+        at = ms
     }
 
     override fun release() {

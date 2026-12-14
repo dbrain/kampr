@@ -98,6 +98,10 @@ class KamprStore {
     private val _acks = MutableSharedFlow<ServerMsg.Managed>(extraBufferCapacity = ACK_BACKLOG)
     val acks: SharedFlow<ServerMsg.Managed> = _acks.asSharedFlow()
 
+    // Every frame, in order: a delta lost to conflation is a sheet that watches again from scratch.
+    private val _docker = MutableSharedFlow<ServerMsg>(extraBufferCapacity = ACK_BACKLOG)
+    val docker: SharedFlow<ServerMsg> = _docker.asSharedFlow()
+
     private val _holdsLost = MutableSharedFlow<String>(extraBufferCapacity = ACK_BACKLOG)
     val holdsLost: SharedFlow<String> = _holdsLost.asSharedFlow()
 
@@ -362,7 +366,7 @@ class KamprStore {
             is ServerMsg.ConvoComposer -> pane(msg.pane).applyComposer(msg)
 
             // The conversation seam's own frames: each one lands on the pane it names and bumps
-            // that pane's revision, so the view that draws them recomposes. A frame for a pane
+            // that pane's `convoRevision`, so the view that draws them recomposes. A frame for a pane
             // nobody has open creates its state for the reason `grid.reset` does: the pane is
             // about to be opened, and the state is what the opening sees.
             is ServerMsg.ConvoAbilities -> pane(msg.pane).applyAbilities(msg)
@@ -431,6 +435,8 @@ class KamprStore {
             }
 
             is ServerMsg.HoldLost -> _holdsLost.tryEmit(msg.pane)
+
+            is ServerMsg.DockerDetail, is ServerMsg.DockerError -> _docker.tryEmit(msg)
 
             is ServerMsg.NodeCaps -> _nodeCaps.value = _nodeCaps.value + (msg.node to msg)
 

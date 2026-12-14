@@ -4,6 +4,7 @@ use crate::shadow::{History, Shadow, StyleTable};
 use crate::transport::{Incoming, Outgoing};
 use base64::Engine;
 use kampr_auth::{CutOff, Store};
+use kampr_core::push::{Pulse, PulseRx};
 use kampr_core::registry::PaneUpdate;
 use kampr_core::scrollback::ScrollbackDoc;
 use kampr_core::wire::{Cursor, ErrorCode, HerdDelta, NodeEntry, PaneEntry, RowRuns, Styles};
@@ -17,7 +18,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 
+mod docker;
 mod forward;
+pub use docker::{DockerWatch, WatchError};
 mod paste;
 mod upload;
 pub use paste::{PasteEvent, PasteEvents, RelayedPaste};
@@ -35,6 +38,19 @@ const LOST_DEPTH: usize = 64;
 const REQUEST_QUEUE: usize = 256;
 
 const PING_INTERVAL: Duration = Duration::from_secs(5);
+/// How often a link re-reads its enrolment when nothing said the store was written: a write the
+/// watch cannot see, such as the file replaced under a restore.
+const ENROLMENT_BACKSTOP: Duration = Duration::from_secs(60);
+/// The least time between two enrolment reads woken by writes; the node's own bookkeeping writes
+/// the same store.
+const ENROLMENT_FLOOR: Duration = Duration::from_millis(250);
+/// A read woken by a write looks once more this long after: SQLite makes a commit visible through
+/// its mmap'd wal-index, which no file event reports, so the write can wake a read before its
+/// commit is there to find (see `HUB_AFTER_WRITE` in kampr-node's mesh.rs).
+const ENROLMENT_AFTER_WRITE: Duration = Duration::from_millis(300);
+/// How far a round trip moves before it is worth a herd rebuild: the larger of these.
+const RTT_MOVED_MS: f64 = 5.0;
+const RTT_MOVED_SHARE: f64 = 0.25;
 const MANAGE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How much of an attachment one `att.chunk` carries, decoded.
@@ -186,6 +202,7 @@ pub struct PeersConfig {
     /// merged in beside the real entry, where a client keyed on node id keeps whichever arrived
     /// last. `None` is a `Peers` that is not a node's, and only tests have one.
     pub own_node_id: Option<String>,
+    pub enrolment_backstop: Duration,
 }
 
 impl Default for PeersConfig {
@@ -194,6 +211,7 @@ impl Default for PeersConfig {
             ping_interval: PING_INTERVAL,
             pane_fanout: PANE_FANOUT,
             own_node_id: None,
+            enrolment_backstop: ENROLMENT_BACKSTOP,
         }
     }
 }
@@ -219,6 +237,7 @@ pub struct Peers {
     bound: Mutex<HashMap<String, String>>,
     herd: watch::Sender<Arc<PeerHerd>>,
     lost: broadcast::Sender<(String, u64)>,
+    enrolment: Pulse,
 }
 
 impl Peers {
@@ -231,7 +250,14 @@ impl Peers {
             bound: Mutex::new(HashMap::new()),
             herd,
             lost: broadcast::channel(LOST_DEPTH).0,
+            enrolment: Pulse::new(),
         })
+    }
+
+    /// The store the enrolments are in was written, perhaps by `kampr mesh revoke` in another
+    /// process: every link re-reads its own row.
+    pub fn enrolment_written(&self) {
+        self.enrolment.bump();
     }
 
     /// Every hold a peer says was taken from one of this hub's viewers, as the global pane id and
@@ -567,6 +593,7 @@ impl Peers {
             uploads: Mutex::new(HashMap::new()),
             forwards: Mutex::new(HashMap::new()),
             forward_slots: Arc::new(tokio::sync::Semaphore::new(crate::forward::FWD_HUB_STREAMS)),
+            docker_watches: Mutex::new(HashMap::new()),
             pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),
@@ -625,10 +652,12 @@ impl Peers {
             }
             out.close().await;
         });
-        let pinger = tokio::spawn(keepalive(
+        let pinger = tokio::spawn(keepalive(link.clone(), self.config.ping_interval));
+        let enrolled = tokio::spawn(stays_enrolled(
             link.clone(),
-            self.config.ping_interval,
             accepted.store.clone(),
+            self.enrolment.subscribe(),
+            self.config.enrolment_backstop,
         ));
 
         let closed = link.closed.clone();
@@ -648,6 +677,7 @@ impl Peers {
         };
 
         pinger.abort();
+        enrolled.abort();
         writer.abort();
         self.detach(&link, &reason);
     }
@@ -761,14 +791,15 @@ impl Peers {
             "att.open" | "att.chunk" | "att.end" | "att.error" => link.attachment(&message),
             "up.more" | "up.ok" | "up.error" => link.upload_event(&message),
             t if t.starts_with("fwd.") => link.forward_event(&message),
+            "docker.detail" | "docker.error" => link.docker_event(message),
             "paste.more" | "paste.stop" => link.paste_event(&message),
             "hold.lost" => self.hold_lost(link, &message),
             // The one thing in `hello` the handshake did not already establish: whether this
             // peer's build answers `att.fetch`. A hub that guessed would advertise an attachment
             // button an older peer cannot serve, which is the bug this whole path exists to fix.
             "hello" => link.absorb_hello(&message),
-            // A fresh round trip is a change to the herd like any other: it is what a client
-            // renders to say how far away a node is.
+            // A round trip is what a client renders to say how far away a node is, but only one that
+            // moved enough to read differently is worth rebuilding the herd for.
             "pong" => {
                 let measured = link.pong(&message);
                 if measured {
@@ -908,6 +939,8 @@ struct LinkState {
     nodes: Vec<NodeEntry>,
     panes: Vec<PaneEntry>,
     rtt_ms: Option<f64>,
+    /// The round trip the herd was last published with.
+    published_rtt: Option<f64>,
     pings: HashMap<u64, Instant>,
     attachments: bool,
     uploads: bool,
@@ -917,6 +950,7 @@ struct LinkState {
     grow: bool,
     reflow: bool,
     forward: bool,
+    docker_watch: bool,
 }
 
 impl LinkState {
@@ -966,6 +1000,7 @@ pub struct PeerLink {
     uploads: Mutex<HashMap<u64, mpsc::Sender<upload::UpEvent>>>,
     forwards: Mutex<HashMap<u64, mpsc::Sender<forward::FwdEvent>>>,
     forward_slots: Arc<tokio::sync::Semaphore>,
+    docker_watches: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     pastes: Mutex<HashMap<u64, mpsc::Sender<PasteEvent>>>,
     transfer_slots: Arc<tokio::sync::Semaphore>,
     next_request: AtomicU64,
@@ -1094,6 +1129,7 @@ impl PeerLink {
         state.grow = message["caps"]["pane.grow"].as_bool().unwrap_or(false);
         state.reflow = message["caps"]["reflow"].as_bool().unwrap_or(false);
         state.forward = message["caps"]["forward"].as_bool().unwrap_or(false);
+        state.docker_watch = message["caps"]["docker.watch"].as_bool().unwrap_or(false);
     }
 
     fn serves_find(&self) -> bool {
@@ -1389,8 +1425,15 @@ impl PeerLink {
         let mut state = self.state.lock().unwrap();
         match state.pings.remove(&n) {
             Some(sent) => {
-                state.rtt_ms = Some(sent.elapsed().as_secs_f64() * 1000.0);
-                true
+                let rtt = sent.elapsed().as_secs_f64() * 1000.0;
+                state.rtt_ms = Some(rtt);
+                let moved = state
+                    .published_rtt
+                    .is_none_or(|was| (rtt - was).abs() > RTT_MOVED_MS.max(was * RTT_MOVED_SHARE));
+                if moved {
+                    state.published_rtt = Some(rtt);
+                }
+                moved
             }
             None => false,
         }
@@ -1407,20 +1450,14 @@ fn cursor(message: &Value) -> Cursor {
 
 /// The link's own round trip, measured over the same socket the frames use, so a client's
 /// `rtt_ms` for a peer is the number that actually explains why its pane feels slower — and the
-/// tick that notices a peer has stopped answering, or has been revoked since it dialled in.
-async fn keepalive(link: Arc<PeerLink>, interval: Duration, store: Store) {
+/// tick that notices a peer has stopped answering.
+async fn keepalive(link: Arc<PeerLink>, interval: Duration) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut n = 0u64;
     let mut wedged = 0u64;
     loop {
         ticker.tick().await;
-        if let Some(cut_off) = cut_off(&store, &link.pubkey).await {
-            link.forgotten
-                .store(cut_off == CutOff::Forgotten, Ordering::Relaxed);
-            link.close(&cut_off.to_string());
-            return;
-        }
         n += 1;
         let silent = {
             let mut state = link.state.lock().unwrap();
@@ -1459,8 +1496,32 @@ async fn keepalive(link: Arc<PeerLink>, interval: Duration, store: Store) {
     }
 }
 
-/// Whether this hub still serves that key. Asked on every tick because the operator's `kampr mesh
-/// revoke` runs in a different process and only writes SQLite: nothing tells a live link.
+/// Ends the link once its key is revoked or forgotten. The operator's `kampr mesh revoke` runs in a
+/// different process and only writes SQLite, so the row is re-read whenever the store is written.
+async fn stays_enrolled(link: Arc<PeerLink>, store: Store, mut written: PulseRx, backstop: Duration) {
+    let mut woken = false;
+    loop {
+        written.seen();
+        let read = tokio::time::Instant::now();
+        if let Some(cut_off) = cut_off(&store, &link.pubkey).await {
+            link.forgotten
+                .store(cut_off == CutOff::Forgotten, Ordering::Relaxed);
+            link.close(&cut_off.to_string());
+            return;
+        }
+        let wait = match woken {
+            true => ENROLMENT_AFTER_WRITE,
+            false => backstop,
+        };
+        let again = written.changed_before(read + wait).await;
+        if again && woken {
+            tokio::time::sleep_until(read + ENROLMENT_FLOOR).await;
+        }
+        woken = again;
+    }
+}
+
+/// Whether this hub still serves that key.
 ///
 /// A row that is *gone* counts as revoked — `kampr mesh forget` is the same decision spelled
 /// differently — but a database that cannot be read counts as nothing, because dropping every
@@ -1764,6 +1825,7 @@ mod tests {
             uploads: Mutex::new(HashMap::new()),
             forwards: Mutex::new(HashMap::new()),
             forward_slots: Arc::new(tokio::sync::Semaphore::new(crate::forward::FWD_HUB_STREAMS)),
+            docker_watches: Mutex::new(HashMap::new()),
             pastes: Mutex::new(HashMap::new()),
             transfer_slots: Arc::new(tokio::sync::Semaphore::new(ATT_TRANSFERS)),
             next_request: AtomicU64::new(1),
@@ -2001,16 +2063,76 @@ mod tests {
         }
     }
 
+    /// Every peer answers a ping every five seconds, and each publish rebuilt the hub's whole herd
+    /// for a round trip that clients are only told of in a greeting.
+    #[tokio::test]
+    async fn a_round_trip_that_barely_moved_is_not_published() {
+        let peers = Peers::new(PeersConfig::default());
+        let link = link(mpsc::channel(8).0);
+        peers.links.lock().unwrap().push(link.clone());
+        let mut herd = peers.subscribe();
+        herd.borrow_and_update();
+        let mut published = Vec::new();
+        for (n, ms) in [(1, 10), (2, 11), (3, 9), (4, 13), (5, 60)] {
+            let sent = Instant::now() - Duration::from_millis(ms);
+            link.state.lock().unwrap().pings.insert(n, sent);
+            peers.receive(&link, &json!({ "t": "pong", "n": n }).to_string());
+            if herd.has_changed().expect("the herd") {
+                herd.borrow_and_update();
+                published.push(ms);
+            }
+        }
+        assert_eq!(published, [10, 60]);
+    }
+
+    /// Every link re-read its row from SQLite on every keepalive, so an idle hub queried the store
+    /// every five seconds per peer for a revocation that is a rare, written, announced event.
+    #[tokio::test]
+    async fn a_revocation_is_read_when_the_store_is_written_and_not_on_every_tick() {
+        for (backstop, bump, cut_off) in [
+            (Duration::from_secs(60), false, false),
+            (Duration::from_secs(60), true, true),
+            (Duration::from_millis(100), false, true),
+        ] {
+            let store = enrolled().await;
+            let link = link(mpsc::channel(8).0);
+            let written = Pulse::new();
+            let task = tokio::spawn(stays_enrolled(
+                link.clone(),
+                store.clone(),
+                written.subscribe(),
+                backstop,
+            ));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            store
+                .mesh()
+                .revoke(KEY, kampr_auth::now())
+                .await
+                .expect("the store")
+                .expect("the row");
+            if bump {
+                written.bump();
+            }
+            let ended = tokio::time::timeout(Duration::from_millis(700), task)
+                .await
+                .is_ok();
+            assert_eq!(ended, cut_off, "backstop {backstop:?}, written {bump}");
+            if cut_off {
+                let reason = link.closed_reason.lock().unwrap().clone().unwrap_or_default();
+                assert!(reason.contains("revoked"), "{reason}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn one_full_outbound_queue_does_not_end_the_keepalives() {
-        let store = enrolled().await;
         let (requests, mut rx) = mpsc::channel(2);
         requests.try_send("a queued watch".into()).expect("room");
         requests.try_send("a queued input".into()).expect("room");
         let link = link(requests);
 
         // The first tick is due immediately and finds nowhere to put its ping.
-        let task = tokio::spawn(keepalive(link.clone(), Duration::from_millis(500), store));
+        let task = tokio::spawn(keepalive(link.clone(), Duration::from_millis(500)));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(rx.recv().await.expect("the queue"), "a queued watch");
         assert_eq!(rx.recv().await.expect("the queue"), "a queued input");

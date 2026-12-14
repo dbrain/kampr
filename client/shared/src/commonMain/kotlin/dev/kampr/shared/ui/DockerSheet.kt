@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,6 +73,7 @@ fun DockerSheet(
     val tokens = Kampr.tokens
     var tab by remember(container.id) { mutableStateOf(DockerTab.Overview) }
     var removing by remember(container.id) { mutableStateOf(false) }
+    var wrapLogs by remember(container.id) { mutableStateOf(breakpoint == Breakpoint.Portrait) }
     fun send(action: DockerAction) = onManage(ManageOp.Docker(action, node.id, container.id))
 
     BottomSheet(breakpoint, onDismiss, height = DOCKER_SHEET_HEIGHT, wideWidth = DOCKER_SHEET_WIDTH) {
@@ -119,10 +121,20 @@ fun DockerSheet(
             } else {
                 when (tab) {
                     DockerTab.Overview -> Overview(container, detail, now)
-                    DockerTab.Logs -> Pre(more.logs.map { it.line }, "no logs yet", follow = true)
+
+                    DockerTab.Logs -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            LabelText("last ${more.logs.size} lines", tokens.type.micro, tokens.color.mute)
+                            Chip("Wrap", wrapLogs, { wrapLogs = !wrapLogs }, label = "Wrap lines")
+                        }
+                        Pre(more.logs.map { it.line }, "no logs yet", wrap = wrapLogs, follow = true)
+                    }
+
                     DockerTab.Stats -> Stats(more)
-                    DockerTab.Env -> Pre(more.env, "no environment")
-                    DockerTab.Mounts -> Pre(more.mounts.map { m -> "${m.src} → ${m.dst}" + if (m.mode.isNotEmpty()) " (${m.mode})" else "" }, "no mounts")
+
+                    DockerTab.Env -> Pre(more.env, "no environment", wrap = true)
+
+                    DockerTab.Mounts -> Pre(more.mounts.map { m -> "${m.src} → ${m.dst}" + if (m.mode.isNotEmpty()) " (${m.mode})" else "" }, "no mounts", wrap = true)
                 }
             }
         }
@@ -235,17 +247,24 @@ private fun Lines(lines: List<String>) {
     }
 }
 
-// Machine output, as the machine wrote it: one line per line, never wrapped, scrolled both ways
-// inside its own box so a long line costs a sideways scroll and not the shape of the page.
+// Machine output, as the machine wrote it. Unwrapped, a line keeps its length and the box scrolls
+// sideways; wrapped, as a list of settings always is, nothing hides past the sheet's edge.
+//
+// Following the tail stops while the reader is further up, or every answer would pull them back down.
 @Composable
-private fun Pre(lines: List<String>, empty: String, follow: Boolean = false) {
+private fun Pre(lines: List<String>, empty: String, wrap: Boolean, follow: Boolean = false) {
     val tokens = Kampr.tokens
     if (lines.isEmpty()) {
         KText(empty, tokens.type.captionSmall, tokens.color.mute)
         return
     }
     val down = rememberScrollState()
-    if (follow) LaunchedEffect(lines.size, down.maxValue) { down.scrollTo(down.maxValue) }
+    var atTail by remember { mutableStateOf(true) }
+    if (follow) {
+        // Only a scroll decides it: the value a box is first laid out at says nothing about the reader.
+        LaunchedEffect(down) { snapshotFlow { down.value }.collect { if (down.isScrollInProgress) atTail = it >= down.maxValue } }
+        LaunchedEffect(lines.size, down.maxValue) { if (atTail) down.scrollTo(down.maxValue) }
+    }
     val shape = RoundedCornerShape(tokens.radii.sm)
     Box(
         Modifier
@@ -253,11 +272,13 @@ private fun Pre(lines: List<String>, empty: String, follow: Boolean = false) {
             .background(tokens.color.surface, shape)
             .edge(tokens.card, shape)
             .verticalScroll(down)
-            .horizontalScroll(rememberScrollState())
+            .then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            for (line in lines) KText(line.ifEmpty { " " }, tokens.type.meta, tokens.color.text, overflow = TextOverflow.Clip)
+        Column(verticalArrangement = Arrangement.spacedBy(if (wrap) 4.dp else 2.dp)) {
+            for (line in lines) {
+                KText(line.ifEmpty { " " }, tokens.type.meta, tokens.color.text, maxLines = if (wrap) Int.MAX_VALUE else 1, overflow = TextOverflow.Clip)
+            }
         }
     }
 }

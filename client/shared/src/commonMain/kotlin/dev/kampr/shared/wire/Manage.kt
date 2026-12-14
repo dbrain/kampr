@@ -344,7 +344,8 @@ sealed interface ManageOp {
     }
 
     // docs/19. `id` is the container's full id; the node runs the op against its own docker.
-    data class Docker(val action: DockerAction, val node: String, val id: String) : ManageOp {
+    // `since`: the last `docker.detail` answer's cursor, so the next carries only what moved.
+    data class Docker(val action: DockerAction, val node: String, val id: String, val since: String? = null) : ManageOp {
         override val op: String get() = "docker.${action.wire}"
     }
 
@@ -662,6 +663,7 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
         is ManageOp.Docker -> {
             put("node", node)
             put("id", id)
+            since?.let { put("since", it) }
         }
 
         is ManageOp.ClaudeHooksInstall -> {

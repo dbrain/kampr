@@ -141,7 +141,7 @@ const val BOTTOM_CHROME_TAG = "pane bottom chrome"
 private const val PREFS_DEBOUNCE_MS = 400L
 private const val FONT_SETTLE_FRAMES = 120
 
-// ADR 0010. The cursor line is the unit of speech, and a live region wired straight to `revision`
+// ADR 0010. The cursor line is the unit of speech, and a live region wired straight to `gridRevision`
 // would speak over itself at frame rate — so it settles first and speaks the line once.
 private const val SPEECH_SETTLE_MS = 450L
 
@@ -355,11 +355,12 @@ fun TerminalView(
 
     val stillness = LocalReduceMotion.current
     var cursorOn by remember { mutableStateOf(true) }
-    LaunchedEffect(pane, stillness) {
-        if (stillness) {
-            cursorOn = true
-            return@LaunchedEffect
-        }
+    // A program that hides the caret (Claude draws its own) has nothing to blink, and each blink is
+    // a repaint of the whole grid.
+    val caretShown = pane.cursor.visible
+    LaunchedEffect(pane, stillness, caretShown) {
+        cursorOn = true
+        if (stillness || !caretShown) return@LaunchedEffect
         while (true) {
             delay(CURSOR_BLINK_MS)
             cursorOn = !cursorOn
@@ -374,7 +375,7 @@ fun TerminalView(
     var spokenLine by remember(pane.id) { mutableStateOf("") }
     LaunchedEffect(pane, logical, rows, review.active) {
         if (review.active) return@LaunchedEffect
-        snapshotFlow { pane.revision to pane.cursor }.collectLatest {
+        snapshotFlow { pane.gridRevision to pane.cursor }.collectLatest {
             delay(SPEECH_SETTLE_MS)
             val line = logical.lineAt(rows.historyRows + pane.cursor.row, pane.cursor.col).first.trim()
             spokenLine = if (line.isEmpty()) "blank line" else line
@@ -386,7 +387,7 @@ fun TerminalView(
     // plain `var` here is safe where reading one for the pane's *shape* was not.
     LaunchedEffect(pane, session) {
         if (!scrollTracing) return@LaunchedEffect
-        snapshotFlow { pane.revision }.collect { session.scrollTrace.arrived() }
+        snapshotFlow { pane.gridRevision }.collect { session.scrollTrace.arrived() }
     }
 
     // The frame that answers a keystroke, and the next frame the client paints after it. Always
@@ -404,7 +405,7 @@ fun TerminalView(
         }
     }
     LaunchedEffect(pane, session) {
-        snapshotFlow { pane.revision }.collect {
+        snapshotFlow { pane.gridRevision }.collect {
             val cells = pane.cells
             session.echo.frame(
                 { col, row -> if (col in 0 until cells.cols && row in 0 until cells.rows) cells.codePointAt(col, row) else -1 },
@@ -419,7 +420,7 @@ fun TerminalView(
     // Resolving the anchor against the surface as it is now is how a reader learns that the row
     // they were on has been repainted, or discarded outright. It never moves them.
     LaunchedEffect(pane, logical, rows) {
-        snapshotFlow { pane.revision }.collect { review.sync(reviewSurface()) }
+        snapshotFlow { pane.gridRevision }.collect { review.sync(reviewSurface()) }
     }
 
     BoxWithConstraints(modifier.fillMaxSize().dropArea(dropped).background(ground)) {
@@ -614,7 +615,7 @@ fun TerminalView(
         // is never taken.
         //
         // Off the cells and therefore out of an effect, never out of the composition. The walk is
-        // cheap but `pane.revision` is not a thing this composable reads today, and reading one to
+        // cheap but `pane.gridRevision` is not a thing this composable reads today, and reading one to
         // key a walk on would put every line of this function behind every frame the pane paints.
         // What it costs instead is one walk per quiet interval — and none at all while a pane is
         // painting, because a flow that is restarted never reaches its own body.
@@ -625,7 +626,7 @@ fun TerminalView(
         // writes to the one the first frame replaced, and the floor freezes at that frame — a
         // tab born 40 rows tall and grown to 53 left claude's mode line under the column bar.
         LaunchedEffect(pane, rows, pane.painted) {
-            snapshotFlow { pane.revision }.collectLatest {
+            snapshotFlow { pane.gridRevision }.collectLatest {
                 // **The wait is one-way here, and only here.** The record ending *further down*
                 // the grid is output — a repaint can blank rows and shorten it, and that is the
                 // reading worth waiting out, but nothing about a repaint makes the record longer
@@ -830,7 +831,7 @@ fun TerminalView(
 
         LaunchedEffect(pane, logical) {
             var held: SelectedText? = null
-            snapshotFlow { view.selection to pane.revision }.collect { (selection, _) ->
+            snapshotFlow { view.selection to pane.gridRevision }.collect { (selection, _) ->
                 val was = held
                 held = when {
                     selection == null -> null
@@ -979,7 +980,7 @@ fun TerminalView(
         }
         LaunchedEffect(scrollToPane) {
             val program = scrollToPane ?: return@LaunchedEffect
-            snapshotFlow { pane.revision }.drop(1).collect { program.answered() }
+            snapshotFlow { pane.gridRevision }.drop(1).collect { program.answered() }
         }
         DisposableEffect(scrollToPane) { onDispose { scrollToPane?.close() } }
         SideEffect { toPane = scrollToPane }
@@ -1072,7 +1073,8 @@ fun TerminalView(
                         transformOrigin = TransformOrigin(0f, 0f)
                     }
                     .drawBehind {
-                        pane.revision
+                        session.paints++
+                        pane.gridRevision
                         styles.sync(pane.styles)
                         val caret = session.echo.caret(pane.cursor)
                         renderer.draw(

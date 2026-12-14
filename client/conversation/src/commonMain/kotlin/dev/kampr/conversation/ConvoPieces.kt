@@ -176,8 +176,8 @@ fun TroubleBanner(
     val fix = trouble.fix
     // `in_ms` is counted from the frame, which carries no time of its own, so the count runs from
     // when this banner first drew it.
-    val seen = remember(trouble) { clock.now }
     val now = clock.now
+    val seen = remember(trouble) { now }
     val say = buildList {
         add(trouble.text.trimEnd('.'))
         trouble.retry?.let {

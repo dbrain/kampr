@@ -71,9 +71,9 @@ private fun Herded(layout: HerdLook, folds: Folds = Folds(), onArea: OnArea = { 
     val live = ConnectionStatus.Live("full")
     CompositionLocalProvider(LocalManage provides Manages) {
         when (layout) {
-            HerdLook.Portrait -> HerdPortrait(HERD, live, NOW, 4.0, emptyList(), {}, null, folds = folds, onArea = onArea)
-            HerdLook.Landscape -> HerdLandscape(HERD, live, NOW, 4.0, emptyList(), {}, null, folds = folds, onArea = onArea)
-            HerdLook.Sidebar -> HerdSidebar(HERD, live, NOW, 4.0, emptyList(), null, "this device", "paired", {}, {}, folds = folds, onArea = onArea)
+            HerdLook.Portrait -> HerdPortrait(HERD, live, { NOW }, { 4.0 }, emptyList(), {}, null, folds = folds, onArea = onArea)
+            HerdLook.Landscape -> HerdLandscape(HERD, live, { NOW }, { 4.0 }, emptyList(), {}, null, folds = folds, onArea = onArea)
+            HerdLook.Sidebar -> HerdSidebar(HERD, live, { NOW }, { 4.0 }, emptyList(), null, "this device", "paired", {}, {}, folds = folds, onArea = onArea)
         }
     }
 }

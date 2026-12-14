@@ -299,6 +299,9 @@ pub struct App {
     keybinds: bool,
     help_top: usize,
     detail: Option<crate::docker::Detail>,
+    /// The `docker.watch` the node is pushing to this client, and the last rid handed out.
+    docker_watched: Option<u64>,
+    docker_rids: u64,
     host: Option<crate::host::HostMenu>,
     /// The machine just moved, which the navigator stays on when the herd comes back reordered.
     moving: Option<String>,
@@ -380,6 +383,8 @@ impl App {
             keybinds: false,
             help_top: 0,
             detail: None,
+            docker_watched: None,
+            docker_rids: 0,
             host: None,
             moving: None,
             opening: None,
@@ -696,6 +701,7 @@ impl App {
             }
             Event::Connected(_) => {
                 self.client.request_caps();
+                self.docker_reconnected();
             }
             Event::Disconnected { reason } => {
                 // **The lease went with the socket** (ADR 0013 point 1): the node let it go and
@@ -752,6 +758,7 @@ impl App {
                 }
             }
             Event::Pasted(answer) => self.picture_answered(answer),
+            Event::Docker(frame) => self.docker_pushed(frame),
             Event::Managed(_) | Event::Caps(_) => self.manage.observe(event),
             Event::Scrollback { pane, .. } => self.absorb_ring(pane),
             Event::ConvoFound {

@@ -4,6 +4,7 @@ use kampr_core::wire::ListenPort;
 use kampr_proc::{Listener, Table};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -112,24 +113,70 @@ fn ancestry(table: &impl Table, pid: u32) -> Vec<u32> {
     chain
 }
 
-/// Scans until aborted, and says so only when what it found changed.
-pub fn watch() -> (Scans, JoinHandle<()>) {
+/// The sessions being served, each a client, a hub's link or an agent's socket. The herd they are
+/// sent is the only reader of a scan that a person or an agent sees, so with none the scan waits.
+#[derive(Default)]
+pub struct Demand {
+    sessions: Arc<watch::Sender<usize>>,
+    scans: Arc<AtomicU64>,
+}
+
+impl Demand {
+    pub fn hold(&self) -> Held {
+        self.sessions.send_modify(|n| *n += 1);
+        Held(self.sessions.clone())
+    }
+
+    /// Test-visible: how many times the machine has been looked at.
+    pub fn scans(&self) -> u64 {
+        self.scans.load(Ordering::Relaxed)
+    }
+}
+
+pub struct Held(Arc<watch::Sender<usize>>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+type Key = Option<Vec<u64>>;
+type Tick = (Key, Option<Listening>, Vec<std::net::IpAddr>);
+
+fn tick(known: Key) -> Tick {
+    let fresh = kampr_proc::listening_key();
+    match fresh.is_some() && fresh == known {
+        true => (fresh, None, kampr_proc::addresses()),
+        false => (fresh, Some(Listening::read()), Vec::new()),
+    }
+}
+
+/// Scans while somebody is served and until aborted, and says so only when what it found changed.
+pub fn watch(demand: &Demand) -> (Scans, JoinHandle<()>) {
+    scanning(demand, EVERY, tick)
+}
+
+fn scanning(
+    demand: &Demand,
+    every: Duration,
+    tick: impl Fn(Key) -> Tick + Copy + Send + 'static,
+) -> (Scans, JoinHandle<()>) {
     let (found, scans) = watch::channel(None);
+    let mut wanted = demand.sessions.subscribe();
+    let counted = demand.scans.clone();
     let task = tokio::spawn(async move {
         let mut key = None;
         let mut asked = Asked::new();
         loop {
+            if wanted.wait_for(|n| *n > 0).await.is_err() {
+                return;
+            }
+            counted.fetch_add(1, Ordering::Relaxed);
             let known = key.take();
-            let read = tokio::task::spawn_blocking(move || {
-                let fresh = kampr_proc::listening_key();
-                match fresh.is_some() && fresh == known {
-                    true => (fresh, None, kampr_proc::addresses()),
-                    false => (fresh, Some(Listening::read()), Vec::new()),
-                }
-            })
-            .await;
+            let read = tokio::task::spawn_blocking(move || tick(known)).await;
             let Ok((fresh, full, addrs)) = read else {
-                tokio::time::sleep(EVERY).await;
+                tokio::time::sleep(every).await;
                 continue;
             };
             key = fresh;
@@ -149,7 +196,7 @@ pub fn watch() -> (Scans, JoinHandle<()>) {
                     }
                 });
             }
-            tokio::time::sleep(EVERY).await;
+            tokio::time::sleep(every).await;
         }
     });
     (scans, task)
@@ -158,6 +205,51 @@ pub fn watch() -> (Scans, JoinHandle<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quiet(_: Key) -> Tick {
+        (None, Some(Listening::default()), Vec::new())
+    }
+
+    async fn scans_within(demand: &Demand, after: u64, within: Duration) -> bool {
+        let until = tokio::time::Instant::now() + within;
+        while tokio::time::Instant::now() < until {
+            if demand.scans() > after {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn nobody_served_is_nobody_scanned_for_and_the_first_to_arrive_is_scanned_for_at_once() {
+        let demand = Demand::default();
+        let every = Duration::from_millis(50);
+        let (_scans, task) = scanning(&demand, every, quiet);
+        assert!(
+            !scans_within(&demand, 0, every * 4).await,
+            "the machine was scanned with no session to send it to"
+        );
+
+        let held = demand.hold();
+        assert!(
+            scans_within(&demand, 0, every / 2).await,
+            "a session arriving waited out the interval for its first scan"
+        );
+        assert!(
+            scans_within(&demand, 1, every * 4).await,
+            "a held scan did not repeat"
+        );
+
+        drop(held);
+        tokio::time::sleep(every * 2).await;
+        let stopped = demand.scans();
+        assert!(
+            !scans_within(&demand, stopped, every * 4).await,
+            "the scan went on after the last session left"
+        );
+        task.abort();
+    }
 
     #[test]
     fn only_a_port_somebody_chose_is_shown() {

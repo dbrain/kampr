@@ -80,9 +80,9 @@ private class FakeFilters(start: Filters) : HerdFilterIo {
 }
 
 private val LISTS: Map<String, @Composable () -> Unit> = mapOf(
-    "portrait" to { HerdPortrait(UI_HERD, LIVE, 0.0, null, emptyList(), {}, null) },
-    "landscape" to { HerdLandscape(UI_HERD, LIVE, 0.0, null, emptyList(), {}, null) },
-    "sidebar" to { HerdSidebar(UI_HERD, LIVE, 0.0, null, emptyList(), null, "desk", "full", {}, {}) },
+    "portrait" to { HerdPortrait(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
+    "landscape" to { HerdLandscape(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
+    "sidebar" to { HerdSidebar(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), null, "desk", "full", {}, {}) },
 )
 
 private fun term(text: String) = parseTerm(text)!!

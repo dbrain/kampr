@@ -26,7 +26,6 @@ import dev.kampr.shared.net.ALL_PANES
 import dev.kampr.shared.net.PushApi
 import dev.kampr.shared.net.PushRule
 import dev.kampr.shared.net.PushState
-import dev.kampr.shared.net.createHttpClient
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.push.PushCapability
 import dev.kampr.shared.push.PushPermission
@@ -55,12 +54,7 @@ fun NotificationsScreen(
 
     suspend fun reload() {
         val target = state.endpoint ?: return
-        val client = createHttpClient()
-        try {
-            server = PushApi(client, target).state()
-        } finally {
-            client.close()
-        }
+        server = PushApi(state.http, target).state()
     }
 
     LaunchedEffect(state.endpoint?.baseUrl) { reload() }
@@ -70,12 +64,10 @@ fun NotificationsScreen(
         val target = state.endpoint ?: return
         busy = true
         scope.launch {
-            val client = createHttpClient()
             try {
-                run(PushApi(client, target))
-                server = PushApi(client, target).state()
+                run(PushApi(state.http, target))
+                server = PushApi(state.http, target).state()
             } finally {
-                client.close()
                 busy = false
             }
         }

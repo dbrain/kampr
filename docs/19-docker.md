@@ -70,13 +70,27 @@ that is already there:
 
 | op | fields | reply (on the `managed` ack) |
 |---|---|---|
-| `docker.detail` | `node`, `id` | `detail`: the entry above plus `command`, `created`, `restart_policy`, `limits {memory, nano_cpus}`, `env[]`, `labels{}`, `mounts[{src,dst,mode}]`, `networks[]`, `health_log[{start,end,exit_code,output}]`, `logs[{at,stream,line}]` (last 200), `stats {cpu_pct, mem_used, mem_limit, net_rx, net_tx, blk_read, blk_write, pids}` (running only), `events[{at, action, exit_code?, signal?, health?}]` (journal, last 100) |
+| `docker.detail` | `node`, `id`, `since?` | `detail`: the entry above plus `command`, `created`, `restart_policy`, `limits {memory, nano_cpus}`, `env[]`, `labels{}`, `mounts[{src,dst,mode}]`, `networks[]`, `health_log[{start,end,exit_code,output}]`, `logs[{at,stream,line}]` (last 200), `stats {cpu_pct, mem_used, mem_limit, net_rx, net_tx, blk_read, blk_write, pids}` (running only), `events[{at, action, exit_code?, signal?, health?}]` (journal, last 100) |
+| `docker.watch` (a frame, not an op) | `rid`, `node`, `id` | pushed as `{t: "docker.detail", rid, detail}`: the whole detail first, then a delta whenever the container moved; `{t: "docker.error", rid, code, message}` ends it. `docker.unwatch {rid}` or the socket closing stops it |
 | `docker.shell` | `node`, `id` | `id`: a native pane into the container, labelled with its name; `shell`: `bash`, `sh` or `debug` (see **Shell**) |
 | `docker.start` / `docker.stop` / `docker.restart` / `docker.kill` / `docker.remove` | `node`, `id` | — |
 | `docker.adopt` / `docker.release` | `node`, `id` | adopt: `node` = the child's node id once its herd is listed |
 
-`docker.detail` is read-only and polled every 3 s while a detail sheet is open, so it is not written
-to the audit log. The hello caps gain `docker: true`.
+A node whose hello says `caps["docker.watch"]` is watched rather than asked: it follows the container's
+own output and Docker's events and reads usage every 3 s while it runs, and pushes a delta only when
+something moved, so a stopped container costs nothing and an idle one only its usage counters. A hub
+relays the watch by `rid` to the peer that runs the container, and answers `code: "unsupported"` for a
+peer whose build predates it; the reader then falls back to asking. One connection follows up to 8.
+
+`docker.detail` is read-only and asked every 3 s by a reader whose node cannot push, so it is not written
+to the audit log. Every answer carries an opaque `cursor`, and an ask with `since: <cursor>` is answered
+with a delta (`delta: true`, `since` echoed): `logs` and `events` hold only what came after the cursor
+and are appended (capped at 200 and 100), the keys listed in `kept` were left out because they have not
+changed and are taken from what the client holds, and every other key replaces (so `stats: null` is a
+container that stopped). A client drops a delta whose `since` is not the cursor it holds and asks again
+from its own, so two asks in flight never append twice. `kampr_core::docker_detail::merge` is the rule;
+the web client's `mergedDetail` mirrors it. An older node ignores `since` and answers whole, which
+replaces. The hello caps gain `docker: true`.
 
 ## Node
 
@@ -234,8 +248,8 @@ its disk instead of forwarded. Both get a two-hop test and a fix.
   health, `OOM`, `↻N`); under it **Shell in**, **Restart**, **Stop**/**Start**, **Kill** (while it is
   alive), **Remove** (once it is not) and **Adopt**/**Release**, none of which asks first; then tabs:
   **Overview** (status, command, restart policy, ports, networks, compose, last crash, the crash
-  timeline and health output), **Logs** (unwrapped, scrolled both ways, following the tail), **Stats**
-  (CPU and memory against the limit as meters, processes, network and disk), **Env** and **Mounts**.
+  timeline and health output), **Logs** (wrapped on a phone and unwrapped on a desk until **Wrap** is toggled, following the tail until the reader scrolls up), **Stats**
+  (CPU and memory against the limit as meters, processes, network and disk), **Env** and **Mounts**, whose long entries wrap.
   A spinner stands in until the first `docker.detail` answers. A removed container's sheet closes.
 - An adopted container's node (`parent` set) is drawn under its container row instead of as a top-level
   host, with its own terminals and sections, and its terminals are in the host's terminals list too.
