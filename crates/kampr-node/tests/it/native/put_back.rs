@@ -155,19 +155,39 @@ async fn a_prompt_stopped_before_any_answer_is_taken_off_the_conversation() {
 
     client.type_text(&pane, "\r").await;
     let sent_again = format!("{SESSION}-p2");
-    client
-        .until("the prompt sent again", |c| {
-            c.others
-                .iter()
-                .any(|v| {
-                    v["t"] == "convo.turn"
-                        && v["pane"] == pane
-                        && v["turns"].as_array().is_some_and(|t| {
-                            t.iter()
-                                .any(|t| t["id"] == sent_again && t["blocks"] != json!([]))
-                        })
+    let drawn = |c: &Client| {
+        c.others.iter().any(|v| {
+            v["t"] == "convo.turn"
+                && v["pane"] == pane
+                && v["turns"].as_array().is_some_and(|t| {
+                    t.iter()
+                        .any(|t| t["id"] == sent_again && t["blocks"] != json!([]))
                 })
-                .then_some(())
         })
-        .await;
+    };
+    let deadline = tokio::time::Instant::now() + SOON;
+    while !drawn(&client) && tokio::time::Instant::now() < deadline {
+        client.pump(Duration::from_millis(200)).await;
+    }
+    // Failing only on a loaded runner, so it says what did arrive rather than only that this did not.
+    let heard: Vec<&Value> = client
+        .others
+        .iter()
+        .filter(|v| v["pane"] == pane && v["t"].as_str().is_some_and(|t| t.starts_with("convo")))
+        .collect();
+    assert!(
+        drawn(&client),
+        "the prompt sent again never arrived; transcript: {:?}; heard: {heard:?}",
+        std::fs::read_to_string(
+            home.join(".claude/projects")
+                .join(
+                    work.canonicalize()
+                        .unwrap()
+                        .display()
+                        .to_string()
+                        .replace('/', "-")
+                )
+                .join(format!("{SESSION}.jsonl"))
+        )
+    );
 }
