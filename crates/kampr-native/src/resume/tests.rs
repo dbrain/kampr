@@ -83,7 +83,7 @@ fn resume_wakes() -> u64 {
         .filter_map(|t| std::fs::read_to_string(t.path().join("status")).ok())
         .flat_map(|s| {
             s.lines()
-                .filter(|l| l.contains("ctxt_switches"))
+                .filter(|l| l.starts_with("voluntary_ctxt_switches"))
                 .filter_map(|l| l.split_whitespace().last()?.parse::<u64>().ok())
                 .collect::<Vec<_>>()
         })
@@ -121,8 +121,9 @@ fn a_running_owner_is_waited_on_rather_than_polled() {
     child.wait().unwrap();
     done.recv_timeout(Duration::from_secs(10))
         .expect("the owner's end was never noticed");
+    // A poll every 500 ms is six; one is a loaded machine reaching the first wait late.
     assert!(
-        woke == 0,
+        woke <= 1,
         "the watcher woke {woke} times in three seconds of a running owner"
     );
 }

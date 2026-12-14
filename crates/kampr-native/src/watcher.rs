@@ -79,7 +79,12 @@ impl Sessions {
             return;
         };
         for entry in entries.flatten() {
-            let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+            let Some(id) = entry
+                .file_name()
+                .to_str()
+                .filter(|n| !n.starts_with('.'))
+                .map(str::to_string)
+            else {
                 continue;
             };
             let path = entry.path();

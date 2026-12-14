@@ -404,6 +404,7 @@ pub fn list(root: &Path) -> io::Result<Vec<SessionDir>> {
     // would start a second copy of it.
     let mut found: Vec<SessionDir> = fs::read_dir(root)?
         .flatten()
+        .filter(|e| !hidden(e))
         .map(|e| SessionDir::at(e.path()))
         .filter(|s| s.path().join(SPEC).is_file() || s.alive())
         .collect();
@@ -417,6 +418,7 @@ pub fn orphans(root: &Path, idle: Duration) -> io::Result<Vec<SessionDir>> {
     check_private(root)?;
     Ok(fs::read_dir(root)?
         .flatten()
+        .filter(|e| !hidden(e))
         .filter(|e| {
             let untouched = e.metadata().and_then(|m| m.modified()).ok();
             untouched
@@ -432,7 +434,7 @@ pub fn orphans(root: &Path, idle: Duration) -> io::Result<Vec<SessionDir>> {
 // that missed them would leave those keepers on an old binary for ever.
 pub fn list_tree(root: &Path) -> io::Result<Vec<SessionDir>> {
     let mut found = list(root)?;
-    for entry in fs::read_dir(root)?.flatten() {
+    for entry in fs::read_dir(root)?.flatten().filter(|e| !hidden(e)) {
         let path = entry.path();
         if entry.file_type().is_ok_and(|t| t.is_dir())
             && !path.join(SPEC).exists()
@@ -442,6 +444,11 @@ pub fn list_tree(root: &Path) -> io::Result<Vec<SessionDir>> {
         }
     }
     Ok(found)
+}
+
+/// A session on its way out is moved under a dot name before it is deleted.
+fn hidden(entry: &fs::DirEntry) -> bool {
+    entry.file_name().to_string_lossy().starts_with('.')
 }
 
 pub struct HostGuard {

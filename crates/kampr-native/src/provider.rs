@@ -1247,7 +1247,21 @@ fn visible(s: &Screen) -> String {
 /// A session that has just ended is still being written to as it goes: the keeper takes its socket
 /// down and the follower lays its last checkpoint, and a removal racing either fails part way and
 /// leaves a directory nothing lists or forgets again.
+///
+/// Moved out of the root's listing first, in one step: deleted where it stood, it was read part way
+/// through as a session with its spec and without its exit, which is one not started yet.
 fn remove_settled(path: &Path) -> std::io::Result<()> {
+    let path = &match (path.parent(), path.file_name()) {
+        (Some(root), Some(name)) => {
+            let gone = root.join(format!(".gone-{}", name.to_string_lossy()));
+            match std::fs::rename(path, &gone) {
+                Ok(()) => gone,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => path.to_path_buf(),
+            }
+        }
+        _ => path.to_path_buf(),
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         match std::fs::remove_dir_all(path) {
@@ -1297,5 +1311,42 @@ mod tests {
         stopper.join().unwrap();
         writer.join().unwrap();
         assert!(!dir.exists());
+    }
+
+    // Deleted a file at a time, a session that had ended was listed with its exit.json gone and its
+    // spec still there, which reads as one whose keeper has not started yet: standing again, so a
+    // dismissal of its offer in that moment was refused.
+    #[test]
+    fn a_session_being_removed_is_never_listed_without_its_ending() {
+        let root = tempfile::tempdir().expect("a root");
+        kampr_keep::make_private_dir(root.path()).expect("a private root");
+        for round in 0..20 {
+            let dir = root.path().join(format!("01ja{round}"));
+            std::fs::create_dir(&dir).expect("a session");
+            for n in 0..500 {
+                std::fs::write(dir.join(format!("log.{n:020}")), b"x").expect("a segment");
+            }
+            for name in [kampr_keep::EXIT, kampr_keep::KEEPER, "spec.json"] {
+                std::fs::write(dir.join(name), b"{}").expect("a file");
+            }
+            let done = Arc::new(AtomicBool::new(false));
+            let lister = {
+                let (root, done) = (root.path().to_path_buf(), done.clone());
+                std::thread::spawn(move || {
+                    let mut torn = 0;
+                    while !done.load(Ordering::Relaxed) {
+                        torn += kampr_keep::list(&root)
+                            .unwrap_or_default()
+                            .iter()
+                            .filter(|s| !s.path().join(kampr_keep::EXIT).exists())
+                            .count();
+                    }
+                    torn
+                })
+            };
+            remove_settled(&dir).expect("removed");
+            done.store(true, Ordering::Relaxed);
+            assert_eq!(lister.join().unwrap(), 0, "round {round}: listed half removed");
+        }
     }
 }
