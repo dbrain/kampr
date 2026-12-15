@@ -1,7 +1,6 @@
 package dev.kampr.shared.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -12,6 +11,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.WatchPresence
 import dev.kampr.shared.model.othersWatching
+import dev.kampr.shared.model.watchersPhrase
 import dev.kampr.shared.model.watchersTag
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.PaneInfo
@@ -48,19 +48,16 @@ fun WatchNotice(presence: WatchPresence, modifier: Modifier = Modifier) {
     }
 }
 
-// The quiet, permanent form, for a surface that is already an inventory of panes. It is named by
-// the row that carries it rather than announcing itself: forty rows announcing every join is
-// chatter, and none of it is about the pane the operator is actually typing into.
+// The quiet, permanent form: an icon, with its words in a hint. In a row it is named by the row
+// that carries it rather than announcing itself, since forty rows announcing every join is chatter,
+// and the row's long press is the pane menu rather than this hint. A header has neither, so
+// `standalone` names the icon and lets a held finger ask what it means.
 @Composable
-fun WatchersTag(others: Int, modifier: Modifier = Modifier, glyph: Dp = 12.dp) {
-    val tag = watchersTag(others) ?: return
+fun WatchersTag(others: Int, modifier: Modifier = Modifier, glyph: Dp = 12.dp, standalone: Boolean = false) {
+    val phrase = watchersPhrase(others) ?: return
     val tokens = Kampr.tokens
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    Box(if (standalone) modifier.named(phrase) else modifier, contentAlignment = Alignment.Center) {
         IconGlyph(KamprIcons.alsoOpen, glyph, tokens.color.dim)
-        KText(tag, tokens.type.micro, tokens.color.mute)
+        Hint(phrase.replaceFirstChar { it.uppercase() }, byTouch = standalone)
     }
 }

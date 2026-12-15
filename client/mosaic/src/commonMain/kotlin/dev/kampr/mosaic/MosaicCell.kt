@@ -54,7 +54,6 @@ import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.serves
 import dev.kampr.shared.model.statusOf
-import dev.kampr.shared.model.watchersTag
 import dev.kampr.shared.platform.LocalDropArea
 import dev.kampr.shared.platform.dropArea
 import dev.kampr.shared.platform.rememberDropArea
@@ -76,6 +75,7 @@ import dev.kampr.shared.ui.StatusMark
 import dev.kampr.shared.ui.StreamNotice
 import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.ui.WatchNotice
+import dev.kampr.shared.ui.WatchersTag
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.named
@@ -284,9 +284,7 @@ private fun CellHeader(
             PaneGone.Node -> KText("NODE GONE", tokens.type.metaSmall, tokens.color.blocked)
             null -> if (pane.stale) KText("STALE", tokens.type.metaSmall, tokens.color.working)
         }
-        watchersTag(presence.others)?.let {
-            KText(it.uppercase(), tokens.type.metaSmall, tokens.color.mute)
-        }
+        WatchersTag(presence.others, standalone = true)
         KText(statusWord(status), tokens.type.metaSmall, if (quiet) tokens.color.mute else statusColor(status))
         PaneManageAction(pane.id, 28.dp)
         GlyphAction(

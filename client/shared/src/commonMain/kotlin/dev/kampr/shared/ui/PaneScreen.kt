@@ -41,7 +41,6 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.statusOf
-import dev.kampr.shared.model.watchersTag
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.keyRowNeeded
 import dev.kampr.shared.theme.Kampr
@@ -346,7 +345,7 @@ fun PaneScreenMobile(
                 if (landscape) {
                     BackAction(backLabel, onBack, target = LANDSCAPE_TOUCH)
                     KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f).asHeading())
-                    watchersTag(presence.others)?.let { KText(it, tokens.type.meta, tokens.color.mute) }
+                    WatchersTag(presence.others, glyph = 13.dp, standalone = true)
                     StatusLine(paneStatuses(pane, info, readOnly, gone, shown, openPrograms), Modifier.weight(1f).height(LANDSCAPE_TOUCH))
                     if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
                     if (info.switches) ViewSwitch(shown, onView, Modifier, compact = true)
@@ -376,7 +375,7 @@ fun PaneScreenMobile(
                                 openPrograms.takeIf { !info?.program.isNullOrEmpty() },
                             )
                             KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f, fill = false).asHeading())
-                            watchersTag(presence.others)?.let { KText(it, tokens.type.meta, tokens.color.mute) }
+                            WatchersTag(presence.others, glyph = 13.dp, standalone = true)
                         }
                     }
                     CompositionLocalProvider(LocalZoomGlyph provides true) {

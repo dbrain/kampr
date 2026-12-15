@@ -8,7 +8,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -16,6 +15,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.model.WATCH_RISE_MS
 import dev.kampr.shared.model.watchersNotice
+import dev.kampr.shared.model.watchersPhrase
 import dev.kampr.shared.theme.KamprFonts
 import dev.kampr.shared.theme.KamprTokens
 import dev.kampr.shared.theme.LocalTokens
@@ -102,7 +102,7 @@ class MosaicWatchersTest {
 
         assertEquals(
             2,
-            onAllNodesWithText("ALSO OPEN · 2", substring = true).fetchSemanticsNodes().size,
+            onAllNodesWithContentDescription(assertNotNull(watchersPhrase(2))).fetchSemanticsNodes().size,
             "both headers should carry the fact, focused or not",
         )
         assertEquals(
@@ -133,7 +133,7 @@ class MosaicWatchersTest {
         mainClock.advanceTimeBy(WATCH_RISE_MS + SETTLE)
         waitForIdle()
         assertTrue(
-            onAllNodesWithText("ALSO OPEN", substring = true).fetchSemanticsNodes().isEmpty(),
+            onAllNodesWithContentDescription("also open", substring = true).fetchSemanticsNodes().isEmpty(),
             "a cell nobody else had open said somebody did",
         )
     }

@@ -121,6 +121,10 @@ class WatchersUiTest {
             onAllNodesWithContentDescription("also open", substring = true).fetchSemanticsNodes().size,
             "a pane nobody else has open claimed somebody did",
         )
+        assertTrue(
+            onAllNodesWithText("also open", substring = true).fetchSemanticsNodes().isEmpty(),
+            "the row spelled out what its icon already says",
+        )
     }
 
     // The one the brief calls the important one, and the one most easily made annoying. It floats
@@ -172,7 +176,7 @@ class WatchersUiTest {
         )
         assertEquals(quiet, probe.chrome, "the notice left the chrome a different size than it found it")
         assertTrue(
-            onAllNodesWithText("also open", substring = true).fetchSemanticsNodes().isNotEmpty(),
+            onAllNodesWithContentDescription("also open on another client").fetchSemanticsNodes().isNotEmpty(),
             "the fact went away with the notice, so there is no way to check it afterwards",
         )
     }
