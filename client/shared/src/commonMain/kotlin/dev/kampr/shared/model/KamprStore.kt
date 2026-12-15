@@ -404,7 +404,7 @@ class KamprStore {
             is ServerMsg.Approvals -> _approvals.value = msg.items
 
             // Drawn where the output would have been, on the sheet that asked for it.
-            is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.refuseFollow(msg.code) != true) {
+            is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.let { it.refuseFollow(msg.code) || it.refuseSub(msg.code, msg.message) } != true) {
                 _failure.value = msg
                 // Read without creating: a refusal about a pane nobody has open is not news about
                 // any grid on screen.

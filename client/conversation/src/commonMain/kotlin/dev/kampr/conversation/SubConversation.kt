@@ -202,13 +202,16 @@ fun SubConversationView(
         SelectionContainer(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 if (turns.isEmpty() && sending.isEmpty()) {
+                    val said = when {
+                        state?.refused != null -> "could not open it: ${state.refused}"
+                        state?.loaded == true -> "no messages yet"
+                        else -> "fetching the conversation"
+                    }
                     KText(
-                        if (state?.loaded == true) "no messages yet" else "fetching the conversation",
+                        said,
                         tokens.type.caption,
                         tokens.color.mute,
-                        Modifier.align(Alignment.Center).announce(
-                            if (state?.loaded == true) "No messages yet" else "Fetching the conversation",
-                        ),
+                        Modifier.align(Alignment.Center).padding(horizontal = 24.dp).announce(said.replaceFirstChar { it.uppercase() }),
                     )
                 }
                 LazyColumn(

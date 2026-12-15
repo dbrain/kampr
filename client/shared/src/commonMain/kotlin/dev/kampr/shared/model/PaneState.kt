@@ -194,6 +194,8 @@ fun paneMoved(before: PaneInfo, after: PaneInfo): Boolean = after.scrollbackRows
 // One conversation a pane's agent launched. A page of one is always `fresh` — it has nothing in
 // common with the pane's transcript to merge into — but a page of it can still be asked for with a
 // `before`, so the turns merge among themselves by the rule the pane's own turns use.
+private val SUB_REFUSALS = setOf("not_found", "unsupported", "session_unavailable")
+
 class SubConversation(val handle: String) {
     val turns = mutableStateListOf<Turn>()
 
@@ -210,6 +212,14 @@ class SubConversation(val handle: String) {
     // The row the reader left it on, and how far into it. Null is the end, which is where one opens.
     var place: Pair<String, Int>? = null
 
+    // The node's no, in its own words. A refused ask is answered by an `error` naming the pane and
+    // nothing else, so without this the panel waits for ever on a page that is never coming.
+    var refused by mutableStateOf<String?>(null)
+        private set
+
+    internal var awaiting = false
+        private set
+
     val sends = PendingSends()
     var draft = ""
 
@@ -219,7 +229,19 @@ class SubConversation(val handle: String) {
         more = false
         loaded = false
         place = null
+        refused = null
+        awaiting = false
         return draft.isEmpty() && sends.all.isEmpty()
+    }
+
+    internal fun asked() {
+        awaiting = true
+        refused = null
+    }
+
+    internal fun refuse(why: String) {
+        awaiting = false
+        refused = why
     }
 
     fun apply(msg: ServerMsg.Convo) {
@@ -227,6 +249,8 @@ class SubConversation(val handle: String) {
         cursor = msg.cursor
         more = msg.more
         loaded = true
+        awaiting = false
+        refused = null
         sends.read(turns)
     }
 
@@ -495,6 +519,22 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun sub(handle: String): SubConversation = subs.getOrPut(handle) { SubConversation(handle) }
 
     fun subOrNull(handle: String): SubConversation? = subs[handle]
+
+    private var askedSub: String? = null
+
+    fun askSub(handle: String) {
+        sub(handle).asked()
+        askedSub = handle
+    }
+
+    // The same attribution `refuseFollow` makes: the node answers a `convo.sub` it cannot serve
+    // with a pane-wide `error`, and the one ask still waiting is what it is about.
+    internal fun refuseSub(code: String, why: String): Boolean {
+        val sub = askedSub?.takeIf { code in SUB_REFUSALS }?.let(subs::get)?.takeIf { it.awaiting } ?: return false
+        sub.refuse(why)
+        askedSub = null
+        return true
+    }
 
     internal fun refuseSaying(why: String) = subs.values.forEach { it.sends.refused(why) }
 

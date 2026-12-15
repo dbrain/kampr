@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -253,6 +254,42 @@ class SubConversationSurfaceTest {
         onNodeWithText("map the manage op path").assertExists()
     }
 
+    // The operator, on 0.1.185: *"tapping on a claude subagent opens a pane that says 'fetching the
+    // conversation' but never loads"*. The node had answered — with a refusal — and the refusal went
+    // to the pane's own transcript, under the panel the reader was looking at, so the panel kept
+    // waiting for a page that was never coming. Both doors into a launched conversation, the card
+    // and the activity line, ask the same way and have to hear the same no.
+    @Test
+    fun aLaunchedConversationTheNodeRefusesSaysWhyRatherThanWaitingForever() {
+        val doors: List<Pair<String, ComposeUiTest.() -> Unit>> = listOf(
+            "the card" to { onNodeWithContentDescription(CARD).performClick() },
+            "the activity line" to {
+                onNodeWithContentDescription("Show the activity").performClick()
+                waitForIdle()
+                onNodeWithContentDescription("Open general-purpose", substring = true).performClick()
+            },
+        )
+        for ((door, open) in doors) {
+            runComposeUiTest {
+                val (store, pane) = pane(LAUNCHING, RUNNING_AGENT)
+                val io = SubIo()
+                setContent { Screen(pane, io, ConnectionStatus.Live("full")) }
+                waitForIdle()
+                open()
+                waitForIdle()
+                assertEquals(1, io.sent.count { it is ClientMsg.ConvoSub }, "opening it from $door asked nothing: ${io.sent}")
+                store.accept(requireNotNull(Wire.decode(NO_SUCH)))
+                waitForIdle()
+                onNodeWithText("no such conversation", substring = true).assertExists("opened from $door, the refusal never reached the panel")
+                assertTrue(
+                    onAllNodesWithText("fetching the conversation").fetchSemanticsNodes().isEmpty(),
+                    "opened from $door, the panel was still waiting on a conversation the node had refused",
+                )
+                assertEquals(null, pane.refusal, "opened from $door, the panel's refusal was filed as the pane's own")
+            }
+        }
+    }
+
     @Test
     fun aLongWorkerOpensOnItsEndAndFollowsIt() = runComposeUiTest {
         val (store, pane) = pane(LAUNCHING, longLaunch(40))
@@ -292,6 +329,11 @@ class SubConversationSurfaceTest {
         onNodeWithText("step 44 of the worker").assertIsDisplayed()
     }
 }
+
+private const val RUNNING_AGENT = """{"t":"convo.tasks","pane":"01JNODE.../w3:p2","tasks":[
+    {"id":"a1","kind":"agent","title":"general-purpose","since":"2026-01-01T08:58:40Z","state":"running","backgrounded":true}]}"""
+
+private const val NO_SUCH = """{"t":"error","code":"not_found","message":"no such conversation","pane":"01JNODE.../w3:p2"}"""
 
 private fun longLaunch(steps: Int): String = (1..steps).joinToString(
     ",",

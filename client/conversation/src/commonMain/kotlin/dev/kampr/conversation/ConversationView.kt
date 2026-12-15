@@ -608,12 +608,16 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // Owed rather than sent while the pane is unconfirmed: the node refuses a sub until its pump
     // has confirmed the transcript the sub is contained in, and a refused ask sets up no follow.
     var owed by remember(pane.id) { mutableStateOf(false) }
+    val askSub: (String, String?) -> Unit = { id, before ->
+        pane.askSub(id)
+        io.send(ClientMsg.ConvoSub(pane.id, id, before))
+    }
     val openSub: (Block.Sub) -> Unit = { sub ->
         // Asked for every time it is opened rather than only the first: the file is appended to
         // while the agent runs, and the page is `fresh` by rule, so a second ask is how a running
         // subagent's latest step arrives.
         opened.add(sub)
-        if (pane.convoConfirmed) io.send(ClientMsg.ConvoSub(pane.id, sub.id)) else owed = true
+        if (pane.convoConfirmed) askSub(sub.id, null) else owed = true
     }
     // The task's kind is "agent", which is what every one of these is: the sub's `kind` is the agent
     // type, and the task does not know it.
@@ -636,7 +640,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     LaunchedEffect(owed, pane.convoConfirmed) {
         if (!owed || !pane.convoConfirmed) return@LaunchedEffect
         owed = false
-        opened.lastOrNull()?.let { io.send(ClientMsg.ConvoSub(pane.id, it.id)) }
+        opened.lastOrNull()?.let { askSub(it.id, null) }
     }
 
     CompositionLocalProvider(LocalOpenSub provides openSub) {
@@ -655,7 +659,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                         agent = info?.agent,
                         now = now,
                         onBack = { opened.removeAt(opened.lastIndex) },
-                        onOlder = { cursor -> io.send(ClientMsg.ConvoSub(pane.id, sub.id, cursor)) },
+                        onOlder = { cursor -> askSub(sub.id, cursor) },
                         modifier = Modifier.fillMaxSize(),
                         clock = clock,
                     )
