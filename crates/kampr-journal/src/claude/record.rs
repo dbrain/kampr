@@ -48,6 +48,9 @@ pub struct Record {
     pub is_api_error_message: Option<bool>,
     #[serde(rename = "apiErrorStatus")]
     pub api_error_status: Option<u16>,
+    /// `"updates"` makes a worded `thinking` block a message the TUI shows (#725).
+    #[serde(rename = "thinkingDisplay")]
+    pub thinking_display: Option<String>,
 }
 
 /// The harness files twelve kinds of `attachment` record and one of them is conversation: a prompt
@@ -135,6 +138,10 @@ pub enum ContentBlock {
         content: Value,
         #[serde(default)]
         is_error: bool,
+    },
+    Thinking {
+        #[serde(default)]
+        thinking: String,
     },
     #[serde(other)]
     Other,

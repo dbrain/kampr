@@ -500,3 +500,67 @@ fn a_screenshot_queued_with_the_words_arrives_with_them() {
         "the picture the message was about is not reachable from the turn"
     );
 }
+
+fn reasoning(uuid: &str, display: Option<&str>, thinking: &str) -> serde_json::Value {
+    let mut record = serde_json::json!({
+        "type": "assistant", "uuid": uuid, "timestamp": "2026-12-16T09:56:09.694Z",
+        "message": { "content": [ { "type": "thinking", "thinking": thinking, "signature": "CAQS" } ] }
+    });
+    if let Some(display) = display {
+        record["thinkingDisplay"] = serde_json::json!(display);
+    }
+    record
+}
+
+/// Under `thinkingDisplay: "updates"`, the default since Claude 2.1.311, a thinking block that
+/// carries text is the progress update the TUI prints as a message with `· summary` after it:
+/// the only answer a prompt typed mid-turn may get until the turn ends (#725). Reasoning the
+/// harness keeps to itself is still nobody's message.
+#[test]
+fn a_thinking_update_is_said_and_hidden_reasoning_is_not() {
+    let update = "Struct fixtures are fast to draft, so only the A/B/C differences matter here.\n\n";
+    for (at, (why, record, shown)) in [
+        (
+            "an update Claude shows",
+            reasoning("t1", Some("updates"), update),
+            true,
+        ),
+        (
+            "an update with no words",
+            reasoning("t1", Some("updates"), ""),
+            false,
+        ),
+        (
+            "reasoning from before updates",
+            reasoning("t1", None, update),
+            false,
+        ),
+        (
+            "reasoning Claude omits",
+            reasoning("t1", Some("omitted"), update),
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut scratch = scratch_claude(
+            &format!("thinking-update-{at}"),
+            &[working("a1", "starting"), record],
+        );
+        let said: Vec<Block> = scratch
+            .turns()
+            .into_iter()
+            .filter(|t| t.id == "t1")
+            .flat_map(|t| t.blocks)
+            .collect();
+        let want = if shown {
+            vec![Block::md(
+                "Struct fixtures are fast to draft, so only the A/B/C differences matter here.",
+            )]
+        } else {
+            vec![]
+        };
+        assert_eq!(said, want, "{why}");
+    }
+}

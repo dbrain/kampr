@@ -403,7 +403,16 @@ impl ClaudeParser {
         match content {
             Content::Text(text) => push_text(&mut turn, text),
             Content::Blocks(blocks) => {
+                let updates = record.thinking_display.as_deref() == Some("updates");
                 for block in blocks {
+                    let block = match block {
+                        ContentBlock::Thinking { thinking } if updates && !thinking.trim().is_empty() => {
+                            ContentBlock::Text {
+                                text: thinking.trim_end().to_string(),
+                            }
+                        }
+                        block => block,
+                    };
                     self.ingest_block(
                         block,
                         &id,
@@ -584,7 +593,7 @@ impl ClaudeParser {
                     images,
                 );
             }
-            ContentBlock::Other => {}
+            ContentBlock::Thinking { .. } | ContentBlock::Other => {}
         }
     }
 
