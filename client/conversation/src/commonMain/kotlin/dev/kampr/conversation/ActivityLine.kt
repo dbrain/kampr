@@ -157,7 +157,7 @@ fun ActivityLine(
                     KText(limits, tokens.type.captionSmall, tokens.color.mute, maxLines = 1)
                 }
             }
-            IconGlyph(if (open) ConversationIcons.chevronUp else ConversationIcons.chevronDown, 10.dp, tokens.color.mute)
+            IconGlyph(foldIcon(open), 10.dp, tokens.color.mute)
         }
         if (open) {
             Column(

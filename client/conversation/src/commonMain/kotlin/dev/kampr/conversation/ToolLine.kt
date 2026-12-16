@@ -77,7 +77,9 @@ fun ToolLine(modifier: Modifier = Modifier, content: @Composable RowScope.() -> 
     )
 }
 
+fun foldIcon(open: Boolean): Icon = if (open) ConversationIcons.chevronUp else ConversationIcons.chevronDown
+
 @Composable
 fun FoldGlyph(open: Boolean) {
-    IconGlyph(if (open) ConversationIcons.chevronDown else KamprIcons.chevronRight, 11.dp, Kampr.tokens.color.mute)
+    IconGlyph(foldIcon(open), 11.dp, Kampr.tokens.color.mute)
 }

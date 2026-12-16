@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
-import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.touchable
@@ -84,7 +83,7 @@ fun ReplyHead(
                     ) {
                         KText(headline, tokens.type.caption, tokens.color.dim)
                         IconGlyph(
-                            if (collapsed) KamprIcons.chevronRight else ConversationIcons.chevronDown,
+                            foldIcon(open = !collapsed),
                             11.dp,
                             tokens.color.mute,
                         )

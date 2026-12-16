@@ -23,8 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.kampr.conversation.ConversationIcons
 import dev.kampr.conversation.DiffCard
+import dev.kampr.conversation.foldIcon
 import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.code
@@ -32,7 +32,6 @@ import dev.kampr.shared.ui.FilesNav
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.KText
-import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.action
@@ -89,7 +88,7 @@ private fun FileSection(patch: FilePatch, startOpen: Boolean, onOpen: () -> Unit
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             GlyphTarget(
-                if (open) ConversationIcons.chevronDown else KamprIcons.chevronRight,
+                foldIcon(open),
                 if (open) "Fold the patch for ${patch.path}" else "Show the patch for ${patch.path}",
                 tokens.color.mute,
                 { open = !open },

@@ -173,7 +173,7 @@ fun TurnHeader(
             offers?.invoke()
             if (onToggle != null) {
                 IconGlyph(
-                    if (folded) ConversationIcons.chevronDown else ConversationIcons.chevronUp,
+                    foldIcon(open = !folded),
                     12.dp,
                     tokens.color.mute,
                 )

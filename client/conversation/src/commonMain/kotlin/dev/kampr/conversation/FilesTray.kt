@@ -87,7 +87,7 @@ private fun Header(action: String, label: String, open: Boolean, onPress: () -> 
         ) {
             IconGlyph(ConversationIcons.file, 13.dp, tokens.color.dim)
             KText(label, tokens.type.meta, tokens.color.dim, Modifier.weight(1f), maxLines = 1)
-            IconGlyph(if (open) ConversationIcons.chevronUp else ConversationIcons.chevronDown, 12.dp, tokens.color.mute)
+            IconGlyph(foldIcon(open), 12.dp, tokens.color.mute)
         }
     }
 }
