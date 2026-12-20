@@ -1088,6 +1088,25 @@ pub enum ServerMsg {
         pane: String,
         live: crate::conversation::Live,
     },
+    /// The same of a conversation this pane launched, while the client has it open.
+    #[serde(rename = "convo.sub.live")]
+    ConvoSubLive {
+        pane: String,
+        sub: String,
+        live: crate::conversation::Live,
+    },
+    /// The words of a thinking the client opened with `convo.think`.
+    #[serde(rename = "convo.thought")]
+    ConvoThought {
+        pane: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        id: String,
+        /// `text` is the beginning of it, and what a client holds of it goes.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        start: bool,
+        text: String,
+    },
     #[serde(rename = "convo.tasks")]
     ConvoTasks {
         pane: String,
@@ -1536,6 +1555,16 @@ pub enum ClientMsg {
         id: String,
         #[serde(default)]
         from: u64,
+    },
+    /// Open or close the words of a thinking, by the id its `think` block or `convo.live.thought`
+    /// carries; `sub` is the launched conversation it is in.
+    #[serde(rename = "convo.think")]
+    ConvoThink {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        id: String,
+        open: bool,
     },
     /// Ask the source for its suggestions of a kind, for a prefix.
     #[serde(rename = "convo.suggest")]

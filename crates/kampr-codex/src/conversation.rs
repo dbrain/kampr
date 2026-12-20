@@ -475,8 +475,7 @@ fn on_notification(notif: &Notification, inner: &mut Inner, emit: &mut Emit) -> 
                     .to_string();
                 (emit)(Update::Live(Live {
                     text: inner.live.clone(),
-                    thinking: None,
-                    tools: Vec::new(),
+                    ..Live::default()
                 }))
             } else {
                 true
@@ -487,8 +486,7 @@ fn on_notification(notif: &Notification, inner: &mut Inner, emit: &mut Emit) -> 
                 inner.live.push_str(delta);
                 (emit)(Update::Live(Live {
                     text: inner.live.clone(),
-                    thinking: None,
-                    tools: Vec::new(),
+                    ..Live::default()
                 }))
             }
             None => true,

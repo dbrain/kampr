@@ -1872,6 +1872,28 @@ what it last held, so after its own word each of `convo.live`, `.state`, `.troub
 excepted, which its screen or its hooks answer, and a Claude terminal's controls, read off its
 footer). An older node never sends those, so a client drops its tasks with the socket.
 
+### `convo.think`, `convo.thought`, `convo.sub.live`
+```jsonc
+client -> node  { "t": "convo.think", "pane": "01J/m:s1", "sub": "s1.s1", "id": "live", "open": true }
+node -> client  { "t": "convo.thought", "pane": "01J/m:s1", "sub": "s1.s1", "id": "live", "start": true, "text": "The parser" }
+```
+
+**Thinking is sent as a size, and its words only to who opens them.** A recorded thought is a block,
+`{ "b": "think", "id": "m2.0", "tokens": 840 }`. The one in progress is `live.thinking`, a token count
+told every 50, with `live.thought` naming it: `"live"`, whichever message it belongs to. A thought
+with no `id`, or a live one with no `thought`, has no words to ask for.
+
+- `convo.thought` carries words in pieces, cut anywhere. `start` replaces what is held. A recorded
+  thought is answered once; an empty `start` says its words are gone.
+- `"live"` goes on, into the next message's thinking too, until `"open": false`. It lives as long as
+  one opening of the conversation, so a client asks again at each `convo.abilities`, and for a
+  launched conversation at each `fresh` page. Two clients of one node through one hub share it, and
+  either closing it stops both.
+- `sub` is the launched conversation's, absent for the pane's own. A read-only device may ask, and a
+  hub relays both frames.
+
+`convo.sub.live { pane, sub, live }` is `convo.live` for the launched conversation that is open.
+
 ### `convo.say`
 ```jsonc
 client -> node  { "t": "convo.say", "pane": "01J/m:s1", "sub": "s1.s1", "text": "use tabs", "id": "<client id>" }

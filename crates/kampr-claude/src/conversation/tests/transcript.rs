@@ -142,3 +142,53 @@ fn a_session_id_the_child_reports_is_the_one_the_transcript_is_looked_for_under(
             .any(|u| matches!(u, Update::Found { found, .. } if found.total == 1))
     );
 }
+
+fn added(rig: &Rig) -> Vec<String> {
+    rig.updates()
+        .iter()
+        .filter_map(|u| match u {
+            Update::Turns(turns) => Some(turns.iter().map(text).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn what_a_run_records_is_added_and_leaves_the_live_edge() {
+    let mut rig = Rig::opened(Opts::default());
+    write_transcript(&rig, "s1", &exchanges(1));
+    rig.machine.opened();
+    rig.item(Item::Replayed { alive: true });
+    rig.clear();
+    rig.machine.tick();
+    assert!(added(&rig).is_empty(), "the opening page is not said again");
+
+    rig.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"answer number 2"}]}}"#);
+    let live = |rig: &Rig| {
+        rig.updates().into_iter().rev().find_map(|u| match u {
+            Update::Live(l) => Some(l.text),
+            _ => None,
+        })
+    };
+    assert_eq!(live(&rig).as_deref(), Some("answer number 2"));
+    write_transcript(&rig, "s1", &exchanges(2));
+    rig.machine.tick();
+    assert_eq!(added(&rig), ["prompt number 2", "answer number 2"]);
+    assert_eq!(live(&rig).as_deref(), Some(""));
+}
+
+#[test]
+fn a_first_turn_and_a_cleared_one_open_the_pane_on_their_own_transcript() {
+    let mut rig = Rig::allowed(Opts::default());
+    rig.clear();
+    write_transcript(&rig, "s1", &exchanges(1));
+    rig.machine.tick();
+    assert_eq!(page_of(&rig, first_page).turns.len(), 2);
+
+    rig.clear();
+    write_transcript(&rig, "s2", &exchanges(1)[..1]);
+    rig.line(&TURN_INIT.replace("\"s1\"", "\"s2\""));
+    rig.machine.tick();
+    assert_eq!(page_of(&rig, first_page).turns.len(), 1);
+}

@@ -29,6 +29,7 @@ pub(super) struct Machine {
     pub child: Box<dyn Child>,
     emit: Emit,
     pub st: State,
+    pub journal: Option<kampr_journal::FileJournal>,
     /// Lines the child wrote before this conversation opened are being read again: they rebuild
     /// what is standing, and say nothing to the pane until they are done.
     pub replaying: bool,
@@ -45,6 +46,7 @@ impl Machine {
             child,
             emit,
             st,
+            journal: None,
             replaying: true,
             detached: false,
             ended: false,

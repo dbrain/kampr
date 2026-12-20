@@ -30,7 +30,8 @@ impl Wire {
     pub fn send(&self, msg: &ServerMsg) -> bool {
         match serde_json::to_string(msg) {
             Ok(json) => self.outbox.push(match msg {
-                ServerMsg::ConvoLive { pane, .. } => live(pane, json),
+                ServerMsg::ConvoLive { pane, .. } => live(pane, None, json),
+                ServerMsg::ConvoSubLive { pane, sub, .. } => live(pane, Some(sub), json),
                 _ => Frame::plain(json),
             }),
             Err(e) => {
@@ -44,7 +45,8 @@ impl Wire {
         let json = value.to_string();
         self.outbox
             .push(match (value["t"].as_str(), value["pane"].as_str()) {
-                (Some("convo.live"), Some(pane)) => live(pane, json),
+                (Some("convo.live"), Some(pane)) => live(pane, None, json),
+                (Some("convo.sub.live"), Some(pane)) => live(pane, value["sub"].as_str(), json),
                 _ => Frame::plain(json),
             })
     }
@@ -120,8 +122,8 @@ impl Wire {
 }
 
 /// The message being written is said whole on every delta.
-fn live(pane: &str, json: String) -> Frame {
-    Frame::latest(format!("convo.live {pane}"), json)
+fn live(pane: &str, sub: Option<&str>, json: String) -> Frame {
+    Frame::latest(format!("convo.live {pane} {}", sub.unwrap_or_default()), json)
 }
 
 #[cfg(test)]

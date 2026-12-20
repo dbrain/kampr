@@ -22,7 +22,7 @@ fun blockText(block: Block): String = when (block) {
     // themselves are another conversation and are not on this screen to be found.
     is Block.Sub -> listOfNotNull(block.kind, block.title).joinToString(" ")
 
-    is Block.Unknown -> ""
+    is Block.Think, is Block.Unknown -> ""
 }
 
 fun turnText(turn: Turn): String = turn.blocks.joinToString("\n", transform = ::blockText)

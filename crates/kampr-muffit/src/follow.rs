@@ -7,10 +7,11 @@ use crate::mapper::{self, Workers};
 use crate::wire::{
     BASELINE, Image, PermissionPrompt, Question, ServerFrame, StatusSnapshot, TranscriptEntry, TranscriptPage,
 };
+use crate::written;
 use kampr_core::conversation::{
-    Abilities, Action, Billing, ContextUse, Control, ControlKind, ControlOption, Cost, InputState, Limits,
-    Live as SeamLive, LiveTool, Reply, RunState, SessionFacts, Steer, SuggestKind, Suggestion, Task, TaskEnd,
-    TaskState, Trouble,
+    Abilities, Action, Billing, ContextUse, Control, ControlKind, ControlOption, Cost, Edge, InputState,
+    LIVE_THOUGHT, Limits, Live as SeamLive, Reply, RunState, SessionFacts, Steer, SuggestKind, Suggestion,
+    Task, TaskEnd, TaskState, Trouble, Words,
 };
 use kampr_journal::facet::{Running, Title, TitleSource};
 use kampr_journal::{ConvoFound, Facets, Page, Turn};
@@ -27,8 +28,8 @@ const UNQUEUE: &str = "queue.unqueue";
 const HANDSHAKE: Duration = Duration::from_secs(10);
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(5);
-// An open worker is polled: before 3.5 it can't be attached, and its observe socket (kampr.md §6)
-// only says when it records something, which brings the next read forward.
+// An open worker is polled: before 3.5 it can't be attached, and what its observe socket (kampr.md
+// §6) says it has recorded only brings the next read forward.
 const WORKER_POLL: Duration = Duration::from_millis(1500);
 pub(crate) const CAPABILITIES: &[&str] = &[
     "input",
@@ -38,7 +39,11 @@ pub(crate) const CAPABILITIES: &[&str] = &[
     "subscribe",
     "permissions",
     "events",
+    LIVE,
 ];
+/// The worker's reply as it is written, and what was written of any reply before we joined (wire
+/// 3.14). An older daemon ignores it.
+const LIVE: &str = "live";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -82,6 +87,11 @@ pub enum Command {
     },
     Unfollow {
         id: String,
+    },
+    Think {
+        sub: Option<String>,
+        id: String,
+        open: bool,
     },
     Answer {
         ask: String,
@@ -135,6 +145,16 @@ pub enum Update {
     Limits(Limits),
     Cost(Cost),
     Live(SeamLive),
+    SubLive {
+        id: String,
+        live: SeamLive,
+    },
+    Thought {
+        sub: Option<String>,
+        id: String,
+        start: bool,
+        text: String,
+    },
     Standing,
     Suggested {
         kind: SuggestKind,
@@ -197,6 +217,13 @@ impl Transcript {
             .flatten()
     }
 
+    fn thought(&self, id: &str) -> Option<String> {
+        let (turn, at) = mapper::thought_of(id)?;
+        mapper::thoughts(self.entries.get(&turn)?)
+            .nth(at)
+            .map(str::to_string)
+    }
+
     fn oldest(&self) -> Option<u64> {
         self.entries.keys().next().copied()
     }
@@ -246,6 +273,7 @@ impl Transcript {
 struct Worker {
     id: String,
     transcript: Transcript,
+    edge: Edge,
 }
 
 pub struct Follow {
@@ -266,7 +294,7 @@ struct State<E> {
     emit: E,
     transcript: Transcript,
     live: Live,
-    seam_live: SeamLive,
+    edge: Edge,
     workers: Workers,
     facets: Option<Facets>,
     pending: Option<(Option<PermissionPrompt>, Option<Question>)>,
@@ -309,7 +337,7 @@ impl Follow {
             emit,
             transcript: Transcript::default(),
             live: Live::default(),
-            seam_live: SeamLive::default(),
+            edge: Edge::default(),
             workers: Workers::default(),
             facets: None,
             pending: None,
@@ -408,11 +436,10 @@ impl Follow {
                 }
                 frame = next_frame(&mut state.worker_socket) => {
                     let keep = match frame {
-                        Some(ServerFrame::Event { .. }) => state.poll_worker().await,
-                        Some(_) => true,
+                        Some(frame) => state.worker_frame(frame).await,
                         None => {
                             state.worker_socket = None;
-                            true
+                            state.clear_worker()
                         }
                     };
                     if !keep {
@@ -562,60 +589,37 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 }
                 block => {
                     self.live.push(block);
-                    self.seam_live(block);
+                    self.followed_output(block);
+                    if let Some(words) = written::write(&mut self.edge, block)
+                        && !self.thought(None, LIVE_THOUGHT, words)
+                    {
+                        return false;
+                    }
                 }
             }
         }
-        let live = (self.emit)(Update::Live(self.seam_live.clone()));
+        let live = self
+            .edge
+            .changed()
+            .is_none_or(|live| (self.emit)(Update::Live(live)));
         match self.live.turn(&self.workers) {
             Some(turn) => live && (self.emit)(Update::Turns(vec![turn])),
             None => live,
         }
     }
 
-    fn seam_live(&mut self, block: &crate::wire::ContentBlock) {
+    fn thought(&mut self, sub: Option<String>, id: &str, words: Words) -> bool {
+        (self.emit)(Update::Thought {
+            sub,
+            id: id.into(),
+            start: words.start,
+            text: words.text,
+        })
+    }
+
+    /// The output of the task the pane follows.
+    fn followed_output(&mut self, block: &crate::wire::ContentBlock) {
         match block {
-            crate::wire::ContentBlock::Text { text } => self.seam_live.text.push_str(text),
-            crate::wire::ContentBlock::ToolCall {
-                id,
-                tool,
-                args,
-                status,
-            } => {
-                let state = match status {
-                    crate::wire::ToolCallStatus::Started | crate::wire::ToolCallStatus::Running => {
-                        kampr_journal::ToolState::Running
-                    }
-                    crate::wire::ToolCallStatus::Finished => kampr_journal::ToolState::Done,
-                    crate::wire::ToolCallStatus::Failed => kampr_journal::ToolState::Error,
-                    crate::wire::ToolCallStatus::Unknown => kampr_journal::ToolState::Running,
-                };
-                match self.seam_live.tools.iter_mut().find(|tool| tool.id == *id) {
-                    Some(held) => {
-                        held.state = state;
-                        if !args.is_empty() {
-                            held.args = args.clone();
-                        }
-                    }
-                    None => self.seam_live.tools.push(LiveTool {
-                        id: id.clone(),
-                        tool: tool.clone(),
-                        args: args.clone(),
-                        state,
-                    }),
-                }
-            }
-            crate::wire::ContentBlock::ToolCallDelta { call_id, tool, delta } => {
-                match self.seam_live.tools.iter_mut().find(|held| held.id == *call_id) {
-                    Some(held) => held.args.push_str(delta),
-                    None => self.seam_live.tools.push(LiveTool {
-                        id: call_id.clone(),
-                        tool: tool.clone(),
-                        args: delta.clone(),
-                        state: kampr_journal::ToolState::Running,
-                    }),
-                }
-            }
             crate::wire::ContentBlock::ToolOutputChunk { call_id, text, seq } => {
                 if let Some((id, last)) = &mut self.followed
                     && call_id == id
@@ -945,13 +949,10 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
     }
 
     fn withdraw_live(&mut self) -> bool {
-        let had_live = !self.seam_live.text.is_empty() || !self.seam_live.tools.is_empty();
-        self.seam_live = SeamLive::default();
-        let cleared = if had_live {
-            (self.emit)(Update::Live(SeamLive::default()))
-        } else {
-            true
-        };
+        let cleared = self
+            .edge
+            .clear()
+            .is_none_or(|live| (self.emit)(Update::Live(live)));
         match self.live.reset() {
             Some(withdrawn) => cleared && (self.emit)(Update::Turns(vec![withdrawn])),
             None => cleared,
@@ -1044,7 +1045,27 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 }
                 true
             }
+            Command::Think { sub, id, open } => self.think(sub, id, open),
         }
+    }
+
+    /// Opens or closes the words of a thinking. One no transcript held here has is answered with
+    /// none, so a client is not left waiting.
+    fn think(&mut self, sub: Option<String>, id: String, open: bool) -> bool {
+        let (transcript, edge) = match (&sub, &mut self.worker) {
+            (None, _) => (&self.transcript, Some(&mut self.edge)),
+            (Some(sub), Some(worker)) if worker.id == *sub => (&worker.transcript, Some(&mut worker.edge)),
+            (Some(_), _) => (&self.transcript, None),
+        };
+        let words = match (id.as_str(), edge) {
+            (LIVE_THOUGHT, Some(edge)) => edge.open(open),
+            _ if !open => None,
+            (_, edge) => Some(Words {
+                start: true,
+                text: edge.and_then(|_| transcript.thought(&id)).unwrap_or_default(),
+            }),
+        };
+        words.is_none_or(|words| self.thought(sub, &id, words))
     }
 
     async fn act(&mut self, action: String, args: Value, socket: &mut Option<Socket>) -> bool {
@@ -1325,11 +1346,57 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
             true => observe_worker(&self.client, &id).await,
             false => None,
         };
+        let left = self.clear_worker();
         self.worker = Some(Worker {
             id: id.clone(),
             transcript,
+            edge: Edge::default(),
         });
-        (self.emit)(Update::SubPage { id, page })
+        left && (self.emit)(Update::SubPage { id, page })
+    }
+
+    async fn worker_frame(&mut self, frame: ServerFrame) -> bool {
+        match frame {
+            ServerFrame::Event { .. } => self.poll_worker().await,
+            ServerFrame::Lagged {} => self.poll_worker().await && self.clear_worker(),
+            ServerFrame::Content { blocks } => self.worker_content(&blocks).await,
+            _ => true,
+        }
+    }
+
+    async fn worker_content(&mut self, blocks: &[crate::wire::ContentBlock]) -> bool {
+        for block in blocks {
+            if let crate::wire::ContentBlock::Recorded { .. } = block {
+                if !self.poll_worker().await || !self.clear_worker() {
+                    return false;
+                }
+                continue;
+            }
+            let Some(worker) = self.worker.as_mut() else {
+                return true;
+            };
+            let sub = worker.id.clone();
+            if let Some(words) = written::write(&mut worker.edge, block)
+                && !self.thought(Some(sub), LIVE_THOUGHT, words)
+            {
+                return false;
+            }
+        }
+        let Some(worker) = self.worker.as_mut() else {
+            return true;
+        };
+        let id = worker.id.clone();
+        let live = worker.edge.changed();
+        live.is_none_or(|live| (self.emit)(Update::SubLive { id, live }))
+    }
+
+    fn clear_worker(&mut self) -> bool {
+        let Some(worker) = self.worker.as_mut() else {
+            return true;
+        };
+        let id = worker.id.clone();
+        let live = worker.edge.clear();
+        live.is_none_or(|live| (self.emit)(Update::SubLive { id, live }))
     }
 
     async fn poll_worker(&mut self) -> bool {
@@ -1356,7 +1423,7 @@ async fn observe_worker(daemon: &Client, id: &str) -> Option<Socket> {
     let path = format!("/sessions/{id}/attach");
     let opened = async {
         let mut socket = daemon
-            .socket(&path, Some("observe=true"), &["status", "subscribe"])
+            .socket(&path, Some("observe=true"), &["status", "subscribe", LIVE])
             .await?;
         let cursor = loop {
             match tokio::time::timeout(HANDSHAKE, client::next(&mut socket)).await? {

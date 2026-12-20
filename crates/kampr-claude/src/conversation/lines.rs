@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use super::machine::Machine;
 use super::state::Request;
+use super::transcript;
 use crate::wire::Line;
 
 impl Machine {
@@ -26,7 +27,8 @@ impl Machine {
             Line::RateLimit(limit) => self.rate_limit(limit),
             Line::ControlRequest(request) => self.control_request(request),
             Line::ControlResponse(response) => self.control_response(response),
-            Line::User(_) | Line::Other => {}
+            Line::User(_) => transcript::records(self),
+            Line::Other => {}
         }
     }
 

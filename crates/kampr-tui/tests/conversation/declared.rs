@@ -238,6 +238,24 @@ async fn trouble_and_the_turn_being_written_are_drawn_while_they_stand() {
 }
 
 #[tokio::test]
+async fn recorded_thinking_is_a_row_with_its_size() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    let turn = json!({ "id": "m2", "role": "assistant", "blocks": [
+        { "b": "think", "id": "m2.0", "tokens": 2400 }, { "b": "md", "text": "Found it." }] });
+    let frames = vec![json!({ "t": "convo.turn", "pane": PANE, "turns": [turn] })];
+    told(&conn, &mut app, &mut events, frames).await;
+    let screen = painted(&mut app, 140, 24);
+    assert!(
+        screen.contains("thought ~2k") && screen.contains("Found it."),
+        "{screen}"
+    );
+}
+
+#[tokio::test]
 async fn a_slash_asks_the_source_for_its_commands_and_tab_takes_the_first() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());

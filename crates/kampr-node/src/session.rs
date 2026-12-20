@@ -154,7 +154,7 @@ const SUB_PAGE: usize = 200;
 /// reached by a narrower query rather than by a longer frame.
 const CONVO_MATCHES: usize = 50;
 
-const CLIENT_VERBS: [&str; 24] = [
+const CLIENT_VERBS: [&str; 25] = [
     "watch",
     "unwatch",
     "answer.submit",
@@ -173,6 +173,7 @@ const CLIENT_VERBS: [&str; 24] = [
     "convo.set",
     "convo.act",
     "convo.follow",
+    "convo.think",
     "convo.suggest",
     "find",
     "done.read",
@@ -1052,6 +1053,7 @@ impl Session {
             ClientMsg::ConvoSet { pane, control, value } => self.convo_set(&pane, control, value),
             ClientMsg::ConvoAct { pane, action, args } => self.convo_act(&pane, action, args),
             ClientMsg::ConvoFollow { pane, id, from } => self.convo_follow(&pane, &id, from),
+            ClientMsg::ConvoThink { pane, sub, id, open } => self.convo_think(&pane, sub, id, open),
             ClientMsg::ConvoSuggest { pane, kind, query } => self.convo_suggest(&pane, kind, &query),
             ClientMsg::DoneRead { pane, at } => self.done_read(&pane, at).await,
             ClientMsg::Resync => self.resync().await,
@@ -1733,6 +1735,18 @@ impl Session {
                 from,
             },
         );
+    }
+
+    fn convo_think(&self, pane: &str, sub: Option<String>, id: String, open: bool) {
+        if self.node.resolve(pane).is_none() {
+            let via = self.relayed_as(pane);
+            self.relay_to_peer(
+                pane,
+                json!({ "t": "convo.think", "pane": via, "sub": sub, "id": id, "open": open }),
+            );
+            return;
+        }
+        self.convo_command(pane, kampr_core::conversation::Command::Think { sub, id, open });
     }
 
     /// File names are a writer's to type into a reply; commands and agents are open to every role.

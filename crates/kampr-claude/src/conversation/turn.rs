@@ -1,8 +1,10 @@
 use kampr_core::conversation::facts::{Cost, RunState, Trouble};
-use kampr_core::conversation::{Live, LiveTool, Update};
+use kampr_core::conversation::{Edge, LIVE_THOUGHT, Update, Words};
+use kampr_journal::ToolState;
+use serde_json::json;
 
-use super::guards;
 use super::machine::Machine;
+use super::{guards, transcript};
 use crate::billing::{is_self_started, turn_key_source_ok};
 use crate::wire::{self, Assistant, BlockStart, ContentBlock, Init, StreamEvent};
 
@@ -46,10 +48,49 @@ impl Machine {
     }
 
     pub(super) fn thinking(&mut self, tokens: u64) {
-        self.say(Update::Live(Live {
-            thinking: Some(tokens),
-            ..Live::default()
-        }));
+        self.st.edge.counted(tokens);
+        self.say_edge();
+    }
+
+    pub(super) fn say_edge(&mut self) {
+        if let Some(live) = self.st.edge.changed() {
+            self.say(Update::Live(live));
+        }
+    }
+
+    fn withdraw_edge(&mut self) {
+        if let Some(live) = self.st.edge.clear() {
+            self.say(Update::Live(live));
+        }
+    }
+
+    /// Opens or closes the words of the thinking in progress. Claude keeps them to itself until it
+    /// is asked for a summary, which starts with the next of them (#726).
+    pub(super) fn think(&mut self, sub: Option<String>, id: String, open: bool) {
+        let words = match (&sub, id.as_str()) {
+            (None, LIVE_THOUGHT) => {
+                let display = open.then_some("summarized");
+                self.fire("set_max_thinking_tokens", json!({ "thinking_display": display }));
+                self.st.edge.open(open)
+            }
+            (Some(sub), LIVE_THOUGHT) => {
+                let edge = self.st.sub.as_mut().filter(|(id, _)| id == sub);
+                edge.and_then(|(_, edge)| edge.open(open))
+            }
+            _ => open.then(Words::gone),
+        };
+        if let Some(words) = words {
+            self.say_words(sub, id, words);
+        }
+    }
+
+    fn say_words(&mut self, sub: Option<String>, id: String, words: Words) {
+        self.say(Update::Thought {
+            sub,
+            id,
+            start: words.start,
+            text: words.text,
+        });
     }
 
     pub(super) fn api_retry(&mut self, retry: wire::ApiRetry) {
@@ -73,58 +114,69 @@ impl Machine {
     }
 
     pub(super) fn assistant(&mut self, a: Assistant) {
-        let mut live = Live::default();
-        for block in &a.content {
-            match block {
-                ContentBlock::Text { text } => live.text.push_str(text),
-                ContentBlock::ToolUse { id, name, input } => live.tools.push(LiveTool {
-                    id: id.clone(),
-                    tool: name.clone(),
-                    args: input.to_string(),
-                    state: kampr_journal::ToolState::Running,
-                }),
-                ContentBlock::Thinking { .. } | ContentBlock::Other => {}
-            }
-        }
         // A subagent's message is filed under the subagent that wrote it (#650).
-        match a.parent_tool_use_id {
-            Some(id) => self.say(Update::SubLive { id, live }),
-            None => {
-                self.say(Update::Live(live));
-                if a.is_api_error_message || a.error.is_some() {
-                    let text = a.error.unwrap_or_else(|| "an api error".into());
-                    self.set_trouble(Some(Trouble {
-                        kind: "api".into(),
-                        text,
-                        status: "error".into(),
-                        retry: None,
-                        fix: None,
-                    }));
-                }
-            }
+        if let Some(id) = a.parent_tool_use_id {
+            return self.sub_edge(&[Some(id)], |edge| {
+                edge.clear();
+                finished(edge, &a.content);
+                None
+            });
+        }
+        finished(&mut self.st.edge, &a.content);
+        self.st.edge.settle();
+        self.say_edge();
+        transcript::records(self);
+        if a.is_api_error_message || a.error.is_some() {
+            let text = a.error.unwrap_or_else(|| "an api error".into());
+            self.set_trouble(Some(Trouble {
+                kind: "api".into(),
+                text,
+                status: "error".into(),
+                retry: None,
+                fix: None,
+            }));
         }
     }
 
     pub(super) fn stream_event(&mut self, event: StreamEvent) {
-        if let Some(live) = live_of(event) {
-            self.say(Update::Live(live));
+        let words = written(&mut self.st.edge, event);
+        self.say_edge();
+        if let Some(words) = words {
+            self.say_words(None, LIVE_THOUGHT.into(), words);
         }
     }
 
     /// A subagent's live edge, filed under its name so nothing files a subagent's words as the
     /// parent's.
     pub(super) fn subagent_live(&mut self, live: wire::SubagentLive) {
-        // Unnamed: no subagent pane to file it under, and no guess to make.
-        let Some(id) = live.parent_tool_use_id.or(live.task_id) else {
+        self.sub_edge(&[live.parent_tool_use_id, live.task_id], |edge| {
+            written(edge, live.event)
+        });
+    }
+
+    /// Only the subagent the pane has open is written to it.
+    fn sub_edge(&mut self, names: &[Option<String>], write: impl FnOnce(&mut Edge) -> Option<Words>) {
+        let Some((id, edge)) = self.st.sub.as_mut() else {
             return;
         };
-        if let Some(edge) = live_of(live.event) {
-            self.say(Update::SubLive { id, live: edge });
+        if !names.iter().flatten().any(|name| name == id) {
+            return;
+        }
+        let words = write(edge);
+        let live = edge.changed();
+        let id = id.clone();
+        if let Some(live) = live {
+            self.say(Update::SubLive { id: id.clone(), live });
+        }
+        if let Some(words) = words {
+            self.say_words(Some(id), LIVE_THOUGHT.into(), words);
         }
     }
 
     pub(super) fn result(&mut self, result: wire::ResultLine) {
         self.st.in_flight = None;
+        transcript::records(self);
+        self.withdraw_edge();
         // Guard 7: a turn nobody asked for is counted, and the cap ends the session.
         if is_self_started(result.origin.as_ref()) {
             self.st.unattended += 1;
@@ -164,32 +216,32 @@ impl Machine {
     }
 }
 
-/// The live edge a stream event is: the pane's words while a turn writes them. `None` is an
-/// event the live edge does not draw.
-fn live_of(event: StreamEvent) -> Option<Live> {
-    let tool = |id: String, tool: String, args: String| LiveTool {
-        id,
-        tool,
-        args,
-        state: kampr_journal::ToolState::Running,
-    };
-    match event {
-        StreamEvent::TextDelta { text } => Some(Live {
-            text,
-            ..Live::default()
-        }),
-        StreamEvent::ThinkingDelta { .. } => Some(Live::default()),
-        StreamEvent::InputJsonDelta { partial_json } => Some(Live {
-            tools: vec![tool(String::new(), String::new(), partial_json)],
-            ..Live::default()
-        }),
-        StreamEvent::BlockStart {
-            block: BlockStart::ToolUse { id, name },
-            ..
-        } => Some(Live {
-            tools: vec![tool(id, name, String::new())],
-            ..Live::default()
-        }),
-        StreamEvent::MessageDelta { .. } | StreamEvent::BlockStart { .. } | StreamEvent::Other => None,
+fn finished(edge: &mut Edge, blocks: &[ContentBlock]) {
+    for block in blocks {
+        match block {
+            ContentBlock::Text { text } => edge.finished_text(text),
+            ContentBlock::ToolUse { id, name, input } => {
+                edge.tool(id, name, &input.to_string(), ToolState::Running)
+            }
+            ContentBlock::Thinking { .. } | ContentBlock::Other => {}
+        }
     }
+}
+
+fn written(edge: &mut Edge, event: StreamEvent) -> Option<Words> {
+    match event {
+        StreamEvent::MessageStart => {
+            edge.clear();
+        }
+        StreamEvent::TextDelta { text } => edge.text(&text),
+        StreamEvent::ThinkingDelta { thinking } => return edge.think(&thinking),
+        StreamEvent::InputJsonDelta { partial_json } => edge.more_args(&partial_json),
+        StreamEvent::BlockStart { block, .. } => match block {
+            BlockStart::ToolUse { id, name } => edge.tool(&id, &name, "", ToolState::Running),
+            BlockStart::Thinking => return edge.think(""),
+            BlockStart::Text | BlockStart::Other => {}
+        },
+        StreamEvent::MessageDelta { .. } | StreamEvent::Other => {}
+    }
+    None
 }

@@ -35,7 +35,7 @@ fun workingVerb(reply: Reply?): String {
     // is killed, so "running" is a claim that goes stale where a preview scraped off the screen
     // this second cannot. Position is the only thing that can tell them apart.
     for (turn in turns.asReversed()) {
-        if (turn.id == LIVE_TURN_ID) return "writing"
+        if (turn.id == LIVE_TURN_ID) return if ((turn.blocks.lastOrNull() as? Block.Think)?.running == true) "thinking" else "writing"
         turn.blocks.filterIsInstance<Block.Tool>().lastOrNull { it.state == TOOL_RUNNING }
             ?.let { return it.name }
     }

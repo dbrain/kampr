@@ -97,6 +97,13 @@ pub enum Block {
         #[serde(skip_serializing_if = "Option::is_none")]
         depth: Option<u32>,
     },
+    /// Thinking, by its size. Its words are asked for by `id`, which is absent where the harness
+    /// kept them to itself.
+    Think {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        tokens: u64,
+    },
 }
 
 /// What a turn is, where that is not the same question as who filed it.

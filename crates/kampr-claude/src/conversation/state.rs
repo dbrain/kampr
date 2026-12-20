@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use kampr_core::conversation::facts::{Cost, Limits, RunState, Task, Trouble};
-use kampr_core::conversation::{Action, ContextUse, Control};
+use kampr_core::conversation::{Action, ContextUse, Control, Edge};
 
 use super::asks::Standing;
 use super::controls::Catalog;
@@ -73,6 +73,10 @@ pub(super) struct State {
     pub cost: Option<Cost>,
     pub controls: Vec<Control>,
     pub actions: Vec<Action>,
+    /// The message being written.
+    pub edge: Edge,
+    /// The launched conversation the pane has open, by its call or its task, and its own edge.
+    pub sub: Option<(String, Edge)>,
 }
 
 impl State {
@@ -114,6 +118,8 @@ impl State {
             cost: None,
             controls: Vec::new(),
             actions: Vec::new(),
+            edge: Edge::default(),
+            sub: None,
         }
     }
 }

@@ -5,6 +5,7 @@ pub mod ask;
 pub mod command;
 pub mod composer;
 pub mod control;
+pub mod edge;
 pub mod facts;
 pub mod update;
 
@@ -13,6 +14,7 @@ pub use ask::*;
 pub use command::*;
 pub use composer::*;
 pub use control::*;
+pub use edge::*;
 pub use facts::*;
 pub use update::*;
 

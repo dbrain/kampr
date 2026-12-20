@@ -50,6 +50,14 @@ class ToolRunTest {
         assertEquals(3, (rows.filterIsInstance<TranscriptRow.Run>().single()).tools.size)
     }
 
+    // muffit records the thinking in front of a call in the call's own turn.
+    @Test
+    fun thinkingInFrontOfACallDoesNotBreakTheRun() {
+        val turns = (1..TOOL_RUN_MIN).map { bashTurn("t-$it", "cargo test $it", "done", 3) }
+            .map { it.copy(blocks = listOf<Block>(Block.Think("${it.id}.0", 90)) + it.blocks) }
+        assertEquals(TOOL_RUN_MIN, transcriptRows(turns, "").filterIsInstance<TranscriptRow.Run>().single().tools.size)
+    }
+
     // A turn that speaks, a turn the reader wrote, and a turn that speaks *and* calls a tool are
     // all content between two calls — the last one because collapsing it would take its sentence
     // down with it.

@@ -86,9 +86,10 @@ sealed interface TranscriptRow {
 
 // A turn that says anything of its own ends a run of calls, and that includes a turn that speaks as
 // well as calling something: a collapsed run would take the sentence down with the call. A code
-// fence or a patch that is a call's *own* output is already part of that call and ends nothing.
+// fence or a patch that is a call's *own* output is already part of that call and ends nothing, and
+// neither does the thinking in front of it.
 private fun callsIn(turn: Turn): Int {
-    val pieces = groupBlocks(turn.blocks)
+    val pieces = groupBlocks(turn.blocks).filter { it !is Piece.Thought }
     return if (pieces.isNotEmpty() && pieces.all { it is Piece.Call }) pieces.size else 0
 }
 

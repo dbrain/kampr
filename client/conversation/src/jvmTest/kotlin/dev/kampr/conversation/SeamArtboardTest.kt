@@ -2,12 +2,15 @@ package dev.kampr.conversation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.wire.Block
+import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Turn
 import java.io.File
 import kotlin.test.Test
@@ -42,6 +45,34 @@ class SeamArtboardTest {
             val tokens = Kampr.tokens
             Modifier.fillMaxSize().background(tokens.color.bg).let {
                 ConversationView(pane, demoInfo(), it, clock = { now })
+            }
+        }
+    }
+
+    @Test
+    fun thinkingIsARowThatOpensOnItsWords() {
+        val (_, pane) = demoPane(
+            """{"t":"convo","pane":"$PANE_ID","cursor":"u-1","more":false,"turns":[
+              {"id":"u-1","role":"user","at":"2026-01-01T09:00:01Z","blocks":[{"b":"md","text":"why does the parser stall?"}]},
+              {"id":"m2","role":"assistant","at":"2026-01-01T09:00:04Z","blocks":[
+                {"b":"think","id":"m2.0","tokens":840},
+                {"b":"md","text":"I'll read the parser first."},
+                {"b":"tool","name":"Read","summary":"src/parser.rs","lines":12,"state":"done"},
+                {"b":"code","text":"fn parse() {}","role":"output"}]}]}""",
+            """{"t":"convo.abilities","pane":"$PANE_ID","abilities":{"input":["queuenext"],"steer":["interrupt"],"asks":[],"streams":["thinking"],"facts":[],"lifecycle":[]}}""",
+            """{"t":"convo.state","pane":"$PANE_ID","state":"running"}""",
+            """{"t":"convo.live","pane":"$PANE_ID","live":{"text":"","thinking":2400,"thought":"live","tools":[]}}""",
+        )
+        renderArtboard(390.dp, 844.dp, SoftTheme, TypeScale.Phone, File(out, "seam-thinking-390.png")) {
+            ConversationView(pane, demoInfo(), Modifier.fillMaxSize().background(Kampr.tokens.color.bg), clock = { now })
+        }
+        pane.thoughts.open("live")
+        pane.applyThought(
+            ServerMsg.ConvoThought(PANE_ID, null, "live", true, "The loop only advances on a newline, so a file that ends without one never leaves it.\n\nThat would explain why the short fixture passes and the long one hangs."),
+        )
+        renderArtboard(390.dp, 260.dp, SoftTheme, TypeScale.Phone, File(out, "seam-thought-open-390.png")) {
+            CompositionLocalProvider(LocalThoughts provides rememberThoughtReader(pane.thoughts, PANE_ID)) {
+                ThoughtRow(Block.Think("live", 2400, running = true), true, {}, Modifier.background(Kampr.tokens.color.bg).padding(16.dp))
             }
         }
     }

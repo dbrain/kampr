@@ -81,6 +81,7 @@ fn said_by(turn: &Turn, visit: &mut impl FnMut(&str)) {
                     visit(title);
                 }
             }
+            Block::Think { .. } => {}
         }
     }
 }

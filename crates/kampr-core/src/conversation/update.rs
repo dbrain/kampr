@@ -36,6 +36,14 @@ pub enum Update {
         id: String,
         live: Live,
     },
+    /// The words of a thinking this client opened. `sub` is the launched conversation it is in.
+    Thought {
+        sub: Option<String>,
+        id: String,
+        /// `text` replaces what was sent of it before, rather than following it.
+        start: bool,
+        text: String,
+    },
     Tasks(Vec<Task>),
     TaskOutput {
         id: String,
@@ -106,8 +114,11 @@ pub enum InputState {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Live {
     pub text: String,
-    /// A token estimate of what is being thought while its text is withheld (#644).
+    /// About how many tokens have been thought.
     pub thinking: Option<u64>,
+    /// What to ask for the words of it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought: Option<String>,
     pub tools: Vec<LiveTool>,
 }
 
@@ -188,6 +199,12 @@ mod tests {
             Update::SubLive {
                 id: "s1".into(),
                 live: Live::default(),
+            },
+            Update::Thought {
+                sub: None,
+                id: "live".into(),
+                start: true,
+                text: "hm".into(),
             },
             Update::Tasks(Vec::new()),
             Update::TaskOutput {

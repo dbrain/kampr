@@ -137,6 +137,11 @@ pub(super) enum Block {
         #[serde(default)]
         title: Option<String>,
     },
+    /// Thinking, by its size. Its words are asked for, and this client does not.
+    Think {
+        #[serde(default)]
+        tokens: u64,
+    },
     /// A `b` this build has never heard of. The wire is additive, so an unknown block is ignored
     /// rather than failing the page it arrived in.
     #[serde(other)]
@@ -210,7 +215,7 @@ impl Turn {
                     None => text.clone(),
                 },
                 Block::Sub { kind, title, .. } => headline(kind.as_deref(), title.as_deref()),
-                Block::Unknown => String::new(),
+                Block::Think { .. } | Block::Unknown => String::new(),
             })
             .collect::<Vec<String>>()
             .join("\n")
@@ -1567,6 +1572,10 @@ pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, o
             }
             out.push(Piece::Line(Line::from(spans)));
         }
+        Block::Think { tokens } => out.push(Piece::Line(Line::styled(
+            format!("  thought ~{}", declared::tokens(*tokens)),
+            Style::default().fg(theme.mute).add_modifier(Modifier::ITALIC),
+        ))),
         Block::Unknown => {}
     }
 }

@@ -1,4 +1,5 @@
 use crate::wire::{ContentBlock, DiffHunk, Liveness, Subagent, ToolCallStatus, TranscriptEntry};
+use kampr_core::conversation::tokens_of;
 use kampr_journal::{Block, CodeRole, Role, ToolState, Turn};
 use std::collections::HashMap;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -12,6 +13,19 @@ pub fn turn_id(seq: u64) -> String {
 
 pub fn seq_of(turn: &str) -> Option<u64> {
     turn.strip_prefix('m')?.parse().ok()
+}
+
+/// The thinking blocks of an entry that say anything, which `m<seq>.<n>` counts from 0.
+pub fn thoughts(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
+    entry.blocks.iter().filter_map(|block| match block {
+        ContentBlock::Thinking { text } => Some(text.trim()).filter(|t| !t.is_empty()),
+        _ => None,
+    })
+}
+
+pub fn thought_of(id: &str) -> Option<(u64, usize)> {
+    let (turn, at) = id.rsplit_once('.')?;
+    Some((seq_of(turn)?, at.parse().ok()?))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,7 +264,19 @@ pub fn turns<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>, workers
             _ => None,
         };
         let mut own = role.map(|_| TurnBuilder::default());
+        let mut thought = 0;
         for block in &entry.blocks {
+            if let (ContentBlock::Thinking { text }, Some(Role::Assistant), Some(own)) =
+                (block, role, own.as_mut())
+                && !text.trim().is_empty()
+            {
+                own.segments.push(Segment::Plain(Block::Think {
+                    id: Some(format!("{}.{thought}", turn_id(entry.seq))),
+                    tokens: tokens_of(text.trim()),
+                }));
+                thought += 1;
+                continue;
+            }
             let call = match block {
                 ContentBlock::ToolResult { call_id, .. } => Some(call_id.as_str()),
                 ContentBlock::Diff { call_id, .. } => call_id.as_deref(),

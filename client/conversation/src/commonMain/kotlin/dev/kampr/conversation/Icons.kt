@@ -57,6 +57,13 @@ object ConversationIcons {
     val pause = Icon(16f, 1.8f, trace("M6 3.4v9.2M10 3.4v9.2"))
     val diff = Icon(16f, 1.6f, trace("M3 5h10M3 11h10M8 2.6v4.8", "M5.4 11H10.6"))
 
+    val thought = Icon(
+        16f,
+        1.6f,
+        listOf(Glyph.Round(5.4f, 12.6f, 1.1f)) +
+            trace("M5.2 9.6a3 3 0 0 1-.4-5.9 3.6 3.6 0 0 1 6.6-.4 3.1 3.1 0 0 1 .3 6.2Z"),
+    )
+
     // A conversation this one launched: a line that leaves the trunk and an arrow onto its own
     // thread.
     val branch = Icon(

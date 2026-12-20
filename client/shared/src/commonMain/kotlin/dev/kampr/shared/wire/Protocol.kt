@@ -499,6 +499,10 @@ sealed interface Block {
         val depth: Int? = null,
     ) : Block
 
+    // Thinking, by its size. The words are asked for by `id`, which is absent where there are none
+    // to ask for. `running` is this client's own, for a thought still going.
+    data class Think(val id: String?, val tokens: Long, val running: Boolean = false) : Block
+
     data class Unknown(val kind: String) : Block
 }
 
@@ -614,7 +618,13 @@ object AbilityWords {
 // arrive. Sent on the streaming edge while a turn runs and withdrawn by the recorded turn, so a
 // client holds it and re-holds it with every revision rather than appending it.
 @Serializable
-data class LiveTurn(val text: String = "", val thinking: Long? = null, val tools: List<LiveTool> = emptyList())
+data class LiveTurn(
+    val text: String = "",
+    val thinking: Long? = null,
+    val tools: List<LiveTool> = emptyList(),
+    // What `convo.think` asks for the words of the thinking by.
+    val thought: String? = null,
+)
 
 @Serializable
 data class LiveTool(val id: String, val tool: String, val args: String = "", val state: String = "")
@@ -1061,6 +1071,18 @@ sealed interface ServerMsg {
     // arrive. Sent on the streaming edge while a turn runs and withdrawn by the recorded turn.
     data class ConvoLive(val pane: String, val live: LiveTurn) : ServerMsg
 
+    // The same of a launched conversation, while this client has it open.
+    data class ConvoSubLive(val pane: String, val sub: String, val live: LiveTurn) : ServerMsg
+
+    // Words of a thought this client opened. `start` replaces what is held.
+    data class ConvoThought(
+        val pane: String,
+        val sub: String?,
+        val id: String,
+        val start: Boolean,
+        val text: String,
+    ) : ServerMsg
+
     data class ConvoTasks(val pane: String, val tasks: List<Task>) : ServerMsg
 
     // A watched task's output, as it arrives. `ended` is null while it runs and names the end
@@ -1196,6 +1218,8 @@ sealed interface ClientMsg {
     // back: it is minted by the node that served the turn and proved against that pane's own
     // session tree, so a client that built one would be asking for a file it cannot name.
     data class ConvoSub(val pane: String, val id: String, val before: String? = null) : ClientMsg
+
+    data class ConvoThink(val pane: String, val sub: String?, val id: String, val open: Boolean) : ClientMsg
 
     data class ConvoSay(val pane: String, val sub: String, val text: String, val id: String) : ClientMsg
 

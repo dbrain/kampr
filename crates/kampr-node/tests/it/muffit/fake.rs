@@ -39,6 +39,7 @@ struct Inner {
     next_id: Option<String>,
     version: u32,
     children: Vec<String>,
+    child_hellos: Vec<Value>,
     hung_up: bool,
     watchers_refused: bool,
     deaf: Vec<String>,
@@ -253,6 +254,11 @@ impl Fake {
     /// The workers somebody has opened an observe socket on.
     pub fn children(&self) -> Vec<String> {
         self.inner.lock().unwrap().children.clone()
+    }
+
+    /// What each of those sockets greeted with.
+    pub fn child_hellos(&self) -> Vec<Value> {
+        self.inner.lock().unwrap().child_hellos.clone()
     }
 
     pub fn status(&self, permission: Value, subagents: Value) {
@@ -479,7 +485,7 @@ fn command_result(id: &str, verb: &str, version: u32, waits: bool) -> Value {
 async fn stream_socket(State(fake): State<Fake>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |mut socket| async move {
         let mut frames = fake.stream.subscribe();
-        if !said_hello(&mut socket).await {
+        if said_hello(&mut socket).await.is_none() {
             return;
         }
         let sessions = fake.live_rows();
@@ -592,9 +598,10 @@ fn child_socket(fake: Fake, parent: String, id: String, ws: WebSocketUpgrade) ->
     fake.inner.lock().unwrap().children.push(id.clone());
     ws.on_upgrade(move |mut socket| async move {
         let mut frames = fake.child.subscribe();
-        if !said_hello(&mut socket).await {
+        let Some(hello) = said_hello(&mut socket).await else {
             return;
-        }
+        };
+        fake.inner.lock().unwrap().child_hellos.push(hello);
         let greeting = json!({ "type": "hello", "version": version, "cursor": 1,
                                "session": { "id": id, "state": "running", "turns": 0 } });
         if !send(&mut socket, greeting).await {
@@ -621,9 +628,13 @@ fn child_socket(fake: Fake, parent: String, id: String, ws: WebSocketUpgrade) ->
     .into_response()
 }
 
-async fn said_hello(socket: &mut WebSocket) -> bool {
-    matches!(socket.recv().await, Some(Ok(Message::Text(text)))
-        if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["type"] == "hello"))
+async fn said_hello(socket: &mut WebSocket) -> Option<Value> {
+    let Some(Ok(Message::Text(text))) = socket.recv().await else {
+        return None;
+    };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(|v| v["type"] == "hello")
 }
 
 async fn send(socket: &mut WebSocket, frame: Value) -> bool {

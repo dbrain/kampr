@@ -45,7 +45,9 @@ impl Machine {
             Command::Refresh(Fact::Limits) => self.request(Request::Usage, "get_usage", json!({})),
             Command::Older { before } => transcript::older(self, before.as_deref()),
             Command::Find { query, cap } => transcript::find(self, query, cap),
-            Command::Steer(..) | Command::Refresh(_) | Command::Sub { .. } | Command::Say { .. } => {}
+            Command::Think { sub, id, open } => self.think(sub, id, open),
+            Command::Sub { id, .. } => self.st.sub = Some((id, Default::default())),
+            Command::Steer(..) | Command::Refresh(_) | Command::Say { .. } => {}
         }
     }
 

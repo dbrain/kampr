@@ -20,6 +20,7 @@ class WorkingStripTest {
     fun theVerbIsWhateverTheAgentIsActuallyDoing() {
         assertEquals("Bash", workingVerb(Reply(listOf(tool("a", "Bash", TOOL_RUNNING)))))
         assertEquals("writing", workingVerb(Reply(listOf(proseTurn(LIVE_TURN_ID, "half a sen")))))
+        assertEquals("thinking", workingVerb(Reply(listOf(Turn(LIVE_TURN_ID, "assistant", blocks = listOf(Block.Think("live", 50, running = true)))))))
         assertEquals("working", workingVerb(Reply(listOf(tool("a", "Bash", "done")))))
         assertEquals("working", workingVerb(Reply(listOf(proseTurn("a", "a finished sentence")))))
         assertEquals("working", workingVerb(null))

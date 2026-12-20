@@ -256,6 +256,20 @@ object Wire {
                 live = obj.decode<LiveTurn>("live") ?: LiveTurn(),
             )
 
+            "convo.sub.live" -> ServerMsg.ConvoSubLive(
+                pane = obj.str("pane") ?: return null,
+                sub = obj.str("sub") ?: return null,
+                live = obj.decode<LiveTurn>("live") ?: LiveTurn(),
+            )
+
+            "convo.thought" -> ServerMsg.ConvoThought(
+                pane = obj.str("pane") ?: return null,
+                sub = obj.str("sub"),
+                id = obj.str("id") ?: return null,
+                start = obj.bool("start") ?: false,
+                text = obj.str("text").orEmpty(),
+            )
+
             "convo.tasks" -> ServerMsg.ConvoTasks(
                 pane = obj.str("pane") ?: return null,
                 tasks = obj.decodeList<Task>("tasks"),
@@ -430,6 +444,14 @@ object Wire {
             put("pane", msg.pane)
             put("id", msg.id)
             msg.before?.let { put("before", it) }
+        }
+
+        is ClientMsg.ConvoThink -> buildJsonObject {
+            put("t", "convo.think")
+            put("pane", msg.pane)
+            msg.sub?.let { put("sub", it) }
+            put("id", msg.id)
+            put("open", msg.open)
         }
 
         is ClientMsg.ConvoSay -> buildJsonObject {

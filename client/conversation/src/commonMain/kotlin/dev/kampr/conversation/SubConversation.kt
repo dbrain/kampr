@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
@@ -134,7 +135,7 @@ fun SubConversationView(
     val sending = state?.sends?.all.orEmpty()
     val foot = workerFoot(pane, sub.id, io.readOnly)
     val headline = subHeadline(sub)
-    val turns = state?.turns?.filter { it.isVisible() }.orEmpty()
+    val turns = withLiveEdge(state?.turns?.filter { it.isVisible() }.orEmpty(), state?.live)
     val expanded = remember(sub.id) { mutableStateListOf<String>() }
     val toggle: (String) -> Unit = { key -> if (key in expanded) expanded.remove(key) else expanded.add(key) }
     val attachments = rememberAttachmentStore("${sub.id}:launched")
@@ -161,6 +162,9 @@ fun SubConversationView(
     LaunchedEffect(turns, last, sending.map { it.state }, viewport, following) {
         if (following && last >= 0) listState.requestScrollToItem(last, Int.MAX_VALUE)
     }
+    FollowThought(state?.thoughts, last) {
+        if (following && last >= 0) listState.requestScrollToItem(last, Int.MAX_VALUE)
+    }
     state?.let { UnseenInTime(it, clock) }
     val standing by rememberUpdatedState(state)
     val drawn by rememberUpdatedState(rows to leading)
@@ -172,6 +176,8 @@ fun SubConversationView(
                 ?.let { it.key to listState.firstVisibleItemScrollOffset }
         }
     }
+
+    val thinking = rememberThoughtReader(state?.thoughts, pane.id, sub.id)
 
     ConversationColumn(modifier.fillMaxSize().background(tokens.color.bg), bar = {
         DisableSelection {
@@ -238,10 +244,12 @@ fun SubConversationView(
                         }
                     }
                     itemsIndexed(rows, key = { _, row -> row.key }) { at, row ->
-                        TranscriptRowView(
-                            rows, at, stamps.getOrNull(at), "", expanded, toggle,
-                            attachments = attachments, now = now, agent = agent, clock = clock,
-                        )
+                        CompositionLocalProvider(LocalThoughts provides thinking) {
+                            TranscriptRowView(
+                                rows, at, stamps.getOrNull(at), "", expanded, toggle,
+                                attachments = attachments, now = now, agent = agent, clock = clock,
+                            )
+                        }
                     }
                     items(sending, key = { "sending:${it.id}" }) { send ->
                         SendingCard(

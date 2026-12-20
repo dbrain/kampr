@@ -67,6 +67,8 @@ sealed interface Piece {
     // A launched conversation with no call in front of it. The node writes the two together, so
     // this is the shape a page that opened between them arrives in rather than the ordinary one.
     data class Launch(val sub: Block.Sub) : Piece
+
+    data class Thought(val block: Block.Think) : Piece
 }
 
 // The wire's word for a tool's own result: a `code` block carrying `role: "output"`. It is the
@@ -219,6 +221,11 @@ fun groupBlocks(blocks: List<Block>, pictures: Boolean = false): List<Piece> {
                 index++
             }
 
+            is Block.Think -> {
+                out += Piece.Thought(block)
+                index++
+            }
+
             is Block.Unknown -> index++
         }
     }
@@ -318,7 +325,7 @@ fun StepStamp(stamp: String?) {
     DisableSelection { KText(stamp, tokens.type.micro, tokens.color.mute) }
 }
 
-private val Piece.row: Boolean get() = this is Piece.Call && sub == null
+private val Piece.row: Boolean get() = (this is Piece.Call && sub == null) || this is Piece.Thought
 
 private fun Piece.mentioned(): List<String> = when (this) {
     is Piece.Prose -> mentionedDirs(text)
@@ -361,6 +368,12 @@ private fun PieceView(
         is Piece.Patch -> DiffCard(piece.path, piece.text, query, attachments = attachments)
 
         is Piece.Launch -> SubCard(piece.sub)
+
+        // By its own name, so one open while it is written stays open into the next message's.
+        is Piece.Thought -> {
+            val key = "$turnId#${piece.block.id}"
+            ThoughtRow(piece.block, key in expanded, { onToggle(key) })
+        }
 
         is Piece.Plan -> {
             val key = "$turnId#$index"

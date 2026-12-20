@@ -147,6 +147,7 @@ async fn commands_to_follow(mut commands: mpsc::Receiver<Command>, outgoing: mps
             Command::Act { action, args } => Some(follow::Command::Act { action, args }),
             Command::Task { id, from } => Some(follow::Command::FollowTask { id, from }),
             Command::Unfollow { id } => Some(follow::Command::Unfollow { id }),
+            Command::Think { sub, id, open } => Some(follow::Command::Think { sub, id, open }),
             Command::Answer { ask, reply } => Some(follow::Command::Answer { ask, reply }),
             Command::Suggest { kind, query } => Some(follow::Command::Suggest { kind, query }),
             Command::Unqueue { msg_id } => Some(follow::Command::Unqueue { msg_id }),
@@ -199,6 +200,8 @@ fn update_of(update: follow::Update) -> Update {
         follow::Update::Context(context) => Update::Context(context),
         follow::Update::Cost(cost) => Update::Cost(cost),
         follow::Update::Live(live) => Update::Live(live),
+        follow::Update::SubLive { id, live } => Update::SubLive { id, live },
+        follow::Update::Thought { sub, id, start, text } => Update::Thought { sub, id, start, text },
         follow::Update::Standing => Update::Standing,
         follow::Update::Acted { action, ok, text } => Update::Acted { action, ok, text },
         follow::Update::Said {
@@ -344,7 +347,7 @@ mod tests {
             cursor: None,
             more: false,
         };
-        let cases: [(follow::Update, Update); 22] = [
+        let cases: [(follow::Update, Update); 24] = [
             (follow::Update::Page(page.clone()), Update::Page(page.clone())),
             (
                 follow::Update::Turns(page.turns.clone()),
@@ -486,6 +489,30 @@ mod tests {
                 Update::Live(SeamLive::default()),
             ),
             (
+                follow::Update::SubLive {
+                    id: "s1.s1".into(),
+                    live: SeamLive::default(),
+                },
+                Update::SubLive {
+                    id: "s1.s1".into(),
+                    live: SeamLive::default(),
+                },
+            ),
+            (
+                follow::Update::Thought {
+                    sub: Some("s1.s1".into()),
+                    id: "live".into(),
+                    start: true,
+                    text: "hm".into(),
+                },
+                Update::Thought {
+                    sub: Some("s1.s1".into()),
+                    id: "live".into(),
+                    start: true,
+                    text: "hm".into(),
+                },
+            ),
+            (
                 follow::Update::Acted {
                     action: "context.compact".into(),
                     ok: true,
@@ -583,6 +610,14 @@ mod tests {
             .send(Command::Unfollow { id: "call_7".into() })
             .await
             .unwrap();
+        incoming
+            .send(Command::Think {
+                sub: None,
+                id: "m2.0".into(),
+                open: true,
+            })
+            .await
+            .unwrap();
         drop(incoming);
         mapper.await.unwrap();
         let mut got = Vec::new();
@@ -632,6 +667,11 @@ mod tests {
                     from: 0,
                 },
                 follow::Command::Unfollow { id: "call_7".into() },
+                follow::Command::Think {
+                    sub: None,
+                    id: "m2.0".into(),
+                    open: true,
+                },
             ]
         );
     }

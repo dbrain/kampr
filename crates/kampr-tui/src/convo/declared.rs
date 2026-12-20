@@ -386,7 +386,7 @@ fn billing(s: &SessionFacts) -> Option<String> {
     }
 }
 
-fn tokens(n: u64) -> String {
+pub(super) fn tokens(n: u64) -> String {
     match n {
         n if n >= 1000 => format!("{}k", n / 1000),
         n => n.to_string(),

@@ -19,6 +19,7 @@ mod messages;
 mod refused;
 mod roles;
 mod sources;
+mod thinking;
 mod unattached;
 pub(crate) mod warnings;
 

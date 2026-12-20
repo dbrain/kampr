@@ -28,7 +28,7 @@ fn delegate_workers() -> Workers {
 fn a_transcript_maps_to_turns_the_way_docs_18_says() {
     let cases: Vec<(&str, Value, Workers, Value)> = vec![
         (
-            "system entries and thinking are dropped, user and assistant are turns",
+            "system entries are dropped, thinking is told by its size, user and assistant are turns",
             json!([
                 { "seq": 0, "role": "system", "blocks": [{ "type": "text", "text": "You are muffit" }] },
                 { "seq": 1, "role": "user", "blocks": [{ "type": "text", "text": "hi flash-next" }] },
@@ -39,7 +39,9 @@ fn a_transcript_maps_to_turns_the_way_docs_18_says() {
             Workers::default(),
             json!([
                 { "id": "m1", "role": "user", "blocks": [{ "b": "md", "text": "hi flash-next" }] },
-                { "id": "m2", "role": "assistant", "blocks": [{ "b": "md", "text": "Hi! Sanity check passes" }] }
+                { "id": "m2", "role": "assistant", "blocks": [
+                    { "b": "think", "id": "m2.0", "tokens": 2 },
+                    { "b": "md", "text": "Hi! Sanity check passes" } ] }
             ]),
         ),
         (
@@ -133,7 +135,8 @@ fn a_transcript_maps_to_turns_the_way_docs_18_says() {
             Workers::default(),
             json!([
                 { "id": "m11", "role": "user", "blocks": [
-                    { "b": "md", "text": "look" }, { "b": "md", "text": "[image · image/png]" } ] }
+                    { "b": "md", "text": "look" }, { "b": "md", "text": "[image · image/png]" } ] },
+                { "id": "m12", "role": "assistant", "blocks": [{ "b": "think", "id": "m12.0", "tokens": 1 }] }
             ]),
         ),
     ];

@@ -25,6 +25,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `fleet.book` | Saved and recent commands | no | listed under the runs on the fleet board |
 | `convo.abilities` | gates pieces | no | gates every piece below |
 | `convo.live` | live turn | no | `✎` row: thinking estimate, last line, tool calls; empty withdraws it |
+| `think` blocks, `convo.thought`, `convo.sub.live` | thinking row, its words when opened | no | `thought ~N` row; the words are never asked for, and a worker's live message is not drawn |
 | `convo.tasks`, `convo.task` | activity bar, task sheet | no | `◐ N running` row; tasks sheet, output via `convo.follow`, asked again at each `convo.abilities`; an error answering it is said in the sheet, as on the web |
 | `convo.state` | gates stop and queue | no | same gates |
 | `convo.trouble` | banner | no | `⚠` row with retry and hold; `null` clears |

@@ -90,12 +90,17 @@ what the socket pushes after it.
   - `diff` → `diff {path, text}` (the hunks rendered as a unified diff)
   - `tool_call` of `delegate` → also a `sub {id: <worker id>, kind: "worker", title}` once the
     worker is known (`snapshot.subagents` by `call_id`)
-  - `image` → `md` with the `[image · <mime>]` marker; `thinking` is dropped
+  - `image` → `md` with the `[image · <mime>]` marker; `thinking` → `think {id: m<seq>.<n>, tokens}`,
+    its words read from the transcript the node holds when a client opens it
 - **Times.** An entry's `time_unix_ms` is its turn's `at`. A daemon from before it, and a message
   recorded before it, dates nothing.
 - **Live.** `content` frames while a turn runs build the reserved `live` turn (text, tool calls,
   tool output). A `recorded {seq}` block means the transcript covers it: the node re-reads the
-  transcript after its watermark, sends the new turns, and withdraws `live`.
+  transcript after its watermark, sends the new turns, and withdraws `live`. Thinking goes into
+  `live` as a count; its words go only to a client that opened it (`convo.think`).
+- **A worker's live turn.** The worker the reader has open streams its message the same way, from wire
+  3.14 and its `live` capability, as `convo.sub.live`. An older daemon's worker shows each message
+  once it is finished.
 - **Paging and search.** `convo.load` pages with `before_seq`. `convo.find` searches the
   transcript the node fetched.
 - **Workers.** `convo.sub` with a worker id serves `GET /sessions/<worker>/transcript` and follows

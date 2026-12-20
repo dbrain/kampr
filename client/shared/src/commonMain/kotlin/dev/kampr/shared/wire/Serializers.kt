@@ -98,6 +98,11 @@ object BlockSerializer : KSerializer<Block> {
                 )
             } ?: Block.Unknown(kind)
 
+            "think" -> Block.Think(
+                (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() },
+                (obj["tokens"] as? JsonPrimitive)?.longOrNull ?: 0,
+            )
+
             else -> Block.Unknown(kind)
         }
     }
@@ -162,6 +167,12 @@ object BlockSerializer : KSerializer<Block> {
                     value.kind?.let { put("kind", it) }
                     value.title?.let { put("title", it) }
                     value.depth?.let { put("depth", it) }
+                }
+
+                is Block.Think -> buildJsonObject {
+                    put("b", "think")
+                    value.id?.let { put("id", it) }
+                    put("tokens", value.tokens)
                 }
 
                 is Block.Unknown -> buildJsonObject { put("b", value.kind) }

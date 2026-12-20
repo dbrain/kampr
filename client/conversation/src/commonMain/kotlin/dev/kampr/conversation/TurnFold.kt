@@ -57,7 +57,7 @@ fun foldable(turn: Turn): Boolean {
     // A summary is drawn shut, so its chevron is the only way back to it whatever it is made of.
     if (isSummary(turn)) return true
     val pieces = groupBlocks(turn.blocks)
-    if (pieces.isEmpty() || pieces.all { it is Piece.Call }) return false
+    if (pieces.isEmpty() || pieces.all { it is Piece.Call || it is Piece.Thought }) return false
     return pieces.size > 1 || turnText(turn).count { it == '\n' } >= 2
 }
 

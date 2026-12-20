@@ -36,8 +36,9 @@ impl Line {
         let ty = v.get("type")?.as_str()?;
         Some(match ty {
             "system" => system(&v),
-            "stream_event" => Line::StreamEvent(stream_event(&v)),
-            "subagent_live" => Line::SubagentLive(subagent_live(&v)),
+            // A subagent's carries the call that launched it.
+            "stream_event" if v["parent_tool_use_id"].is_null() => Line::StreamEvent(stream_event(&v)),
+            "stream_event" | "subagent_live" => Line::SubagentLive(subagent_live(&v)),
             "assistant" => Line::Assistant(assistant(&v)),
             "user" => Line::User(user(&v)),
             "result" => Line::Result(result(&v)),
@@ -54,7 +55,7 @@ fn system(v: &Value) -> Line {
         Some("init") => Line::Init(Init::from(v)),
         Some("status") => Line::Status(Status::from(v)),
         Some("thinking_tokens") => Line::ThinkingTokens {
-            tokens: v.get("tokens").and_then(Value::as_u64).unwrap_or(0),
+            tokens: v.get("estimated_tokens").and_then(Value::as_u64).unwrap_or(0),
         },
         Some("task_started") => Line::TaskStarted(task_info(v)),
         Some("task_updated") => Line::TaskUpdated(task_info(v)),
@@ -202,6 +203,7 @@ impl ApiRetry {
 /// A partial message from the Messages API, the live edge of a turn.
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
+    MessageStart,
     BlockStart { index: u64, block: BlockStart },
     TextDelta { text: String },
     ThinkingDelta { thinking: String },
@@ -224,6 +226,7 @@ fn stream_event(v: &Value) -> StreamEvent {
         None => return StreamEvent::Other,
     };
     match e.get("type").and_then(Value::as_str) {
+        Some("message_start") => StreamEvent::MessageStart,
         Some("content_block_start") => StreamEvent::BlockStart {
             index: e.get("index").and_then(Value::as_u64).unwrap_or(0),
             block: block_start(e.get("content_block").unwrap_or(e)),

@@ -157,6 +157,18 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
             pane: pane.into(),
             live,
         }),
+        Update::SubLive { id, live } => wire.send(&ServerMsg::ConvoSubLive {
+            pane: pane.into(),
+            sub: id,
+            live,
+        }),
+        Update::Thought { sub, id, start, text } => wire.send(&ServerMsg::ConvoThought {
+            pane: pane.into(),
+            sub,
+            id,
+            start,
+            text,
+        }),
         Update::Tasks(tasks) => wire.send(&ServerMsg::ConvoTasks {
             pane: pane.into(),
             tasks,

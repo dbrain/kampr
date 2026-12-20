@@ -468,6 +468,7 @@ fn server() -> Vec<ServerMsg> {
             live: kampr_core::conversation::Live {
                 text: "t".into(),
                 thinking: Some(1),
+                thought: Some("live".into()),
                 tools: vec![kampr_core::conversation::LiveTool {
                     id: "c1".into(),
                     tool: "bash".into(),
@@ -475,6 +476,18 @@ fn server() -> Vec<ServerMsg> {
                     state: ToolState::Running,
                 }],
             },
+        },
+        ServerMsg::ConvoSubLive {
+            pane: pane(),
+            sub: "s".into(),
+            live: kampr_core::conversation::Live::default(),
+        },
+        ServerMsg::ConvoThought {
+            pane: pane(),
+            sub: Some("s".into()),
+            id: "live".into(),
+            start: true,
+            text: "t".into(),
         },
         ServerMsg::ConvoTasks {
             pane: pane(),
@@ -747,6 +760,12 @@ fn client() -> Vec<ClientMsg> {
             pane: pane(),
             id: "t1".into(),
             from: 1,
+        },
+        ClientMsg::ConvoThink {
+            pane: pane(),
+            sub: Some("s".into()),
+            id: "live".into(),
+            open: true,
         },
         ClientMsg::ConvoSuggest {
             pane: pane(),

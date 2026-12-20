@@ -5,6 +5,7 @@ import dev.kampr.shared.wire.Abilities
 import dev.kampr.shared.wire.Action
 import dev.kampr.shared.wire.ArgSpec
 import dev.kampr.shared.wire.Billing
+import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ContextUse
 import dev.kampr.shared.wire.Control
@@ -121,6 +122,26 @@ class ConvoSeamWireTest {
         assertEquals(2, msg.abilities.streams.size)
         assertEquals(4, msg.abilities.facts.size)
         assertTrue(msg.abilities.lifecycle.isEmpty())
+    }
+
+    @Test
+    fun thinkingIsASizeWhoseWordsAreAskedFor() {
+        val turn = Wire.decode(
+            """{"t":"convo.turn","pane":"p","turns":[{"id":"m2","role":"assistant","blocks":[{"b":"think","id":"m2.0","tokens":840},{"b":"think","tokens":3}]}]}""",
+        ) as ServerMsg.ConvoTurn
+        assertEquals(listOf<Block>(Block.Think("m2.0", 840), Block.Think(null, 3)), turn.turns.single().blocks)
+        assertEquals(
+            ServerMsg.ConvoSubLive("p", "s1.s1", LiveTurn(thinking = 50, thought = "live")),
+            Wire.decode("""{"t":"convo.sub.live","pane":"p","sub":"s1.s1","live":{"text":"","thinking":50,"thought":"live","tools":[]}}"""),
+        )
+        assertEquals(
+            ServerMsg.ConvoThought("p", null, "live", true, "Hm"),
+            Wire.decode("""{"t":"convo.thought","pane":"p","id":"live","start":true,"text":"Hm"}"""),
+        )
+        assertEquals(
+            """{"t":"convo.think","pane":"p","sub":"s1.s1","id":"live","open":true}""",
+            Wire.encode(ClientMsg.ConvoThink("p", "s1.s1", "live", true)),
+        )
     }
 
     @Test

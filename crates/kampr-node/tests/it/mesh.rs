@@ -1952,6 +1952,8 @@ async fn every_conversation_frame_of_a_relayed_pane_reaches_the_client() {
         "convo.find",
         "convo.abilities",
         "convo.live",
+        "convo.sub.live",
+        "convo.thought",
         "convo.tasks",
         "convo.task",
         "convo.state",

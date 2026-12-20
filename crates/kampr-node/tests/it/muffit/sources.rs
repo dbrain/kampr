@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::{Client, Harness, eventually, pane};
 use crate::muffit::fake::{self, Daemon, session, text};
 
-async fn watched(fake: &Daemon) -> (Harness, Client, String) {
+pub async fn watched(fake: &Daemon) -> (Harness, Client, String) {
     fake.set_transcript("s1", vec![text(1, "user", "install ripgrep")]);
     let h = Harness::start(fake).await;
     let mut client = h.client().await;
@@ -18,7 +18,7 @@ async fn watched(fake: &Daemon) -> (Harness, Client, String) {
     (h, client, id)
 }
 
-async fn daemon() -> Daemon {
+pub async fn daemon() -> Daemon {
     fake::Fake::start(vec![session("s1", "running", Some("install ripgrep"))]).await
 }
 

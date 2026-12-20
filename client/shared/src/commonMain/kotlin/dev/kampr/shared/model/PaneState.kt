@@ -196,6 +196,8 @@ fun paneMoved(before: PaneInfo, after: PaneInfo): Boolean = after.scrollbackRows
 // `before`, so the turns merge among themselves by the rule the pane's own turns use.
 private val SUB_REFUSALS = setOf("not_found", "unsupported", "session_unavailable")
 
+private val LiveTurn.withdrawn: Boolean get() = text.isEmpty() && tools.isEmpty() && thinking == null
+
 class SubConversation(val handle: String) {
     val turns = mutableStateListOf<Turn>()
 
@@ -223,7 +225,24 @@ class SubConversation(val handle: String) {
     val sends = PendingSends()
     var draft = ""
 
+    var live by mutableStateOf<LiveTurn?>(null)
+        private set
+    val thoughts = Thoughts()
+
+    internal fun apply(live: LiveTurn) {
+        this.live = live.takeUnless { it.withdrawn }
+        if (live.thinking == null) thoughts.thoughtEnded()
+    }
+
+    internal fun dropped() {
+        sends.dropped()
+        live = null
+        thoughts.clear()
+    }
+
     internal fun released(): Boolean {
+        live = null
+        thoughts.clear()
         turns.clear()
         cursor = null
         more = false
@@ -246,6 +265,7 @@ class SubConversation(val handle: String) {
 
     fun apply(msg: ServerMsg.Convo) {
         mergeTurns(turns, msg.turns)
+        if (msg.fresh) thoughts.reopened()
         cursor = msg.cursor
         more = msg.more
         loaded = true
@@ -716,14 +736,27 @@ class PaneState(val id: String, val styles: StyleTable) {
     fun applyAbilities(msg: ServerMsg.ConvoAbilities) {
         abilities = msg.abilities
         openings++
+        thoughts.reopened()
         convoRevision++
     }
 
     fun applyLive(msg: ServerMsg.ConvoLive) {
         // An empty live is the turn being withdrawn, the same shape `ConvoComposer` uses for an
         // emptied box.
-        live = if (msg.live.text.isEmpty() && msg.live.tools.isEmpty()) null else msg.live
+        live = msg.live.takeUnless { it.withdrawn }
+        if (msg.live.thinking == null) thoughts.thoughtEnded()
         convoRevision++
+    }
+
+    // A launched conversation nobody opened here was opened by somebody else on the same watch.
+    fun applySubLive(msg: ServerMsg.ConvoSubLive) {
+        subs[msg.sub]?.apply(msg.live)
+    }
+
+    val thoughts = Thoughts()
+
+    fun applyThought(msg: ServerMsg.ConvoThought) {
+        (if (msg.sub == null) thoughts else subs[msg.sub]?.thoughts)?.apply(msg)
     }
 
     fun applyTasks(msg: ServerMsg.ConvoTasks) {
@@ -811,12 +844,13 @@ class PaneState(val id: String, val styles: StyleTable) {
         // answer it into a pane with nothing matching to answer.
         pending = null
         hooks.dropped()
-        subs.values.forEach { it.sends.dropped() }
+        subs.values.forEach { it.dropped() }
         // The seam's live edges go with the socket: a turn may have finished, a trouble may have
         // cleared, and a suggestion list is an answer to a line that is about to change. The
         // pane's descriptions (abilities, session, controls, actions, limits, context) are kept
         // for the reason `facets` is, and a reconnect republishes them.
         live = null
+        thoughts.clear()
         // A worker is kept: its reply box stands on it, half typed, and muffit always says its list.
         tasks.removeAll { it.kind != "worker" }
         runState = null

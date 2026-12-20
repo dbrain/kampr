@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::machine::Machine;
 use super::state::Request;
+use super::transcript;
 use crate::wire::{TaskInfo, TaskNotification, TaskProgress};
 
 impl Machine {
@@ -86,6 +87,7 @@ impl Machine {
 
     /// Once a second, for each task the pane watches.
     pub(super) fn tick(&mut self) {
+        transcript::records(self);
         let ids: Vec<String> = self.st.followed.keys().cloned().collect();
         for id in ids {
             self.poll_task(id);

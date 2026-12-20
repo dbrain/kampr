@@ -14,6 +14,7 @@ mod reach;
 mod said;
 pub mod source;
 pub mod wire;
+mod written;
 
 pub use client::{Answer, Answered, Client};
 pub use directory::Directory;

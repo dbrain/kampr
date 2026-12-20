@@ -121,6 +121,7 @@ fun taskLabel(task: Task): String = task.title?.trim()?.takeIf { it.isNotEmpty()
 fun liveTurnOf(live: LiveTurn?): Turn? {
     if (live == null) return null
     val blocks = buildList {
+        live.thinking?.let { add(Block.Think(live.thought, it, running = live.text.isEmpty() && live.tools.isEmpty())) }
         if (live.text.isNotEmpty()) add(Block.Md(live.text))
         live.tools.forEach { add(Block.Tool(it.tool, liveArgsSummary(it.args), null, it.state)) }
     }

@@ -128,7 +128,10 @@ pub enum ContentBlock {
     Text {
         text: String,
     },
-    Thinking {},
+    Thinking {
+        #[serde(default)]
+        text: String,
+    },
     Image {
         mime: String,
         #[serde(default)]

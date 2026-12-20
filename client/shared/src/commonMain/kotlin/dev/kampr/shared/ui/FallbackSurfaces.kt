@@ -150,6 +150,8 @@ private fun BlockView(block: Block) {
         // an agent was launched.
         is Block.Sub -> Unit
 
+        is Block.Think -> Unit
+
         is Block.Unknown -> Unit
     }
 }

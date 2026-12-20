@@ -104,6 +104,12 @@ pub enum Command {
     Unfollow {
         id: String,
     },
+    /// Opens or closes the words of a thinking, by the handle its row carries.
+    Think {
+        sub: Option<String>,
+        id: String,
+        open: bool,
+    },
     Suggest {
         kind: SuggestKind,
         query: String,
