@@ -30,8 +30,8 @@ impl Wire {
     pub fn send(&self, msg: &ServerMsg) -> bool {
         match serde_json::to_string(msg) {
             Ok(json) => self.outbox.push(match msg {
-                ServerMsg::ConvoLive { pane, .. } => live(pane, None, json),
-                ServerMsg::ConvoSubLive { pane, sub, .. } => live(pane, Some(sub), json),
+                ServerMsg::ConvoLive { pane, .. } => live("convo.live", pane, "", json),
+                ServerMsg::ConvoSubLive { pane, sub, .. } => live("convo.sub.live", pane, sub, json),
                 _ => Frame::plain(json),
             }),
             Err(e) => {
@@ -45,8 +45,9 @@ impl Wire {
         let json = value.to_string();
         self.outbox
             .push(match (value["t"].as_str(), value["pane"].as_str()) {
-                (Some("convo.live"), Some(pane)) => live(pane, None, json),
-                (Some("convo.sub.live"), Some(pane)) => live(pane, value["sub"].as_str(), json),
+                (Some(tag @ ("convo.live" | "convo.sub.live")), Some(pane)) => {
+                    live(tag, pane, value["sub"].as_str().unwrap_or_default(), json)
+                }
                 _ => Frame::plain(json),
             })
     }
@@ -122,8 +123,8 @@ impl Wire {
 }
 
 /// The message being written is said whole on every delta.
-fn live(pane: &str, sub: Option<&str>, json: String) -> Frame {
-    Frame::latest(format!("convo.live {pane} {}", sub.unwrap_or_default()), json)
+fn live(tag: &str, pane: &str, sub: &str, json: String) -> Frame {
+    Frame::latest(format!("{tag} {pane} {sub}"), json)
 }
 
 #[cfg(test)]
@@ -320,6 +321,20 @@ mod tests {
         let survivors = drain(&outbox);
         assert_eq!(survivors.len(), 1);
         assert_eq!(survivors[0]["t"], "scrollback", "history survives a purge");
+    }
+
+    #[tokio::test]
+    async fn a_workers_live_message_never_replaces_the_panes_own() {
+        let outbox = Arc::new(Outbox::new(16));
+        let wire = Wire::new(outbox.clone());
+        for frame in [
+            serde_json::json!({ "t": "convo.live", "pane": "p", "said": "own" }),
+            serde_json::json!({ "t": "convo.sub.live", "pane": "p", "said": "worker" }),
+        ] {
+            wire.send_json(&frame);
+        }
+        let said: Vec<Value> = drain(&outbox).into_iter().map(|f| f["said"].clone()).collect();
+        assert_eq!(said, ["own", "worker"]);
     }
 
     #[tokio::test]
