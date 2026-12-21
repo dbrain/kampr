@@ -203,7 +203,15 @@ mod tests {
             ),
             ("a=T,f=24,s=2,v=2,o=z", b64(&zipped), Ok((2, 2))),
             ("a=T,f=32,s=2,v=2", b64(&[0; 12]), Err("EINVAL")),
-            ("a=q,f=24,s=1,v=1,t=s", b64(b"/kampr-no-such-shm"), Err("ENOENT")),
+            (
+                "a=q,f=24,s=1,v=1,t=s",
+                b64(b"/kampr-no-such-shm"),
+                Err(if cfg!(target_os = "linux") {
+                    "ENOENT"
+                } else {
+                    "EINVAL"
+                }),
+            ),
         ];
         for (keys, payload, want) in cases {
             let got = loads(keys, payload.as_bytes());

@@ -72,43 +72,35 @@ fn answers_only_what_kitty_answers() {
     assert!(g.kept.is_empty(), "a query keeps nothing");
 }
 
-#[test]
-fn a_temporary_file_or_shared_memory_is_read_and_handed_back_to_be_deleted() {
-    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
-    let png = base64::engine::general_purpose::STANDARD
+fn b64(s: &str) -> String {
+    base64::engine::general_purpose::STANDARD.encode(s)
+}
+
+fn png_bytes() -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD
         .decode(png(2, 2))
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn a_temporary_file_is_read_and_handed_back_to_be_deleted_only_by_kittys_rule() {
     let dir = tempfile::Builder::new()
         .prefix("kitty")
         .tempdir_in(std::env::temp_dir())
         .unwrap();
     let temp = dir.path().join("tty-graphics-protocol-1.png");
-    std::fs::write(&temp, &png).unwrap();
-    let shm = format!("kampr-test-{}", std::process::id());
-    std::fs::write(format!("/dev/shm/{shm}"), &png).unwrap();
     let plain = dir.path().join("plain.png");
-    std::fs::write(&plain, &png).unwrap();
+    for path in [&temp, &plain] {
+        std::fs::write(path, png_bytes()).unwrap();
+    }
     let cases = [
-        (
-            format!("a=T,U=1,f=100,i=1,t=t;{}", b64(temp.to_str().unwrap())),
-            Some(temp.clone()),
-        ),
-        (
-            format!("a=T,U=1,f=100,i=2,t=s;{}", b64(&shm)),
-            Some(format!("/dev/shm/{shm}").into()),
-        ),
-        (
-            format!("a=T,U=1,f=100,i=3,t=t;{}", b64(plain.to_str().unwrap())),
-            None,
-        ),
-        (
-            format!("a=T,U=1,f=100,i=4,t=f;{}", b64(plain.to_str().unwrap())),
-            None,
-        ),
+        ("t", &temp, Some(temp.clone())),
+        ("t", &plain, None),
+        ("f", &temp, None),
     ];
-    for (body, spent) in cases {
-        let mut g = Graphics::default();
-        let out = run(&mut g, &body);
+    for (medium, path, spent) in cases {
+        let body = format!("a=T,U=1,f=100,i=1,t={medium};{}", b64(path.to_str().unwrap()));
+        let out = run(&mut Graphics::default(), &body);
         assert_eq!(stored(&out).len(), 1, "{body}: {:?}", out.reply);
         assert_eq!(out.spent, spent, "{body}");
     }
@@ -116,10 +108,36 @@ fn a_temporary_file_or_shared_memory_is_read_and_handed_back_to_be_deleted() {
         temp.exists() && plain.exists(),
         "nothing here deletes: the node decides"
     );
-    let _ = std::fs::remove_file(format!("/dev/shm/{shm}"));
-    let mut g = Graphics::default();
-    let query = run(&mut g, &format!("a=q,i=9,f=100,t=s;{}", b64("no-such-kampr-shm")));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_is_read_and_handed_back_to_be_deleted() {
+    let shm = format!("kampr-test-{}", std::process::id());
+    let path = std::path::PathBuf::from(format!("/dev/shm/{shm}"));
+    std::fs::write(&path, png_bytes()).unwrap();
+    let out = run(
+        &mut Graphics::default(),
+        &format!("a=T,U=1,f=100,i=2,t=s;{}", b64(&shm)),
+    );
+    assert_eq!(stored(&out).len(), 1, "{:?}", out.reply);
+    assert_eq!(out.spent.as_ref(), Some(&path));
+    let _ = std::fs::remove_file(&path);
+    let query = run(
+        &mut Graphics::default(),
+        &format!("a=q,i=9,f=100,t=s;{}", b64("no-such-kampr-shm")),
+    );
     assert!(query.reply.is_some_and(|r| r.contains("ENOENT")));
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn shared_memory_is_refused_where_it_has_no_path() {
+    let query = run(
+        &mut Graphics::default(),
+        &format!("a=q,i=9,f=100,t=s;{}", b64("kampr")),
+    );
+    assert!(query.reply.is_some_and(|r| r.contains("EINVAL")));
 }
 
 #[test]
