@@ -1658,6 +1658,11 @@ async fn a_dialog_on_a_native_claude_is_answered_with_the_moves_its_cursor_needs
             "KEYS[ 1b 5b 42 0d]",
         ),
         (
+            "claude-trust-lowercase",
+            json!({ "t": "answer", "key": "2" }),
+            "KEYS[ 1b 5b 42 0d]",
+        ),
+        (
             "claude-multi",
             json!({ "t": "answer.submit" }),
             "KEYS[ 1b 5b 43 0d]",

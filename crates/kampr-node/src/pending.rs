@@ -150,18 +150,18 @@ pub fn detect_for(agent: Option<&str>, screen: &str) -> Option<Pending> {
     }
 }
 
-/// The footer under the one Claude dialog measured without numbers (#550). Its Rewind menu is the
-/// same cursor-and-column shape over the operator's own sent messages, footed `Enter to continue`
-/// — a press there rewinds the conversation — and a box in shell mode leaves a sent message as the
-/// last `❯` on the screen (#563).
-const CLAUDE_CURSOR_FOOTER: &str = "Enter to confirm";
+/// The footer under the one Claude dialog measured without numbers (#550), in either case (#727).
+/// Its Rewind menu is the same cursor-and-column shape over the operator's own sent messages,
+/// footed `Enter to continue` — a press there rewinds the conversation — and a box in shell mode
+/// leaves a sent message as the last `❯` on the screen (#563).
+const CLAUDE_CURSOR_FOOTER: &str = "enter to confirm";
 
 fn confirming(screen: &str) -> bool {
     screen
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| line.trim_start().starts_with(CLAUDE_CURSOR_FOOTER))
+        .is_some_and(|line| line.trim_start().to_lowercase().starts_with(CLAUDE_CURSOR_FOOTER))
 }
 
 /// The harnesses measured to ask with a cursor rather than with numbers — some of the time, for
@@ -1104,17 +1104,23 @@ mod tests {
     /// and a harness that is not in a dialog and has not drawn a composer is held as booting.
     #[test]
     fn claudes_trust_prompt_without_numbers_is_read_by_its_cursor() {
-        let p = detect_for(Some("claude"), &fixture("claude-trust")).expect("a dialog");
-        assert_eq!(
-            p.question,
-            "Quick safety check: Is this a project you created or one you trust?"
-        );
-        assert_eq!(
-            p.options.iter().map(|o| (&*o.key, &*o.label)).collect::<Vec<_>>(),
-            [("1", "No, exit"), ("2", "Yes, I trust this folder")]
-        );
-        assert_eq!(p.cursor, Some(0));
-        assert!(!p.multi);
+        for (drawn, question) in [
+            (
+                "claude-trust",
+                "Quick safety check: Is this a project you created or one you trust?",
+            ),
+            ("claude-trust-lowercase", "Trust this folder?"),
+        ] {
+            let p =
+                detect_for(Some("claude"), &fixture(drawn)).unwrap_or_else(|| panic!("{drawn}: no dialog"));
+            assert_eq!(p.question, question);
+            assert_eq!(
+                p.options.iter().map(|o| (&*o.key, &*o.label)).collect::<Vec<_>>(),
+                [("1", "No, exit"), ("2", "Yes, I trust this folder")]
+            );
+            assert_eq!(p.cursor, Some(0));
+            assert!(!p.multi);
+        }
     }
 
     /// Esc twice on an empty box opens Claude's Rewind menu, and its marker says `waiting` /
@@ -1123,7 +1129,9 @@ mod tests {
     /// conversation to before it: nothing here is an answer to a question.
     #[test]
     fn claudes_rewind_menu_is_not_a_question_it_is_asking() {
-        assert_eq!(detect_for(Some("claude"), &fixture("claude-rewind")), None);
+        for drawn in ["claude-rewind", "claude-rewind-lowercase"] {
+            assert_eq!(detect_for(Some("claude"), &fixture(drawn)), None, "{drawn}");
+        }
     }
 
     /// A box in shell mode draws `!` where the `❯` was, so the last `❯` on the screen is a sent

@@ -12032,8 +12032,16 @@ const TRUST_PROMPT: &str = concat!(
 /// (#550) — the same capture `pending.rs` reads.
 const TRUST_PROMPT_CURSOR: &str = include_str!("../fixtures/dialogs/claude-trust.txt");
 
-/// Both shapes Claude has asked for trust in, each a dialog the operator's phone is offered.
-const TRUST_PROMPTS: [(&str, &str); 2] = [("2.1.237", TRUST_PROMPT), ("2.1.282", TRUST_PROMPT_CURSOR)];
+const TRUST_PROMPT_LOWERCASE: &str = include_str!("../fixtures/dialogs/claude-trust-lowercase.txt");
+
+/// Every shape Claude has asked for trust in, each a dialog the operator's phone is offered.
+const TRUST_PROMPTS: [(&str, &str, &str); 3] = [
+    ("2.1.237", TRUST_PROMPT, SAFETY_CHECK),
+    ("2.1.282", TRUST_PROMPT_CURSOR, SAFETY_CHECK),
+    ("2.1.354", TRUST_PROMPT_LOWERCASE, "Trust this folder?"),
+];
+
+const SAFETY_CHECK: &str = "Quick safety check: Is this a project you created or one you trust?";
 
 /// A `claude` already sitting at the trust prompt: it draws the capture and never draws anything
 /// else, which is the state a boot hold has no answer for — the harness is reading its keys, it is
@@ -12098,7 +12106,7 @@ async fn keystroke_arrives_within(
 /// once per client socket, so a tab return or a second phone re-arms it while the dialog is up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_keystroke_into_a_dialog_the_node_has_already_read_is_not_held() {
-    for (version, prompt) in TRUST_PROMPTS {
+    for (version, prompt, question) in TRUST_PROMPTS {
         let dir = tempfile::tempdir().expect("a directory for the fake claude");
         std::fs::create_dir_all(dir.path().join("journals").join(".claude")).expect("the journal root");
         let h = harness!("dialogkey", |c| {
@@ -12119,7 +12127,7 @@ async fn a_keystroke_into_a_dialog_the_node_has_already_read_is_not_held() {
         let pending = until(&mut socket, "pending", 20).await;
         assert_eq!(
             pending["question"].as_str().unwrap_or(""),
-            "Quick safety check: Is this a project you created or one you trust?",
+            question,
             "{version}: {pending}"
         );
 
@@ -12192,7 +12200,7 @@ async fn claudes_rewind_menu_is_never_offered_as_a_question_to_answer() {
 /// herdr rather than assume that a pane with no viewer is a pane with no composer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_keystroke_into_a_dialog_reaches_a_pane_nobody_is_streaming() {
-    for (version, prompt) in TRUST_PROMPTS {
+    for (version, prompt, _) in TRUST_PROMPTS {
         let dir = tempfile::tempdir().expect("a directory for the fake claude");
         std::fs::create_dir_all(dir.path().join("journals").join(".claude")).expect("the journal root");
         let h = harness!("dialogunwatched", |c| {
@@ -12223,6 +12231,7 @@ async fn an_answer_to_claude_is_the_keys_its_dialog_takes() {
     for (version, prompt, keys) in [
         ("2.1.237", TRUST_PROMPT, "2"),
         ("2.1.282", TRUST_PROMPT_CURSOR, "\u{1b}[B\r"),
+        ("2.1.354", TRUST_PROMPT_LOWERCASE, "\u{1b}[B\r"),
     ] {
         let dir = tempfile::tempdir().expect("a directory for the fake claude");
         std::fs::create_dir_all(dir.path().join("journals").join(".claude")).expect("the journal root");
