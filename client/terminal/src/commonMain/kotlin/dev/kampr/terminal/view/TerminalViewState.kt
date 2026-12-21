@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import dev.kampr.shared.model.Picture
 import dev.kampr.terminal.render.Selection
 import dev.kampr.terminal.render.Target
 import kotlin.math.abs
@@ -79,6 +80,9 @@ class TerminalViewState {
     // Where a right-click landed, and the whole of the grid's context menu state. Session-local
     // and never persisted: a menu is a gesture that has not finished yet.
     var menuAt by mutableStateOf<Offset?>(null)
+
+    // A picture the grid showed, opened over it (docs/32).
+    var picture by mutableStateOf<Picture?>(null)
     var followCursor by mutableStateOf(true)
     var remembered by mutableStateOf(true)
 

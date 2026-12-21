@@ -1,4 +1,4 @@
-package dev.kampr.conversation.files
+package dev.kampr.shared.ui
 
 import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test

@@ -36,6 +36,7 @@ import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalPlaceMemory
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.QuietAction
+import dev.kampr.shared.ui.ZoomImage
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.locate
 import kotlinx.coroutines.Dispatchers

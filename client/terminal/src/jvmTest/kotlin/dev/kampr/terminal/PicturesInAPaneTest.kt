@@ -11,8 +11,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
@@ -29,15 +32,18 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneIo
+import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ColorSpec
 import dev.kampr.shared.wire.Cursor
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.RowDiff
 import dev.kampr.shared.wire.Run
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Style
 import dev.kampr.terminal.render.Placeholders
+import dev.kampr.terminal.view.PICTURE_VIEWER
 import dev.kampr.terminal.view.TerminalMiniature
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -174,5 +180,77 @@ class PicturesInAPaneTest {
             red > 50
         }
         assertTrue(node.asked.isNotEmpty())
+    }
+}
+
+// A Claude that takes clicks: what a tap on a cell of its screen becomes when Kampr has nothing of
+// its own under the finger (#480).
+private class ClaudeNode(private val answer: AttachmentBytes, override val readOnly: Boolean = false) : PaneIo {
+    val typed = mutableListOf<String>()
+    override fun send(msg: ClientMsg) {
+        if (msg is ClientMsg.InputText) typed += msg.text
+    }
+    override fun prefs(paneId: String) = PanePrefs()
+    override fun info(paneId: String) = PaneInfo(paneId, "node", agent = "claude", cmd = "claude", cols = 40, rows = 20)
+    override suspend fun attachment(paneId: String, id: String): AttachmentBytes = answer
+}
+
+// A picture is opened where it is shown, in the viewer a file opens in, and the tap that opened it
+// is the client's alone: Claude Code takes clicks, and the same tap reaching it as well would act
+// twice on one press, on a machine the operator is not looking at.
+@OptIn(ExperimentalTestApi::class)
+class OpeningAPictureTest {
+    private fun ComposeUiTest.shown(node: ClaudeNode, pane: PaneState = claudesPicture()): PaneSession {
+        val session = PaneSession(Phone.PANE)
+        gridTerminal(pane, session, node, width = 1000.dp, height = 740.dp, bars = SafeArea.None)
+        waitUntil(timeoutMillis = 5_000) { node.answered(pane) }
+        return session
+    }
+
+    private fun ClaudeNode.answered(pane: PaneState) = pane.pictures.revision > 0
+
+    private fun ComposeUiTest.viewerOpen() = onAllNodesWithTag(PICTURE_VIEWER).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun aTapOnAPictureOpensItAndClaudeIsNotClicked() = runComposeUiTest {
+        val node = ClaudeNode(RED)
+        val session = shown(node)
+        tapCell(session, TOP + 2, LEFT + 3)
+        waitForIdle()
+        assertTrue(viewerOpen(), "the picture did not open")
+        assertEquals(emptyList(), node.typed, "the tap that opened the picture also clicked into Claude")
+        onNodeWithContentDescription("Close the picture").performClick()
+        waitForIdle()
+        assertTrue(!viewerOpen(), "the picture did not close")
+        assertEquals(emptyList(), node.typed, "closing the picture clicked into Claude")
+    }
+
+    @Test
+    fun aTapBesideAPictureStillClicksIntoClaude() = runComposeUiTest {
+        val node = ClaudeNode(RED)
+        val session = shown(node)
+        tapCell(session, TOP + 2, LEFT + BOX_COLS + 10)
+        waitForIdle()
+        assertTrue(!viewerOpen())
+        assertEquals(2, node.typed.size, "a tap beside the picture did not reach Claude: ${node.typed}")
+    }
+
+    @Test
+    fun aBoxWithNoPictureInItIsNotOpened() = runComposeUiTest {
+        val node = ClaudeNode(GONE)
+        val session = shown(node)
+        tapCell(session, TOP + 2, LEFT + 3)
+        waitForIdle()
+        assertTrue(!viewerOpen(), "an empty box opened a viewer with nothing in it")
+    }
+
+    @Test
+    fun aDeviceThatMayOnlyLookOpensItToo() = runComposeUiTest {
+        val node = ClaudeNode(RED, readOnly = true)
+        val session = shown(node)
+        tapCell(session, TOP + 2, LEFT + 3)
+        waitForIdle()
+        assertTrue(viewerOpen())
+        assertEquals(emptyList(), node.typed)
     }
 }
