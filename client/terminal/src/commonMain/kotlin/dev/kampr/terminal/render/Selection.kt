@@ -58,7 +58,9 @@ class LogicalText(private val rows: SurfaceRows) {
             links = IntArray(cols)
             marks = Array(cols) { "" }
         }
-        return rows.into(index, glyphs, styles, links, marks)
+        if (!rows.into(index, glyphs, styles, links, marks)) return false
+        Placeholders.blankOut(glyphs, marks, cols)
+        return true
     }
 
     private fun wraps(index: Int): Boolean {

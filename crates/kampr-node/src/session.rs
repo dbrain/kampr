@@ -3621,6 +3621,9 @@ async fn pump_attachment(ctx: AttachmentCtx) {
             if let Some(source) = path_form {
                 return crate::attach::open_path_form(&source, &node.config.journal_home(), span);
             }
+            if let Ok(kampr_journal::Source::Graphic(image)) = kampr_journal::Source::decode(&id) {
+                return crate::attach::open_graphic(&node, &pane, image);
+            }
             let transcript =
                 crate::http::transcript_of(&node, &pane).ok_or(crate::served::Refused::Missing)?;
             Ok(crate::served::Served::whole(kampr_journal::attach::fetch(
@@ -3662,6 +3665,9 @@ async fn pump_attachment(ctx: AttachmentCtx) {
     }
     if let Some(slice) = served.slice {
         open["total"] = json!(slice.total);
+    }
+    if let Some((cols, rows)) = served.cells {
+        open["cells"] = json!([cols, rows]);
     }
     if !outbox.push(Frame::plain(open.to_string())) {
         return;

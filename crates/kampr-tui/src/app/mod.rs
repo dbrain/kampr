@@ -28,6 +28,7 @@ use crate::theme::Theme;
 use crossterm::event::KeyEvent;
 use kampr_client::{Client, Event, Managed};
 use kampr_core::provider::Reflow;
+use kampr_core::registry::PaneUpdate;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -198,6 +199,7 @@ pub struct App {
     pub convo: Convo,
     pub composer: crate::convo::Composer,
     pub declared: crate::convo::Declared,
+    pub graphics: crate::graphics::Graphics,
     sheet: Option<crate::convo::Sheet>,
     new_claude: Option<crate::headless::NewClaude>,
     new_muffit: Option<crate::muffit::NewMuffit>,
@@ -328,6 +330,7 @@ impl App {
             convo: Convo::new(),
             composer: crate::convo::Composer::default(),
             declared: crate::convo::Declared::default(),
+            graphics: crate::graphics::Graphics::default(),
             sheet: None,
             new_claude: None,
             new_muffit: None,
@@ -758,6 +761,10 @@ impl App {
                 }
             }
             Event::Pasted(answer) => self.picture_answered(answer),
+            Event::Grid {
+                pane,
+                update: PaneUpdate::Reset { .. },
+            } => self.graphics.reset(pane, &mut self.images),
             Event::Docker(frame) => self.docker_pushed(frame),
             Event::Managed(_) | Event::Caps(_) => self.manage.observe(event),
             Event::Scrollback { pane, .. } => self.absorb_ring(pane),
@@ -816,6 +823,12 @@ impl App {
         self.alerts.raise(toast);
     }
 
+    /// What this client sent its own terminal for a program's pictures, freed on the way out.
+    pub fn release_graphics(&mut self) {
+        self.graphics.release();
+        let _ = self.graphics.flush(&mut std::io::stdout().lock());
+    }
+
     /// Whether the terminal has to be wiped before the next frame.
     pub fn wiping(&mut self) -> bool {
         std::mem::take(&mut self.wipe)
@@ -824,10 +837,11 @@ impl App {
     /// The pixels of a drawn image are not in the buffer, so a view that stops drawing one has to
     /// take them down itself.
     fn teardown(&mut self) {
-        if self.images.drawn() == 0 {
+        if self.images.drawn() == 0 && self.graphics.drawn() == 0 {
             return;
         }
         self.images.clear();
+        self.graphics.clear();
         self.wipe = true;
     }
 

@@ -25,7 +25,8 @@ import kotlinx.serialization.Serializable
 // Bytes or a sentence. A blank box where a picture should be is the defect this whole surface is
 // most likely to grow, so there is nowhere here for a failure to become an empty success.
 sealed interface AttachmentBytes {
-    class Ok(val bytes: ByteArray, val mime: String?) : AttachmentBytes
+    // `cells` is a terminal picture's box, columns x rows, as the node's `X-Kampr-Cells` names it.
+    class Ok(val bytes: ByteArray, val mime: String?, val cells: String? = null) : AttachmentBytes
     data class Failed(val reason: String, val missing: Boolean = false) : AttachmentBytes
 }
 
@@ -49,7 +50,7 @@ class AttachmentApi(private val client: HttpClient, private val endpoint: Endpoi
         return if (bytes == null || bytes.isEmpty()) {
             AttachmentBytes.Failed("The node answered with no bytes at all.")
         } else {
-            AttachmentBytes.Ok(bytes, response.mime())
+            AttachmentBytes.Ok(bytes, response.mime(), response.headers["X-Kampr-Cells"])
         }
     }
 

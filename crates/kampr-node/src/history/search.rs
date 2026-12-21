@@ -142,7 +142,7 @@ pub(crate) fn plain(line: &[u8]) -> String {
             c => out.push(c),
         }
     }
-    out.trim_end().to_string()
+    kampr_core::placeholder::spaced(out.trim_end()).into_owned()
 }
 
 #[cfg(test)]
@@ -157,6 +157,10 @@ mod tests {
             (b"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\n", "link"),
             (b"10%\r50%\r100% done\n", "100% done"),
             (b"\x1b(Bplain\x1b[?25l\n", "plain"),
+            (
+                "a\u{10EEEE}\u{305}\u{305}\u{10EEEE}\u{305}\u{30d}b\u{305}\n".as_bytes(),
+                "a  b\u{305}",
+            ),
         ] {
             assert_eq!(plain(raw), said, "{:?}", String::from_utf8_lossy(raw));
         }

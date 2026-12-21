@@ -326,6 +326,37 @@ fn block_selection_keeps_the_columns_apart_and_is_not_the_default() {
     assert_eq!(block.copy(&rows, 8).as_deref(), Some("cd\nij"));
 }
 
+/// docs/32: a picture is cells of a private-use character wearing marks, and none of it is text.
+#[test]
+fn a_picture_copies_as_the_spaces_it_takes_never_as_its_placeholders() {
+    use kampr_core::placeholder::{BASE, marks};
+    let layout = one_pane(Rect::new(0, 0, 20, 10));
+    let pic = |col| Cell {
+        ch: BASE,
+        marks: Some(Arc::new(marks(7, 0, col).unwrap())),
+        ..cell(' ')
+    };
+    let mut line = row("a");
+    line.extend([pic(0), pic(1)]);
+    line.extend(row("b"));
+    let rows = vec![line];
+    let mut linear = Mouse::new();
+    dragged(&mut linear, &layout, (1, 1), (4, 1));
+    assert_eq!(linear.copy(&rows, 4).as_deref(), Some("a  b"));
+    let mut block = Mouse::new();
+    block.hit(
+        MouseEvent {
+            modifiers: KeyModifiers::ALT,
+            ..down(1, 1)
+        },
+        &layout,
+        Role::Full,
+    );
+    block.hit(drag(4, 1), &layout, Role::Full);
+    block.hit(up(4, 1), &layout, Role::Full);
+    assert_eq!(block.copy(&rows, 4).as_deref(), Some("a  b"));
+}
+
 #[test]
 fn a_declared_link_is_the_harnesss_and_a_bare_url_is_only_ever_detected() {
     let layout = one_pane(Rect::new(0, 0, 30, 10));

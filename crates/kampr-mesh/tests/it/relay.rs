@@ -1239,6 +1239,30 @@ async fn an_attachment_crosses_the_link_a_chunk_at_a_time_and_each_one_is_asked_
     assert_eq!(body, b"abcdef");
 }
 
+/// docs/32: a terminal picture is cut into cells by the box the peer names, so the hub keeps it.
+#[tokio::test]
+async fn a_terminal_pictures_box_crosses_the_link_with_its_bytes() {
+    let store = store().await;
+    let peers = peers();
+    let mut peer = join_serving_attachments(&peers, &store).await;
+    let pulled = tokio::spawn({
+        let peers = peers.clone();
+        async move {
+            let transfer = peers.fetch_attachment("01JA/w1:p1", "an-id", CEILING, None).await;
+            transfer.map(|t| t.header().cells).map_err(|e| e.to_string())
+        }
+    });
+    let rid = peer.request_but_ping().await["rid"].as_u64().expect("an rid");
+    peer.send(json!({
+        "t": "att.open", "rid": rid, "bytes": 3, "kind": "image", "mime": "image/png", "cells": [17, 8]
+    }))
+    .await;
+    peer.send(json!({ "t": "att.chunk", "rid": rid, "seq": 0, "b64": b64(b"abc") }))
+        .await;
+    peer.send(json!({ "t": "att.end", "rid": rid })).await;
+    assert_eq!(pulled.await.expect("the fetch task"), Ok(Some((17, 8))));
+}
+
 /// The ceiling is read off a claim, before anything is pulled — the same shape the local route
 /// has, where the decoded length comes off the record's base64 rather than off a decode.
 #[tokio::test]

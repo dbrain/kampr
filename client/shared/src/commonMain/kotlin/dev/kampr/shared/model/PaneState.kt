@@ -402,6 +402,8 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     val hooks = ClaudeHooksOffer()
 
+    val pictures = PanePictures()
+
     // The node's answer to the last transcript search on this pane. On the pane rather than on the
     // store, because it is read where the transcript is: a result set naming turn ids belongs to
     // one transcript, and handing it to another pane's view would aim at turns it has never heard
@@ -479,6 +481,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         // herdr's; only a patch carries the suffix.
         links.clear()
         links += msg.links
+        pictures.forgetMissing()
         painted = true
         stale = false
         unshownMoves = 0

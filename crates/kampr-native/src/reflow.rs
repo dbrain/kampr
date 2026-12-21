@@ -3,10 +3,13 @@ use crate::history::{self, Row};
 use crate::live::Live;
 use crate::procs;
 use crate::screen::Screen;
+use kampr_core::placeholder::{self, Slot};
 use kampr_core::provider::{Found, PaneEvent, RawScrollback, Reflow};
+use std::collections::BTreeMap;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -32,6 +35,8 @@ pub(crate) struct View {
     top: u64,
     /// Last frame's screen lines as laid, by content: a scrolling screen is the same lines moved.
     laid: HashMap<u64, Vec<Row>>,
+    /// Where the session keeps its pictures, to shrink one wider than the view (docs/32).
+    pictures: Option<PathBuf>,
 }
 
 pub(crate) struct Shot {
@@ -57,7 +62,7 @@ const BLANK: Tok<'static> = Tok {
 };
 
 impl View {
-    pub fn new(cols: u16) -> Self {
+    pub fn new(cols: u16, pictures: Option<PathBuf>) -> Self {
         Self {
             cols,
             settled: VecDeque::new(),
@@ -66,7 +71,12 @@ impl View {
             consumed: 0,
             top: 0,
             laid: HashMap::new(),
+            pictures,
         }
+    }
+
+    fn fit(&self, image: u32) -> Option<(u32, (u16, u16))> {
+        crate::graphics::store::fit(self.pictures.as_deref()?, image, self.cols)
     }
 
     fn settled_end(&self) -> u64 {
@@ -103,20 +113,33 @@ impl View {
             self.consumed = h.first();
             self.top = self.top.max(self.first);
         }
-        let mut line: Vec<&Row> = Vec::new();
+        let rows: Vec<&Row> = h.iter_from(self.consumed).collect();
         let mut at = self.consumed;
-        for row in h.iter_from(self.consumed) {
-            at += 1;
-            line.push(row);
-            if row.wrapped {
-                continue;
+        let mut start = 0;
+        while let Some((band, end, pictured)) = band(&rows, start, true) {
+            let lines: Vec<&[&Row]> = band.iter().map(|&(s, e)| &rows[s..e]).collect();
+            match pictured.then(|| self.stack(&lines)).flatten() {
+                Some(stacked) => {
+                    at += (end - start) as u64;
+                    self.lines.push_back((at, stacked.len()));
+                    self.settled.extend(stacked);
+                }
+                None => {
+                    for line in lines {
+                        at += line.len() as u64;
+                        let laid = lay(line, self.cols, None);
+                        self.lines.push_back((at, laid.rows.len()));
+                        self.settled.extend(laid.rows);
+                    }
+                }
             }
-            let laid = lay(&line, self.cols, None);
-            self.lines.push_back((at, laid.rows.len()));
-            self.settled.extend(laid.rows);
             self.consumed = at;
-            line.clear();
+            start = end;
         }
+    }
+
+    fn stack(&self, lines: &[&[&Row]]) -> Option<Vec<Row>> {
+        stack(lines, self.cols, &|image| self.fit(image))
     }
 
     pub fn shoot(&mut self, screen: &Screen) -> Shot {
@@ -138,33 +161,54 @@ impl View {
         let mut reused = HashMap::new();
         let mut cursor = (0u64, 0u16);
         let mut start = 0;
-        while start < phys.len() {
-            let mut end = start;
-            while end + 1 < phys.len() && phys[end].wrapped {
-                end += 1;
+        while let Some((mut band, mut end, pictured)) = band(&phys, start, false) {
+            if pictured
+                && band.len() > 1
+                && band.last().is_some_and(|&(s, e)| {
+                    (s..e).contains(&cursor_at) && !phys[s..e].iter().any(|r| pictured_row(r))
+                })
+            {
+                band.pop();
+                end = band.last().map_or(start, |l| l.1);
             }
-            let at = (start..=end)
-                .contains(&cursor_at)
-                .then(|| (cursor_at - start, ccol));
-            let line = &phys[start..=end];
-            let key = at.is_none().then(|| line_key(line));
-            match key.and_then(|k| self.laid.get(&k).map(|rows| (k, rows))) {
-                Some((k, rows)) => {
-                    laid_rows.extend(rows.iter().cloned());
-                    reused.insert(k, rows.clone());
-                }
-                None => {
-                    let laid = lay(line, self.cols, at);
-                    if let Some((r, c)) = laid.cursor {
-                        cursor = ((laid_rows.len() + r) as u64, c);
+            let key = line_key(&phys[start..end]);
+            if pictured && !(start..end).contains(&cursor_at) {
+                let stacked = match self.laid.get(&key) {
+                    Some(rows) => Some(rows.clone()),
+                    None => {
+                        let lines: Vec<&[&Row]> = band.iter().map(|&(s, e)| &phys[s..e]).collect();
+                        self.stack(&lines)
                     }
-                    if let Some(k) = key {
-                        reused.insert(k, laid.rows.clone());
-                    }
-                    laid_rows.extend(laid.rows);
+                };
+                if let Some(rows) = stacked {
+                    reused.insert(key, rows.clone());
+                    laid_rows.extend(rows);
+                    start = end;
+                    continue;
                 }
             }
-            start = end + 1;
+            for (from, to) in band {
+                let line = &phys[from..to];
+                let at = (from..to).contains(&cursor_at).then(|| (cursor_at - from, ccol));
+                let key = at.is_none().then(|| line_key(line));
+                match key.and_then(|k| self.laid.get(&k).map(|rows| (k, rows))) {
+                    Some((k, rows)) => {
+                        laid_rows.extend(rows.iter().cloned());
+                        reused.insert(k, rows.clone());
+                    }
+                    None => {
+                        let laid = lay(line, self.cols, at);
+                        if let Some((r, c)) = laid.cursor {
+                            cursor = ((laid_rows.len() + r) as u64, c);
+                        }
+                        if let Some(k) = key {
+                            reused.insert(k, laid.rows.clone());
+                        }
+                        laid_rows.extend(laid.rows);
+                    }
+                }
+            }
+            start = end;
         }
         self.laid = reused;
         let base = self.settled_end();
@@ -264,6 +308,54 @@ impl View {
     }
 }
 
+/// Logical lines as the rows each starts and ends before.
+type Lines = Vec<(usize, usize)>;
+
+/// The most lines one band of pictures holds, a picture's tallest: past it a stream of nothing
+/// but pictures is laid in bands this long rather than held unlaid.
+const MOST_BAND: usize = placeholder::DIACRITICS.len();
+
+/// From `start`, one logical line as each is laid, or the run of lines that draw pictures and
+/// the line under them, which may caption each, laid together so pictures side by side can be
+/// stacked. With `open`, a line or a band that may go on past the rows given is left for later.
+fn band(rows: &[&Row], start: usize, open: bool) -> Option<(Lines, usize, bool)> {
+    let line = |from: usize| {
+        let mut end = from;
+        while end < rows.len() && rows[end].wrapped {
+            end += 1;
+        }
+        match end < rows.len() {
+            true => Some((from, end + 1)),
+            false if open || from >= rows.len() => None,
+            false => Some((from, rows.len())),
+        }
+    };
+    let first = line(start)?;
+    let drawn = |(s, e): (usize, usize)| rows[s..e].iter().any(|r| pictured_row(r));
+    if !drawn(first) {
+        return Some((vec![first], first.1, false));
+    }
+    let mut lines = vec![first];
+    while lines.len() < MOST_BAND {
+        let from = lines.last().unwrap().1;
+        match line(from) {
+            Some(next) if drawn(next) => lines.push(next),
+            Some(next) => {
+                lines.push(next);
+                break;
+            }
+            None if open => return None,
+            None => break,
+        }
+    }
+    let end = lines.last().unwrap().1;
+    Some((lines, end, true))
+}
+
+fn pictured_row(row: &Row) -> bool {
+    row.styled.contains(placeholder::BASE)
+}
+
 fn line_key(line: &[&Row]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for row in line {
@@ -289,8 +381,13 @@ struct Laid {
 /// One logical line (its physical rows, every one but the last wrapped) re-laid at `cols`.
 /// `cursor` is a physical row within the line and a column on it.
 fn lay(phys: &[&Row], cols: u16, cursor: Option<(usize, u16)>) -> Laid {
-    let cols = cols.max(1);
-    let mut cells: Vec<Tok<'_>> = Vec::new();
+    let (cells, offset) = expand(phys, cursor);
+    wrap(&cells, cols, offset)
+}
+
+/// A logical line's cells as the program wrote them, and where in them the cursor is.
+fn expand<'a>(phys: &[&'a Row], cursor: Option<(usize, u16)>) -> (Vec<Tok<'a>>, Option<u32>) {
+    let mut cells: Vec<Tok<'a>> = Vec::new();
     let mut offset = None;
     for (i, row) in phys.iter().enumerate() {
         let at = cells.iter().map(|c| u32::from(c.width)).sum::<u32>();
@@ -310,6 +407,11 @@ fn lay(phys: &[&Row], cols: u16, cursor: Option<(usize, u16)>) -> Laid {
             }
         }
     }
+    (cells, offset)
+}
+
+fn wrap(cells: &[Tok<'_>], cols: u16, offset: Option<u32>) -> Laid {
+    let cols = cols.max(1);
     let mut breaks = vec![(0usize, 0u32)];
     let (mut col, mut logical) = (0u16, 0u32);
     for (i, cell) in cells.iter().enumerate() {
@@ -343,6 +445,119 @@ fn lay(phys: &[&Row], cols: u16, cursor: Option<(usize, u16)>) -> Laid {
         }
     }
     Laid { rows, cursor }
+}
+
+/// Pictures a program drew side by side, wider together than the view, one under another: each
+/// with the text from its left edge to the next one's, and a picture wider than the view alone
+/// shrunk to it by `fit`. None when the band fits as it is.
+fn stack(lines: &[&[&Row]], cols: u16, fit: &dyn Fn(u32) -> Option<(u32, (u16, u16))>) -> Option<Vec<Row>> {
+    let cells: Vec<Vec<Tok<'_>>> = lines.iter().map(|line| expand(line, None).0).collect();
+    let width = |line: &[Tok<'_>]| line.iter().map(|t| u32::from(t.width)).sum::<u32>();
+    if cells.iter().all(|line| width(line) <= u32::from(cols)) {
+        return None;
+    }
+    let mut spans: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    let slots: Vec<Vec<Option<Slot>>> = cells
+        .iter()
+        .map(|line| {
+            let (mut col, mut left) = (0u32, None);
+            line.iter()
+                .map(|tok| {
+                    left = slot(tok, left);
+                    if let Some(s) = left {
+                        let span = spans.entry(s.image).or_insert((col, col));
+                        *span = (span.0.min(col), span.1.max(col + u32::from(tok.width)));
+                    }
+                    col += u32::from(tok.width);
+                    left
+                })
+                .collect()
+        })
+        .collect();
+    if spans.is_empty() {
+        return None;
+    }
+    let mut starts: Vec<(u32, u32)> = spans.iter().map(|(&image, &(from, _))| (from, image)).collect();
+    starts.sort_unstable();
+    let (mut cells, mut slots) = (cells, slots);
+    let mut after = Vec::new();
+    if slots.last().is_some_and(|line| line.iter().all(Option::is_none)) {
+        let second = starts.get(1).map_or(u32::MAX, |s| s.0);
+        let mut col = 0u32;
+        let captions = cells.last().unwrap().iter().any(|tok| {
+            let at = col;
+            col += u32::from(tok.width);
+            at >= second && tok.text != " "
+        });
+        if !captions {
+            slots.pop();
+            after = wrap(&cells.pop().unwrap(), cols, None).rows;
+        }
+    }
+    let mut out = Vec::new();
+    for (k, &(from, image)) in starts.iter().enumerate() {
+        let lo = if k == 0 { 0 } else { from };
+        let hi = starts.get(k + 1).map_or(u32::MAX, |next| next.0);
+        let (left, right) = spans[&image];
+        let shrunk = (right - left > u32::from(cols)).then(|| fit(image)).flatten();
+        let mut rows: Vec<Row> = Vec::new();
+        if let Some((fitted, (fc, fr))) = shrunk {
+            rows.extend((0..fr).map(|row| drawn(fitted, row, fc, cols)));
+        }
+        for (line, slots) in cells.iter().zip(&slots) {
+            let mut col = 0u32;
+            let part: Vec<Tok<'_>> = line
+                .iter()
+                .zip(slots)
+                .filter(|(tok, slot)| {
+                    let at = col;
+                    col += u32::from(tok.width);
+                    (lo..hi).contains(&at) && !(shrunk.is_some() && slot.is_some_and(|s| s.image == image))
+                })
+                .map(|(tok, _)| *tok)
+                .collect();
+            let laid = wrap(&part, cols, None).rows;
+            if shrunk.is_none() || laid.iter().any(|r| !r.styled.is_empty()) {
+                rows.extend(laid);
+            }
+        }
+        while rows.last().is_some_and(|r| r.styled.is_empty()) {
+            rows.pop();
+        }
+        out.extend(rows);
+    }
+    out.extend(after);
+    Some(out)
+}
+
+/// The picture a placeholder cell shows, read with kitty's rules for marks left off.
+fn slot(tok: &Tok<'_>, left: Option<Slot>) -> Option<Slot> {
+    let mut chars = tok.text.chars();
+    let base = chars.next()?;
+    if base != placeholder::BASE {
+        return None;
+    }
+    let rgb = tok.pen.split_once("38;2;").and_then(|(_, rest)| {
+        let mut n = rest.split([';', 'm']).map(|v| v.parse::<u8>().ok());
+        Some(placeholder::rgb_id(n.next()??, n.next()??, n.next()??))
+    })?;
+    placeholder::read(base, chars.as_str(), rgb, left)
+}
+
+fn drawn(image: u32, row: u16, width: u16, cols: u16) -> Row {
+    let ((r, g, b), _) = placeholder::ink(image);
+    let mut styled = format!("\x1b[0;38;2;{r};{g};{b}m");
+    for col in 0..width {
+        styled.push(placeholder::BASE);
+        styled.push_str(&placeholder::marks(image, row, col).unwrap_or_default());
+    }
+    styled.push_str(PLAIN);
+    Row {
+        styled,
+        plain: String::new(),
+        wrapped: false,
+        cols,
+    }
 }
 
 fn tokens<'a>(styled: &'a str, out: &mut Vec<Tok<'a>>) -> u16 {
@@ -415,7 +630,7 @@ fn render(cells: &[Tok<'_>], cols: u16, wrapped: bool) -> Row {
     }
     Row {
         styled,
-        plain: plain.trim_end().to_string(),
+        plain: placeholder::spaced(plain.trim_end()).trim_end().to_string(),
         wrapped,
         cols,
     }
@@ -510,7 +725,7 @@ impl Views {
         }
     }
 
-    pub fn get(&self, session: &str, cols: u16) -> Arc<Mutex<View>> {
+    pub fn get(&self, session: &str, cols: u16, pictures: PathBuf) -> Arc<Mutex<View>> {
         let cols = cols.clamp(MIN_COLS, MAX_COLS);
         let mut views = self.views.lock().unwrap();
         views.retain(|_, v| v.strong_count() > 0);
@@ -518,7 +733,7 @@ impl Views {
         if let Some(view) = views.get(&key).and_then(Weak::upgrade) {
             return view;
         }
-        let view = Arc::new(Mutex::new(View::new(cols)));
+        let view = Arc::new(Mutex::new(View::new(cols, Some(pictures))));
         views.insert(key, Arc::downgrade(&view));
         view
     }
@@ -601,7 +816,7 @@ mod tests {
     fn long_lines_are_re_laid_and_the_cursor_follows_them() {
         let line = "a".repeat(50) + &"b".repeat(50);
         let s = feed(100, 5, &format!("{line}\r\n$ "));
-        let shot = View::new(40).shoot(&s);
+        let shot = View::new(40, None).shoot(&s);
         assert_eq!(
             plain(&shot.grid),
             vec![
@@ -619,7 +834,7 @@ mod tests {
     #[test]
     fn styles_and_wide_glyphs_survive_the_cut() {
         let s = feed(20, 3, "\x1b[31mredredred\x1b[0m日本語日本語");
-        let shot = View::new(10).shoot(&s);
+        let shot = View::new(10, None).shoot(&s);
         assert_eq!(
             plain(&shot.grid)[..2],
             ["redredred".to_string(), "日本語日本".to_string()]
@@ -635,7 +850,7 @@ mod tests {
             text.push_str(&format!("{n:02}{}\r\n", "x".repeat(58)));
         }
         let s = feed(60, 6, &text);
-        let mut view = View::new(30);
+        let mut view = View::new(30, None);
         let raw = view.scrollback(&s, 1000);
         let rows: Vec<&str> = raw.text.lines().collect();
         assert_eq!(raw.viewport_rows, 6);
@@ -645,5 +860,130 @@ mod tests {
         assert!(rows[22].starts_with("11"), "{rows:?}");
         let again = view.scrollback(&s, 4);
         assert_eq!(again.first_row, Some(15));
+    }
+
+    /// Four pictures side by side, as a program on a wide terminal prints them, with text above
+    /// and a caption under each.
+    fn four_pictures(width: u16, height: u16, gap: u16) -> String {
+        let mut out = String::from("four:\r\n");
+        for row in 0..height {
+            for k in 0..4u32 {
+                let ((r, g, b), _) = placeholder::ink(100 + k);
+                let _ = write!(
+                    out,
+                    "\x1b[{}G\x1b[38;2;{r};{g};{b}m",
+                    u32::from(width + gap) * k + 1
+                );
+                for col in 0..width {
+                    out.push(placeholder::BASE);
+                    out.push_str(&placeholder::marks(100 + k, row, col).unwrap());
+                }
+                out.push_str("\x1b[0m");
+            }
+            out.push_str("\r\n");
+        }
+        for k in 0..4u32 {
+            let _ = write!(out, "\x1b[{}Gfig{k}", u32::from(width + gap) * k + 1);
+        }
+        out.push_str("\r\ndone\r\n$ ");
+        out
+    }
+
+    /// Each row's pictures, by id, in the order they show.
+    fn pictures_in(rows: &[Row]) -> Vec<Vec<u32>> {
+        rows.iter()
+            .map(|row| {
+                let mut toks = Vec::new();
+                tokens(&row.styled, &mut toks);
+                let mut left = None;
+                let mut seen: Vec<u32> = Vec::new();
+                for tok in &toks {
+                    left = slot(tok, left);
+                    if let Some(s) = left
+                        && seen.last() != Some(&s.image)
+                    {
+                        seen.push(s.image);
+                    }
+                }
+                seen
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pictures_side_by_side_in_a_narrow_view_are_stacked_whole() {
+        let s = feed(160, 40, &four_pictures(17, 8, 3));
+        for scrolled in [false, true] {
+            let mut s = feed(160, 40, &four_pictures(17, 8, 3));
+            if scrolled {
+                s.feed("\r\n".repeat(60).as_bytes());
+            }
+            let mut view = View::new(30, None);
+            let raw = view.scrollback(&s, 1000);
+            let rows: Vec<Row> = raw
+                .text
+                .lines()
+                .map(|l| Row {
+                    styled: l.to_string(),
+                    plain: String::new(),
+                    wrapped: false,
+                    cols: 30,
+                })
+                .collect();
+            let drawn = pictures_in(&rows);
+            let start = drawn.iter().position(|p| !p.is_empty()).expect("a picture");
+            let mut want = Vec::new();
+            for k in 0..4u32 {
+                want.extend(std::iter::repeat_n(vec![100 + k], 8));
+                want.push(Vec::new());
+            }
+            assert_eq!(drawn[start..start + want.len()], want[..], "scrolled {scrolled}");
+            let text: Vec<String> = raw.text.lines().map(strip).collect();
+            let captions: Vec<&String> = text.iter().filter(|t| t.starts_with("fig")).collect();
+            assert_eq!(
+                captions,
+                ["fig0", "fig1", "fig2", "fig3"],
+                "scrolled {scrolled}: {text:?}"
+            );
+            assert_eq!(text[start - 1], "four:", "scrolled {scrolled}");
+            assert!(text.contains(&"done".to_string()));
+        }
+        let wide = View::new(160, None).shoot(&s);
+        assert_eq!(
+            pictures_in(&wide.grid)[1],
+            vec![100, 101, 102, 103],
+            "a view they fit is left as it is"
+        );
+    }
+
+    #[test]
+    fn a_picture_wider_than_the_view_is_shrunk_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let changes: Vec<_> = (100..104)
+            .map(|image| crate::graphics::Change::Stored {
+                image,
+                png: std::sync::Arc::new(vec![1]),
+                cells: (17, 8),
+            })
+            .collect();
+        crate::graphics::store::apply(dir.path(), &changes).unwrap();
+        let s = feed(160, 40, &four_pictures(17, 8, 3));
+        let shot = View::new(12, Some(dir.path().to_path_buf())).shoot(&s);
+        let drawn = pictures_in(&shot.grid);
+        let fitted: Vec<u32> = drawn.iter().flatten().copied().collect();
+        assert_eq!(fitted.len(), 4 * 6, "four of 12 by 6: {drawn:?}");
+        let ids: std::collections::BTreeSet<u32> = fitted.iter().copied().collect();
+        assert_eq!(ids.len(), 4);
+        for id in ids {
+            let (png, cells) = crate::graphics::store::read(dir.path(), id).expect("served");
+            assert_eq!((png, cells), (vec![1], (12, 6)));
+        }
+    }
+
+    fn strip(styled: &str) -> String {
+        let mut toks = Vec::new();
+        tokens(styled, &mut toks);
+        let text: String = toks.iter().map(|t| t.text).collect();
+        placeholder::spaced(text.trim_end()).trim().to_string()
     }
 }

@@ -920,6 +920,27 @@ fn a_find_tail_that_is_not_a_plain_relative_path_is_refused_at_decode() {
     );
 }
 
+#[test]
+fn a_terminal_picture_is_named_by_its_image_id_alone() {
+    let id = attach::Source::Graphic(7_763_368).encode();
+    assert_eq!(id, raw_id(&["img", "7763368"]));
+    assert_eq!(
+        attach::Source::decode(&id).expect("an img id"),
+        attach::Source::Graphic(7_763_368)
+    );
+    for bad in [
+        &["img", ""][..],
+        &["img", "-1"],
+        &["img", "x"],
+        &["img", "4294967296"],
+    ] {
+        assert!(
+            attach::Source::decode(&raw_id(bad)).is_err(),
+            "{bad:?} was accepted"
+        );
+    }
+}
+
 /// One predicate both gates ask, so a seventh path form cannot slip past one of them.
 #[test]
 fn every_form_that_names_a_path_is_a_path_form_and_nothing_else_is() {
@@ -952,6 +973,7 @@ fn every_form_that_names_a_path_is_a_path_form_and_nothing_else_is() {
         assert!(source.is_path_form(), "{source:?}");
     }
     assert!(!attach::Source::Paste(path).is_path_form());
+    assert!(!attach::Source::Graphic(7).is_path_form());
     let record = attach::Source::decode(&raw_id(&["claude", "projects/x.jsonl", "0", "0", "70"]))
         .expect("a record id");
     assert!(!record.is_path_form());

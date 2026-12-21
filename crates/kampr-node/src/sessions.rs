@@ -294,6 +294,7 @@ fn native_provider(config: &Config, sockets: &Sockets) -> Option<Arc<NativeProvi
         native.send_argv = config.naming.send_argv;
         native.forget_ended = true;
         native.archive = sockets.history.clone();
+        native.pictures = (!sockets.state.as_os_str().is_empty()).then(|| sockets.state.join("graphics"));
         // Looked up afresh each time, as the journals are: a Claude installed after the node
         // started should not need a restart to be resumable.
         let claude = config.journal_home().join(".claude");

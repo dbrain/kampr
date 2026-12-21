@@ -26,6 +26,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.TerminalPalette
 import dev.kampr.shared.theme.terminalPalette
+import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.terminal.render.GridRenderer
 import dev.kampr.terminal.render.ModeSelector
 import dev.kampr.terminal.render.ResolvedStyles
@@ -53,6 +54,7 @@ fun TerminalMiniature(pane: PaneState, modifier: Modifier = Modifier) {
     val renderer = remember(cache) { GridRenderer(cache, ModeSelector()) }
     val styles = remember(palette) { ResolvedStyles(palette) }
     val rows = remember(pane) { SurfaceRows(pane) }
+    ServePictures(pane, LocalPaneIo.current)
     var drawn by remember(pane) { mutableIntStateOf(Snapshot.withoutReadObservation { pane.gridRevision }) }
     LaunchedEffect(pane) {
         while (true) {
@@ -67,6 +69,7 @@ fun TerminalMiniature(pane: PaneState, modifier: Modifier = Modifier) {
             .background(palette.background(pane.styles[0]))
             .drawBehind {
                 drawn
+                pane.pictures.revision
                 // Everything else the grid is drawn from is read unobserved, or a caret moving
                 // would redraw it between the beats.
                 Snapshot.withoutReadObservation {
@@ -109,5 +112,6 @@ private fun DrawScope.paintGrid(renderer: GridRenderer, rows: SurfaceRows, style
         selection = null,
         selectionWash = palette.selectionWash,
         linkInk = palette.linkInk,
+        pictures = pane.pictures,
     )
 }

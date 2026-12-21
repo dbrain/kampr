@@ -132,6 +132,7 @@ const SHOW_TAG: &str = "show";
 const COMMIT_TAG: &str = "commit";
 const FIND_TAG: &str = "find";
 const NAMES_TAG: &str = "names";
+const GRAPHIC_TAG: &str = "img";
 
 /// A plain path on the node's filesystem, with no transcript behind it and no working directory
 /// to resolve against.
@@ -304,6 +305,9 @@ pub enum Source {
         base: FileRef,
         query: String,
     },
+    /// A picture a program in a Kampr session drew with kitty's graphics protocol, by its image
+    /// id; the pane in the route says whose (docs/32).
+    Graphic(u32),
 }
 
 impl Source {
@@ -330,6 +334,7 @@ impl Source {
             Self::Names { base, query } => {
                 URL_SAFE_NO_PAD.encode(format!("{NAMES_TAG}{SEP}{}{SEP}{query}", base.path.display()))
             }
+            Self::Graphic(image) => URL_SAFE_NO_PAD.encode(format!("{GRAPHIC_TAG}{SEP}{image}")),
         }
     }
 
@@ -348,7 +353,7 @@ impl Source {
             | Self::Commit { .. }
             | Self::Find { .. }
             | Self::Names { .. } => true,
-            Self::Record(_) | Self::Paste(_) => false,
+            Self::Record(_) | Self::Paste(_) | Self::Graphic(_) => false,
         }
     }
 
@@ -377,6 +382,7 @@ impl Source {
             [tag, path] if *tag == PASTE_TAG && !path.is_empty() => Ok(Self::Paste(FileRef::new(*path))),
             [tag, path] if *tag == LS_TAG && !path.is_empty() => Ok(Self::Ls(FileRef::new(*path))),
             [tag, path] if *tag == REPO_TAG && !path.is_empty() => Ok(Self::Repo(FileRef::new(*path))),
+            [tag, image] if *tag == GRAPHIC_TAG => Ok(Self::Graphic(image.parse().map_err(|_| refuse())?)),
             [tag, path, rev] if *tag == SHOW_TAG && !path.is_empty() && is_rev(rev) => Ok(Self::Show {
                 file: FileRef::new(*path),
                 rev: (*rev).to_string(),

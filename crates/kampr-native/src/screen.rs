@@ -4,6 +4,7 @@ mod still;
 
 use crate::answer::{self, Scan};
 use crate::frame::{self, Cursor, Links};
+use crate::graphics::{self, Change, Graphics};
 use crate::history::{self, History, Line, Row};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Row as GridRow};
@@ -46,11 +47,16 @@ pub struct Screen {
     program: ProgramRecords,
     program_reports: u64,
     ground: Ground,
+    graphics: Graphics,
 }
 
 #[derive(Debug, Default)]
 pub struct Feed {
     pub replies: Vec<u8>,
+    pub graphics: Vec<Change>,
+    /// Files a transmission was read from, each with where its command ended, for the terminal
+    /// to delete.
+    pub(crate) spent: Vec<(usize, std::path::PathBuf)>,
     pub(crate) asked: Vec<Asked>,
     pub(crate) resume: Vec<Resumed>,
 }
@@ -142,6 +148,7 @@ impl Screen {
             program: ProgramRecords::default(),
             program_reports: 0,
             ground: Ground::default(),
+            graphics: Graphics::default(),
         };
         screen.forget_sent();
         screen
@@ -151,20 +158,37 @@ impl Screen {
         let mut replies = String::new();
         let mut asked = Vec::new();
         let mut resume = Vec::new();
+        let mut drawn = Vec::new();
+        let mut spent = Vec::new();
         self.ground.advance(bytes);
         let mut rest = bytes;
         while !rest.is_empty() {
             let piece = &rest[..rest.len().min(PIECE)];
+            let piece = &piece[..self.graphics.peek(piece).unwrap_or(piece.len())];
             let n = self.scan.advance_until_terminated(&mut self.found, piece);
             self.processor.advance(&mut self.term, &piece[..n]);
+            let command = self.graphics.advance(&piece[..n]);
             rest = &rest[n..];
-            let found = self.found.take();
+            let mut found = self.found.take();
             let end = bytes.len() - rest.len();
+            if let Some(body) = command {
+                let outcome = self.graphics.command(&body);
+                graphics::erase(&mut self.term, &outcome.erase);
+                if let Some(placement) = outcome.place {
+                    graphics::place(&mut self.term, placement);
+                }
+                drawn.extend(outcome.changes);
+                spent.extend(outcome.spent.map(|path| (end, path)));
+                found.asks.extend(outcome.reply.map(answer::Ask::Graphics));
+            }
             for ask in &found.asks {
                 let start = replies.len();
                 replies.push_str(&answer::answer(&self.term, ask));
                 asked.push(Asked {
-                    span: span(bytes, end),
+                    span: match ask {
+                        answer::Ask::Graphics(_) => apc_span(bytes, end),
+                        _ => span(bytes, end),
+                    },
                     end,
                     program: *ask == answer::Ask::Program,
                     reply: start..replies.len(),
@@ -184,6 +208,8 @@ impl Screen {
         }
         Feed {
             replies: replies.into_bytes(),
+            graphics: drawn,
+            spent,
             asked,
             resume,
         }
@@ -513,6 +539,13 @@ impl Screen {
 /// A query has no ESC inside it but its own introducer and an `ST` terminator, since an ESC
 /// anywhere else would have ended it before it was dispatched. `vte` dispatches an OSC at the
 /// `ST`'s ESC, so its `\\` is still to come.
+/// A graphics command's payload is base64, so its only escapes are its own two.
+fn apc_span(bytes: &[u8], end: usize) -> Option<std::ops::Range<usize>> {
+    let head = end.checked_sub(2)?;
+    let start = bytes[..head].iter().rposition(|&b| b == 0x1b)?;
+    bytes[start..].starts_with(b"\x1b_G").then_some(start..end)
+}
+
 fn span(bytes: &[u8], end: usize) -> Option<std::ops::Range<usize>> {
     let (body, stop) = match bytes[..end].strip_suffix(b"\x1b") {
         Some(body) if bytes.get(end) == Some(&b'\\') => (body, end + 1),

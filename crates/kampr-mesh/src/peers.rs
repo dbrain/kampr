@@ -146,6 +146,7 @@ pub struct AttHeader {
     pub name: Option<String>,
     pub bytes: Option<u64>,
     pub total: Option<u64>,
+    pub cells: Option<(u16, u16)>,
 }
 
 /// The slice of a file a hub asks a peer for: `start` and an inclusive `end`, as HTTP has it.
@@ -1223,6 +1224,7 @@ impl PeerLink {
                 name: message["name"].as_str().map(str::to_string),
                 bytes: message["bytes"].as_u64(),
                 total: message["total"].as_u64(),
+                cells: cells(&message["cells"]),
             }),
             "att.chunk" => match message["b64"]
                 .as_str()
@@ -1790,6 +1792,17 @@ impl RemoteWatcher {
         self.ready = true;
         Some(shadow.full())
     }
+}
+
+/// A terminal picture's box on `att.open`, `[cols, rows]` (docs/32).
+fn cells(value: &Value) -> Option<(u16, u16)> {
+    let [cols, rows] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    Some((
+        u16::try_from(cols.as_u64()?).ok()?,
+        u16::try_from(rows.as_u64()?).ok()?,
+    ))
 }
 
 #[cfg(test)]

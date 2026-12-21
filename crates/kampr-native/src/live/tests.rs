@@ -36,6 +36,7 @@ impl Kept {
     fn live(&self, keepers: KeeperWatch) -> Arc<Live> {
         Live::start_watching(
             self.dir.clone(),
+            self.dir.path().join("graphics"),
             self.told.clone(),
             None,
             None,

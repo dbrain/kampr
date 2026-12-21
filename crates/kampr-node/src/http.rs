@@ -820,6 +820,12 @@ async fn serve_attachment(
         }
         return attach::serve_path(source, &node.config.journal_home(), span).await;
     }
+    if let Some(kampr_journal::Source::Graphic(image)) = source {
+        if node.resolve(&pane).is_none() {
+            return attach::relay(&node.peers, &pane, &id, None).await;
+        }
+        return attach::serve_graphic(node, pane, image).await;
+    }
     // **Deliberately not a path form.** A `paste` id names a file inside this node's own pastes
     // directory or it names nothing at all, and `serve_paste` proves that before it reads a byte —
     // so it carries the *record* gate rather than the typing one, and the device that may only

@@ -118,6 +118,7 @@ impl App {
         self.settle_pairing();
         self.follow_route();
         self.tick_docker();
+        self.graphics.begin();
         let area = frame.area();
         let t = self.options.theme;
         self.layout.narrow = area.width < sidebar::BESIDE;
@@ -195,6 +196,12 @@ impl App {
         if let Some(invite) = self.invite.as_mut() {
             invite.render(frame.buffer_mut(), area, &t);
         }
+        if self.graphics.end() {
+            self.images.clear();
+            self.graphics.clear();
+            self.wipe = true;
+        }
+        let _ = self.graphics.flush(&mut std::io::stdout().lock());
         self.layout = layout;
     }
 
@@ -521,6 +528,17 @@ impl App {
                 selected,
             }
             .render(placement.history, frame.buffer_mut());
+            self.graphics.draw(
+                frame.buffer_mut(),
+                &mut self.images,
+                pane,
+                &ring[placement.skip_history as usize..],
+                Pan {
+                    col: placement.pan.col,
+                    row: 0,
+                },
+                placement.history,
+            );
         }
         if placement.grid.height > 0 {
             Grid {
@@ -534,6 +552,17 @@ impl App {
                 selected,
             }
             .render(placement.grid, frame.buffer_mut());
+            self.graphics.draw(
+                frame.buffer_mut(),
+                &mut self.images,
+                pane,
+                held.rows(),
+                Pan {
+                    col: placement.pan.col,
+                    row: placement.skip_grid,
+                },
+                placement.grid,
+            );
         }
         // The caret belongs to the live viewport; scrolled into the ring there is nothing for it
         // to sit on, and a caret drawn over history is a lie about where typing lands.

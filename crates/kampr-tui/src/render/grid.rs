@@ -1,5 +1,6 @@
 use crate::render::fit::Pan;
 use crate::theme::Theme;
+use kampr_core::placeholder::BASE;
 use kampr_core::wire::Cursor;
 use kampr_term::Cell;
 use std::borrow::Cow;
@@ -21,6 +22,9 @@ const TAIL: char = '\0';
 /// allocated for each one, 6000 per frame on a 150x40 grid, and text shaping is already the whole
 /// cost of a frame (#58-#62). The marked path owns, and is rare by construction (#223).
 pub fn text<'a>(cell: &'a Cell, scratch: &'a mut [u8; 4]) -> Cow<'a, str> {
+    if cell.ch == kampr_core::placeholder::BASE {
+        return Cow::Borrowed(" ");
+    }
     match &cell.marks {
         Some(marks) => {
             let mut s = String::with_capacity(cell.ch.len_utf8() + marks.len());
@@ -81,9 +85,10 @@ impl Widget for Grid<'_> {
                 if self.selected.is_some_and(|s| s.covers(src as u16, surface_row)) {
                     style = style.bg(self.theme.accent_soft);
                 }
-                if cell.ch == TAIL {
+                if cell.ch == TAIL || cell.ch == BASE {
                     // A pan that lands on a tail has cut a wide glyph in half; its lead is off
-                    // screen, so there is nothing honest to draw in the column it left behind.
+                    // screen, so there is nothing honest to draw in the column it left behind. A
+                    // picture's placeholder is blank until crate::graphics has the picture.
                     slot.set_char(' ').set_style(style);
                     src += 1;
                     x += 1;

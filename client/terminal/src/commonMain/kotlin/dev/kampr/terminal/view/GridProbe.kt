@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import dev.kampr.shared.model.BLANK
 import dev.kampr.shared.model.TAIL
 import dev.kampr.terminal.render.GridPoint
+import dev.kampr.terminal.render.Placeholders
 import dev.kampr.terminal.render.SurfaceRows
 import kotlin.math.floor
 
@@ -54,7 +55,7 @@ fun wordAt(rows: SurfaceRows, point: GridPoint): Pair<Int, Int> {
     if (!rows.into(row, glyphs, styles)) return point.col to point.col
     var col = point.col
     if (glyphs[col] == TAIL && col > 0) col -= 1
-    fun isWord(c: Int): Boolean = c != BLANK && !c.toChar().isWhitespace()
+    fun isWord(c: Int): Boolean = c != BLANK && c != Placeholders.BASE && !c.toChar().isWhitespace()
     if (!isWord(glyphs[col])) return col to col
     var start = col
     while (start > 0 && isWord(glyphs[start - 1])) start--

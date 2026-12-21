@@ -217,8 +217,11 @@ fn a_version_one_checkpoint_is_still_read_as_one_root_record() {
     ZlibDecoder::new(&current[b"kampr-screen\n".len()..])
         .read_to_end(&mut body)
         .unwrap();
-    let tail = postcard::to_stdvec(&(0u64, Vec::<u8>::new())).unwrap();
-    assert!(body.ends_with(&tail), "the tail is the last two bytes");
+    let tail = postcard::to_stdvec(&(0u64, Vec::<u8>::new(), Vec::<u8>::new())).unwrap();
+    assert!(
+        body.ends_with(&tail),
+        "the tail and no pictures are the last three bytes"
+    );
     body.truncate(body.len() - tail.len());
     assert_eq!(body[0], 2, "the version leads");
     body[0] = 1;

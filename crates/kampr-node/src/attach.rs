@@ -155,7 +155,32 @@ fn composed(source: &Source, home: &Path) -> Result<Fetched, JournalError> {
         Source::Names { base, query } => {
             json(&crate::names::search(&base.absolute(home)?, query).ok_or_else(refused)?)
         }
-        Source::File(_) | Source::Zip(_) | Source::Record(_) | Source::Paste(_) => Err(refused()),
+        Source::File(_) | Source::Zip(_) | Source::Record(_) | Source::Paste(_) | Source::Graphic(_) => {
+            Err(refused())
+        }
+    }
+}
+
+/// A picture a program in a Kampr session drew (docs/32). It is what the pane shows, so it carries
+/// the gate the pane does: whoever may look at the terminal may look at it.
+pub fn open_graphic(node: &crate::state::Node, pane: &str, image: u32) -> Result<Served, Refused> {
+    let (session, local) = node.resolve(pane).ok_or(Refused::Missing)?;
+    let (png, cells) = session
+        .native
+        .as_ref()
+        .and_then(|native| native.graphic(&local, image))
+        .ok_or(Refused::Missing)?;
+    Ok(Served::picture(png, cells))
+}
+
+pub async fn serve_graphic(node: std::sync::Arc<crate::state::Node>, pane: String, image: u32) -> Response {
+    match tokio::task::spawn_blocking(move || open_graphic(&node, &pane, image)).await {
+        Ok(Ok(served)) => answer(served).await,
+        Ok(Err(why)) => refused(why),
+        Err(_) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the attachment could not be read",
+        ),
     }
 }
 
@@ -326,6 +351,9 @@ fn response(served: Served, prefix: &[u8], first: Vec<u8>) -> Response {
     let mut headers = headers(&claim, if served.slice.is_some() { &[] } else { prefix });
     if served.ranges {
         headers.push((ACCEPT_RANGES, "bytes".to_string()));
+    }
+    if let Some((cols, rows)) = served.cells {
+        headers.push((HeaderName::from_static("x-kampr-cells"), format!("{cols}x{rows}")));
     }
     let status = match served.slice {
         Some(Slice { start, end, total }) => {
@@ -513,6 +541,7 @@ pub async fn relay(peers: &Peers, pane: &str, id: &str, span: Option<Span>) -> R
         length: header.bytes,
         slice,
         ranges,
+        cells: header.cells,
         body: Box::pin(rest),
     };
     response(served, &first.clone(), first)

@@ -310,6 +310,7 @@ fun TerminalView(
     val renderer = remember(cache) { GridRenderer(cache, ModeSelector()) }
     val styles = remember(palette) { ResolvedStyles(palette) }
     val rows = remember(pane) { SurfaceRows(pane) }
+    ServePictures(pane, io)
     val guard = remember(pane, io, session) { SubmitGuard(pane, io, session.confirm) }
     val sink = remember(pane.id, io, session, guard) {
         InputSink(pane.id, io, session.latches, guard, session.keyTrace) { session.echo.typed(it, pane.cursor, pane.cells.cols) }
@@ -1075,6 +1076,7 @@ fun TerminalView(
                     .drawBehind {
                         session.paints++
                         pane.gridRevision
+                        pane.pictures.revision
                         styles.sync(pane.styles)
                         val caret = session.echo.caret(pane.cursor)
                         renderer.draw(
@@ -1092,6 +1094,7 @@ fun TerminalView(
                             selectionWash = palette.selectionWash,
                             linkInk = palette.linkInk,
                             echo = session.echo,
+                            pictures = pane.pictures,
                         )
                         if (review.active) {
                             val top = geometry.originY + review.row * metrics.height

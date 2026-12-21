@@ -67,6 +67,9 @@ pub struct NativeConfig {
     pub read_only: bool,
     /// Without them no Claude is recorded for resuming by id.
     pub markers: Option<Markers>,
+    /// Where each session's pictures go, a directory per session (docs/32); `None` keeps them in
+    /// the session's own directory, which is RAM wherever the root is a tmpfs.
+    pub pictures: Option<PathBuf>,
 }
 
 impl NativeConfig {
@@ -92,6 +95,7 @@ impl NativeConfig {
             archive: None,
             read_only: false,
             markers: None,
+            pictures: None,
         })
     }
 }
@@ -577,6 +581,12 @@ impl NativeProvider {
         session.path().join("spec.json").is_file().then_some(session)
     }
 
+    /// A picture a program in this session drew, and its box in cells (docs/32).
+    pub fn graphic(&self, pane: &str, image: u32) -> Option<(Vec<u8>, (u16, u16))> {
+        let session = self.session(pane)?;
+        crate::graphics::store::read(&self.inner.pictures(session.id()), image)
+    }
+
     /// The keeper's child and everything below it, because a harness started from a shell is a
     /// grandchild and the marker is keyed on its pid, not the shell's.
     pub fn pane_processes(&self, pane: &str) -> Vec<PaneProcess> {
@@ -613,7 +623,10 @@ impl NativeProvider {
             return Ok(None);
         };
         let live = self.live(pane)?;
-        let view = self.inner.views.get(live.dir.id(), cols);
+        let view = self
+            .inner
+            .views
+            .get(live.dir.id(), cols, live.pictures().to_path_buf());
         Ok(Some((live, view)))
     }
 
@@ -656,8 +669,10 @@ impl Inner {
         }
         let live = lives.entry(session.id().to_string()).or_insert_with(|| {
             let token = self.tokens.lock().unwrap().remove(session.id());
+            let pictures = self.pictures(session.id());
             Live::start(
                 session,
+                pictures,
                 self.topology.clone(),
                 self.config.resume.clone(),
                 token,
@@ -776,8 +791,18 @@ impl Inner {
             .unwrap()
             .remove(&format!("{PREFIX}{}", session.id()));
         remove_settled(session.path()).with_context(|| format!("removing {}", session.path().display()))?;
+        if self.config.pictures.is_some() {
+            let _ = std::fs::remove_dir_all(self.pictures(session.id()));
+        }
         self.bump();
         Ok(())
+    }
+
+    fn pictures(&self, session: &str) -> PathBuf {
+        match &self.config.pictures {
+            Some(dir) => dir.join(session),
+            None => self.config.root.join(session).join(crate::graphics::store::DIR),
+        }
     }
 
     /// An ended session leaves the herd at once, as a herdr pane is gone when its shell exits,
@@ -816,6 +841,14 @@ impl Inner {
         for session in kampr_keep::orphans(&self.config.root, ORPHANED).unwrap_or_default() {
             if let Err(e) = remove_settled(session.path()) {
                 tracing::warn!(session = session.id(), error = %e, "cannot remove what is left of a session");
+            }
+        }
+        let Some(pictures) = &self.config.pictures else {
+            return;
+        };
+        for entry in std::fs::read_dir(pictures).into_iter().flatten().flatten() {
+            if !self.config.root.join(entry.file_name()).exists() {
+                let _ = std::fs::remove_dir_all(entry.path());
             }
         }
     }

@@ -193,12 +193,13 @@ impl Screen {
     /// The state as bytes [`Self::from_checkpoint`] rebuilds exactly, or `None` while the parser
     /// is inside a sequence, whose half could not be carried.
     pub fn checkpoint(&mut self) -> Option<Vec<u8>> {
-        if !self.ground.idle() {
+        if !self.ground.idle() || !self.graphics.idle() {
             return None;
         }
         let saved = self.save();
         let mut body = postcard::to_stdvec(&saved).ok()?;
         body.extend(postcard::to_stdvec(&program::Tail::of(self)).ok()?);
+        body.extend(postcard::to_stdvec(&self.graphics.saved()).ok()?);
         let mut out = ZlibEncoder::new(MAGIC.to_vec(), Compression::fast());
         out.write_all(&body).ok()?;
         out.finish().ok()
@@ -215,9 +216,14 @@ impl Screen {
         if !valid(&saved) {
             return None;
         }
-        let tail = program::Tail::read(saved.version, rest)?;
+        let (tail, rest) = program::Tail::read(saved.version, rest)?;
+        // Absent from a checkpoint older than docs/32, which kept no pictures.
+        let kept = postcard::from_bytes(rest).unwrap_or_default();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            load(saved, tail, scrollback_rows)
+            load(saved, tail, scrollback_rows).map(|mut screen| {
+                screen.graphics.restore(kept);
+                screen
+            })
         }))
         .ok()
         .flatten()

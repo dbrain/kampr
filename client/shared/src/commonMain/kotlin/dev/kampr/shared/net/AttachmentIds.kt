@@ -20,6 +20,7 @@ private const val UNSTAGED = "unstaged"
 private const val ZIP = "zip"
 private const val FIND = "find"
 private const val NAMES = "names"
+private const val GRAPHIC = "img"
 
 // The node's own ceiling on an id, applied here as well so a path that could never resolve is
 // never offered as though it could.
@@ -51,6 +52,9 @@ fun commitAttachmentId(repo: String, sha: String): String = mint(COMMIT, repo, s
 fun findAttachmentId(base: String, tail: String): String = mint(FIND, base, tail)
 
 fun namesAttachmentId(base: String, query: String): String = mint(NAMES, base, query)
+
+// A kitty image id is a u32 on the node, so the top bit travels as part of the number.
+fun graphicAttachmentId(image: Int): String = mint(GRAPHIC, image.toUInt().toString())
 
 // The path an id this client minted names, which is how the file viewer asks for the diff beside
 // the file without being handed the path twice. A record id — five fields, minted by a node —

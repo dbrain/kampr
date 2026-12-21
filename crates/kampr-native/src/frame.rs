@@ -401,7 +401,10 @@ pub(crate) fn styled_row(row: &[Cell], links: &Links) -> String {
 pub(crate) fn plain_row(row: &[Cell]) -> String {
     let mut text = String::with_capacity(row.len());
     for cell in row.iter().filter(|c| !c.is_tail()) {
-        cell.push_cluster(&mut text);
+        match cell.ch {
+            kampr_core::placeholder::BASE => text.push(' '),
+            _ => cell.push_cluster(&mut text),
+        }
     }
     text.trim_end().to_string()
 }

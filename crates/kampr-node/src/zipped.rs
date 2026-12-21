@@ -53,6 +53,7 @@ pub fn serve(dir: &Path) -> Result<Served, Refused> {
         length: None,
         slice: None,
         ranges: false,
+        cells: None,
         body: Box::pin(body),
     })
 }

@@ -8,6 +8,7 @@ use kampr_core::provider::{AgentStatus, PaneEvent};
 use kampr_core::push::{PaneChanges, Pulse};
 use kampr_keep::{Replay, SessionDir, SizedReader};
 use std::os::fd::OwnedFd;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -43,6 +44,8 @@ const ECHO: Duration = Duration::from_millis(300);
 
 pub(crate) struct Live {
     pub dir: SessionDir,
+    /// Where this session's pictures are kept (docs/32), outside the RAM its directory may be.
+    pictures: PathBuf,
     state: Mutex<State>,
     resized: Condvar,
     events: broadcast::Sender<PaneEvent>,
@@ -142,16 +145,26 @@ pub(crate) struct Joined {
 impl Live {
     pub fn start(
         dir: SessionDir,
+        pictures: PathBuf,
         topology: watch::Sender<u64>,
         resume: Option<Resume>,
         token: Option<kampr_core::resume::Token>,
         closing: Arc<AtomicBool>,
     ) -> Arc<Self> {
-        Self::start_watching(dir, topology, resume, token, closing, KeeperWatch::default())
+        Self::start_watching(
+            dir,
+            pictures,
+            topology,
+            resume,
+            token,
+            closing,
+            KeeperWatch::default(),
+        )
     }
 
     fn start_watching(
         dir: SessionDir,
+        pictures: PathBuf,
         topology: watch::Sender<u64>,
         resume: Option<Resume>,
         token: Option<kampr_core::resume::Token>,
@@ -165,6 +178,7 @@ impl Live {
         let intake = Intake::open(resume.as_ref(), &dir, token, &closing);
         let live = Arc::new(Self {
             dir,
+            pictures,
             state: Mutex::new(State {
                 screen: Screen::new(cols, rows, SCROLLBACK_ROWS),
                 offset: 0,
@@ -685,6 +699,7 @@ impl Live {
                     if split > 0 {
                         let mut state = self.state.lock().unwrap();
                         let fed = state.screen.feed(&buf[..split]);
+                        self.keep(&fed);
                         state.offset = from + split as u64;
                         drop(state);
                         self.resumed(from, &fed, true);
@@ -843,6 +858,7 @@ impl Live {
         let (fed, moved) = {
             let mut state = self.state.lock().unwrap();
             let fed = state.screen.feed(bytes);
+            self.keep(&fed);
             state.offset = at + bytes.len() as u64;
             // A diff costs the whole screen, a parse only the bytes. Nobody following loses
             // nothing: `join` takes the diff that catches `sent` up before it subscribes.
@@ -879,6 +895,7 @@ impl Live {
             activity.settle = Some(now + WORKING);
         }
         self.resumed(at, &fed, false);
+        self.spend(at, &fed);
         let replies = self.ours(at, &fed);
         if !replies.is_empty()
             && let Err(e) = self.write_master(&replies)
@@ -891,6 +908,34 @@ impl Live {
         self.tick();
         // The clock this wakes also takes up the output window's new end.
         self.look_by(Instant::now() + LOOK);
+    }
+
+    /// Before any frame that shows the cells, so a client that fetches the picture they name finds it.
+    pub(crate) fn pictures(&self) -> &std::path::Path {
+        &self.pictures
+    }
+
+    fn keep(&self, fed: &Feed) {
+        if !fed.graphics.is_empty()
+            && let Err(e) = crate::graphics::store::apply(&self.pictures, &fed.graphics)
+        {
+            tracing::debug!(session = %self.dir.id(), error = %e, "keeping a picture");
+        }
+    }
+
+    /// kitty has the terminal delete what it read, and a hosting terminal reads it too: deleting
+    /// it here would leave that one nothing. A replay never deletes; the file was the program's
+    /// then.
+    fn spend(&self, at: u64, fed: &Feed) {
+        if fed.spent.is_empty() {
+            return;
+        }
+        let hosts = self.dir.hosts_settled().unwrap_or_else(|_| self.dir.hosts());
+        for (end, path) in &fed.spent {
+            if !hosts.iter().any(|h| h.covers(at + *end as u64)) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     /// A hosting terminal answers for itself, `OSC 7501` through `kampr attach`, every query that

@@ -32,9 +32,10 @@ impl Tail {
         }
     }
 
-    pub(super) fn read(version: u32, bytes: &[u8]) -> Option<Self> {
+    /// The tail and the bytes after it.
+    pub(super) fn read(version: u32, bytes: &[u8]) -> Option<(Self, &[u8])> {
         if version == 1 {
-            let old: RootOnly = postcard::from_bytes(bytes).ok()?;
+            let (old, rest): (RootOnly, _) = postcard::take_from_bytes(bytes).ok()?;
             let records = match old.program {
                 None => Vec::new(),
                 Some((state, kind, msg)) => vec![ProgramRecord {
@@ -52,12 +53,15 @@ impl Tail {
                     msg,
                 }],
             };
-            return Some(Self {
-                reports: old.reports,
-                records,
-            });
+            return Some((
+                Self {
+                    reports: old.reports,
+                    records,
+                },
+                rest,
+            ));
         }
-        postcard::from_bytes(bytes).ok()
+        postcard::take_from_bytes(bytes).ok()
     }
 
     pub(super) fn put(self, screen: &mut Screen) -> Option<()> {

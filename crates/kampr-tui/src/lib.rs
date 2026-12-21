@@ -14,6 +14,7 @@ pub mod docker;
 pub mod field;
 pub mod filter;
 mod find;
+pub mod graphics;
 pub mod headless;
 pub mod host;
 pub mod image;
@@ -234,6 +235,7 @@ async fn drive(
         app.reflow_views();
         fit(&mut app, tty);
         if app.quitting() {
+            app.release_graphics();
             return Ok(app.switching());
         }
         tokio::select! {

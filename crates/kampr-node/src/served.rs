@@ -30,6 +30,8 @@ pub struct Served {
     pub slice: Option<Slice>,
     /// Whether a `Range` would have been honoured, which is what `Accept-Ranges` says.
     pub ranges: bool,
+    /// A terminal picture's box, columns by rows, which a client needs to cut it into cells.
+    pub cells: Option<(u16, u16)>,
     pub body: Chunks,
 }
 
@@ -106,7 +108,20 @@ impl Served {
             length,
             slice: None,
             ranges: false,
+            cells: None,
             body: Box::pin(body),
+        }
+    }
+
+    pub fn picture(png: Vec<u8>, cells: (u16, u16)) -> Self {
+        Self {
+            cells: Some(cells),
+            ..Self::whole(Fetched {
+                kind: kampr_journal::attach::IMAGE.to_string(),
+                mime: Some("image/png".to_string()),
+                name: None,
+                data: png,
+            })
         }
     }
 
@@ -173,6 +188,7 @@ impl Served {
             length: Some(length),
             slice,
             ranges: true,
+            cells: None,
             body: Box::pin(body),
         })
     }

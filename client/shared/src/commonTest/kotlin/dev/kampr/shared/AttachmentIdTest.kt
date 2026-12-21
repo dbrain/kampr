@@ -4,6 +4,7 @@ import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.net.diffAttachmentId
 import dev.kampr.shared.net.fileAttachmentId
 import dev.kampr.shared.net.filePathOf
+import dev.kampr.shared.net.graphicAttachmentId
 import dev.kampr.shared.net.lsAttachmentId
 import dev.kampr.shared.net.pathOfAttachmentId
 import dev.kampr.shared.net.repoAttachmentId
@@ -88,6 +89,15 @@ class AttachmentIdTest {
         assertNull(pathOfAttachmentId(repoAttachmentId("~/dev")))
         assertNull(pathOfAttachmentId(showAttachmentId("~/dev/a.kt", "HEAD")))
         assertNull(pathOfAttachmentId(commitAttachmentId("~/dev", "abcd")))
+    }
+
+    // `kampr_journal::Source::Graphic`: the id is unsigned on the node, so one past i32 travels as such.
+    @Test
+    fun aTerminalPictureIsNamedByItsImageIdAlone() {
+        assertEquals("aW1nHzc3NjMzNjg", graphicAttachmentId(7_763_368))
+        assertEquals("img\u001F50397699", unmint(graphicAttachmentId(0x0301_0203)))
+        assertEquals("img\u001F4294967295", unmint(graphicAttachmentId(-1)))
+        assertNull(pathOfAttachmentId(graphicAttachmentId(7)))
     }
 
     private fun unmint(id: String): String = Base64.UrlSafe.decode(id + "=".repeat((4 - id.length % 4) % 4)).decodeToString()

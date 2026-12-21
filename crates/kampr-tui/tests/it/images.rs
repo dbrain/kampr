@@ -15,13 +15,13 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const PANE: &str = "01JNODE/w3:p2";
+pub(super) const PANE: &str = "01JNODE/w3:p2";
 const ID: &str = "att-7f3";
-const KITTY: Caps = Caps {
+pub(super) const KITTY: Caps = Caps {
     kitty_graphics: true,
     sixel: false,
 };
-const SIXEL: Caps = Caps {
+pub(super) const SIXEL: Caps = Caps {
     kitty_graphics: false,
     sixel: true,
 };
@@ -31,8 +31,9 @@ struct Seen {
     authorization: Option<String>,
 }
 
-struct Reply {
+pub(super) struct Reply {
     status: u16,
+    cells: Option<(u16, u16)>,
     mime: Option<String>,
     body: Vec<u8>,
     /// The `Content-Length` this node claims. `None` frames the body chunked instead, which is
@@ -41,9 +42,10 @@ struct Reply {
 }
 
 impl Reply {
-    fn ok(mime: &str, body: Vec<u8>) -> Self {
+    pub(super) fn ok(mime: &str, body: Vec<u8>) -> Self {
         Self {
             status: 200,
+            cells: None,
             mime: Some(mime.into()),
             announce: Some(body.len() as u64),
             body,
@@ -66,10 +68,18 @@ impl Reply {
         }
     }
 
-    fn refused(status: u16, message: &str) -> Self {
+    pub(super) fn with_cells(self, cols: u16, rows: u16) -> Self {
+        Self {
+            cells: Some((cols, rows)),
+            ..self
+        }
+    }
+
+    pub(super) fn refused(status: u16, message: &str) -> Self {
         let body = format!("{{\"error\":\"{message}\"}}").into_bytes();
         Self {
             status,
+            cells: None,
             mime: Some("application/json".into()),
             announce: Some(body.len() as u64),
             body,
@@ -79,13 +89,13 @@ impl Reply {
 
 /// A node that answers `/api/attachment` and remembers the request line exactly as it arrived —
 /// which is the only place the pane's unescaped slash can be observed.
-struct Node {
+pub(super) struct Node {
     origin: String,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Node {
-    async fn start(route: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
+    pub(super) async fn start(route: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let origin = format!("http://{}", listener.local_addr().expect("an address"));
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
@@ -121,6 +131,9 @@ impl Node {
                     if let Some(mime) = &reply.mime {
                         out.extend_from_slice(format!("Content-Type: {mime}\r\n").as_bytes());
                     }
+                    if let Some((cols, rows)) = reply.cells {
+                        out.extend_from_slice(format!("X-Kampr-Cells: {cols}x{rows}\r\n").as_bytes());
+                    }
                     match reply.announce {
                         Some(bytes) => {
                             out.extend_from_slice(format!("Content-Length: {bytes}\r\n\r\n").as_bytes());
@@ -155,11 +168,11 @@ impl Node {
         }
     }
 
-    fn images(&self, caps: Caps, host: Option<&str>) -> Images {
+    pub(super) fn images(&self, caps: Caps, host: Option<&str>) -> Images {
         Images::with(&self.session(), host, caps, Some((10, 20)))
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(super) fn asked(&self) -> Vec<String> {
         self.seen
             .lock()
             .expect("the log")
@@ -187,11 +200,11 @@ fn att(kind: &str) -> Attachment {
     }
 }
 
-fn bitmap(width: u32, height: u32, colour: [u8; 4]) -> DynamicImage {
+pub(super) fn bitmap(width: u32, height: u32, colour: [u8; 4]) -> DynamicImage {
     DynamicImage::ImageRgba8(RgbaImage::from_pixel(width, height, image::Rgba(colour)))
 }
 
-fn png(source: &DynamicImage) -> Vec<u8> {
+pub(super) fn png(source: &DynamicImage) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     source.write_to(&mut out, image::ImageFormat::Png).expect("a png");
     out.into_inner()

@@ -82,6 +82,7 @@ enum Landing {
     Bytes {
         data: Vec<u8>,
         mime: Option<String>,
+        cells: Option<(u16, u16)>,
     },
     /// Every refusal but the ceiling, which is the one answer the route gives on purpose.
     Gone,
@@ -183,6 +184,50 @@ impl Images {
 
     pub fn protocol(&self) -> Protocol {
         self.protocol
+    }
+
+    pub fn cell(&self) -> (u16, u16) {
+        self.cell
+    }
+
+    /// The box `X-Kampr-Cells` gave a placeholder picture (docs/32), columns by rows.
+    pub fn cells(&self, pane: &str, id: &str) -> Option<(u16, u16)> {
+        match self.at(pane, id).map(|at| &self.slots[at].landing) {
+            Some(Some(Landing::Bytes { cells, .. })) => *cells,
+            _ => None,
+        }
+    }
+
+    /// The bytes as served, when they are a PNG a kitty terminal can be handed as `f=100`.
+    pub fn png(&self, pane: &str, id: &str) -> Option<&[u8]> {
+        let slot = &self.slots[self.at(pane, id)?];
+        (slot.served() == Some("image/png"))
+            .then(|| slot.data())
+            .flatten()
+    }
+
+    pub fn picture(&mut self, pane: &str, id: &str) -> Option<&DynamicImage> {
+        let at = self.at(pane, id)?;
+        if !self.slots[at].inline() {
+            return None;
+        }
+        if self.slots[at].decoded.is_none() {
+            let decoded = image::load_from_memory(self.slots[at].data()?).ok()?;
+            self.slots[at].decoded = Some(decoded);
+            self.decodes += 1;
+        }
+        self.slots[at].decoded.as_ref()
+    }
+
+    /// Asked for and answered with anything but bytes.
+    pub fn gone(&self, pane: &str, id: &str) -> bool {
+        self.at(pane, id)
+            .is_some_and(|at| matches!(self.slots[at].landing, Some(Landing::Gone | Landing::TooLarge)))
+    }
+
+    /// Drop what is held, so the next [`request`](Self::request) asks again.
+    pub fn forget(&mut self, pane: &str, id: &str) {
+        self.slots.retain(|s| s.pane != pane || s.id != id);
     }
 
     /// How many times an attachment has been scaled and re-encoded, and how many times its bytes
@@ -393,24 +438,18 @@ impl Images {
         if self.protocol == Protocol::None || area.width == 0 || area.height == 0 {
             return None;
         }
-        let at = self.at(pane, id)?;
-        if !self.slots[at].inline() {
-            return None;
-        }
-        if self.slots[at].decoded.is_none() {
-            let data = self.slots[at].data()?;
-            self.slots[at].decoded = Some(image::load_from_memory(data).ok()?);
-            self.decodes += 1;
-        }
-        let source = self.slots[at].decoded.as_ref()?;
-        let want = footprint(source, area, self.cell);
+        let cell = self.cell;
+        let source = self.picture(pane, id)?;
+        let want = footprint(source, area, cell);
         if want.0 == 0 || want.1 == 0 {
             return None;
         }
+        let at = self.at(pane, id)?;
         if self.slots[at].encoded.as_ref().is_some_and(|e| e.cells == want) {
             return Some(at);
         }
-        let payload = render(self.protocol, source, want, self.cell)?;
+        let source = self.slots[at].decoded.as_ref()?;
+        let payload = render(self.protocol, source, want, cell)?;
         self.encodes += 1;
         self.slots[at].encoded = Some(Encoded { cells: want, payload });
         self.slots[at].placed = None;
@@ -492,6 +531,12 @@ async fn fetch(http: &reqwest::Client, url: &str, token: &str) -> Landing {
     if response.content_length().is_some_and(|n| n > MAX_BYTES) {
         return Landing::TooLarge;
     }
+    let cells = response
+        .headers()
+        .get("x-kampr-cells")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once('x'))
+        .and_then(|(c, r)| Some((c.trim().parse().ok()?, r.trim().parse().ok()?)));
     let mime = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -514,7 +559,7 @@ async fn fetch(http: &reqwest::Client, url: &str, token: &str) -> Landing {
     // a truncation and the marker text is the honest answer.
     match data.is_empty() {
         true => Landing::Gone,
-        false => Landing::Bytes { data, mime },
+        false => Landing::Bytes { data, mime, cells },
     }
 }
 
@@ -531,7 +576,12 @@ fn footprint(source: &DynamicImage, area: Rect, cell: (u16, u16)) -> (u16, u16) 
     (cols.min(area.width), rows.min(area.height))
 }
 
-fn render(protocol: Protocol, source: &DynamicImage, cells: (u16, u16), cell: (u16, u16)) -> Option<Vec<u8>> {
+pub(crate) fn render(
+    protocol: Protocol,
+    source: &DynamicImage,
+    cells: (u16, u16),
+    cell: (u16, u16),
+) -> Option<Vec<u8>> {
     let pixels = (
         u32::from(cells.0) * u32::from(cell.0.max(1)),
         u32::from(cells.1) * u32::from(cell.1.max(1)),
@@ -542,7 +592,10 @@ fn render(protocol: Protocol, source: &DynamicImage, cells: (u16, u16), cell: (u
     };
     match protocol {
         Protocol::None => None,
-        Protocol::Kitty => Some(kitty(&png(&scaled)?, cells)),
+        Protocol::Kitty => Some(kitty(
+            &format!("a=T,f=100,c={},r={},C=1,q=2", cells.0, cells.1),
+            &png(&scaled)?,
+        )),
         Protocol::Iterm2 => Some(iterm2(&png(&scaled)?, cells)),
         Protocol::Sixel => sixel(&scaled),
     }
@@ -558,7 +611,7 @@ fn png(source: &DynamicImage) -> Option<Vec<u8>> {
 
 /// `f=100` is a PNG the terminal decodes itself; `c`/`r` are the cells it is scaled into and
 /// `C=1` stops it moving the cursor, which would otherwise scroll the whole TUI.
-fn kitty(data: &[u8], cells: (u16, u16)) -> Vec<u8> {
+pub(crate) fn kitty(control: &str, data: &[u8]) -> Vec<u8> {
     let encoded = STANDARD.encode(data);
     let mut out = Vec::with_capacity(encoded.len() + 64);
     let chunks: Vec<&str> = encoded
@@ -570,11 +623,7 @@ fn kitty(data: &[u8], cells: (u16, u16)) -> Vec<u8> {
         let more = u8::from(n + 1 < chunks.len());
         match n {
             0 => {
-                let _ = write!(
-                    out,
-                    "\x1b_Ga=T,f=100,c={},r={},C=1,q=2,m={more};{chunk}\x1b\\",
-                    cells.0, cells.1
-                );
+                let _ = write!(out, "\x1b_G{control},m={more};{chunk}\x1b\\");
             }
             _ => {
                 let _ = write!(out, "\x1b_Gm={more};{chunk}\x1b\\");
@@ -610,10 +659,14 @@ fn sixel(source: &DynamicImage) -> Option<Vec<u8>> {
 /// top left of the rect and put back where the renderer left it.
 fn place(x: u16, y: u16, payload: &[u8]) {
     let mut out = std::io::stdout().lock();
+    placed_at(x, y, payload, &mut out);
+    let _ = out.flush();
+}
+
+pub(crate) fn placed_at(x: u16, y: u16, payload: &[u8], out: &mut impl Write) {
     let _ = write!(out, "\x1b7\x1b[{};{}H", y.saturating_add(1), x.saturating_add(1));
     let _ = out.write_all(payload);
     let _ = out.write_all(b"\x1b8");
-    let _ = out.flush();
 }
 
 /// What the terminal claimed, read out of one batch of answers.

@@ -8,7 +8,7 @@ fn replies(setup: &[u8], query: &[u8]) -> String {
 
 #[test]
 fn terminal_queries_are_answered_as_a_terminal_answers_them() {
-    let version = format!("\x1bP>|kampr {}\x1b\\", env!("CARGO_PKG_VERSION"));
+    let version = format!("\x1bP>|ghostty (kampr {})\x1b\\", env!("CARGO_PKG_VERSION"));
     let cases: &[(&str, &[u8], &[u8], &str)] = &[
         ("DA1, as herdr answers it (#88)", b"", b"\x1b[c", "\x1b[?62;22c"),
         ("DA1 with its parameter", b"", b"\x1b[0c", "\x1b[?62;22c"),
@@ -62,6 +62,19 @@ fn terminal_queries_are_answered_as_a_terminal_answers_them() {
         ),
         ("DECRQM, an ANSI mode", b"", b"\x1b[4$p", "\x1b[4;0$y"),
         ("text area size", b"", b"\x1b[18t", "\x1b[8;24;80t"),
+        (
+            "cell size in pixels, nominal (docs/32)",
+            b"",
+            b"\x1b[16t",
+            "\x1b[6;16;8t",
+        ),
+        ("text area in pixels", b"", b"\x1b[14t", "\x1b[4;384;640t"),
+        (
+            "kitty graphics query, as Claude Code asks it",
+            b"",
+            b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+            "\x1b_Gi=31;OK\x1b\\",
+        ),
         ("DECRQM, autowrap", b"\x1b[?7l", b"\x1b[?7$p", "\x1b[?7;2$y"),
         (
             "DECRQM, focus events",

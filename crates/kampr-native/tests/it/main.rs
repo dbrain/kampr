@@ -5,6 +5,7 @@ mod checkpoint;
 #[cfg(target_os = "linux")]
 mod claude_resume;
 mod desk;
+mod graphics;
 mod history;
 mod job;
 mod layouts;

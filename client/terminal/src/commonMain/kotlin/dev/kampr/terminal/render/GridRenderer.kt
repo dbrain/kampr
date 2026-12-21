@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import dev.kampr.shared.model.BLANK
+import dev.kampr.shared.model.PanePictures
 import dev.kampr.shared.model.TAIL
 import dev.kampr.shared.model.appendGlyph
 import dev.kampr.terminal.input.LocalEcho
@@ -23,6 +24,7 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
     private var styleIds = IntArray(0)
     private var linkIds = IntArray(0)
     private var marks = emptyArray<String>()
+    private var slots = arrayOfNulls<Slot>(0)
     private val builder = StringBuilder(256)
     private var cols = 0
 
@@ -48,6 +50,7 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
         selectionWash: Color,
         linkInk: Color,
         echo: LocalEcho? = null,
+        pictures: PanePictures? = null,
     ) {
         cols = rows.cols
         val total = rows.total
@@ -58,6 +61,7 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
             styleIds = IntArray(cols)
             linkIds = IntArray(cols)
             marks = Array(cols) { "" }
+            slots = arrayOfNulls(cols)
         }
 
         val firstRow = floor(-originY / cellHeight).toInt().coerceIn(0, total)
@@ -71,6 +75,7 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
             if (!rows.into(index, glyphs, styleIds, linkIds, marks)) continue
             val y = originY + index * cellHeight
             paintBackgrounds(scope, styles, firstCol, lastCol, originX, y, cellWidth, cellHeight)
+            paintPictures(scope, styles, pictures, firstCol, lastCol, originX, y, cellWidth, cellHeight)
             selection?.span(index, cols)?.let { span ->
                 // A wash that stops between the halves of a glyph is a selection half a column
                 // out, so an endpoint that lands on a tail takes its lead with it and back.
@@ -110,6 +115,71 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
             if (index in firstRow until lastRow && cursorCol in firstCol until lastCol) {
                 paintCursor(scope, rows, styles, index, cursorCol, originX, originY, cellWidth, cellHeight)
             }
+        }
+    }
+
+    // docs/32: the whole row is read, because a cell with no column mark continues the one to its
+    // left, and every placeholder is blanked so that no pass after this one inks its private-use
+    // base. Probe #61: one drawImage per run of a picture's cells, never one per cell.
+    private fun paintPictures(
+        scope: DrawScope,
+        styles: ResolvedStyles,
+        pictures: PanePictures?,
+        firstCol: Int,
+        lastCol: Int,
+        originX: Float,
+        y: Float,
+        cellWidth: Float,
+        cellHeight: Float,
+    ) {
+        var left: Slot? = null
+        var placed = false
+        for (col in 0 until cols) {
+            if (glyphs[col] != Placeholders.BASE) {
+                slots[col] = null
+                left = null
+                continue
+            }
+            val fg = styles.image[styles.clamp(styleIds[col])]
+            val slot = if (fg == NO_IMAGE) null else Placeholders.read(Placeholders.BASE, marks[col], fg, left)
+            slots[col] = slot
+            left = slot
+            glyphs[col] = BLANK
+            marks[col] = ""
+            styleIds[col] = 0
+            placed = true
+        }
+        if (!placed || pictures == null) return
+        var col = firstCol
+        while (col < lastCol) {
+            val slot = slots[col]
+            if (slot == null) {
+                col++
+                continue
+            }
+            var end = col + 1
+            while (end < lastCol) {
+                val next = slots[end] ?: break
+                if (next.image != slot.image || next.row != slot.row || next.col != slot.col + (end - col)) break
+                end++
+            }
+            val picture = pictures.picture(slot.image)
+            if (picture != null) {
+                pictureSlice(
+                    picture.image.width,
+                    picture.image.height,
+                    picture.cols,
+                    picture.rows,
+                    cellWidth,
+                    cellHeight,
+                    boxX = originX + (col - slot.col) * cellWidth,
+                    boxY = y - slot.row * cellHeight,
+                    row = slot.row,
+                    from = slot.col,
+                    to = slot.col + (end - col),
+                )?.let { scope.drawImage(picture.image, it.src.topLeft, it.src.size, it.dst.topLeft, it.dst.size) }
+            }
+            col = end
         }
     }
 
@@ -374,7 +444,7 @@ class GridRenderer(private val cache: TextCache, private val modes: ModeSelector
         val x = originX + lead * cellWidth
         val y = originY + index * cellHeight
         scope.drawRect(Color(styles.fg[id]), Offset(x, y), Size(cellWidth * span, cellHeight))
-        if (glyphs[lead] == BLANK && marks[lead].isEmpty()) return
+        if ((glyphs[lead] == BLANK && marks[lead].isEmpty()) || glyphs[lead] == Placeholders.BASE) return
         drawCell(scope, lead, styles.fontKey[id], styles.bg[id], x, y, cellWidth, span)
     }
 }

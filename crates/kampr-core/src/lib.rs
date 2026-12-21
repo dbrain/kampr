@@ -21,6 +21,7 @@ pub mod login;
 pub mod modes;
 pub mod naming;
 pub mod paste;
+pub mod placeholder;
 pub mod procfs;
 pub mod program;
 pub mod prompt;

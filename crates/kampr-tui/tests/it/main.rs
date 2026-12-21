@@ -11,6 +11,7 @@ mod docker;
 mod docker_rows;
 mod filters;
 mod fleet;
+mod graphics;
 mod history;
 mod images;
 mod keys;

@@ -798,6 +798,25 @@ about which part is the pane anchors every check below on the wrong pane.
   `caps` — leaving the image marker's text and no button. A client attached to the peer directly
   always gets both.
 
+#### A terminal picture: the `img` form
+
+A program in a Kampr session that draws with kitty's graphics protocol leaves placeholder cells in
+the grid: `x` is `U+10EEEE`, `m` holds the row and column diacritics, and the style's `fg` names
+the image ([docs/32](./32-terminal-images.md)). The picture behind one is fetched here:
+
+```
+id = base64url-no-pad( "img" U+001F <image id in decimal> )
+200  Content-Type: image/png
+     X-Kampr-Cells: 17x8          the placement's box, columns x rows
+```
+
+- **It carries the record gate**, so a read-only device may fetch one: it is what the pane shows.
+- **`404`** is a picture the program freed, one the session never had, and a pane on a node or hub
+  older than this form. A client draws the cells blank and does not ask again until the pane's next
+  `grid.reset`.
+- **Over the mesh** the peer adds `"cells": [17, 8]` to `att.open`, and the hub answers with the same
+  header.
+
 #### A second id form: a path on the node's filesystem
 
 An `att.id` minted by a node names a **record** in a transcript, and that is what stops resolving

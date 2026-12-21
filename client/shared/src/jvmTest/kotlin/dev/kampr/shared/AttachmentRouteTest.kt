@@ -65,6 +65,14 @@ private class NodeWithOneAttachment {
             out.write(ticket)
         } else if (method == "POST") {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        } else if (path.endsWith("/img-7")) {
+            out.write(
+                (
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nX-Kampr-Cells: 17x8\r\nContent-Length: ${PIXELS.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(),
+            )
+            out.write(PIXELS)
         } else if (path.endsWith("/att-7f3")) {
             out.write(
                 (
@@ -103,6 +111,17 @@ class AttachmentRouteTest {
         assertTrue(got is AttachmentBytes.Ok)
         assertEquals(PIXELS.toList(), got.bytes.toList())
         assertEquals("image/png", got.mime)
+    }
+
+    // docs/32: a terminal picture's box rides beside its bytes, and nothing else has one.
+    @Test
+    fun aTerminalPictureComesWithTheCellsItsBoxCovers() = withNode { _, api ->
+        val picture = runBlocking { api.fetch("01JNODE/w3:p2", "img-7") }
+        assertTrue(picture is AttachmentBytes.Ok)
+        assertEquals("17x8", picture.cells)
+        val plain = runBlocking { api.fetch("01JNODE/w3:p2", "att-7f3") }
+        assertTrue(plain is AttachmentBytes.Ok)
+        assertEquals(null, plain.cells)
     }
 
     // The node forgetting an id is the ordinary case — a transcript outlives the bytes it mentions

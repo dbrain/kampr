@@ -1,3 +1,4 @@
+use crate::graphics::CELL;
 use crate::palette;
 use alacritty_terminal::Term;
 use alacritty_terminal::event::EventListener;
@@ -17,6 +18,10 @@ pub(crate) enum Ask {
     PrivateMode(u16),
     AnsiMode(u16),
     TextArea,
+    CellPixels,
+    TextPixels,
+    /// kitty's graphics protocol, answered as it was read (`graphics.rs`).
+    Graphics(String),
     Keyboard,
     Program,
     Colour {
@@ -81,6 +86,8 @@ impl Perform for Scan {
             ([b'?', b'$'], 'p') => self.ask(Ask::PrivateMode(p)),
             ([b'$'], 'p') => self.ask(Ask::AnsiMode(p)),
             ([], 't') if p == 18 => self.ask(Ask::TextArea),
+            ([], 't') if p == 16 => self.ask(Ask::CellPixels),
+            ([], 't') if p == 14 => self.ask(Ask::TextPixels),
             ([b'?'], 'u') => self.ask(Ask::Keyboard),
             ([], 'J') if p == 3 => {
                 self.found.cleared = true;
@@ -167,7 +174,9 @@ pub(crate) fn answer<T: EventListener>(term: &Term<T>, ask: &Ask) -> String {
     match ask {
         Ask::Primary => "\x1b[?62;22c".into(),
         Ask::Secondary => "\x1b[>0;0;0c".into(),
-        Ask::Version => format!("\x1bP>|kampr {}\x1b\\", env!("CARGO_PKG_VERSION")),
+        // Claude Code draws pictures only in a terminal whose name starts `ghostty ` or
+        // `kitty(`, whatever the graphics query says (docs/32).
+        Ask::Version => format!("\x1bP>|ghostty (kampr {})\x1b\\", env!("CARGO_PKG_VERSION")),
         Ask::Status => "\x1b[0n".into(),
         Ask::Cursor => {
             let (row, col) = cursor();
@@ -180,6 +189,13 @@ pub(crate) fn answer<T: EventListener>(term: &Term<T>, ask: &Ask) -> String {
         Ask::PrivateMode(mode) => format!("\x1b[?{mode};{}$y", private_mode(*term.mode(), *mode)),
         Ask::AnsiMode(mode) => format!("\x1b[{mode};0$y"),
         Ask::TextArea => format!("\x1b[8;{};{}t", grid.screen_lines(), grid.columns()),
+        Ask::CellPixels => format!("\x1b[6;{};{}t", CELL.1, CELL.0),
+        Ask::TextPixels => format!(
+            "\x1b[4;{};{}t",
+            grid.screen_lines() as u32 * CELL.1,
+            grid.columns() as u32 * CELL.0
+        ),
+        Ask::Graphics(reply) => reply.clone(),
         Ask::Keyboard => format!("\x1b[?{}u", keyboard_flags(*term.mode())),
         Ask::Program => PROGRAM_ANSWER.into(),
         Ask::Colour { prefix, index, bell } => {

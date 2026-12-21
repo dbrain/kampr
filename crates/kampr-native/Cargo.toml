@@ -11,6 +11,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 flate2.workspace = true
+image.workspace = true
 kampr-core = { path = "../kampr-core" }
 kampr-journal = { path = "../kampr-journal" }
 kampr-keep = { path = "../kampr-keep" }
