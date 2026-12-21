@@ -11,11 +11,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +27,7 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
+import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.SafeArea
@@ -43,13 +41,13 @@ import dev.kampr.shared.wire.Run
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Style
 import dev.kampr.terminal.render.Placeholders
-import dev.kampr.terminal.view.PICTURE_VIEWER
 import dev.kampr.terminal.view.TerminalMiniature
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 // What Claude Code 2.1.353 drew for an attached picture (docs/32): image 7763368 as a 17x8 box,
@@ -195,62 +193,58 @@ private class ClaudeNode(private val answer: AttachmentBytes, override val readO
     override suspend fun attachment(paneId: String, id: String): AttachmentBytes = answer
 }
 
-// A picture is opened where it is shown, in the viewer a file opens in, and the tap that opened it
-// is the client's alone: Claude Code takes clicks, and the same tap reaching it as well would act
-// twice on one press, on a machine the operator is not looking at.
+// A picture opens where a conversation's pictures open, in the files route with its own way back,
+// and the tap that opened it is the client's alone: Claude Code takes clicks, and the same tap
+// reaching it as well would act twice on one press, on a machine the operator is not looking at.
 @OptIn(ExperimentalTestApi::class)
 class OpeningAPictureTest {
-    private fun ComposeUiTest.shown(node: ClaudeNode, pane: PaneState = claudesPicture()): PaneSession {
+    private class Shown(val session: PaneSession, val opened: MutableList<FilesPlace>)
+
+    private fun ComposeUiTest.shown(node: ClaudeNode, pane: PaneState = claudesPicture()): Shown {
         val session = PaneSession(Phone.PANE)
-        gridTerminal(pane, session, node, width = 1000.dp, height = 740.dp, bars = SafeArea.None)
-        waitUntil(timeoutMillis = 5_000) { node.answered(pane) }
-        return session
+        val opened = mutableListOf<FilesPlace>()
+        gridTerminal(pane, session, node, width = 1000.dp, height = 740.dp, bars = SafeArea.None, opened = opened)
+        waitUntil(timeoutMillis = 5_000) { pane.pictures.revision > 0 }
+        return Shown(session, opened)
     }
-
-    private fun ClaudeNode.answered(pane: PaneState) = pane.pictures.revision > 0
-
-    private fun ComposeUiTest.viewerOpen() = onAllNodesWithTag(PICTURE_VIEWER).fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun aTapOnAPictureOpensItAndClaudeIsNotClicked() = runComposeUiTest {
         val node = ClaudeNode(RED)
-        val session = shown(node)
-        tapCell(session, TOP + 2, LEFT + 3)
+        val shown = shown(node)
+        tapCell(shown.session, TOP + 2, LEFT + 3)
         waitForIdle()
-        assertTrue(viewerOpen(), "the picture did not open")
+        val place = assertIs<FilesPlace.Record>(shown.opened.singleOrNull(), "the picture did not open")
+        assertEquals((Phone.PANE to graphicAttachmentId(IMAGE)), place.anchor to place.att.id)
+        assertEquals("image/png", place.att.mime)
         assertEquals(emptyList(), node.typed, "the tap that opened the picture also clicked into Claude")
-        onNodeWithContentDescription("Close the picture").performClick()
-        waitForIdle()
-        assertTrue(!viewerOpen(), "the picture did not close")
-        assertEquals(emptyList(), node.typed, "closing the picture clicked into Claude")
     }
 
     @Test
     fun aTapBesideAPictureStillClicksIntoClaude() = runComposeUiTest {
         val node = ClaudeNode(RED)
-        val session = shown(node)
-        tapCell(session, TOP + 2, LEFT + BOX_COLS + 10)
+        val shown = shown(node)
+        tapCell(shown.session, TOP + 2, LEFT + BOX_COLS + 10)
         waitForIdle()
-        assertTrue(!viewerOpen())
+        assertEquals(emptyList(), shown.opened)
         assertEquals(2, node.typed.size, "a tap beside the picture did not reach Claude: ${node.typed}")
     }
 
     @Test
     fun aBoxWithNoPictureInItIsNotOpened() = runComposeUiTest {
-        val node = ClaudeNode(GONE)
-        val session = shown(node)
-        tapCell(session, TOP + 2, LEFT + 3)
+        val shown = shown(ClaudeNode(GONE))
+        tapCell(shown.session, TOP + 2, LEFT + 3)
         waitForIdle()
-        assertTrue(!viewerOpen(), "an empty box opened a viewer with nothing in it")
+        assertEquals(emptyList(), shown.opened, "an empty box opened a viewer with nothing in it")
     }
 
     @Test
     fun aDeviceThatMayOnlyLookOpensItToo() = runComposeUiTest {
         val node = ClaudeNode(RED, readOnly = true)
-        val session = shown(node)
-        tapCell(session, TOP + 2, LEFT + 3)
+        val shown = shown(node)
+        tapCell(shown.session, TOP + 2, LEFT + 3)
         waitForIdle()
-        assertTrue(viewerOpen())
+        assertEquals(1, shown.opened.size)
         assertEquals(emptyList(), node.typed)
     }
 }

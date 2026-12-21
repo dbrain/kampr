@@ -83,6 +83,7 @@ import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.breakpointOf
 import dev.kampr.shared.ui.filePlace
 import dev.kampr.shared.ui.gestureAction
+import dev.kampr.shared.ui.recordPlace
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.MIN_PANE_COLS
 import dev.kampr.shared.wire.MIN_PANE_ROWS
@@ -342,7 +343,7 @@ fun TerminalView(
     // The same handover as the attach button's, reached by the gesture a desk actually uses. A
     // clipboard with no file on it never gets here, so ctrl+v of ordinary text still goes to the
     // pane the way it always has.
-    val covered = LocalCovered.current || view.sheetOpen || view.menuAt != null || view.picture != null || session.confirm.held != null
+    val covered = LocalCovered.current || view.sheetOpen || view.menuAt != null || session.confirm.held != null
     val dropped = LocalDropArea.current ?: rememberDropArea()
     PastedFiles(!io.readOnly, covered, dropped, io.takesDrops) { picked ->
         session.handover = Handover.Going(handoverName(picked))
@@ -904,7 +905,7 @@ fun TerminalView(
             // twice would act once on a machine the operator is not looking at.
             styles.sync(pane.styles)
             pictureAt(rows, styles, pane.pictures, cell)?.let {
-                view.picture = it
+                openPlace(recordPlace(pane.id, it))
                 return
             }
             val declared = pane.links.getOrNull(logical.linkAt(cell.row, cell.col))
@@ -1061,7 +1062,7 @@ fun TerminalView(
                 // detector consumes the release — so leaving *it* live is what let a tap meant for
                 // the scrim raise the keyboard instead of closing the sheet.
                 .then(
-                    if (view.sheetOpen || view.menuAt != null || view.picture != null || session.confirm.held != null) {
+                    if (view.sheetOpen || view.menuAt != null || session.confirm.held != null) {
                         Modifier
                     } else {
                         Modifier.pointerInput(pane.id) {
@@ -1288,8 +1289,6 @@ fun TerminalView(
                 visibleBottom = stage.contentBottom,
             )
         }
-
-        view.picture?.let { PictureViewer(it) { view.picture = null } }
 
         view.menuAt?.let { at ->
             GridMenu(

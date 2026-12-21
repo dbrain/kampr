@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.files.FilesBar
+import dev.kampr.conversation.files.ZoomImage
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.LIVE_TURN_ID
 import dev.kampr.shared.net.AttachmentBytes
@@ -26,7 +27,6 @@ import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneView
-import dev.kampr.shared.ui.ZoomImage
 import dev.kampr.shared.util.parseIsoMillis
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.ServerMsg

@@ -1,4 +1,4 @@
-package dev.kampr.shared.ui
+package dev.kampr.conversation.files
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
+import dev.kampr.shared.ui.gestureAction
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min

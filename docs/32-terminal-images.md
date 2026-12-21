@@ -112,8 +112,9 @@ A client that has no picture for an id yet draws the cell blank, never the priva
 
 - **Web, phone, desktop.** `GridRenderer` draws the slice of the picture in place of each
   placeholder run, from a per-pane cache filled by `AttachmentApi`. A `404` is not asked again
-  until the pane's next `grid.reset`. A tap or click on a drawn picture opens it over the pane
-  in the pinch-zoom viewer a file opens in, read-only devices included, and is never also sent to
+  until the pane's next `grid.reset`. A tap or click on a drawn picture opens it where a
+  conversation's pictures open, the files route with its own way back, zoom and download,
+  read-only devices included, and is never also sent to
   the program as a click: Claude Code takes clicks, and one press acting twice would act once on a
   machine nobody is looking at. An empty box (no picture yet, or a `404`) is tapped as any cell is.
 - **`kampr` (the terminal client)** draws only what its own terminal can draw. On a terminal that
