@@ -1,5 +1,6 @@
 package dev.kampr.shared.model
 
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -198,6 +199,7 @@ private val SUB_REFUSALS = setOf("not_found", "unsupported", "session_unavailabl
 
 private val LiveTurn.withdrawn: Boolean get() = text.isEmpty() && tools.isEmpty() && thinking == null
 
+@Stable
 class SubConversation(val handle: String) {
     val turns = mutableStateListOf<Turn>()
 
@@ -344,6 +346,7 @@ fun mergeTurns(into: MutableList<Turn>, page: List<Turn>, unanchored: Unanchored
     into.addAll(at, waiting)
 }
 
+@Stable
 class PaneState(val id: String, val styles: StyleTable) {
     val cells = CellBuffer(80, 24)
     val links = mutableListOf<String>()

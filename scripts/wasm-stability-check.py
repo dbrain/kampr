@@ -25,18 +25,24 @@ with tempfile.NamedTemporaryFile(suffix=".wat") as wat:
     subprocess.run([dis, wasm, "-o", wat.name], check=True)
     lines = open(wat.name, encoding="utf-8").read().split("\n")
 
-getters, lazy, func = set(), {}, None
+# Binaryen 133 quotes a name with a space in it (`$"<init properties X.kt>"`); older ones escape it
+# as `\20`. Matching only one spelling left this check passing on a build it could not read.
+getters, lazy, inits, func = set(), {}, 0, None
 for i, line in enumerate(lines):
-    started = re.match(r"\s*\(func \$(\S+)", line)
+    started = re.match(r'\s*\(func \$(?:"([^"]+)"|(\S+))', line)
     if started:
-        func = started.group(1)
+        func = (started.group(1) or started.group(2)).replace("\\20", " ")
+        inits += "<init properties" in func
         getter = re.match(r"(dev\.kampr\..*\$stable)prop_getter$", func)
         if getter:
             getters.add(getter.group(1))
         continue
     stored = re.search(r"global\.set \$(dev\.kampr\.\S*\$stable)\s*$", line)
-    if stored and func and "<init\\20properties" in func and "(i32.const 0)" not in lines[i + 1]:
+    if stored and func and "<init properties" in func and "(i32.const 0)" not in lines[i + 1]:
         lazy[stored.group(1)] = func
+
+if not inits:
+    sys.exit("found no file initialisers: this wasm-dis names functions in a way this check cannot read")
 
 exposed = sorted(getters & lazy.keys())
 for name in exposed:
