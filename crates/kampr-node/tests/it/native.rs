@@ -1244,6 +1244,56 @@ async fn a_node_restart_rebuilds_the_same_screen_from_the_log() {
 }
 
 #[tokio::test]
+async fn a_pane_watched_before_a_restarted_node_has_found_it_is_watched_once_it_has() {
+    let h = Harness::start().await;
+    let mut client = h.client().await;
+    let id = client
+        .create(&["sh", "-c", "echo still here; exec cat"], json!({}))
+        .await;
+    let left = client
+        .create(&["sh", "-c", "echo not wanted; exec cat"], json!({}))
+        .await;
+    client.watch(&id, false).await;
+    client.shows(&id, "still here").await;
+    drop(client);
+
+    let away = tempfile::Builder::new().prefix("kn").tempdir_in("/tmp").unwrap();
+    let dirs: Vec<_> = [&id, &left]
+        .map(|id| id.rsplit_once("n:").unwrap().1.to_string())
+        .into_iter()
+        .map(|name| (h.root().join(&name), away.path().join(&name)))
+        .collect();
+    h.node.shutdown();
+    for (from, to) in &dirs {
+        std::fs::rename(from, to).unwrap();
+    }
+    let h = h.restart().await;
+    let mut client = h.client().await;
+    for id in [&id, &left] {
+        client.watch(id, false).await;
+        client
+            .until("the refusal", |c| {
+                c.others
+                    .iter()
+                    .any(|v| v["t"] == "error" && v["code"] == "unknown_pane" && v["pane"] == json!(id))
+                    .then_some(())
+            })
+            .await;
+    }
+    client.send(json!({ "t": "unwatch", "pane": left })).await;
+    for (from, to) in &dirs {
+        std::fs::rename(to, from).unwrap();
+    }
+    client.pane(&left, |_| true).await;
+    client.shows(&id, "still here").await;
+    client.pump(Duration::from_millis(500)).await;
+    assert!(
+        client.screen(&left).is_empty(),
+        "a pane the client had left was watched"
+    );
+}
+
+#[tokio::test]
 async fn native_ops_refuse_what_they_cannot_do_and_never_ask_herdr() {
     let h = Harness::start().await;
     let mut client = h.client().await;

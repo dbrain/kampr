@@ -1747,6 +1747,52 @@ async fn a_relayed_pane_a_client_never_stopped_watching_is_watched_again_when_it
     hub.stop();
 }
 
+/// A hub that has just started knows none of its nodes, and a client that outlived it asks for its
+/// pane the moment it is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_watched_before_its_node_is_there_is_watched_once_it_is() {
+    let pane = "01JEARLY/w1:p1";
+    let left = "01JEARLY/w1:p2";
+    for (known, code) in [(false, "unknown_pane"), (true, "node_offline")] {
+        let hub_home = Home::new();
+        let hub = Running::hub(&hub_home, "front").await;
+        let peer_home = Home::new();
+        let mut peer = Scripted::join(&hub, &peer_home, "01JEARLY", "laptop").await;
+        if known {
+            peer.advertise(&[("01JEARLY", "laptop")], &[pane, left]).await;
+            mesh_settles(&hub, 10, |peers| peers.herd().panes.iter().any(|p| p.id == pane)).await;
+        }
+        drop(peer);
+        mesh_settles(&hub, 10, |peers| peers.links().is_empty()).await;
+        if !known {
+            hub.node.peers.forget(&peer_home.identity().public_hex());
+        }
+
+        let mut viewer = hub.connect().await;
+        until(&mut viewer, "hello", 10).await;
+        for id in [pane, left] {
+            send(&mut viewer, json!({ "t": "watch", "pane": id })).await;
+            refusal(&mut viewer, id, code, 10).await;
+        }
+        send(&mut viewer, json!({ "t": "unwatch", "pane": left })).await;
+
+        let mut back = Scripted::dial(&hub, &peer_home, "01JEARLY", "laptop", None).await;
+        back.advertise(&[("01JEARLY", "laptop")], &[pane, left]).await;
+        let asked = back.next_but_ping().await;
+        assert_eq!(
+            (&asked["t"], &asked["pane"]),
+            (&json!("watch"), &json!(pane)),
+            "{code}: {asked}"
+        );
+        let more = back.next_within(Duration::from_secs(2)).await;
+        assert!(
+            more.is_none(),
+            "{code}: watched again, or after it was left: {more:?}"
+        );
+        hub.stop();
+    }
+}
+
 /// A person knows a machine by its name and has never seen its id.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_going_offline_is_named_rather_than_numbered() {

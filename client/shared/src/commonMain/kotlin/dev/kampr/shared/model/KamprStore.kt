@@ -277,7 +277,12 @@ class KamprStore {
         val node = failure.node?.let { id -> herdNow.nodes.firstOrNull { it.id == id } }
         val repaired = when (failure.code) {
             "stream_unavailable", "node_offline" -> failure.pane?.let { paneInfo(it)?.detail == null } ?: node?.isServing
+
+            // A node that has just started refuses a pane it has yet to find, then watches it.
+            "unknown_pane" -> failure.pane?.let { paneInfo(it) != null }
+
             "herdr_unavailable" -> node?.online
+
             else -> null
         }
         if (repaired == true) _failure.value = null

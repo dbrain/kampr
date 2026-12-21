@@ -77,4 +77,14 @@ class StreamFaultTest {
         store.take(herd(null))
         assertEquals("not_writer", store.failure.value?.code)
     }
+
+    @Test
+    fun aPaneTheNodeHadNotFoundYetIsNoLongerMissingOnceItIsInTheHerd() {
+        val store = KamprStore()
+        store.take("""{"t":"error","code":"unknown_pane","pane":"$PANE","message":"no such pane"}""")
+        store.take("""{"t":"herd","nodes":[],"panes":[]}""")
+        assertEquals("unknown_pane", store.failure.value?.code)
+        store.take(herd(null))
+        assertNull(store.failure.value)
+    }
 }

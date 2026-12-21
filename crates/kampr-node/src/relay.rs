@@ -49,7 +49,7 @@ pub async fn pump_peer_pane(ctx: PeerPaneCtx) {
         Ok(watcher) => watcher,
         Err(e) => {
             wire.error(e.code(), &e.to_string(), Some(&global));
-            return;
+            rewatch(&peers, &upstream, conversation, reflow).await
         }
     };
     for event in watcher.initial() {

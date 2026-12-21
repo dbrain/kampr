@@ -2,6 +2,7 @@ mod agents;
 mod chunked_paste;
 mod lanes;
 pub(crate) mod managing;
+mod parked;
 
 use crate::convo::{self, ConvoCtx};
 use crate::herd::Reach;
@@ -323,6 +324,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         label,
         caller,
         panes: HashMap::new(),
+        parked: HashMap::new(),
         conversations: crate::conversations::Conversations::default(),
         held: HashMap::new(),
         matched: HashMap::new(),
@@ -425,6 +427,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                     break;
                 }
                 session.relink().await;
+                session.watch_parked().await;
             }
         }
         if outbox.is_closed() {
@@ -683,6 +686,7 @@ struct Session {
     label: Option<String>,
     caller: Caller,
     panes: HashMap<String, PaneHandle>,
+    parked: HashMap<String, parked::Parked>,
     /// The conversations this socket has open, by the pane it watches them under.
     conversations: crate::conversations::Conversations,
     /// What this client is holding from each pane's conversation, kept past the pump that sent it
@@ -1074,6 +1078,7 @@ impl Session {
             _ => (pane, None),
         };
         let reflow = view.or(reflow);
+        self.parked.remove(pane);
         let Some((session, local)) = self.node.resolve(target) else {
             self.watch_peer(pane, scrollback, conversation, reflow).await;
             return;
@@ -1086,6 +1091,14 @@ impl Session {
         let Some(herdrs) = herdrs else {
             self.wire
                 .error(ErrorCode::UnknownPane, "no such pane", Some(pane));
+            self.park(
+                pane,
+                parked::Parked {
+                    scrollback,
+                    conversation,
+                    reflow,
+                },
+            );
             return;
         };
         if let Some(convo) = session.conversation(&local)
@@ -1358,6 +1371,14 @@ impl Session {
                 ErrorCode::UnknownPane,
                 "no node in this herd serves that pane",
                 Some(pane),
+            );
+            self.park(
+                pane,
+                parked::Parked {
+                    scrollback,
+                    conversation,
+                    reflow,
+                },
             );
             return;
         }
@@ -2101,6 +2122,7 @@ impl Session {
         // covers the closed laptop that never sends one. Keeping the token here is also what keeps
         // that release scoped: an unscoped one supersedes whatever hold is standing, including a
         // newer viewer's, which is the failure ADR 0013 files under "a bug in the token".
+        self.parked.remove(pane);
         if let Some(handle) = self.panes.remove(pane) {
             handle.stop();
             if let Some(link) = self.conversations.take(pane) {
