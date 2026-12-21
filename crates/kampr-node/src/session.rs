@@ -3621,8 +3621,14 @@ async fn pump_attachment(ctx: AttachmentCtx) {
             if let Some(source) = path_form {
                 return crate::attach::open_path_form(&source, &node.config.journal_home(), span);
             }
-            if let Ok(kampr_journal::Source::Graphic(image)) = kampr_journal::Source::decode(&id) {
-                return crate::attach::open_graphic(&node, &pane, image);
+            match kampr_journal::Source::decode(&id) {
+                Ok(kampr_journal::Source::Graphic(image)) => {
+                    return crate::attach::open_graphic(&node, &pane, image, false);
+                }
+                Ok(kampr_journal::Source::Original(image)) => {
+                    return crate::attach::open_graphic(&node, &pane, image, true);
+                }
+                _ => {}
             }
             let transcript =
                 crate::http::transcript_of(&node, &pane).ok_or(crate::served::Refused::Missing)?;

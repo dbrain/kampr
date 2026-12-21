@@ -1,7 +1,7 @@
 package dev.kampr.terminal.view
 
 import dev.kampr.shared.model.PanePictures
-import dev.kampr.shared.net.graphicAttachmentId
+import dev.kampr.shared.net.originalPictureAttachmentId
 import dev.kampr.shared.wire.Attachment
 import dev.kampr.terminal.render.GridPoint
 import dev.kampr.terminal.render.NO_IMAGE
@@ -10,8 +10,8 @@ import dev.kampr.terminal.render.ResolvedStyles
 import dev.kampr.terminal.render.Slot
 import dev.kampr.terminal.render.SurfaceRows
 
-// The picture a placeholder cell shows (docs/32), as an attachment the files route opens, once
-// the pane has it: an empty box has nothing to open. The row is read whole, as the renderer reads
+// The picture a placeholder cell shows (docs/32), as an attachment the files route opens (what it
+// was drawn from, when the node keeps that), once the pane has it: an empty box has nothing to open. The row is read whole, as the renderer reads
 // it, because a cell with no column mark continues the one to its left.
 internal fun pictureAt(rows: SurfaceRows, styles: ResolvedStyles, pictures: PanePictures, point: GridPoint): Attachment? {
     val cols = rows.cols
@@ -27,5 +27,5 @@ internal fun pictureAt(rows: SurfaceRows, styles: ResolvedStyles, pictures: Pane
     }
     val image = left?.image ?: return null
     pictures.picture(image) ?: return null
-    return Attachment(graphicAttachmentId(image), kind = "image", mime = "image/png", name = "picture-$image.png")
+    return Attachment(originalPictureAttachmentId(image), kind = "image", name = "picture-$image")
 }

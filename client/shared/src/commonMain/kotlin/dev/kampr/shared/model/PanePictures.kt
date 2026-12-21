@@ -15,8 +15,8 @@ import kotlinx.coroutines.withContext
 class Picture(val image: ImageBitmap, val cols: Int, val rows: Int)
 
 // The node's nominal cell (docs/32), the only shape a box the node did not name can be given.
-private const val NOMINAL_CELL_WIDTH = 8
-private const val NOMINAL_CELL_HEIGHT = 16
+private const val NOMINAL_CELL_WIDTH = 16
+private const val NOMINAL_CELL_HEIGHT = 32
 private const val MOST_PICTURES_HELD = 64
 
 // The pictures a pane's placeholder cells name (docs/32). Asked for from the draw, which cannot

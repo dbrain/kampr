@@ -76,13 +76,13 @@ class PanePicturesTest {
         assertEquals(listOf(9, 9), asked, "a reset did not ask again")
     }
 
-    // The node's nominal cell is 8x16 px (docs/32), which is the shape a box with no header had.
+    // The node's nominal cell is 16x32 px (docs/32), which is the shape a box with no header had.
     @Test
     fun aPictureWithNoBoxTakesTheNodesNominalCell() = serving({ AttachmentBytes.Ok(solidPng(20, 20), "image/png") }) {
         pane.pictures.picture(3)
         landed(0)
         val picture = assertNotNull(pane.pictures.picture(3))
-        assertEquals(3 to 2, picture.cols to picture.rows)
+        assertEquals(2 to 1, picture.cols to picture.rows)
     }
 
     // A pane that leaves the screen mid-fetch leaves its picture to be asked for again, rather than

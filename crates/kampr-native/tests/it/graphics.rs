@@ -195,7 +195,7 @@ fn each_direct_placement_is_its_own_picture_and_a_lowercase_delete_keeps_the_one
     for (at, keys, crop, cells) in [
         ("1;1", "c=4,r=2", None, (4, 2)),
         ("5;1", "c=2,r=1", None, (2, 1)),
-        ("8;1", "x=8,y=0,w=16,h=16", Some([8, 0, 16, 16]), (2, 1)),
+        ("8;1", "x=8,y=0,w=32,h=32", Some([8, 0, 32, 32]), (2, 1)),
     ] {
         let fed = screen.feed(format!("\x1b[{at}H\x1b_Ga=p,i=9,{keys}\x1b\\").as_bytes());
         let (derived, freed) = ids(&fed.graphics);

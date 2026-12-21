@@ -921,6 +921,18 @@ fn a_find_tail_that_is_not_a_plain_relative_path_is_refused_at_decode() {
 }
 
 #[test]
+fn a_terminal_pictures_original_is_asked_for_by_its_image_id() {
+    let id = attach::Source::Original(7_763_368).encode();
+    assert_eq!(id, raw_id(&["imgsrc", "7763368"]));
+    assert_eq!(
+        attach::Source::decode(&id).expect("an imgsrc id"),
+        attach::Source::Original(7_763_368)
+    );
+    assert!(attach::Source::decode(&raw_id(&["imgsrc", "x"])).is_err());
+    assert!(!attach::Source::Original(7).is_path_form());
+}
+
+#[test]
 fn a_terminal_picture_is_named_by_its_image_id_alone() {
     let id = attach::Source::Graphic(7_763_368).encode();
     assert_eq!(id, raw_id(&["img", "7763368"]));

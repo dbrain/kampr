@@ -21,6 +21,7 @@ import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.graphicAttachmentId
+import dev.kampr.shared.net.originalPictureAttachmentId
 import dev.kampr.shared.theme.KamprFonts
 import dev.kampr.shared.theme.KamprTokens
 import dev.kampr.shared.theme.LocalTokens
@@ -215,8 +216,7 @@ class OpeningAPictureTest {
         tapCell(shown.session, TOP + 2, LEFT + 3)
         waitForIdle()
         val place = assertIs<FilesPlace.Record>(shown.opened.singleOrNull(), "the picture did not open")
-        assertEquals((Phone.PANE to graphicAttachmentId(IMAGE)), place.anchor to place.att.id)
-        assertEquals("image/png", place.att.mime)
+        assertEquals((Phone.PANE to originalPictureAttachmentId(IMAGE)), place.anchor to place.att.id)
         assertEquals(emptyList(), node.typed, "the tap that opened the picture also clicked into Claude")
     }
 

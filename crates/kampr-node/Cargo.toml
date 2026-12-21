@@ -13,6 +13,7 @@ futures-util.workspace = true
 hmac.workspace = true
 hyper = { workspace = true, features = ["server", "http2"] }
 hyper-util = { workspace = true, features = ["server-auto", "http1", "http2", "service"] }
+image.workspace = true
 kampr-auth = { path = "../kampr-auth" }
 kampr-claude = { path = "../kampr-claude" }
 kampr-core = { path = "../kampr-core" }
@@ -52,7 +53,6 @@ zip.workspace = true
 async-trait.workspace = true
 
 [dev-dependencies]
-image.workspace = true
 # Only the fake muffit daemon serves a websocket through axum; the node serves its own through yawc.
 axum = { workspace = true, features = ["ws"] }
 kampr-client = { path = "../kampr-client" }

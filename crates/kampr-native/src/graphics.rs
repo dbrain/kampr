@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 /// The cell every client is told it has; each draws a picture into its own cells, so this sets
 /// only the shape a program gives it.
-pub(crate) const CELL: (u32, u32) = (8, 16);
+pub(crate) const CELL: (u32, u32) = (16, 32);
 /// What one session's pictures may take, oldest out first.
 const QUOTA: usize = 64 << 20;
 /// The ids a picture sent with none is given, counted down from the top where a program's own

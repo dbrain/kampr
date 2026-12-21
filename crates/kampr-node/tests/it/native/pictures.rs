@@ -210,3 +210,75 @@ async fn shared_memory_a_program_sends_is_deleted_by_the_node_unless_a_host_term
         let _ = std::fs::remove_file(&shared);
     }
 }
+
+fn gradient(width: u32, height: u32, flip: bool) -> image::RgbImage {
+    image::RgbImage::from_fn(width, height, |x, y| {
+        let (a, b) = ((x * 255 / width) as u8, (y * 255 / height) as u8);
+        if flip {
+            image::Rgb([255 - a, b, a])
+        } else {
+            image::Rgb([a, b, 255 - a])
+        }
+    })
+}
+
+fn encoded(picture: &image::RgbImage) -> Vec<u8> {
+    let mut out = Vec::new();
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+/// Claude Code draws a picture it was given as a thumbnail sized to its box, never the picture.
+/// One that came in through Kampr's own paste is still on this node, so asking for the original
+/// is answered with it; one that is gone, or never came that way, with the thumbnail.
+#[tokio::test]
+async fn the_original_of_a_pasted_picture_is_served_in_place_of_its_thumbnail_while_it_is_kept() {
+    let h = Harness::start().await;
+    let mut client = h.client().await;
+    let original = gradient(800, 320, false);
+    let thumbnail = image::imageops::resize(&original, 50, 20, image::imageops::FilterType::Triangle);
+    let pastes = h.node.state_dir.join("pastes");
+    std::fs::create_dir_all(&pastes).unwrap();
+    // Pasted after it, so newer: only what each holds tells them apart.
+    let kept = pastes.join("shot-1.png");
+    std::fs::write(&kept, encoded(&original)).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(pastes.join("decoy-2.png"), encoded(&gradient(800, 320, true))).unwrap();
+    std::fs::write(
+        pastes.join("other-shape-3.png"),
+        encoded(&gradient(800, 800, false)),
+    )
+    .unwrap();
+
+    let work = h.work();
+    std::fs::write(work.join("pic.bin"), drawing(&encoded(&thumbnail))).unwrap();
+    let id = client
+        .create(&["sh", "-c", "cat pic.bin; exec cat"], json!({ "cwd": work }))
+        .await;
+    client.watch(&id, false).await;
+    client.shows(&id, "drawn").await;
+
+    let asked = format!("/api/attachment/{id}/{}", Source::Original(IMAGE).encode());
+    let looker = h.client_as(Role::Readonly).await;
+    let got = fetch(&h.origin, &asked, &looker.token).await;
+    assert_eq!(got.status, 200, "{:?}", String::from_utf8_lossy(&got.body));
+    assert_eq!(
+        got.body,
+        encoded(&original),
+        "the thumbnail was served while its original was kept"
+    );
+
+    std::fs::remove_file(&kept).unwrap();
+    let got = fetch(&h.origin, &asked, &client.token).await;
+    assert_eq!(got.status, 200);
+    assert_eq!(
+        got.body,
+        encoded(&thumbnail),
+        "with its original gone, the thumbnail is what there is"
+    );
+
+    let unknown = format!("/api/attachment/{id}/{}", Source::Original(IMAGE + 1).encode());
+    assert_eq!(fetch(&h.origin, &unknown, &client.token).await.status, 404);
+}

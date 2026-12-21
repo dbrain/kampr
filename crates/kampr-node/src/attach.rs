@@ -155,26 +155,46 @@ fn composed(source: &Source, home: &Path) -> Result<Fetched, JournalError> {
         Source::Names { base, query } => {
             json(&crate::names::search(&base.absolute(home)?, query).ok_or_else(refused)?)
         }
-        Source::File(_) | Source::Zip(_) | Source::Record(_) | Source::Paste(_) | Source::Graphic(_) => {
-            Err(refused())
-        }
+        Source::File(_)
+        | Source::Zip(_)
+        | Source::Record(_)
+        | Source::Paste(_)
+        | Source::Graphic(_)
+        | Source::Original(_) => Err(refused()),
     }
 }
 
 /// A picture a program in a Kampr session drew (docs/32). It is what the pane shows, so it carries
 /// the gate the pane does: whoever may look at the terminal may look at it.
-pub fn open_graphic(node: &crate::state::Node, pane: &str, image: u32) -> Result<Served, Refused> {
+/// With `original`, the paste it was made from when this node still keeps it (docs/32).
+pub fn open_graphic(
+    node: &crate::state::Node,
+    pane: &str,
+    image: u32,
+    original: bool,
+) -> Result<Served, Refused> {
     let (session, local) = node.resolve(pane).ok_or(Refused::Missing)?;
     let (png, cells) = session
         .native
         .as_ref()
         .and_then(|native| native.graphic(&local, image))
         .ok_or(Refused::Missing)?;
+    if original && let Some(path) = crate::original::find(&node.state_dir.join("pastes"), &png) {
+        let opened = std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.len())));
+        if let Ok((file, total)) = opened {
+            return Served::file(&path, file, total, None);
+        }
+    }
     Ok(Served::picture(png, cells))
 }
 
-pub async fn serve_graphic(node: std::sync::Arc<crate::state::Node>, pane: String, image: u32) -> Response {
-    match tokio::task::spawn_blocking(move || open_graphic(&node, &pane, image)).await {
+pub async fn serve_graphic(
+    node: std::sync::Arc<crate::state::Node>,
+    pane: String,
+    image: u32,
+    original: bool,
+) -> Response {
+    match tokio::task::spawn_blocking(move || open_graphic(&node, &pane, image, original)).await {
         Ok(Ok(served)) => answer(served).await,
         Ok(Err(why)) => refused(why),
         Err(_) => refuse(

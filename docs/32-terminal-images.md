@@ -19,7 +19,9 @@ Run under a pty that answered as Ghostty does (2026-12-21, Claude Code 2.1.353):
   `a=T,U=1,q=2,f=100,i=<id>,c=17,r=8,p=1,m=1` and PNG base64 in 4096-byte chunks, then
   `a=p,U=1,q=2,i=<id>,c=17,r=8,p=1`, then cells of `U+10EEEE` whose 24-bit foreground is the
   image id and whose two combining marks are the row and the column. `a=d,d=I,i=<id>,q=2` frees one.
-- **It asks `CSI 16t`** for the cell's size in pixels, to choose `c` and `r`.
+- **It asks `CSI 16t`** for the cell's size in pixels, and sends a **thumbnail** sized to its box at
+  that cell, never the picture: a 4000×3000 paste in a 21×8 box went as 171×128 at 8×16 and
+  341×256 at 16×32 (2026-12-21). The box is its own choice either way.
 - **Only an attached picture is drawn** (`[Image #1]`); a picture the Read tool returns is not.
 
 ## The node
@@ -30,7 +32,7 @@ The node is the terminal, so it answers as one that can draw:
 |---|---|
 | `ESC _G…a=q…` | `ESC _Gi=<id>;OK ESC \` when the payload decodes, kitty's error otherwise; `q` as kitty has it |
 | XTVERSION | `ghostty (kampr <version>)`: the only name Claude Code accepts, and it still says what this is |
-| `CSI 16t` / `CSI 14t` | a nominal cell of 8×16 px, and the screen at that cell |
+| `CSI 16t` / `CSI 14t` | a nominal cell of 16×32 px, and the screen at that cell: a phone's cell is about that many device pixels, so a thumbnail drawn for it is not stretched |
 
 Every viewer has its own cell size, so the nominal one only sets the picture's shape; each client
 fits the picture into its box and centres it, as kitty does for a placeholder.
@@ -91,7 +93,14 @@ GET /api/attachment/<node>/<local>/<id>      id = base64url("img" ␟ <image id 
 404  the image was freed, or this pane never had it
 ```
 
-It carries the record gate, so a read-only device can look. A peer's pane is fetched over the mesh
+It carries the record gate, so a read-only device can look.
+
+A tap asks for `imgsrc␟<image id>` instead: the picture the thumbnail was drawn from, when it came
+in through Kampr's paste and this node still keeps it. The node finds it among its newest 64
+pastes by shape (within 3%) and by what it holds (shrunk to the thumbnail's size, a mean
+difference of at most 12 in 255; Claude's own thumbnail of a paste measured 0.8), and serves the
+paste's own file. Anything else, a picture that never came that way or a paste since swept,
+is served the thumbnail. A peer's pane is fetched over the mesh
 like any attachment, with `cells` on `att.open`. A hub older than this answers `404`.
 
 ## Reading a placeholder cell
@@ -112,7 +121,7 @@ A client that has no picture for an id yet draws the cell blank, never the priva
 
 - **Web, phone, desktop.** `GridRenderer` draws the slice of the picture in place of each
   placeholder run, from a per-pane cache filled by `AttachmentApi`. A `404` is not asked again
-  until the pane's next `grid.reset`. A tap or click on a drawn picture opens it where a
+  until the pane's next `grid.reset`. A tap or click on a drawn picture opens what it was drawn from where a
   conversation's pictures open, the files route with its own way back, zoom and download,
   read-only devices included, and is never also sent to
   the program as a click: Claude Code takes clicks, and one press acting twice would act once on a

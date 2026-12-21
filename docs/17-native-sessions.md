@@ -472,7 +472,7 @@ question this section used to ask has an answer, and the compat layer survives a
      four questions at boot (DA1, XTVERSION, the kitty keyboard query, `OSC 7501`). An unhosted
      session has no terminal to answer them, so `kampr-native` answers as a good terminal does:
      DA1 and DA2 as herdr does, XTVERSION as `ghostty (kampr …)` (docs/32), DSR, DECRQM, `18t`,
-     `16t` and `14t` at a nominal 8×16 cell, kitty's graphics query, `OSC 10`/`11`/`12`/`4`
+     `16t` and `14t` at a nominal 16×32 cell, kitty's graphics query, `OSC 10`/`11`/`12`/`4`
      with the colours the clients paint, the kitty query with the flags the program pushed, and
      `OSC 7501` (§2). A hosted session is answered by its host terminal, and its 7501 by the attach
      (§4). Answered, Claude pushes kitty flags 5

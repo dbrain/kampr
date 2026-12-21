@@ -816,6 +816,9 @@ id = base64url-no-pad( "img" U+001F <image id in decimal> )
   `grid.reset`.
 - **Over the mesh** the peer adds `"cells": [17, 8]` to `att.open`, and the hub answers with the same
   header.
+- **`"imgsrc"`** in place of `"img"` asks for what the picture was drawn from: a paste this node
+  still keeps that the picture is a thumbnail of, served as that file (any image type, no
+  `X-Kampr-Cells`), or else the picture itself as above. It is what a tap on a picture opens.
 
 #### A second id form: a path on the node's filesystem
 

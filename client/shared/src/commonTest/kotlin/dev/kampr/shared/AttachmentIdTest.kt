@@ -6,6 +6,7 @@ import dev.kampr.shared.net.fileAttachmentId
 import dev.kampr.shared.net.filePathOf
 import dev.kampr.shared.net.graphicAttachmentId
 import dev.kampr.shared.net.lsAttachmentId
+import dev.kampr.shared.net.originalPictureAttachmentId
 import dev.kampr.shared.net.pathOfAttachmentId
 import dev.kampr.shared.net.repoAttachmentId
 import dev.kampr.shared.net.showAttachmentId
@@ -98,6 +99,8 @@ class AttachmentIdTest {
         assertEquals("img\u001F50397699", unmint(graphicAttachmentId(0x0301_0203)))
         assertEquals("img\u001F4294967295", unmint(graphicAttachmentId(-1)))
         assertNull(pathOfAttachmentId(graphicAttachmentId(7)))
+        assertEquals("imgsrc\u001F7763368", unmint(originalPictureAttachmentId(7_763_368)))
+        assertNull(pathOfAttachmentId(originalPictureAttachmentId(7)))
     }
 
     private fun unmint(id: String): String = Base64.UrlSafe.decode(id + "=".repeat((4 - id.length % 4) % 4)).decodeToString()

@@ -53,7 +53,7 @@ fn a_direct_placement_is_placed_and_sized_from_the_picture() {
     ];
     for (keys, (image, cells, stay)) in cases {
         let mut g = Graphics::default();
-        let out = run(&mut g, &format!("{keys};{}", png(160, 128)));
+        let out = run(&mut g, &format!("{keys};{}", png(320, 256)));
         assert_eq!(out.place, Some(Placement { image, cells, stay }), "{keys}");
     }
 }

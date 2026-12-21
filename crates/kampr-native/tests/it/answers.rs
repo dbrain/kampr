@@ -66,9 +66,9 @@ fn terminal_queries_are_answered_as_a_terminal_answers_them() {
             "cell size in pixels, nominal (docs/32)",
             b"",
             b"\x1b[16t",
-            "\x1b[6;16;8t",
+            "\x1b[6;32;16t",
         ),
-        ("text area in pixels", b"", b"\x1b[14t", "\x1b[4;384;640t"),
+        ("text area in pixels", b"", b"\x1b[14t", "\x1b[4;768;1280t"),
         (
             "kitty graphics query, as Claude Code asks it",
             b"",
