@@ -158,6 +158,7 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "muffit": true,             // it lists its muffit daemon's sessions; ABSENT when it does not
                "claude": true,             // it starts Claude with no terminal (docs/21); ABSENT when it does not
                "resume": true,             // it answers native.resumable (docs/25); ABSENT on 0.1.153, which keeps sessions and refuses it
+               "resumes": 2914387001,      // moves whenever that answer would; opaque. ABSENT with nothing to resume, and from a node before 0.1.195
                "ops": ["pane.clear"],      // the manage ops since 0.1.165 it takes, by name; a client offers one only where it is listed. ABSENT from an older node
                "rtt_ms": 0.4, "herdr_version": "0.8.2",
                "build": "0.1.21",          // this node's kampr build — see "Version skew"
@@ -2552,14 +2553,16 @@ record is listed where none of its session's programs is, `ended` is unix
 seconds, and resuming it opens `argv` in `cwd` with the old screen above it as text; it is spent only
 once the shell has started. A client that does not know `shell` shows its `argv` and can still send
 both verbs. Without `resume_shells` none is listed and
-a `/shell` id is `bad_request`, naming the setting. A lost session's pane goes when its shell is resumed;
-one whose program is resumed stays, with what it printed, until `native.forget` archives it. Under
+a `/shell` id is `bad_request`, naming the setting. A lost session is never a pane: it is what is listed
+here, and goes to the history (docs/30) once the last record it left is spent, unless what was resumed
+starts with its screen. Under
 `[native] resume = "auto"` the node starts at start those a boot or a dead keeper took; one whose program
 a signal killed is only listed. Under `"off"` (or as root) nothing is stored and both answer empty or
 refuse. `native.resume.dismiss` spends a record the way a
 tried one is spent, without running it, and a second is `bad_request`. The client asks
 `native.resumable` of each reachable node that keeps sessions, once per socket and again when a node
-drops out of the herd and comes back or has another pane whose `exited` carries no `code`, with the node in the `rid` (the ack names none), and draws the
+drops out of the herd and comes back or its `resumes` moves, which is how a record spent on one device
+leaves the others, with the node in the `rid` (the ack names none), and draws the
 answer as that node's **Resume after reboot** group; a node that refuses the op shows nothing.
 
 #### Workspaces, tabs, agents, worktrees and layouts of Kampr sessions

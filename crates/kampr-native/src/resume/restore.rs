@@ -74,10 +74,7 @@ pub(crate) fn listed(resume: &Resume, standing: &HashSet<String>) -> Vec<Resumab
     }
     let mut out = Vec::new();
     let mut programs = HashSet::new();
-    for (session, file) in Store::new(resume.dir.clone()).all() {
-        if standing.contains(&session) {
-            continue;
-        }
+    for (session, file) in Store::new(resume.dir.clone()).lost(standing) {
         for owner in file.owners.iter().filter(|o| !o.tried && cwd_exists(&o.command)) {
             programs.insert(session.clone());
             out.push(Resumable {

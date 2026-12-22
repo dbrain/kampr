@@ -265,14 +265,7 @@ async fn a_dead_keeper_is_let_go_of(shells: bool) {
         "the shell outlived its terminal"
     );
     let deadline = tokio::time::Instant::now() + SOON;
-    while info(&provider, &pane)
-        .await
-        .unwrap()
-        .native
-        .unwrap()
-        .exited
-        .is_none()
-    {
+    while info(&provider, &pane).await.is_some() {
         tokio::time::timeout_at(deadline, topology.changed())
             .await
             .expect("the herd is told")
@@ -632,6 +625,36 @@ async fn without_resume_shells_no_screen_is_kept_and_a_container_shell_never_is(
     root.kept_with(&pane, "unkept").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!root.kept(&docker).exists());
+}
+
+/// A container's restart leaves the sessions' directories where a boot takes them, and each stood in the
+/// herd as a dead terminal beside the offer to resume it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_session_is_an_offer_and_no_terminal_and_leaves_once_the_offer_is_dismissed() {
+    let root = Root::new();
+    let first = root.provider();
+    let pane = shell(&first).await;
+    types(&first, &pane, "echo is-kept").await;
+    root.kept_with(&pane, "is-kept").await;
+    root.crash(&pane).await;
+    until("the offer", || offered(&first, &pane)).await;
+    assert!(
+        info(&first, &pane).await.is_none(),
+        "listed by the node that saw it"
+    );
+    drop(first);
+
+    let after = root.provider();
+    let offer = until("the offer", || offered(&after, &pane)).await;
+    assert!(info(&after, &pane).await.is_none(), "listed after a restart");
+    let dir = root.dir(&pane);
+    assert!(dir.path().exists(), "it went before anybody answered");
+
+    let mut topology = after.topology();
+    topology.borrow_and_update();
+    after.dismiss(&offer.id).unwrap();
+    assert!(!dir.path().exists(), "nothing is offered for it any more");
+    assert!(topology.has_changed().unwrap(), "the herd is not told");
 }
 
 /// The report: a container's restart killed every keeper in it, and with nothing kept to resume them

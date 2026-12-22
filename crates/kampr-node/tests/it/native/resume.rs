@@ -82,6 +82,29 @@ async fn a_command_a_program_registered_is_offered_after_a_boot_and_runs_once() 
     assert_ne!(twice["ok"], true, "a record ran twice: {twice}");
 }
 
+/// The mark a client goes by to know that what it was told of a machine's offers is out of date.
+fn mark(client: &mut Client) -> Option<u64> {
+    client.nodes.get(NODE)?["resumes"].as_u64()
+}
+
+#[tokio::test]
+async fn a_record_spent_on_one_device_is_news_to_every_other() {
+    for op in ["native.resume", "native.resume.dismiss"] {
+        let (h, mut client, record) = left_by_a_boot().await;
+        let mut other = h.client().await;
+        other.until("the offer in the herd", mark).await;
+        let spent = client
+            .manage(json!({ "op": op, "node": NODE, "id": record["id"] }))
+            .await;
+        assert_eq!(spent["ok"], true, "{spent}");
+        other
+            .until("the offer gone from the herd", |c| {
+                mark(c).is_none().then_some(())
+            })
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn a_dismissed_record_is_neither_offered_again_nor_run() {
     let (_h, mut client, record) = left_by_a_boot().await;

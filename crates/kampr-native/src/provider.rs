@@ -20,6 +20,7 @@ use kampr_core::tile::Split;
 use kampr_journal::process::{Harness, PaneProcess};
 use kampr_keep::{Ending, Launch, Mode, SessionDir, Spec};
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -350,15 +351,28 @@ impl NativeProvider {
         };
         let session = id.split('/').next().unwrap_or_default();
         self.inner.replaces(resume, session, taken, &pane);
+        let (inner, session) = (self.inner.clone(), session.to_string());
+        tokio::task::spawn_blocking(move || inner.spent(&session)).await?;
         Ok(pane)
     }
 
     /// Spends what `id` names without running it, the way a resume that failed is spent.
     pub fn dismiss(&self, id: &str) -> Result<()> {
         let resume = self.inner.config.resume.as_ref().context("resume is off")?;
-        resume::take(resume, &self.standing(), id)
-            .map(drop)
-            .with_context(|| resume.refused(id, "dismissed"))
+        resume::take(resume, &self.standing(), id).with_context(|| resume.refused(id, "dismissed"))?;
+        self.inner.spent(id.split('/').next().unwrap_or_default());
+        Ok(())
+    }
+
+    /// Changes whenever what [`Self::resumable`] lists does, and `None` while it lists nothing.
+    pub fn offers_mark(&self) -> Option<u32> {
+        let resume = self.inner.config.resume.as_ref()?;
+        let listed = resume::listed(resume, &self.standing());
+        let mut hasher = std::hash::DefaultHasher::new();
+        for record in &listed {
+            record.id.hash(&mut hasher);
+        }
+        (!listed.is_empty()).then(|| hasher.finish() as u32)
     }
 
     /// `[native] resume = "auto"`: what `resumable` lists and was taken by a boot or a crash,
@@ -770,6 +784,12 @@ impl Inner {
         self.remove(session)
     }
 
+    /// A lost session goes to the history with the last of its offers.
+    fn spent(&self, session: &str) {
+        self.sweep(&SessionDir::at(self.config.root.join(session)));
+        self.bump();
+    }
+
     fn offers(&self, session: &str) -> bool {
         self.config.resume.as_ref().is_some_and(|resume| {
             resume::listed(resume, &resume::standing(&self.config.root))
@@ -1051,8 +1071,9 @@ impl Provider for NativeProvider {
             let lives = inner.lives.lock().unwrap().clone();
             let mut panes: Vec<PaneInfo> = sessions
                 .iter()
-                // Ended is gone from the herd, however long the copy into the history takes.
-                .filter(|session| !inner.config.forget_ended || session.exit().is_none())
+                // Ended is gone from the herd, however long the copy into the history takes. Lost is an
+                // offer to resume, which a dead terminal beside it would pass for the answer to.
+                .filter(|session| !inner.config.forget_ended || session.ending().is_none())
                 .filter_map(|session| inner.pane_info(session, lives.get(session.id()).map(Arc::as_ref)))
                 .collect();
             let mut layouts = inner.layouts.lock().unwrap();

@@ -51,7 +51,8 @@ it needs (the log segments, `sizes.jsonl`, screen checkpoints, `spec.json`, the 
   archived and leaves.
 - **A Fleet board run stays** until it is forgotten, as before, because the board is where its
   result is read. Forgetting it archives it.
-- **A resumed session is not archived.** The new session starts with its screen (docs/25).
+- **A resumed session is not archived** where the new one starts with its screen or draws its
+  conversation again (docs/25). A lost one is archived with the last of its offers.
 - **Retention.** Archiving and node start both prune the archive, oldest `ended_unix` first, until
   it is under `max_size_mb` and nothing is older than `max_age_days`.
 - **A native session's command stays off the wire** unless `[naming] send_argv` is on, as on its

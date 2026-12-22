@@ -700,8 +700,11 @@ impl Manager<'_> {
                     .id
                     .as_deref()
                     .ok_or_else(|| ManageError::BadRequest("native.resume.dismiss needs `id`".into()))?;
-                native
-                    .dismiss(id)
+                let (native, id) = (native.clone(), id.to_string());
+                tokio::task::spawn_blocking(move || native.dismiss(&id))
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .flatten()
                     .map_err(|e| ManageError::BadRequest(format!("{e:#}")))?;
                 return Ok(json!({}));
             }

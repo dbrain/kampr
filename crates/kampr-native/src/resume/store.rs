@@ -1,5 +1,6 @@
 use kampr_core::resume::Command;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -77,9 +78,11 @@ impl Store {
         }
     }
 
-    pub fn all(&self) -> Vec<(String, File)> {
+    /// Those of sessions not among `standing`, whose files are not read.
+    pub fn lost(&self, standing: &HashSet<String>) -> Vec<(String, File)> {
         sessions(&self.dir)
             .into_iter()
+            .filter(|session| !standing.contains(session))
             .map(|session| (session.clone(), self.load(&session)))
             .collect()
     }

@@ -601,6 +601,7 @@ server herd .nodes[].ports[].web: bool
 server herd .nodes[].ports[]: object
 server herd .nodes[].reachable: bool
 server herd .nodes[].resume: bool
+server herd .nodes[].resumes: integer
 server herd .nodes[].rtt_ms: float
 server herd .nodes[].tags: array
 server herd .nodes[].tags[]: string
@@ -749,6 +750,7 @@ server herd.patch .added.nodes[].ports[].web: bool
 server herd.patch .added.nodes[].ports[]: object
 server herd.patch .added.nodes[].reachable: bool
 server herd.patch .added.nodes[].resume: bool
+server herd.patch .added.nodes[].resumes: integer
 server herd.patch .added.nodes[].rtt_ms: float
 server herd.patch .added.nodes[].tags: array
 server herd.patch .added.nodes[].tags[]: string
@@ -896,6 +898,7 @@ server herd.patch .changed.nodes[].ports[].web: bool
 server herd.patch .changed.nodes[].ports[]: object
 server herd.patch .changed.nodes[].reachable: bool
 server herd.patch .changed.nodes[].resume: bool
+server herd.patch .changed.nodes[].resumes: integer
 server herd.patch .changed.nodes[].rtt_ms: float
 server herd.patch .changed.nodes[].tags: array
 server herd.patch .changed.nodes[].tags[]: string

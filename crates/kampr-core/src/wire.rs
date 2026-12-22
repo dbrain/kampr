@@ -191,6 +191,10 @@ pub struct NodeEntry {
     /// addressed at it. `native` alone is not enough: 0.1.153 keeps sessions and refuses the op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<bool>,
+    /// Changes whenever what `native.resumable` would answer does, and is absent while that is
+    /// nothing. Opaque: a client asks again when it differs from the one it last asked under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumes: Option<u32>,
     /// `Some(false)` is a node with herdr off, by its config or by herdr not being installed:
     /// nothing herdr-shaped is offered on it and nothing says herdr is missing. `None` is an older
     /// node, for which herdr is as on as it always was.

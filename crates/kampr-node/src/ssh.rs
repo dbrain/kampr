@@ -204,6 +204,7 @@ fn unmet(id: &str, name: &str, parent: &str) -> NodeEntry {
         muffit: None,
         claude: None,
         resume: None,
+        resumes: None,
         herdr: Some(false),
         rtt_ms: None,
         herdr_version: None,

@@ -891,6 +891,14 @@ fn best_name(mut titles: Titles, marker: Option<&SessionMarker>) -> Option<Strin
     titles.resolve().map(|title| title.text)
 }
 
+async fn resumes(session: &SessionNode) -> Option<u32> {
+    let native = session.native.clone()?;
+    tokio::task::spawn_blocking(move || native.offers_mark())
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn build_model(
     sessions: &Sessions,
     journals: &Journals,
@@ -919,6 +927,7 @@ async fn build_model(
             muffit: session.muffit.as_ref().map(|_| true),
             claude: session.claude.as_ref().map(|_| true),
             resume: session.native.as_ref().map(|_| true),
+            resumes: resumes(&session).await,
             herdr: Some(session.provider.enabled()),
             // **Not a call of its own.** The provider's sweep round-trips this herdr already, so
             // the number is read rather than asked for — one `ping` per session per rebuild was

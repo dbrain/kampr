@@ -198,6 +198,7 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.muffit == b.muffit
         && a.claude == b.claude
         && a.resume == b.resume
+        && a.resumes == b.resumes
         && a.herdr == b.herdr
         && a.herdr_version == b.herdr_version
         && a.build == b.build
@@ -546,6 +547,7 @@ mod tests {
                 muffit: None,
                 claude: None,
                 resume: None,
+                resumes: None,
                 herdr: None,
                 rtt_ms: None,
                 herdr_version: None,
@@ -590,9 +592,10 @@ mod tests {
     #[test]
     fn what_a_node_comes_to_offer_is_a_change_a_client_is_told_about() {
         let before = node("0.1.0", None);
-        let offers: [fn(&mut NodeEntry); 5] = [
+        let offers: [fn(&mut NodeEntry); 6] = [
             |n| n.claude = Some(true),
             |n| n.resume = Some(true),
+            |n| n.resumes = Some(1),
             |n| n.herdr = Some(false),
             |n| n.muffit = Some(true),
             |n| n.ops = vec!["pane.clear".into()],
