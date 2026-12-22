@@ -27,10 +27,11 @@ impl Procfs {
     /// `fd/`. A scan whose sockets have not changed is a scan whose owners have not either.
     pub fn listening_sockets(&self) -> Vec<(u16, u64)> {
         let net = self.root.join("net");
+        let own = crate::addresses();
         ["tcp", "tcp6"]
             .iter()
             .filter_map(|name| std::fs::read_to_string(net.join(name)).ok())
-            .flat_map(|table| sockets(&table))
+            .flat_map(|table| sockets(&table, &own))
             .collect()
     }
 
@@ -68,7 +69,7 @@ impl Procfs {
 }
 
 /// `(port, inode)` of each socket in `LISTEN` that this machine can reach on itself.
-fn sockets(table: &str) -> Vec<(u16, u64)> {
+fn sockets(table: &str, own: &[IpAddr]) -> Vec<(u16, u64)> {
     table
         .lines()
         .skip(1)
@@ -81,7 +82,7 @@ fn sockets(table: &str) -> Vec<(u16, u64)> {
             let ip = address(ip)?;
             let port = u16::from_str_radix(port, 16).ok()?;
             let inode = fields.get(9)?.parse().ok()?;
-            reachable_here(ip).then_some((port, inode))
+            reachable_here(ip, own).then_some((port, inode))
         })
         .collect()
 }
@@ -108,7 +109,8 @@ mod tests {
         "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
 
     #[test]
-    fn listening_sockets_on_loopback_or_a_wildcard_are_read_with_their_inode() {
+    fn listening_sockets_this_machine_can_reach_are_read_with_their_inode() {
+        let own = ["192.168.1.6".parse().unwrap()];
         for (line, want) in [
             (
                 "   0: 0100007F:3CBE 00000000:0000 0A 00000000:00000000 00:00000000 00000000 65534        0 19633 1 0000000082b32acb 100 0 0 10 0",
@@ -125,6 +127,10 @@ mod tests {
             (
                 "   3: 0501A8C0:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 44 1 0000000082b32acb 100 0 0 10 0",
                 None,
+            ),
+            (
+                "   4: 0601A8C0:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 48 1 0000000082b32acb 100 0 0 10 0",
+                Some((5173, 48)),
             ),
             (
                 "   0: 0000000000000000FFFF00000100007F:B43F 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 719508968 1 00000000bf43233c 100 0 0 10 0",
@@ -144,7 +150,7 @@ mod tests {
             ),
             ("   4: garbage", None),
         ] {
-            let found = sockets(&format!("{HEAD}{line}\n"));
+            let found = sockets(&format!("{HEAD}{line}\n"), &own);
             assert_eq!(found, want.into_iter().collect::<Vec<_>>(), "{line}");
         }
     }

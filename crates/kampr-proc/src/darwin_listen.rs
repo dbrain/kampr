@@ -95,6 +95,7 @@ struct SocketFdInfo {
 }
 
 pub(crate) fn listening() -> Vec<Listener> {
+    let own = &crate::addresses();
     pids()
         .into_iter()
         .flat_map(|pid| {
@@ -102,7 +103,7 @@ pub(crate) fn listening() -> Vec<Listener> {
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
-                .filter_map(move |fd| listener(pid, fd.proc_fd))
+                .filter_map(move |fd| listener(pid, fd.proc_fd, own))
         })
         .collect()
 }
@@ -123,7 +124,7 @@ fn pids() -> Vec<u32> {
         .collect()
 }
 
-fn listener(pid: u32, fd: i32) -> Option<Listener> {
+fn listener(pid: u32, fd: i32, own: &[IpAddr]) -> Option<Listener> {
     let mut buf = MaybeUninit::<[u64; 256]>::zeroed();
     let room = size_of::<[u64; 256]>() as libc::c_int;
     let got = unsafe {
@@ -148,7 +149,7 @@ fn listener(pid: u32, fd: i32) -> Option<Listener> {
         0 => Ipv6Addr::from(laddr).into(),
         _ => Ipv4Addr::new(laddr[12], laddr[13], laddr[14], laddr[15]).into(),
     };
-    reachable_here(ip).then(|| Listener {
+    reachable_here(ip, own).then(|| Listener {
         port: u16::from_be(psi.ini.lport as u16),
         pid: Some(pid),
     })

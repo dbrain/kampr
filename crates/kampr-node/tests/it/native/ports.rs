@@ -35,16 +35,16 @@ impl Drop for Server {
 
 /// Not `http.server`: on a macOS CI runner it took about 30 s from starting to listening, twice
 /// the wait a test gives it.
-fn listener(port: u16) -> String {
+fn listener(host: &str, port: u16) -> String {
     format!(
-        "import socket, time; s = socket.socket(); s.bind(('127.0.0.1', {port})); s.listen(); time.sleep(600)"
+        "import socket, time; s = socket.create_server(('{host}', {port}), family=socket.AF_INET6 if ':' in '{host}' else socket.AF_INET); time.sleep(600)"
     )
 }
 
 fn python_server(port: u16) -> Server {
     Server(
         std::process::Command::new("python3")
-            .args(["-c", &listener(port)])
+            .args(["-c", &listener("127.0.0.1", port)])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -83,18 +83,24 @@ async fn a_dev_server_is_on_the_nodes_entry_and_ports_nobody_chose_are_not() {
 
 #[tokio::test]
 async fn a_server_started_in_a_session_is_a_port_on_that_pane() {
-    let port = chosen_port();
     let h = Harness::start().await;
     let mut client = h.client().await;
-    let serve = format!("python3 -c \"{}\"; :", listener(port));
-    let id = client.create(&["sh", "-c", &serve], json!({})).await;
-    let pane = client
-        .pane(&id, |p| p["ports"].as_array().is_some_and(|a| !a.is_empty()))
-        .await;
-    assert_eq!(pane["ports"], json!([port]), "{pane}");
-    let node = client.nodes.get(NODE).cloned().expect("the node");
-    let command = listed(&node, port).and_then(|p| p["command"].as_str().map(str::to_ascii_lowercase));
-    assert!(command.is_some_and(|c| c.starts_with("python")), "{node}");
+    let lan = kampr_proc::addresses()
+        .first()
+        .expect("a LAN address")
+        .to_string();
+    for host in ["127.0.0.1", &lan] {
+        let port = chosen_port();
+        let serve = format!("python3 -c \"{}\"; :", listener(host, port));
+        let id = client.create(&["sh", "-c", &serve], json!({})).await;
+        let pane = client
+            .pane(&id, |p| p["ports"].as_array().is_some_and(|a| !a.is_empty()))
+            .await;
+        assert_eq!(pane["ports"], json!([port]), "{host}: {pane}");
+        let node = client.nodes.get(NODE).cloned().expect("the node");
+        let command = listed(&node, port).and_then(|p| p["command"].as_str().map(str::to_ascii_lowercase));
+        assert!(command.is_some_and(|c| c.starts_with("python")), "{host}: {node}");
+    }
 }
 
 /// Answers every connection with `reply` once it has been asked something.

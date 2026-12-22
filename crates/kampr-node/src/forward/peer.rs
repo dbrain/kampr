@@ -53,7 +53,7 @@ impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static> S
 
 async fn connect(node: &Node, target: &str, port: u16) -> Result<Box<dyn Stream>, &'static str> {
     if node.route(target).is_some() {
-        return super::proxy::local(port)
+        return super::dial::dial(port, super::proxy::DIAL)
             .await
             .map(|s| Box::new(s) as Box<dyn Stream>)
             .map_err(|_| "refused");

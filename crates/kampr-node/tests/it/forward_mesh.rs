@@ -19,7 +19,11 @@ const BIG: usize = 3 * 1024 * 1024 + 17;
 
 /// Answers every request with what it was sent, `/big` with BIG bytes, and echoes a WebSocket.
 async fn dev_server() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    dev_server_on(std::net::Ipv4Addr::LOCALHOST.into()).await
+}
+
+async fn dev_server_on(ip: std::net::IpAddr) -> u16 {
+    let listener = TcpListener::bind((ip, 0)).await.expect("a port");
     let port = listener.local_addr().expect("an address").port();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -389,6 +393,29 @@ async fn the_hubs_own_port_is_forwarded_without_a_link() {
     )
     .await;
     assert_eq!(reply.json()["path"], "/here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_bound_only_to_its_machines_lan_address_is_reached() {
+    let herd = herd().await;
+    let lan = *kampr_proc::addresses().first().expect("a LAN address");
+    let port = dev_server_on(lan).await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let hub = herd.c.h.node.node_id().to_string();
+    for node in [herd.peer_id(), hub] {
+        let opened = open(&herd, &token, &node, port).await;
+        let reply = at(
+            &herd,
+            &opened.host,
+            "GET",
+            "/lan",
+            &[("Cookie", &opened.cookie)],
+            "",
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{node}: {}", reply.text());
+        assert_eq!(reply.json()["path"], "/lan", "{node}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

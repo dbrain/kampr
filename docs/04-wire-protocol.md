@@ -219,7 +219,7 @@ ever carried panes left an outage invisible.
 
 **Ports and addresses** ([docs/31](./31-forwarded-ports.md) §5). A node scans its machine every
 3 s and republishes only on a change. `ports` lists the TCP ports in `LISTEN` on a loopback or
-wildcard address, one per port, with the owning `pid` and its `command` where the node can read
+wildcard address or one of the machine's own `addrs`, one per port, with the owning `pid` and its `command` where the node can read
 them (on Linux, only its own user's processes). `addrs` lists the machine's IP addresses other than
 loopback and link-local. A pane's `ports` are those whose process is in the pane's tree: the
 process itself or one of its ancestors is one of the pane's. Only a node's own entries carry

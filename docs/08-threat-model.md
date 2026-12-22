@@ -375,7 +375,7 @@ in front of them, and is audited as that device's session.
 
 ### 3.9 A page served through a forwarded port
 
-A forward (docs/31) serves a dev server on a machine's loopback at `<port>-<machine>.<domain>`, a
+A forward (docs/31) serves a dev server on a machine's loopback or its own LAN address at `<port>-<machine>.<domain>`, a
 subdomain of Kampr's own origin, and the page it serves is code Kampr does not vouch for.
 
 - **It reaches nothing of Kampr's.** The hub routes a forward host before anything else, so a page

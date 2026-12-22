@@ -26,7 +26,7 @@ pub struct Listener {
 }
 
 /// TCP ports this machine accepts connections on from itself: bound to a loopback or a wildcard
-/// address. One per port, because a server usually listens on both IPv4 and IPv6.
+/// address, or to one of its own [`addresses`](crate::addresses). One per port, because a server usually listens on both IPv4 and IPv6.
 pub fn listening() -> Vec<Listener> {
     #[cfg(target_os = "macos")]
     return one_per_port(crate::darwin_listen::listening());
@@ -61,12 +61,12 @@ fn key_of(sockets: Vec<(u16, u64)>, ephemeral: &RangeInclusive<u16>) -> Vec<u64>
     inodes
 }
 
-pub(crate) fn reachable_here(ip: IpAddr) -> bool {
+pub(crate) fn reachable_here(ip: IpAddr, own: &[IpAddr]) -> bool {
     let ip = match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
         v4 => v4,
     };
-    ip.is_loopback() || ip.is_unspecified()
+    ip.is_loopback() || ip.is_unspecified() || own.contains(&ip)
 }
 
 fn one_per_port(mut found: Vec<Listener>) -> Vec<Listener> {
@@ -80,7 +80,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_loopback_and_wildcard_binds_are_reachable_from_this_machine() {
+    fn loopback_wildcard_and_the_machines_own_addresses_are_reachable_from_it() {
+        let own = ["192.168.1.5", "fd00::5"].map(|ip| ip.parse().unwrap());
         for (ip, want) in [
             ("127.0.0.1", true),
             ("127.0.0.53", true),
@@ -88,12 +89,14 @@ mod tests {
             ("::1", true),
             ("::", true),
             ("::ffff:127.0.0.1", true),
-            ("192.168.1.5", false),
+            ("192.168.1.5", true),
             ("10.0.0.2", false),
-            ("fd00::5", false),
-            ("::ffff:192.168.1.5", false),
+            ("fd00::5", true),
+            ("fd00::6", false),
+            ("::ffff:192.168.1.5", true),
+            ("::ffff:192.168.1.6", false),
         ] {
-            assert_eq!(reachable_here(ip.parse().unwrap()), want, "{ip}");
+            assert_eq!(reachable_here(ip.parse().unwrap(), &own), want, "{ip}");
         }
     }
 

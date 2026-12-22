@@ -1,8 +1,8 @@
 //! docs/31 §5: whether a listening port speaks HTTP, asked once per process holding it, so a port
 //! a forward cannot carry (a database, ssh) is not offered as one.
 
+use super::dial::dial;
 use std::time::Duration;
-use tokio::net::TcpStream;
 
 /// A dev server answers `HEAD /` at once, unless it is building its first page: that one is let
 /// through as not yet known rather than held up.
@@ -31,26 +31,17 @@ fn heard(seen: &[u8], ended: bool) -> Heard {
 /// None when it could not tell. A close with nothing said is a TLS server that took offence or
 /// something else that did, so a handshake settles it.
 pub async fn web(port: u16) -> Option<bool> {
-    let (seen, ended) = super::tls::ask(dial(port).await?, port, ASK).await?;
+    let (seen, ended) = super::tls::ask(dial(port, DIAL).await.ok()?, port, ASK).await?;
     match heard(&seen, ended) {
         Heard::Web => Some(true),
         Heard::Other => Some(false),
         Heard::Silent => None,
         Heard::Closed => {
-            let stream = dial(port).await?;
+            let stream = dial(port, DIAL).await.ok()?;
             let shook = tokio::time::timeout(ASK, super::tls::wrap(stream)).await;
             Some(matches!(shook, Ok(Ok(_))))
         }
     }
-}
-
-async fn dial(port: u16) -> Option<TcpStream> {
-    for host in ["127.0.0.1", "::1"] {
-        if let Ok(Ok(stream)) = tokio::time::timeout(DIAL, TcpStream::connect((host, port))).await {
-            return Some(stream);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

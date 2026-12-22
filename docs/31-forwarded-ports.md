@@ -95,7 +95,7 @@ On the link, a forward is a **byte stream, not an HTTP exchange**. A peer advert
 
 | Frame | Direction | Meaning |
 |---|---|---|
-| `fwd.open {rid, node, port, window}` | hub → peer | connect to `127.0.0.1:<port>` on `node` (falling back to `[::1]`), or relay further down |
+| `fwd.open {rid, node, port, window}` | hub → peer | connect to `127.0.0.1:<port>` on `node` (then `[::1]`, then each of its `addrs`), or relay further down |
 | `fwd.ok {rid}` | peer → hub | connected; the peer may now send `window` chunks |
 | `fwd.error {rid, code}` | peer → hub | `refused` (nothing listening), `read_only`, `busy`, `not_found` |
 | `fwd.data {rid, b64}` | both | bytes, at most `ATT_CHUNK_BYTES` decoded, sent only against credit |
@@ -126,7 +126,7 @@ asked again. `Origin` is rewritten with the scheme the server speaks.
 ## 5. Discovery and addresses
 
 - **Listening ports, per machine.** Linux reads `/proc/net/tcp{,6}` for `LISTEN` sockets bound to
-  loopback or a wildcard address, then maps each socket inode to a pid through `/proc/<pid>/fd`.
+  loopback, a wildcard address or one of the machine's own `addrs`, then maps each socket inode to a pid through `/proc/<pid>/fd`.
   macOS uses `libproc`. A node puts `ports: [{port, pid?, command?}]` on its own `NodeEntry`, and
   the port numbers on the `PaneEntry` of the pane whose process tree owns the pid. Both are
   additive fields. The node scans every 3 s and republishes only on change.
@@ -147,6 +147,6 @@ asked again. `Origin` is rewritten with the scheme the server speaks.
   agent testing across devices knows where each machine is.
 - **Printed URLs, per pane.** A link whose host is `localhost`, `127.0.0.1` or `0.0.0.0` opens
   through the forward to the pane's machine, and one whose host is in a machine's `addrs` to that
-  machine, unless the client is itself on it. The forward still dials loopback there, so a server
-  bound to that one address and not to loopback or a wildcard is not reached.
+  machine, unless the client is itself on it. The forward dials loopback there first and then the
+  machine's own addresses, so a server bound only to its LAN address is reached too.
 - **`caps.forward`** in `hello` tells a client that the node it is connected to serves forwards.

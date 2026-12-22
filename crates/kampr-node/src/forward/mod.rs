@@ -1,6 +1,7 @@
 //! Forwarded ports (docs/31): a dev server on a machine's loopback, served by the hub at
 //! `<port>-<machine>.<domain>`.
 
+mod dial;
 pub mod label;
 mod passes;
 pub mod peer;

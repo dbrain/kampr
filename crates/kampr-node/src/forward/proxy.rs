@@ -8,37 +8,22 @@ use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const SESSION_COOKIE: &str = "kampr_fwd";
+pub const DIAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 async fn connect(node: &Node, machine: &str, port: u16) -> Result<Box<dyn Stream>, String> {
     if machine == node.node_id() {
-        return local(port).await.map(|s| Box::new(s) as Box<dyn Stream>);
+        return super::dial::dial(port, DIAL)
+            .await
+            .map(|s| Box::new(s) as Box<dyn Stream>);
     }
     node.peers
         .forward(machine, port)
         .await
         .map(|s| Box::new(s) as Box<dyn Stream>)
         .map_err(|e| e.to_string())
-}
-
-/// `localhost` may be either family, and a dev server usually binds only one of them.
-pub async fn local(port: u16) -> Result<tokio::net::TcpStream, String> {
-    let mut last = String::new();
-    for addr in [format!("127.0.0.1:{port}"), format!("[::1]:{port}")] {
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tokio::net::TcpStream::connect(&addr),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(e)) => last = e.to_string(),
-            Err(_) => last = "timed out".into(),
-        }
-    }
-    Err(last)
 }
 
 pub fn without_session(cookies: &str) -> String {
