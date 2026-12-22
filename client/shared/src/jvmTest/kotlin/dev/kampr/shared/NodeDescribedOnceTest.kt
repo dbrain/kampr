@@ -17,7 +17,9 @@ import kotlin.test.assertEquals
 // client made and closed for it, although nothing either answers can change without the node
 // itself changing, or this device's own address or token.
 class NodeDescribedOnceTest {
-    private fun StubNode.described() = upgrades.count { it.first().let { line -> "/api/node " in line || "/api/devices " in line } }
+    // Not `/api/devices`: a socket that fails to open asks that too, to learn whether its token was
+    // refused, and a node back in time to answer would be counted as asked again.
+    private fun StubNode.described() = upgrades.count { "/api/node " in it.first() }
 
     private fun withPairedApp(block: suspend (AppState, StubNode) -> Unit) {
         val node = StubNode()
@@ -50,7 +52,7 @@ class NodeDescribedOnceTest {
     fun aReconnectToTheSameNodeAsksItNothingAgain() = withPairedApp { app, node ->
         app.start()
         until("live") { app.store.status.value is ConnectionStatus.Live }
-        until("the node to be described") { node.described() >= 2 }
+        until("the node to be described") { node.described() >= 1 }
         delay(500)
         val settled = node.described()
 
@@ -63,7 +65,7 @@ class NodeDescribedOnceTest {
     fun aNodeBackOnAnotherBuildIsDescribedAgain() = withPairedApp { app, node ->
         app.start()
         until("live") { app.store.status.value is ConnectionStatus.Live }
-        until("the node to be described") { node.described() >= 2 }
+        until("the node to be described") { node.described() >= 1 }
         delay(500)
         val settled = node.described()
 
