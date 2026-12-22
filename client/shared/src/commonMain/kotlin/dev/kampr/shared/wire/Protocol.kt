@@ -159,6 +159,8 @@ data class NodeInfo(
     val claude: Boolean? = null,
     // Whether this node answers `native.resumable` (docs/25). Null is a node too old to.
     val resume: Boolean? = null,
+    // Differs whenever what `native.resumable` would answer does. Null is nothing to resume, or a node too old to say.
+    val resumes: Long? = null,
     // Where the hub's operator put this machine among the others.
     val order: Int? = null,
     // The manage ops since 0.1.165 this node takes, by name. Empty is a node too old to.

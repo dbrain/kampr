@@ -3,9 +3,7 @@ package dev.kampr.shared
 import dev.kampr.shared.model.ResumeOffers
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ManageOp
-import dev.kampr.shared.wire.NativeExit
 import dev.kampr.shared.wire.NodeInfo
-import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ResumeRecord
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Wire
@@ -14,6 +12,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 private const val RECORD = """{"id":"01k8/74877","label":"work","argv":["nvim","-S","/home/u/s.vim"],"cwd":"/home/u"}"""
+
+private const val OTHER = """{"id":"01k9/1","argv":["htop"],"cwd":"/home/u"}"""
 
 private val NVIM = ResumeRecord("01k8/74877", "work", listOf("nvim", "-S", "/home/u/s.vim"), "/home/u")
 
@@ -87,21 +87,50 @@ class ResumeOffersTest {
         assertEquals(4, o.sent.size)
     }
 
-    // A keeper that crashes leaves a machine that never left the herd, and a session it can offer.
+    // The mark moves with every offer made or spent, whichever device spent it.
     @Test
-    fun aMachineThatLosesASessionIsAskedAgainOnceForEach() {
+    fun aMachineWhoseMarkMovedIsAskedAgainOnce() {
         val o = Offers()
-        val lost = PaneInfo(id = "01JHUB/n:a", nodeId = "01JHUB", provider = "native", exited = NativeExit())
-        o.offers.herd(listOf(HUB, PEER), listOf(lost.copy(exited = null)))
-        assertEquals(2, o.sent.size)
-        o.offers.herd(listOf(HUB, PEER), listOf(lost.copy(exited = NativeExit(code = 1))))
-        assertEquals(2, o.sent.size, "one that ended by itself has nothing to offer")
-        o.offers.herd(listOf(HUB, PEER), listOf(lost))
-        o.offers.herd(listOf(HUB, PEER), listOf(lost))
-        assertEquals(3, o.sent.size)
+        val marks = listOf(1L, 1L, 2L, 2L, null, null)
+        val asks = marks.map { mark ->
+            o.offers.herd(listOf(HUB.copy(resumes = mark), PEER))
+            o.sent.size
+        }
+        assertEquals(listOf(2, 2, 3, 3, 4, 4), asks)
         assertEquals(ManageOp.NativeResumable("01JHUB"), o.sent.last().request)
-        o.offers.herd(listOf(HUB, PEER), listOf(lost, lost.copy(id = "01JHUB/n:b", exited = NativeExit(signal = 9))))
-        assertEquals(4, o.sent.size)
+    }
+
+    @Test
+    fun whatAnotherDeviceResumedIsNoLongerOfferedHere() {
+        val o = Offers()
+        o.offers.herd(listOf(HUB.copy(resumes = 1)))
+        o.answer("01JHUB")
+        assertEquals(listOf(NVIM), o.offers.on("01JHUB"))
+        o.offers.herd(listOf(HUB))
+        o.answer("01JHUB", "[]")
+        assertEquals(emptyList(), o.offers.on("01JHUB"))
+    }
+
+    @Test
+    fun resumingThemAllRunsEachAndOpensNone() {
+        val o = Offers()
+        o.offers.herd(listOf(HUB))
+        o.answer("01JHUB", "[$RECORD,$OTHER]")
+        o.offers.resumeAll("01JHUB")
+        val ran = o.sent.drop(1)
+        assertEquals(listOf("01k8/74877", "01k9/1").map { ManageOp.NativeResume("01JHUB", it) }, ran.map { it.request })
+        assertEquals(emptyList(), o.offers.on("01JHUB"))
+
+        o.offers.acked(managed("""{"t":"managed","op":"native.resume","ok":true,"rid":"${ran[0].rid}","id":"01JHUB/n:s9"}"""))
+        o.offers.herd(listOf(HUB.copy(resumes = 7)))
+        o.answer("01JHUB", "[$OTHER]")
+        assertEquals(emptyList(), o.offers.on("01JHUB"), "an answer from before the second ran offered it again")
+
+        o.offers.acked(managed("""{"t":"managed","op":"native.resume","ok":false,"rid":"${ran[1].rid}","message":"no such directory"}"""))
+        assertEquals(emptyList(), o.opened)
+        assertEquals(listOf("no such directory"), o.refused.map { it.message })
+        o.answer("01JHUB", "[$OTHER]")
+        assertEquals(listOf("01k9/1"), o.offers.on("01JHUB").map { it.id }, "a shell that did not start is offered again")
     }
 
     @Test

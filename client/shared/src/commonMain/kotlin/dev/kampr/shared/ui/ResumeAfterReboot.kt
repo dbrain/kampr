@@ -63,10 +63,28 @@ private fun ResumeHeading(node: NodeInfo, records: List<ResumeRecord>, open: Boo
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconGlyph(if (open) KamprIcons.chevronDown else KamprIcons.chevronRight, 10.dp, tokens.color.mute)
-            LabelText("Resume after reboot", tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f, fill = false))
+            LabelText("After reboot", tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f, fill = false))
             KText("${records.size}", tokens.type.captionSmall, tokens.color.dim)
         }
-        if (records.size > 1) DismissAll(node, records, ctx)
+        if (records.size > 1) {
+            ResumeAll(node, records, ctx)
+            DismissAll(node, records, ctx)
+        }
+    }
+}
+
+@Composable
+private fun ResumeAll(node: NodeInfo, records: List<ResumeRecord>, ctx: HerdRowsCtx) {
+    val tokens = Kampr.tokens
+    val manage = LocalManage.current
+    Box(
+        Modifier
+            .heightIn(min = ctx.look.control)
+            .action("Resume all ${records.size} on ${node.name}", { manage.resumeAll(node.id) })
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        DisableSelection { KText("Resume all", tokens.type.captionSmall, tokens.color.accent) }
     }
 }
 

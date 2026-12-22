@@ -178,7 +178,8 @@ pub(super) enum Asker {
 pub(super) struct Acked {
     pub ack: Managed,
     pub asker: Asker,
-    /// The node an op was about, where its ack does not name one: `native.resumable`'s.
+    /// The node an op was about, where its ack does not name one: `native.resumable`'s, and a
+    /// `native.resume`'s that is one of several.
     pub about: Option<String>,
 }
 
@@ -203,10 +204,11 @@ pub struct App {
     sheet: Option<crate::convo::Sheet>,
     new_claude: Option<crate::headless::NewClaude>,
     new_muffit: Option<crate::muffit::NewMuffit>,
-    /// What each node kept to resume after a reboot, and the nodes asked on this socket with the lost
-    /// sessions each had then.
+    /// What each node kept to resume after a reboot, the nodes asked on this socket with the mark each
+    /// had then, and the records spent from here, which an answer on its way may still list.
     resumes: HashMap<String, Vec<crate::resume::Record>>,
-    asked_resumes: HashMap<String, HashSet<String>>,
+    asked_resumes: HashMap<String, Option<u32>>,
+    spent_resumes: HashSet<String>,
     pub layout: Layout,
     focus: Option<String>,
     last: Option<String>,
@@ -336,6 +338,7 @@ impl App {
             new_muffit: None,
             resumes: HashMap::new(),
             asked_resumes: HashMap::new(),
+            spent_resumes: HashSet::new(),
             layout: Layout::default(),
             focus: None,
             last: None,
@@ -716,6 +719,7 @@ impl App {
                 self.matching = None;
                 self.told.clear();
                 self.asked_resumes.clear();
+                self.spent_resumes.clear();
                 self.asking = None;
                 self.declined = None;
                 self.settling = None;

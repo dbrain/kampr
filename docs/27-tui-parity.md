@@ -60,7 +60,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | structure (`close` is also what ends a native or muffit session), `focus`, `pane.*`, `layout.*`, `session.*`, `native.create/desk/forget`, `docker.*`, `fleet.run`, `claude.hooks.*` | yes | yes | unchanged |
 | `claude.resumable`, `claude.create`, `claude.resume` | New sheet | no | host menu `c` on a node with `claude` |
 | `claude.to_terminal`, `claude.end`, `claude.from_terminal` | pane actions; `busy` then confirm then `interrupt` | no | pane menu (right-click: `t`, `e`, `h`; the manage menu without keys), same `busy` flow; a made pane is opened on its ack |
-| `native.resumable`, `native.resume`, `native.resume.dismiss` | Resume after reboot group | no | asked of each serving node with `native`, once per socket and again when it rejoins or loses a session; a command as it would run, a shell by name, workspace, directory and age; listed under the node on the herd screen (the first three) and in its host menu (`enter` resume, `x` dismiss, `X` all, `r` fold); folded per device |
+| `native.resumable`, `native.resume`, `native.resume.dismiss` | Resume after reboot group | no | asked of each serving node with `native`, once per socket and again when it rejoins or its `resumes` mark moves; a command as it would run, a shell by name, workspace, directory and age; listed under the node on the herd screen (the first three) and in its host menu (`enter` resume, `R` twice all, `x` dismiss, `X` twice all, `r` fold); folded per device |
 | `muffit.create` | New sheet | no | host menu `u` and the New menu, on a node with `muffit`; a made pane is opened on its ack |
 | `native.create` with nothing filled in | `+` beside a machine | no | `+` beside a machine or `n` on it in the navigator; `…` or `N` lists everything that machine makes. What a create makes is opened on its ack |
 | `worktree.list`, `worktree.remove`, `pane.clear`, `native.move`, `native.swap` | New sheet, pane actions (no swap) | no | the New menu's `worktree`, then `list`, with the commits and ignored files a removal would take and a worktree whose directory is gone; a removal under way stays on the notice line; the rest are rows of the pane and New menus. Each only where the node's `ops` names it |
@@ -135,7 +135,7 @@ In a sheet: `↑`/`↓` move, `enter` changes or runs, `esc` backs out or closes
 confirm sentence. Host menu (navigate mode `.`): `c` Claude without a terminal (directory,
 `enter`, then a first prompt and `enter`, or `↓` to a stored conversation and `enter`), `↑`/`↓`
 over the records to resume (three at a time, the picked one's command in full under them), `enter`
-resume, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.
+resume, `R` twice resume all, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.
 
 Filters (docs/30 §2) are typed in the go-to box. A query made only of terms lists what they pick out
 under its offers: `Focus on …`, held until cleared, and for terms that only hide, `Always hide …` or

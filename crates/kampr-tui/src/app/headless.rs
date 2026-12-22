@@ -8,7 +8,7 @@ use kampr_client::Managed;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// Ops whose ack names the pane they made, which this client then opens.
 const OPENS: [&str; 12] = [
@@ -63,49 +63,41 @@ impl App {
         }
     }
 
-    /// Once per socket for each node that keeps sessions, and again when one leaves the herd and
-    /// comes back or loses a session (docs/04 § native.resumable).
+    /// Once per socket for each node that keeps sessions, and again when its mark moves or it leaves
+    /// the herd and comes back (docs/04 § native.resumable).
     pub(super) fn ask_resumes(&mut self) {
-        let (ask, gone): (Vec<(String, HashSet<String>)>, Vec<String>) = {
+        let keeps: HashMap<String, Option<u32>> = {
             let state = self.client.state();
             if !state.caps().manage || !state.role.writes() {
                 return;
             }
-            let keeps: Vec<(String, HashSet<String>)> = state
-                .herd
-                .nodes
-                .iter()
+            let nodes = state.herd.nodes.iter();
+            nodes
                 .filter(|n| n.resume == Some(true) && n.is_serving())
-                .map(|n| {
-                    let lost =
-                        state.herd.panes.iter().filter(|p| {
-                            p.node_id == n.id && p.exited.as_ref().is_some_and(|e| e.code.is_none())
-                        });
-                    (n.id.clone(), lost.map(|p| p.id.clone()).collect())
-                })
-                .collect();
-            let gone = self.asked_resumes.keys();
-            let gone = gone.filter(|n| !keeps.iter().any(|(id, _)| id == *n));
-            let gone = gone.cloned().collect();
-            let mut ask = keeps;
-            ask.retain(|(n, lost)| !self.asked_resumes.get(n).is_some_and(|told| lost.is_subset(told)));
-            (ask, gone)
+                .map(|n| (n.id.clone(), n.resumes))
+                .collect()
         };
-        for node in gone {
-            self.asked_resumes.remove(&node);
-            self.resumes.remove(&node);
-        }
-        for (node, lost) in ask {
-            self.asked_resumes.insert(node.clone(), lost);
+        self.asked_resumes.retain(|node, _| keeps.contains_key(node));
+        self.resumes.retain(|node, _| keeps.contains_key(node));
+        for (node, mark) in keeps {
+            if self.asked_resumes.get(&node) == Some(&mark) {
+                continue;
+            }
+            self.asked_resumes.insert(node.clone(), mark);
             self.send_manage_about(json!({ "op": "native.resumable", "node": node }), node);
         }
     }
 
     pub(super) fn spend_record(&mut self, node: &str, id: &str, op: &str) {
+        self.spend(node, id);
+        self.send_manage(json!({ "op": op, "node": node, "id": id }));
+    }
+
+    pub(super) fn spend(&mut self, node: &str, id: &str) {
+        self.spent_resumes.insert(id.to_string());
         if let Some(records) = self.resumes.get_mut(node) {
             records.retain(|r| r.id != id);
         }
-        self.send_manage(json!({ "op": op, "node": node, "id": id }));
     }
 
     /// `true` for an ack this surface answers and the manage strip does not.
@@ -113,12 +105,9 @@ impl App {
         match ack.op.as_str() {
             "native.resumable" => {
                 if let Some(node) = about {
-                    match ack.ok {
-                        true => self
-                            .resumes
-                            .insert(node, crate::resume::records(ack.resumable.as_ref())),
-                        false => self.resumes.remove(&node),
-                    };
+                    let mut records = crate::resume::records(ack.resumable.as_ref());
+                    records.retain(|r| ack.ok && !self.spent_resumes.contains(&r.id));
+                    self.resumes.insert(node, records);
                 }
                 true
             }
@@ -139,6 +128,15 @@ impl App {
                 }
                 true
             }
+            // A shell that did not start is still there to resume.
+            "native.resume" | "native.resume.dismiss" if !ack.ok => {
+                self.spent_resumes.clear();
+                self.asked_resumes.clear();
+                self.ask_resumes();
+                false
+            }
+            // One of all of them, which is none to land on.
+            "native.resume" if about.is_some() => false,
             op if ack.ok && OPENS.contains(&op) => {
                 self.open_when_listed(ack.id.clone());
                 false

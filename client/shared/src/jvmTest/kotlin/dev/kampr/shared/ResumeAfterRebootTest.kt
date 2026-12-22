@@ -78,6 +78,7 @@ private val HERD: Herd = (Wire.decode(HERD_JSON) as ServerMsg.Herd).let { Herd(i
 
 private class Offering(private val records: Map<String, List<ResumeRecord>>, override val enabled: Boolean = true) : ManageIo {
     val resumed = mutableListOf<Pair<String, String>>()
+    val resumedAll = mutableListOf<String>()
     val dismissed = mutableListOf<Pair<String, String>>()
     override fun openNew(paneId: String?) = Unit
     override fun openActions(paneId: String) = Unit
@@ -85,6 +86,10 @@ private class Offering(private val records: Map<String, List<ResumeRecord>>, ove
     override fun resumable(nodeId: String): List<ResumeRecord> = records[nodeId].orEmpty()
     override fun resume(nodeId: String, record: ResumeRecord) {
         resumed += nodeId to record.id
+    }
+
+    override fun resumeAll(nodeId: String) {
+        resumedAll += nodeId
     }
 
     override fun dismissResume(nodeId: String, record: ResumeRecord) {
@@ -205,9 +210,18 @@ class ResumeAfterRebootTest {
     }
 
     @Test
-    fun oneRecordHasOnlyItsOwnDismiss() = runComposeUiTest {
+    fun resumingThemAllIsOnePressOnTheirMachine() = runComposeUiTest {
+        val manage = Offering(mapOf(HUB to many(8)))
+        setContent { Portrait(manage) }
+        onNodeWithContentDescription("Resume all 8 on hub").performClick()
+        assertEquals(listOf(HUB), manage.resumedAll)
+    }
+
+    @Test
+    fun oneRecordHasOnlyItsOwnButtons() = runComposeUiTest {
         setContent { Portrait(Offering(mapOf(HUB to listOf(NVIM)))) }
         assertEquals(0, count("Dismiss all"))
+        assertEquals(0, count("Resume all"))
     }
 
     @Test
@@ -240,7 +254,7 @@ class ResumeAfterRebootTest {
     @Test
     fun everyControlIsAFingersSizeOnAPhone() = runComposeUiTest {
         setContent { Portrait(Offering(mapOf(HUB to many(8)))) }
-        for (label in listOf("Resume after reboot on hub, 8", "Dismiss all on hub", "Resume job0", "Dismiss job0", "job0, in", "Show 5 more")) {
+        for (label in listOf("Resume after reboot on hub, 8", "Resume all 8 on hub", "Dismiss all on hub", "Resume job0", "Dismiss job0", "job0, in", "Show 5 more")) {
             val box = onNodeWithContentDescription(label, substring = true).getUnclippedBoundsInRoot()
             assertTrue(box.height >= 40.dp && box.width >= 40.dp, "$label is ${box.width} by ${box.height}")
         }

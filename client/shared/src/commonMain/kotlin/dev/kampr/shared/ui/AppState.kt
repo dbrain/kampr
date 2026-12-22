@@ -266,7 +266,7 @@ class AppState(
     val filtering = Filtering(prefs, store, scope) { connection.send(it) }
 
     private fun askResumes(herd: Herd) {
-        if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes, herd.panes)
+        if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
     }
 
     private fun show(which: Sheet?) {

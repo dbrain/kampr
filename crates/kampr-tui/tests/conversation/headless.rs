@@ -489,6 +489,55 @@ async fn a_list_to_resume_folds_to_its_count_stays_folded_and_goes_all_at_once_w
 }
 
 #[tokio::test]
+async fn a_list_to_resume_is_all_run_when_asked_twice_and_none_of_it_is_opened() {
+    let pane = |id: &str| json!({ "id": format!("{NODE}/n:{id}"), "node_id": NODE, "provider": "native", "rows": 24 });
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let offers = node(json!({ "native": true, "resume": true, "resumes": 1 }));
+    let mut app = ready(&conn, &mut events, &client, offers, json!([pane("mine")])).await;
+    offering(&mut conn, &mut app, 4).await;
+
+    host_menu(&mut app);
+    assert!(painted(&mut app, 120, 40).contains("R all"));
+    press(&mut app, 'X');
+    press(&mut app, 'R');
+    assert!(painted(&mut app, 120, 40).contains("R again resumes all 4"));
+    press(&mut app, 'X');
+    assert!(
+        manages(&conn.heard().await).is_empty(),
+        "one key's first press is not another's second"
+    );
+    press(&mut app, 'R');
+    press(&mut app, 'R');
+    let sent: Vec<Value> = conn.heard().await;
+    let ran = manages(&sent);
+    let ids: Vec<&str> = ran.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(ids, ["01k8/0", "01k8/1", "01k8/2", "01k8/3"]);
+    assert!(ran.iter().all(|m| m["op"] == "native.resume"), "{ran:?}");
+    assert!(!painted(&mut app, 120, 40).contains("resume after reboot"));
+
+    let made = json!([pane("mine"), pane("s0")]);
+    let marked = node(json!({ "native": true, "resume": true, "resumes": 2 }));
+    conn.send(json!({ "t": "herd", "nodes": [marked], "panes": made }));
+    for (i, asked) in sent.iter().enumerate() {
+        let pane = format!("{NODE}/n:s{i}");
+        let ack =
+            json!({ "t": "managed", "rid": asked["rid"], "op": "native.resume", "ok": true, "id": pane });
+        answered(&conn, &mut app, ack).await;
+    }
+    app.absorb(&Event::Herd);
+    offering(&mut conn, &mut app, 4).await;
+    let screen = painted(&mut app, 120, 40);
+    assert!(
+        !screen.contains("resume after reboot"),
+        "an answer from before they ran offered them again:\n{screen}"
+    );
+    assert_eq!(app.focused(), Some("01JNODE/n:mine"), "one of them was opened");
+}
+
+#[tokio::test]
 async fn a_lost_shell_is_listed_by_name_place_and_age_and_a_crash_is_asked_about_at_once() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());
@@ -496,7 +545,7 @@ async fn a_lost_shell_is_listed_by_name_place_and_age_and_a_crash_is_asked_about
     let mut conn = fake.accept().await;
     let shell = json!([{ "id": format!("{NODE}/n:s1"), "node_id": NODE, "provider": "native", "rows": 24 }]);
     let offers = node(json!({ "native": true, "resume": true }));
-    let mut app = ready(&conn, &mut events, &client, offers.clone(), shell).await;
+    let mut app = ready(&conn, &mut events, &client, offers, shell).await;
     let asked = conn.sent("manage").await;
     answered(
         &conn,
@@ -505,8 +554,8 @@ async fn a_lost_shell_is_listed_by_name_place_and_age_and_a_crash_is_asked_about
     )
     .await;
 
-    let lost = json!([{ "id": format!("{NODE}/n:s1"), "node_id": NODE, "provider": "native", "rows": 24, "exited": {} }]);
-    conn.send(json!({ "t": "herd", "nodes": [offers], "panes": lost }));
+    let marked = node(json!({ "native": true, "resume": true, "resumes": 7 }));
+    conn.send(json!({ "t": "herd", "nodes": [marked], "panes": [] }));
     tokio::time::sleep(SETTLE).await;
     app.absorb(&Event::Herd);
     let asked = conn.sent("manage").await;

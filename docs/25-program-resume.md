@@ -216,8 +216,11 @@ running, is offered in the same group under the same verbs, as `<session id>/she
   (`last seen` when no node saw the end), so the node, `kampr attach` and a hosting pane show it alike. No
   mode, title, colour, region or query is in it. It rejoins its workspace by name and its split by tree,
   whichever of the tab returns first, unless somebody has since put that tab together otherwise. The
-  lost session's pane goes, its screen being in the new one. A resumed *program* starts with an empty
-  screen, so the session it died in stays, not offered again, until it is forgotten.
+  lost session goes, its screen being in the new one. A resumed *program* starts with an empty
+  screen, so the session it died in goes to the history with the last of its offers.
+- **An offer is not a terminal.** A lost session is left out of the herd while something is offered for it
+  (`list_panes`). A container's restart leaves the sessions' directories in place, and each stood as a
+  dead terminal that looked resumed beside the button that resumed it.
 - **`auto` runs only what a boot or a dead keeper took** (`standing::gone`). A program a signal killed
   is offered and never run unasked: running it may be what killed it. Once a reboot has taken its
   session's directory as well, nothing tells it from what the reboot killed, and `auto` runs it.
@@ -241,10 +244,11 @@ asked `native.resumable` on connect and when it rejoins the herd; each record sh
 control, format and bidi characters) in one row, with **Resume** (`native.resume`, opening the new pane on the
 ack) and **Dismiss** (`native.resume.dismiss`, which spends the record unrun). A row that had to cut its
 command opens on the first press of Resume and runs from the button under the whole of it; three rows are
-shown until asked for more, and the group folds, per device. **Dismiss all** is asked twice, and there is
-no resume-all. The TUI's host menu lists the same
-records and sends both: `enter` runs a command only once it has been drawn whole, `X` twice dismisses
-all, `r` folds. Both clients ask only a node whose herd entry sets `resume`: 0.1.153 keeps
+shown until asked for more, and the group folds, per device. **Resume all** runs every record of its
+machine and opens none of them; **Dismiss all** is asked twice. The TUI's host menu lists the same
+records and sends both: `enter` runs a command only once it has been drawn whole, `R` twice resumes all,
+`X` twice dismisses all, `r` folds. A record spent on one device leaves the others by the node's `resumes`
+mark (docs/04). Both clients ask only a node whose herd entry sets `resume`: 0.1.153 keeps
 sessions and refuses `native.resumable`, which would be an error and an audit entry on every connect.
 
 Still open: codex and muffit.

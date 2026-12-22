@@ -17,6 +17,7 @@ pub enum Took {
     Claude,
     Muffit,
     Resume(String),
+    ResumeAll,
     /// Asked to run a command that has not been on screen whole.
     Unread,
     Dismiss(String),
@@ -42,8 +43,8 @@ pub struct HostMenu {
     at: usize,
     /// The record last drawn with nothing of it cut, the only one `enter` runs.
     read: RefCell<Option<String>>,
-    /// `X` was pressed, and the next one dismisses them all.
-    sure: bool,
+    /// `R` or `X` was pressed, and the same again resumes or dismisses them all.
+    sure: Option<char>,
     /// The key last pressed whose row was out of sight, brought into it in place of the record.
     look: Option<char>,
     /// The keys whose rows were last drawn.
@@ -96,7 +97,7 @@ impl HostMenu {
             node: node.into(),
             at: 0,
             read: RefCell::default(),
-            sure: false,
+            sure: None,
             look: None,
             seen: RefCell::default(),
             picked_seen: Cell::new(false),
@@ -144,9 +145,10 @@ impl HostMenu {
                 None => Took::Stay,
             },
             KeyCode::Char('x') => picked.map_or(Took::Stay, |r| Took::Dismiss(r.id.clone())),
-            KeyCode::Char('X') if sure => Took::DismissAll,
-            KeyCode::Char('X') => {
-                self.sure = !shown.is_empty();
+            KeyCode::Char('R') if sure == Some('R') => Took::ResumeAll,
+            KeyCode::Char('X') if sure == Some('X') => Took::DismissAll,
+            KeyCode::Char(c @ ('R' | 'X')) => {
+                self.sure = (!shown.is_empty()).then_some(c);
                 Took::Stay
             }
             KeyCode::Char('r') if !offers.records.is_empty() => Took::Fold,
@@ -187,9 +189,10 @@ impl HostMenu {
         }));
         let keys = match offers.records {
             [] => " n new · N more · esc close ".to_string(),
-            all if self.sure => format!(" X again dismisses all {} ", all.len()),
+            all if self.sure == Some('R') => format!(" R again resumes all {} ", all.len()),
+            all if self.sure == Some('X') => format!(" X again dismisses all {} ", all.len()),
             _ if offers.folded => " r show · esc close ".to_string(),
-            _ => " enter resume · x dismiss · X dismiss all · r hide · esc close ".to_string(),
+            _ => " enter resume · R all · x dismiss · X all · r hide · esc close ".to_string(),
         };
         let (width, height) = popup::inside(area);
         let mut chosen = self.resumes(offers, width, height, &mut lines, t);

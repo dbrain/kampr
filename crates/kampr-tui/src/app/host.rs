@@ -178,6 +178,14 @@ impl App {
                 self.router.leave();
                 self.spend_record(&node, &id, "native.resume");
             }
+            Took::ResumeAll => {
+                for record in &records {
+                    self.spend(&node, &record.id);
+                    let op = json!({ "op": "native.resume", "node": node, "id": record.id });
+                    self.send_manage_about(op, node.clone());
+                }
+                self.host = Some(menu);
+            }
             Took::Unread => {
                 self.note("the whole command has to be on screen before it runs");
                 self.host = Some(menu);

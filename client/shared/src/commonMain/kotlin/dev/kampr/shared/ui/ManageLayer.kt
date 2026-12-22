@@ -80,6 +80,7 @@ interface ManageIo {
     // docs/25: what a boot left on a machine that a person may run again, or drop unrun.
     fun resumable(nodeId: String): List<ResumeRecord> = emptyList()
     fun resume(nodeId: String, record: ResumeRecord) = Unit
+    fun resumeAll(nodeId: String) = Unit
     fun dismissResume(nodeId: String, record: ResumeRecord) = Unit
 }
 
@@ -153,6 +154,8 @@ class AppManage(private val state: AppState) : ManageIo {
     override fun resumable(nodeId: String): List<ResumeRecord> = state.resumes.on(nodeId)
 
     override fun resume(nodeId: String, record: ResumeRecord) = state.resumes.resume(nodeId, record)
+
+    override fun resumeAll(nodeId: String) = state.resumes.resumeAll(nodeId)
 
     override fun dismissResume(nodeId: String, record: ResumeRecord) = state.resumes.dismiss(nodeId, record)
 }
