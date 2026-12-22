@@ -296,7 +296,7 @@ async fn the_archive_is_pruned_oldest_first_at_start_and_on_every_archive() {
     client.type_text(&id, "\r").await;
     client.gone(&id).await;
     archived(&mut client, &id).await;
-    assert!(!dir.join("01cccccccccccccccccccccccc").exists());
+    assert!(removed(&dir.join("01cccccccccccccccccccccccc")));
     assert!(dir.join("01dddddddddddddddddddddddd").exists());
 }
 
