@@ -55,6 +55,16 @@ pub fn store(db: &Path) -> Option<StoreWatch> {
 /// each time: while it cannot see the files it is the short timer the callers would keep.
 const REARM_RETRY: Duration = Duration::from_secs(2);
 
+/// When a write is announced again, counted from the write. SQLite appends a commit to `-wal`,
+/// syncs it, and only then shows it to readers through its mapped wal-index, which no file event
+/// reports: a reader woken by the write finds nothing until the sync returns, and on a busy disk
+/// that is seconds.
+const LATER_LOOKS: [Duration; 3] = [
+    Duration::from_millis(300),
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+];
+
 fn spawn(db: &Path) -> std::io::Result<Arc<Shared>> {
     let (mut watch, stop) = Watch::new()?;
     let files = Files::of(db);
@@ -64,8 +74,17 @@ fn spawn(db: &Path) -> std::io::Result<Arc<Shared>> {
     std::thread::Builder::new()
         .name("kampr-device-store".into())
         .spawn(move || {
+            let mut written = std::time::Instant::now();
+            let mut looks: std::slice::Iter<Duration> = [].iter();
             loop {
-                let waited = watch.wait(armed.is_none().then_some(REARM_RETRY));
+                let timeout = match armed {
+                    None => Some(REARM_RETRY),
+                    Some(_) => looks
+                        .as_slice()
+                        .first()
+                        .map(|after| (written + *after).saturating_duration_since(std::time::Instant::now())),
+                };
+                let waited = watch.wait(timeout);
                 let Some(current) = &armed else {
                     if matches!(waited, Ok(Waited::Stopped)) {
                         return;
@@ -76,7 +95,11 @@ fn spawn(db: &Path) -> std::io::Result<Arc<Shared>> {
                 };
                 let events = match waited {
                     Ok(Waited::Changed(events)) => events,
-                    Ok(Waited::TimedOut) => continue,
+                    Ok(Waited::TimedOut) => {
+                        looks.next();
+                        bumps.bump();
+                        continue;
+                    }
                     Ok(Waited::Stopped) => return,
                     Err(e) => {
                         tracing::warn!(error = %e, "the device store's watch failed; only its timers are left");
@@ -92,6 +115,8 @@ fn spawn(db: &Path) -> std::io::Result<Arc<Shared>> {
                     armed = files.rearm(&mut watch, armed.take());
                 }
                 if wake || armed.is_none() {
+                    written = std::time::Instant::now();
+                    looks = LATER_LOOKS.iter();
                     bumps.bump();
                 }
             }

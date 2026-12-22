@@ -44,10 +44,6 @@ const ENROLMENT_BACKSTOP: Duration = Duration::from_secs(60);
 /// The least time between two enrolment reads woken by writes; the node's own bookkeeping writes
 /// the same store.
 const ENROLMENT_FLOOR: Duration = Duration::from_millis(250);
-/// A read woken by a write looks once more this long after: SQLite makes a commit visible through
-/// its mmap'd wal-index, which no file event reports, so the write can wake a read before its
-/// commit is there to find (see `HUB_AFTER_WRITE` in kampr-node's mesh.rs).
-const ENROLMENT_AFTER_WRITE: Duration = Duration::from_millis(300);
 /// How far a round trip moves before it is worth a herd rebuild: the larger of these.
 const RTT_MOVED_MS: f64 = 5.0;
 const RTT_MOVED_SHARE: f64 = 0.25;
@@ -1511,11 +1507,7 @@ async fn stays_enrolled(link: Arc<PeerLink>, store: Store, mut written: PulseRx,
             link.close(&cut_off.to_string());
             return;
         }
-        let wait = match woken {
-            true => ENROLMENT_AFTER_WRITE,
-            false => backstop,
-        };
-        let again = written.changed_before(read + wait).await;
+        let again = written.changed_before(read + backstop).await;
         if again && woken {
             tokio::time::sleep_until(read + ENROLMENT_FLOOR).await;
         }

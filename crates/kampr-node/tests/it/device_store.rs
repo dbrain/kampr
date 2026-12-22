@@ -23,8 +23,31 @@ async fn heard(watch: &mut device_watch::StoreWatch, what: &str) {
             .await,
         "{what} woke nothing"
     );
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Past the first later look and short of the second, so neither passes for the next write.
+    tokio::time::sleep(Duration::from_millis(400)).await;
     watch.changes.seen();
+}
+
+/// SQLite writes a commit to `-wal`, syncs it, and only then shows it to readers, through a mapped
+/// file no event reports.
+#[tokio::test]
+async fn one_write_is_looked_at_again_for_a_commit_that_was_slow_to_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("kampr.db");
+    let wal = dir.path().join("kampr.db-wal");
+    append(&db, b"");
+    append(&wal, b"");
+    let mut watch = device_watch::store(&db).expect("a watch");
+
+    append(&wal, b"a commit");
+    heard(&mut watch, "the write").await;
+    assert!(
+        watch
+            .changes
+            .changed_before(Instant::now() + Duration::from_secs(5))
+            .await,
+        "nothing looked again after a slow sync"
+    );
 }
 
 /// A `-wal` is a new inode whenever sqlite makes it: absent until a connection opens the store,

@@ -94,9 +94,7 @@ const DEVICE_RECHECK: Duration = Duration::from_secs(2);
 /// under a restore leaves the watch on the inode the pool no longer has.
 const DEVICE_BACKSTOP: Duration = Duration::from_secs(30);
 /// One commit is several writes to `-wal`; a session re-reads once per commit rather than once
-/// per write, which matters because three failed reads in a row close it. SQLite shows a commit to
-/// readers only once its fsync returns, and says nothing then, so a write is looked at again
-/// [`DEVICE_RECHECK`] later for a sync that outlasts this.
+/// per write, which matters because three failed reads in a row close it.
 const DEVICE_SETTLE: Duration = Duration::from_millis(20);
 
 /// How many consecutive re-reads of the session's own device row may fail before the socket is
@@ -404,7 +402,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                         rx.seen();
                     }
                 }
-                look_at = tokio::time::Instant::now() + if written { DEVICE_RECHECK } else { recheck };
+                look_at = tokio::time::Instant::now() + recheck;
                 if !session.refresh().await {
                     break;
                 }
