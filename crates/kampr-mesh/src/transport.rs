@@ -45,6 +45,8 @@ pub trait Outgoing: Send + 'static {
 
 /// The half a mesh link reads from. `None` ends the link; non-text frames are skipped rather
 /// than reported, because nothing above this layer has an opinion about them.
+///
+/// `recv` must be cancel-safe: a session polls it in a `select!` beside everything else it follows.
 pub trait Incoming: Send + 'static {
     fn recv(&mut self) -> impl Future<Output = Option<String>> + Send;
 }

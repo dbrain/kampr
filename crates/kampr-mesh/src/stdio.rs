@@ -11,6 +11,7 @@ pub struct StdioOut<W>(Option<W>);
 pub struct StdioIn<R> {
     reader: BufReader<R>,
     heard: Arc<Heard>,
+    /// What has arrived of the next message, kept when a `recv` is dropped part way through it.
     line: Vec<u8>,
 }
 
@@ -66,8 +67,7 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Outgoing for StdioOut<W> {
 impl<R: AsyncRead + Unpin + Send + 'static> Incoming for StdioIn<R> {
     async fn recv(&mut self) -> Option<String> {
         loop {
-            self.line.clear();
-            let limit = MAX_MESSAGE_BYTES as u64 + 1;
+            let limit = (MAX_MESSAGE_BYTES + 1).saturating_sub(self.line.len()) as u64;
             let read = (&mut self.reader)
                 .take(limit)
                 .read_until(b'\n', &mut self.line)
@@ -81,11 +81,12 @@ impl<R: AsyncRead + Unpin + Send + 'static> Incoming for StdioIn<R> {
             if self.line.last() == Some(&b'\r') {
                 self.line.pop();
             }
-            if self.line.is_empty() {
+            let line = std::mem::take(&mut self.line);
+            if line.is_empty() {
                 continue;
             }
-            match std::str::from_utf8(&self.line) {
-                Ok(text) => return Some(text.to_string()),
+            match String::from_utf8(line) {
+                Ok(text) => return Some(text),
                 Err(_) => tracing::debug!("a stdio mesh link sent a line that is not UTF-8"),
             }
         }
@@ -110,6 +111,25 @@ mod tests {
         drop(left);
         assert_eq!(right.incoming.recv().await, None);
         assert!(!right.out.send("{}".into()).await);
+    }
+
+    #[tokio::test]
+    async fn a_message_half_read_when_its_reader_is_called_away_is_not_lost() {
+        let (a, b) = tokio::io::duplex(64);
+        let (_ar, mut aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let mut right = link(br, bw);
+        for part in [r#"{"t":"#, r#""watch"}"#] {
+            aw.write_all(part.as_bytes()).await.expect("room");
+            tokio::select! {
+                biased;
+                heard = right.incoming.recv() => panic!("half a message was heard: {heard:?}"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        aw.write_all(b"\n{\"t\":\"input\"}\n").await.expect("room");
+        assert_eq!(right.incoming.recv().await.as_deref(), Some(r#"{"t":"watch"}"#));
+        assert_eq!(right.incoming.recv().await.as_deref(), Some(r#"{"t":"input"}"#));
     }
 
     #[tokio::test]
