@@ -3,6 +3,7 @@
 <title>where a paste lands</title>
 <body>
 <div id="editable" contenteditable="true" style="width:200px;height:40px;border:1px solid #000">edit me</div>
+<div id="pane" contenteditable="plaintext-only" style="width:200px;height:40px;border:1px solid #000"></div>
 <canvas id="bare" tabindex="0" width="200" height="60" style="border:1px solid #00f"></canvas>
 <div id="host"></div>
 <script>
@@ -16,12 +17,20 @@ shadowCanvas.style.border = '1px solid #0a0';
 root.appendChild(shadowCanvas);
 window.__shadowCanvas = shadowCanvas;
 
+window.addEventListener('keydown', function (event) {
+  window.__keyAt = event.timeStamp;
+  window.__turned = false;
+  setTimeout(function () { window.__turned = true; }, 0);
+}, true);
+
 window.__seen = [];
 window.addEventListener('paste', function (event) {
   const data = event.clipboardData;
   const kinds = [];
   if (data) for (let i = 0; i < data.items.length; i++) kinds.push(data.items[i].kind + ':' + data.items[i].type);
   window.__seen.push({
+    afterKeyMs: Math.round(event.timeStamp - window.__keyAt),
+    afterATurn: window.__turned,
     target: event.target && (event.target.id || event.target.tagName),
     composed: event.composed,
     phase: event.eventPhase,

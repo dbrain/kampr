@@ -58,8 +58,8 @@ async function evaluate(cdp, expression) {
 
 // A real chord, not a synthetic event: the browser process reads the system clipboard and decides
 // which element the paste is delivered to, which is the entire question.
-async function ctrlV(cdp) {
-  const base = { modifiers: 2, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, key: 'v', code: 'KeyV' };
+async function ctrlV(cdp, shift = false) {
+  const base = { modifiers: shift ? 10 : 2, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, key: shift ? 'V' : 'v', code: 'KeyV' };
   await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   await sleep(300);
@@ -138,7 +138,31 @@ async function ctrlV(cdp) {
     readings[where] = { activeElement: active, seen: await evaluate(cdp, 'window.__seen') };
   }
 
-  console.log(JSON.stringify({ browser: version.Browser, seeded, readings }, null, 2));
+  // What each chord brings an input shaped like the pane's, and how long after the key.
+  const chords = {};
+  const seeds = {
+    empty: `navigator.clipboard.write([]).then(() => 'ok', (e) => e.name)`,
+    text: `navigator.clipboard.writeText('words').then(() => 'ok', (e) => e.name)`,
+    picture: `(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 8;
+      canvas.getContext('2d').fillRect(0, 0, 8, 8);
+      const png = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+      return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => 'ok', (e) => e.name + ': ' + e.message);
+    })()`,
+  };
+  for (const [clipboard, seed] of Object.entries(seeds)) {
+    const put = await evaluate(cdp, seed);
+    for (const shift of [false, true]) {
+      await evaluate(cdp, `window.__focus('pane')`);
+      await ctrlV(cdp, shift);
+      chords[`${clipboard} ${shift ? 'ctrl+shift+v' : 'ctrl+v'}`] = { put, seen: await evaluate(cdp, 'window.__seen') };
+    }
+    chords[`${clipboard} read()`] = await evaluate(cdp, `
+      navigator.clipboard.read().then((items) => items.map((item) => item.types.join()), (e) => e.name + ': ' + e.message)`);
+  }
+
+  console.log(JSON.stringify({ browser: version.Browser, seeded, readings, chords }, null, 2));
   ws.close();
   chrome.kill();
 })().catch((e) => { console.error('probe failed:', e.message); process.exit(1); });
