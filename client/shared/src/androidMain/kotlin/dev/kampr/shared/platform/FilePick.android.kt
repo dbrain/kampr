@@ -72,7 +72,7 @@ private class StreamSource(override val name: String, override val size: Long?, 
     }
 }
 
-private fun read(context: Context, uri: Uri): PickedFile? {
+internal fun read(context: Context, uri: Uri): PickedFile? {
     val resolver = context.contentResolver
     val name = runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->

@@ -57,10 +57,12 @@ import dev.kampr.shared.model.othersWatching
 import dev.kampr.shared.model.reflowCols
 import dev.kampr.shared.model.reflowNote
 import dev.kampr.shared.model.watchersPhrase
-import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.Clipping
+import dev.kampr.shared.platform.LocalClipboardRead
 import dev.kampr.shared.platform.LocalDropArea
 import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.platform.PastedFiles
+import dev.kampr.shared.platform.PickedFile
 import dev.kampr.shared.platform.dropArea
 import dev.kampr.shared.platform.filePickAvailable
 import dev.kampr.shared.platform.pickFile
@@ -323,8 +325,8 @@ fun TerminalView(
 
     val clipboard = LocalClipboard.current
     // Read through our own actuals rather than `clipboard`: a `ClipEntry` has nothing common to read
-    // a string out of, so a Paste wired to it would be a button with no answer on any platform.
-    val readClipboard = LocalClipboardText.current
+    // out of it, so a Paste wired to it would be a button with no answer on any platform.
+    val readClipboard = LocalClipboardRead.current
     val uris = LocalUriHandler.current
     val view = session.view
     val ground = palette.background(pane.styles[0])
@@ -340,15 +342,16 @@ fun TerminalView(
         delay(handoverLingers(shown) ?: return@LaunchedEffect)
         if (session.handover == shown) session.handover = Handover.Idle
     }
-    // The same handover as the attach button's, reached by the gesture a desk actually uses. A
-    // clipboard with no file on it never gets here, so ctrl+v of ordinary text still goes to the
-    // pane the way it always has.
-    val covered = LocalCovered.current || view.sheetOpen || view.menuAt != null || session.confirm.held != null
-    val dropped = LocalDropArea.current ?: rememberDropArea()
-    PastedFiles(!io.readOnly, covered, dropped, io.takesDrops) { picked ->
+    suspend fun handOver(picked: PickedFile) {
         session.handover = Handover.Going(handoverName(picked))
         session.handover = handoverOf(pane, io, picked)
     }
+    val covered = LocalCovered.current || view.sheetOpen || view.menuAt != null || session.confirm.held != null
+    val dropped = LocalDropArea.current ?: rememberDropArea()
+    // The same handover as the attach button's, reached by the gesture a desk actually uses. A
+    // clipboard with no file on it never gets here, so ctrl+v of ordinary text still goes to the
+    // pane the way it always has.
+    PastedFiles(!io.readOnly, covered, dropped, io.takesDrops) { handOver(it) }
     DisposableEffect(session) {
         session.onScreen++
         onDispose { session.onScreen-- }
@@ -858,11 +861,10 @@ fun TerminalView(
             {
                 view.selection = null
                 scope.launch {
-                    val text = readClipboard()
-                    if (text.isNullOrEmpty()) {
-                        session.handover = Handover.Refused("Nothing on the clipboard to paste.")
-                    } else {
-                        sink.paste(text)
+                    when (val clipping = readClipboard()) {
+                        null -> session.handover = Handover.Refused("Nothing on the clipboard to paste.")
+                        is Clipping.Words -> sink.paste(clipping.text)
+                        is Clipping.File -> handOver(clipping.file)
                     }
                 }
             }
@@ -1187,6 +1189,7 @@ fun TerminalView(
                 }
             },
             modifier = Modifier.align(Alignment.BottomStart).size(1.dp),
+            takesPictures = info?.agent != null,
         )
 
         val window = columnWindow(view.panX, stage.width, cols, metrics.width)

@@ -17,4 +17,5 @@ actual fun PaneTextInput(
     enabled: Boolean,
     onChord: (PaneChord) -> Unit,
     modifier: Modifier,
+    takesPictures: Boolean,
 ) = FieldTextInput(session, sink, enabled, onChord, modifier, KeyboardType.Uri)

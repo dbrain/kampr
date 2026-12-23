@@ -112,11 +112,11 @@ internal fun typeIntoWhateverHasTheFocus(text: String) {
 }
 
 // A pane standing to take what the page's input hears.
-internal class StandingPane {
+internal class StandingPane(takesPictures: Boolean = false) {
     val delivered = mutableListOf<String>()
     val named = mutableListOf<String>()
     val chords = mutableListOf<PaneChord>()
-    private val claim = PaneClaim({ true }, { delivered += it }, { named += it }, { chords += it })
+    private val claim = PaneClaim({ true }, { delivered += it }, { named += it }, { chords += it }, { takesPictures })
 
     init {
         installInput()

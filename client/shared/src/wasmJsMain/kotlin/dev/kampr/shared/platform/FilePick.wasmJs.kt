@@ -55,7 +55,7 @@ private fun jsPick(): Promise<JsString?> = js(
 // and it is the only one that treats a screenshot on the clipboard and a file copied in a file
 // manager as the same thing — the first arrives as an item of kind `file` with no name, the second
 // as an entry in `files` with one. `navigator.clipboard.read()` can reach the first, behind a
-// permission prompt Firefox and Safari refuse outright, and cannot reach the second at all.
+// permission prompt, and cannot reach the second at all.
 //
 // The listeners are installed once for the life of the page and take nothing of their own: each
 // asks `pasteTarget` as the event happens, so a pane that came or went is never what one remembers.
@@ -75,7 +75,7 @@ internal actual fun watchPastes() {
     if (watching) return
     watching = true
     window.addEventListener("paste", { event ->
-        if (carriesFiles(event)) pasteTarget()?.let { take -> takeFiles(event, take) }
+        if (carriesFiles(event) && !picturesItsWords(event)) pasteTarget()?.let { take -> takeFiles(event, take) }
     }, true)
     window.addEventListener("dragover", { event ->
         if (carriesFiles(event)) answerDrag(event, if (draggedOver(placeOf(event))) "copy" else "none")
@@ -131,6 +131,19 @@ private fun carriesFiles(event: Event): Boolean = js(
     """,
 )
 
+// A spreadsheet's cells are copied with a picture of themselves, and it is the words that were
+// meant. The browser names a picture nobody named `image.png`; a file so named is copied with that
+// name as its words.
+private fun picturesItsWords(event: Event): Boolean = js(
+    """
+    (function () {
+      var data = event.clipboardData, words = data.getData('text/plain').trim();
+      return !!words && data.files.length === 1 && data.files[0].name === 'image.png' &&
+        words.split('/').pop() !== 'image.png';
+    })()
+    """,
+)
+
 // Compose answers every drag over its canvas with "move", and the last word is what the browser
 // shows: a drag it says it will move is one the page cannot refuse.
 private fun answerDrag(event: Event, effect: String) {
@@ -159,7 +172,7 @@ private fun readFiles(event: Event, done: (String) -> Unit): Boolean = js(
     """,
 )
 
-private fun pickedFrom(answer: String): PickedFile? {
+internal fun pickedFrom(answer: String): PickedFile? {
     val obj = runCatching { Json.parseToJsonElement(answer) as? JsonObject }.getOrNull() ?: return null
     fun field(key: String) = (obj[key] as? JsonPrimitive)?.contentOrNull
     val bytes = field("b64")?.let { runCatching { Base64.decode(it) }.getOrNull() } ?: return null

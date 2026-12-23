@@ -16,13 +16,16 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.Clipping
+import dev.kampr.shared.platform.LocalClipboardRead
+import dev.kampr.shared.platform.PickedFile
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.terminal.view.TerminalView
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -52,13 +55,19 @@ private class Recording(override val readOnly: Boolean = false) : PaneIo {
 // selection mode and no way at all to put text into the pane.
 @OptIn(ExperimentalTestApi::class)
 class PastingIntoAPaneTest {
-    private fun ComposeUiTest.terminal(io: PaneIo, clipboard: suspend () -> String?): PaneSession {
+    private fun ComposeUiTest.terminal(io: PaneIo, clipboard: suspend () -> Any?): PaneSession {
         val session = PaneSession(Phone.PANE)
         setContent {
             CompositionLocalProvider(
                 LocalTokens provides Phone.tokens(),
                 LocalPaneIo provides io,
-                LocalClipboardText provides clipboard,
+                LocalClipboardRead provides {
+                    when (val held = clipboard()) {
+                        is String -> Clipping.Words(held)
+                        is PickedFile -> Clipping.File(held)
+                        else -> null
+                    }
+                },
             ) {
                 Box(Modifier.size(WIDTH, 914.dp)) {
                     Box(Modifier.fillMaxSize()) { TerminalView(Phone.shell(), session, io) }
@@ -105,6 +114,17 @@ class PastingIntoAPaneTest {
             "framed for a node too old to read the mark, and marked so the pane's node frames it " +
                 "only for a program that turned bracketed paste on",
         )
+    }
+
+    @Test
+    fun aPictureOnTheClipboardIsHandedOver() = runComposeUiTest {
+        val io = Recording()
+        terminal(io) { PickedFile("image.png", "image/png", "pixels".encodeToByteArray()) }
+        longPressTheGrid()
+        onNodeWithContentDescription(PASTE).performSemanticsAction(SemanticsActions.OnClick)
+        waitUntil(timeoutMillis = 5_000) { io.sent.isNotEmpty() }
+
+        assertEquals(listOf<ClientMsg>(ClientMsg.Paste(Phone.PANE, Base64.encode("pixels".encodeToByteArray()), "image.png")), io.sent)
     }
 
     // Pressing it takes the pill away, because the read is what raises Android's own "pasted from

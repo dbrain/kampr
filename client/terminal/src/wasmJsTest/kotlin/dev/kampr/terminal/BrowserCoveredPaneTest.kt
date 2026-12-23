@@ -20,9 +20,6 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.typography
 import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalPaneIo
-import dev.kampr.shared.ui.PaneIo
-import dev.kampr.shared.wire.ClientMsg
-import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.terminal.guard.HeldSubmit
 import dev.kampr.terminal.input.focusInput
 import dev.kampr.terminal.view.TerminalView
@@ -55,18 +52,6 @@ private fun pasteTextAtTheInput(text: String): Unit = js(
     }
     """,
 )
-
-private class Heard : PaneIo {
-    val files = mutableListOf<String?>()
-    val typed = mutableListOf<String>()
-
-    override fun send(msg: ClientMsg) {
-        if (msg is ClientMsg.Paste) files += msg.name
-        if (msg is ClientMsg.InputText) typed += msg.text
-    }
-
-    override fun prefs(paneId: String) = PanePrefs()
-}
 
 @OptIn(ExperimentalTestApi::class)
 class BrowserCoveredPaneTest {

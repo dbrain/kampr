@@ -23,7 +23,8 @@ import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
-import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.Clipping
+import dev.kampr.shared.platform.LocalClipboardRead
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalPaneChrome
@@ -86,7 +87,7 @@ private fun ComposeUiTest.terminal(
             LocalPaneIo provides io,
             LocalPaneChrome provides PaneChrome(Phone.HEADER),
             LocalClipboard provides board,
-            LocalClipboardText provides clipboard,
+            LocalClipboardRead provides { clipboard()?.let(Clipping::Words) },
             LocalManage provides manage,
         ) {
             Box(Modifier.size(411.dp, 914.dp)) {

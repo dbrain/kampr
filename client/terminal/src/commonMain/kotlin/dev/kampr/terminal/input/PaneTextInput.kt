@@ -10,6 +10,8 @@ import dev.kampr.terminal.PaneSession
 // canvas with nothing focusable on it, and in a browser the offscreen input holds the DOM focus for
 // the life of a desk pane — so ctrl+shift+C is recognised where the keys land and routed to the
 // caller, which is where the selection and the clipboard are.
+//
+// `takesPictures` is whether the program there reads ctrl+V as a picture to be pasted.
 @Composable
 expect fun PaneTextInput(
     session: PaneSession,
@@ -17,4 +19,5 @@ expect fun PaneTextInput(
     enabled: Boolean,
     onChord: (PaneChord) -> Unit,
     modifier: Modifier,
+    takesPictures: Boolean = false,
 )

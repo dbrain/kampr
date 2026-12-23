@@ -27,6 +27,7 @@ import dev.kampr.shared.ui.SafeArea
 import dev.kampr.shared.ui.keyboardInset
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Cursor
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.RowDiff
 import dev.kampr.shared.wire.Run
@@ -36,6 +37,20 @@ import dev.kampr.terminal.view.TerminalView
 internal object Hush : PaneIo {
     override fun send(msg: ClientMsg) = Unit
     override fun prefs(paneId: String) = PanePrefs()
+}
+
+internal class Heard(private val agent: String? = null) : PaneIo {
+    val files = mutableListOf<String?>()
+    val typed = mutableListOf<String>()
+
+    override fun send(msg: ClientMsg) {
+        if (msg is ClientMsg.Paste) files += msg.name
+        if (msg is ClientMsg.InputText) typed += msg.text
+    }
+
+    override fun prefs(paneId: String) = PanePrefs()
+
+    override fun info(paneId: String) = PaneInfo(id = paneId, nodeId = "01JKAMPRNODE0000000000000", agent = agent)
 }
 
 internal const val BROWSER_PANE = "01JKAMPRNODE0000000000000/w1:p1"

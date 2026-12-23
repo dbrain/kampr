@@ -91,6 +91,19 @@ private fun pasteText(text: String): Boolean = js(
     """,
 )
 
+private fun pastePictureBeside(words: String): Boolean = js(
+    """
+    (function () {
+      var data = new DataTransfer();
+      data.items.add(new File(['pixels'], 'image.png', { type: 'image/png' }));
+      data.setData('text/plain', words);
+      var event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()
+    """,
+)
+
 private fun dropFile(name: String): Boolean = js(
     """
     (function () {
@@ -178,6 +191,14 @@ class BrowserPasteTest {
         )
         assertTrue(pasteFiles("later.txt", "text/plain", "two"))
         assertEquals(listOf("a later.txt"), arrived())
+    }
+
+    @Test
+    fun aSpreadsheetsCellsArePastedAsWordsAndAFileBesideItsOwnNameAsAFile() = onAPage {
+        show("a" to true)
+        assertFalse(pastePictureBeside("one\ttwo"), "the picture was taken over the words it is of")
+        assertTrue(pastePictureBeside("image.png"))
+        assertEquals(listOf("a image.png"), arrived())
     }
 
     // Two files are two independent `FileReader`s, and the second is read while the pane is still

@@ -8,6 +8,7 @@ internal class PaneClaim(
     val type: (String) -> Unit,
     val key: (String) -> Unit,
     val chord: (PaneChord) -> Unit,
+    val takesPictures: () -> Boolean,
 )
 
 // Every pane on screen has an input composed and the page has one, so the panes of a mosaic all

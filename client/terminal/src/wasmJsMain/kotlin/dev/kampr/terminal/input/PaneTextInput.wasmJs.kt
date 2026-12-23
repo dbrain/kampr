@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import dev.kampr.shared.platform.touchBrowser
+import dev.kampr.shared.ui.keyPlatform
 import dev.kampr.terminal.PaneSession
 import kotlinx.coroutines.delay
 
@@ -41,7 +42,7 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
                 'background:transparent;overflow:hidden;z-index:-1;';
             document.body.appendChild(el);
 
-            var state = { el: el, composed: null, hold: false, type: type, chord: chord, reclaim: reclaim, keys: keys };
+            var state = { el: el, composed: null, hold: false, asked: false, type: type, chord: chord, reclaim: reclaim, keys: keys };
             state.typing = function () {
                 var active = document.activeElement;
                 while (active && active.shadowRoot && active.shadowRoot.activeElement) {
@@ -144,6 +145,22 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
                 return sequence;
             }
 
+            // A `^V` held back while the browser says whether a picture is on the clipboard. Its paste
+            // comes inside the keydown's own turn (#728); a browser with nothing to paste may send
+            // none, so the byte goes at the next key or the timer, whichever is first.
+            function unasked() {
+                if (!state.asked) return;
+                state.asked = false;
+                push('\u0016');
+            }
+
+            el.addEventListener('paste', function (e) {
+                if (!state.asked) return;
+                if (e.defaultPrevented) { state.asked = false; return; }
+                e.preventDefault();
+                unasked();
+            });
+
             el.addEventListener('keyup', function (e) {
                 if (e.key !== 'Alt' && e.key !== 'AltGraph') return;
                 altUp = altDown < 0 ? -1 : e.timeStamp;
@@ -151,6 +168,7 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
             });
 
             el.addEventListener('keydown', function (e) {
+                unasked();
                 if (e.key === 'Alt' || e.key === 'AltGraph') {
                     altDown = e.timeStamp;
                     altUp = -1;
@@ -193,7 +211,12 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
                     // Passed: a chord carrying the platform's command key, which is the browser's
                     // — `⌘T`, `⌘W`, `⌘L` — and must reach it with its default intact.
                     if (verdict === 'taken') { e.preventDefault(); return; }
-                    if (verdict !== 'control') { return; }
+                    if (verdict === 'ask' && !e.altKey) {
+                        state.asked = true;
+                        setTimeout(unasked, 50);
+                        return;
+                    }
+                    if (verdict === 'pass') { return; }
                     var lower = e.key.toLowerCase();
                     var body = null;
                     if (lower >= 'a' && lower <= 'z') {
@@ -221,22 +244,27 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
 private fun answerChord(descriptor: String): String {
     val key = descriptor.firstOrNull() ?: return "pass"
     val flags = descriptor.drop(1)
+    val ctrl = flags.contains('c')
     val meta = flags.contains('m')
-    val chord = paneChord(key, ctrl = flags.contains('c'), meta = meta, shift = flags.contains('s'))
+    val shift = flags.contains('s')
+    val chord = paneChord(key, ctrl = ctrl, meta = meta, shift = shift)
     // The browser's own paste is the only one that carries a file (`FilePick.wasmJs.kt`), and its
-    // text comes back as `insertFromPaste`. ctrl+shift+V is a plain-text paste there, so it stays
-    // ours to read.
+    // text comes back as `insertFromPaste`. ctrl+shift+V is a plain-text paste there (#728), so it
+    // stays ours to read.
     if (chord == PaneChord.Paste && meta) return "pass"
     val pane = PaneKeyboard.holder
     if (chord != null && pane != null) {
         pane.chord(chord)
         return "taken"
     }
+    // An agent reads `^V` as "take the picture off the clipboard" and looks on its own machine's.
+    // Only here is the chord also the browser's paste; on a Mac that is ⌘V.
+    if (key == 'v' && ctrl && !meta && !shift && pane?.takesPictures?.invoke() == true && !keyPlatform().mac) return "ask"
     // With nothing standing to act on it, the key is left to the browser rather than swallowed:
     // a copy that reaches nothing is a copy that did nothing, and preventing the default as well
     // would take away the only other thing that might have.
     if (chord != null) return "pass"
-    return if (chordSendsControl(ctrl = flags.contains('c'), meta = meta)) "control" else "pass"
+    return if (chordSendsControl(ctrl = ctrl, meta = meta)) "control" else "pass"
 }
 
 private fun typeAtPane(text: String) {
@@ -353,16 +381,19 @@ actual fun PaneTextInput(
     enabled: Boolean,
     onChord: (PaneChord) -> Unit,
     modifier: Modifier,
+    takesPictures: Boolean,
 ) {
     LaunchedEffect(Unit) { installInput() }
     val touch = remember { touchBrowser() }
     val latestChord by rememberUpdatedState(onChord)
+    val pictures by rememberUpdatedState(takesPictures)
     val claim = remember(session, sink, touch) {
         PaneClaim(
             holds = { holdsInput(true, session.keyboardOpen, touch) },
             type = sink::type,
             key = { sink.keys(listOf(it)) },
             chord = { latestChord(it) },
+            takesPictures = { pictures },
         )
     }
     DisposableEffect(claim, enabled) {

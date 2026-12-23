@@ -21,7 +21,8 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
-import dev.kampr.shared.platform.LocalClipboardText
+import dev.kampr.shared.platform.Clipping
+import dev.kampr.shared.platform.LocalClipboardRead
 import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
@@ -130,7 +131,7 @@ internal fun ComposeUiTest.phoneTerminal(
             LocalTokens provides Phone.tokens(),
             LocalPaneIo provides io,
             LocalReduceMotion provides (reduceMotion ?: LocalReduceMotion.current),
-            LocalClipboardText provides (clipboard?.let { { it } } ?: LocalClipboardText.current),
+            LocalClipboardRead provides (clipboard?.let { { Clipping.Words(it) } } ?: LocalClipboardRead.current),
             LocalSafeArea provides bars.value,
             LocalCovered provides covered.value,
             LocalPaneChrome provides PaneChrome(Phone.HEADER),
