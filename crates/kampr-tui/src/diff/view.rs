@@ -40,6 +40,8 @@ pub struct DiffView {
     wrap: bool,
     skip: usize,
     top: usize,
+    /// The row last jumped to, which near the end of the page is not at its top.
+    mark: Option<usize>,
     find: String,
     laid: Vec<Placed>,
     /// What `laid` was laid for.
@@ -61,6 +63,7 @@ impl DiffView {
             wrap: true,
             skip: 0,
             top: 0,
+            mark: None,
             find: String::new(),
             laid: Vec::new(),
             laid_for: None,
@@ -87,6 +90,7 @@ impl DiffView {
     }
 
     pub fn scroll(&mut self, by: isize) {
+        self.mark = None;
         self.to(self.top.saturating_add_signed(by));
     }
 
@@ -96,11 +100,21 @@ impl DiffView {
 
     fn relay(&mut self) {
         self.laid_for = None;
+        self.mark = None;
     }
 
-    /// The file the top of the screen is in.
+    fn at(&self) -> usize {
+        self.mark.unwrap_or(self.top)
+    }
+
+    fn jump_to(&mut self, row: usize) {
+        self.to(row);
+        self.mark = Some(row.min(self.laid.len().saturating_sub(1)));
+    }
+
+    /// The file jumped to, or the one the top of the screen is in.
     pub fn current(&self) -> Option<usize> {
-        let last = self.laid.len().min(self.top + 1);
+        let last = self.laid.len().min(self.at() + 1);
         self.laid[..last]
             .iter()
             .rev()
@@ -132,17 +146,17 @@ impl DiffView {
         };
         self.lay(width, &theme);
         if let Some(at) = self.laid.iter().position(|p| p.head && p.file == file) {
-            self.to(at);
+            self.jump_to(at);
         }
     }
 
     fn jump(&mut self, forward: bool, wanted: impl Fn(&Placed) -> bool) {
         let found = match forward {
-            true => (self.top + 1..self.laid.len()).find(|&i| wanted(&self.laid[i])),
-            false => (0..self.top).rev().find(|&i| wanted(&self.laid[i])),
+            true => (self.at() + 1..self.laid.len()).find(|&i| wanted(&self.laid[i])),
+            false => (0..self.at()).rev().find(|&i| wanted(&self.laid[i])),
         };
         if let Some(at) = found {
-            self.to(at);
+            self.jump_to(at);
         }
     }
 
@@ -158,7 +172,7 @@ impl DiffView {
         let find = self.find.clone();
         let has = |p: &Placed| p.row.line.to_string().to_lowercase().contains(&find);
         let count = self.laid.iter().filter(|p| has(p)).count();
-        if self.laid.get(self.top).is_some_and(|p| !has(p)) {
+        if self.laid.get(self.at()).is_some_and(|p| !has(p)) {
             self.jump(true, has);
         }
         count
@@ -184,8 +198,8 @@ impl DiffView {
             KeyCode::Up | KeyCode::Char('k') => self.scroll(-1),
             KeyCode::PageDown | KeyCode::Char(' ') => self.scroll(page),
             KeyCode::PageUp => self.scroll(-page),
-            KeyCode::Home | KeyCode::Char('g') => self.to(0),
-            KeyCode::End | KeyCode::Char('G') => self.to(usize::MAX),
+            KeyCode::Home | KeyCode::Char('g') => self.scroll(isize::MIN),
+            KeyCode::End | KeyCode::Char('G') => self.scroll(isize::MAX),
             KeyCode::Char('n') => self.jump(true, |p| p.row.hunk.is_some()),
             KeyCode::Char('p') => self.jump(false, |p| p.row.hunk.is_some()),
             KeyCode::Char(']') => self.jump(true, |p| p.head),
@@ -223,7 +237,7 @@ impl DiffView {
         let Some(file) = self.current().and_then(|i| self.files.get(i)) else {
             return Did::Nothing;
         };
-        let line = self.laid.iter().skip(self.top).find_map(|p| p.row.at);
+        let line = self.laid.iter().skip(self.at()).find_map(|p| p.row.at);
         Did::Open(file.path.clone(), line)
     }
 

@@ -12,6 +12,20 @@ pub fn message(patch: &str) -> &str {
     patch
 }
 
+/// The patch that took away a file which read `was`.
+pub fn deleted(path: &str, was: &str) -> String {
+    let path = path.trim_start_matches('/');
+    let count = was.lines().count();
+    let mut patch = format!("diff --git a/{path} b/{path}\ndeleted file mode 100644\n");
+    if count > 0 {
+        patch.push_str(&format!("--- a/{path}\n+++ /dev/null\n@@ -1,{count} +0,0 @@\n"));
+    }
+    for line in was.lines() {
+        patch.push_str(&format!("-{line}\n"));
+    }
+    patch
+}
+
 pub fn parse(patch: &str) -> Vec<FileDiff> {
     let headed = ["diff --", "@@", "*** ", "+++ "];
     let bare = !patch.lines().any(|l| headed.iter().any(|h| l.starts_with(h)));
@@ -421,6 +435,16 @@ mod tests {
                 (Some(12), Some(22), ""),
                 (Some(13), Some(23), "d"),
             ]
+        );
+    }
+
+    #[test]
+    fn a_deleted_file_is_every_line_it_had() {
+        let got = parse(&deleted("/r/a.rs", "one\ntwo\n"));
+        assert_eq!(shape(&got[0]), ("r/a.rs", None, Change::Deleted, 0, 2));
+        assert_eq!(
+            shape(&parse(&deleted("e", ""))[0]),
+            ("e", None, Change::Deleted, 0, 0)
         );
     }
 

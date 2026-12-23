@@ -8,7 +8,7 @@ mod parse;
 mod render;
 mod view;
 
-pub use parse::{message, parse};
+pub use parse::{deleted, message, parse};
 pub use render::{Look, Row, header, lay};
 pub use view::{Did, DiffView};
 
@@ -63,7 +63,8 @@ pub struct Line {
     pub marks: Vec<Range<usize>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     Unified,
     #[default]
@@ -71,7 +72,7 @@ pub enum Mode {
 }
 
 /// Narrower than this, two halves leave neither side enough to read.
-pub const SPLIT_MIN: usize = 110;
+pub const SPLIT_MIN: usize = 90;
 
 impl Mode {
     pub fn flip(self) -> Self {
