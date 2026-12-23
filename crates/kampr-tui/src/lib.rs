@@ -10,6 +10,7 @@ pub mod app;
 
 pub mod convo;
 pub mod copy;
+pub mod diff;
 pub mod docker;
 pub mod field;
 pub mod filter;
