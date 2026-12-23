@@ -66,6 +66,13 @@ pub enum Click {
         pane: String,
         id: String,
     },
+    /// Something in a transcript that opens, folds or copies.
+    Touch {
+        pane: String,
+        spot: crate::convo::Spot,
+    },
+    /// The row of the recording being played.
+    Sound(crate::sound::Knob),
     /// SGR 1006 with 1002 drag reporting, as `text`, and only for a pane the operator armed.
     Passthrough {
         pane: String,
@@ -265,6 +272,15 @@ impl Mouse {
         }
         if let Some((pane, id)) = pick_attachment(&layout.attachments, at) {
             return Click::Save { pane, id };
+        }
+        if let Some((pane, spot, _)) = layout.spots.iter().find(|(_, _, rect)| inside(*rect, at)) {
+            return Click::Touch {
+                pane: pane.clone(),
+                spot: spot.clone(),
+            };
+        }
+        if let Some(knob) = layout.sound.and_then(|row| row.knob(at)) {
+            return Click::Sound(knob);
         }
         if let Some(placed) = layout.panes.iter().find(|p| inside(p.rect, at)) {
             let pane = placed.pane.clone();

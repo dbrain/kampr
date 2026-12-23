@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use kampr_client::{Client, Event, Policy, Role, Session, Via};
 use kampr_core::Backoff;
 use kampr_tui::app::{App, Options, View};
-use kampr_tui::convo::{Convo, More};
+use kampr_tui::convo::{Convo, More, Pressed};
 use kampr_tui::image::Images;
 use kampr_tui::mouse::Click;
 use kampr_tui::theme::PHOSPHOR;
@@ -44,6 +44,8 @@ mod popups;
 mod press;
 #[path = "conversation/programs.rs"]
 mod programs;
+#[path = "conversation/reading.rs"]
+mod reading;
 #[path = "conversation/workers.rs"]
 mod workers;
 
@@ -131,6 +133,31 @@ fn rows(buf: &Buffer) -> Vec<String> {
 
 fn screen(convo: &mut Convo, width: u16, height: u16) -> String {
     rows(&drawn(convo, width, height)).join("\n")
+}
+
+/// What a click on the row that says `needle` does.
+fn press(convo: &mut Convo, needle: &str) -> Pressed {
+    let mut buf = Buffer::empty(Rect::new(0, 0, 100, 40));
+    let area = buf.area;
+    let marks = convo.render(
+        &mut buf,
+        area,
+        PANE,
+        &PHOSPHOR,
+        &mut Images::default(),
+        Role::Full,
+    );
+    let y = row_of(&rows(&buf).join("\n"), needle) as u16;
+    let x = rows(&buf)[y as usize]
+        .find(needle)
+        .map(|at| rows(&buf)[y as usize][..at].chars().count() as u16)
+        .expect("the column");
+    let (spot, _) = marks
+        .spots
+        .iter()
+        .find(|(_, rect)| rect.contains((x, y).into()))
+        .unwrap_or_else(|| panic!("{needle:?} opens nothing"));
+    convo.press(PANE, spot)
 }
 
 fn row_of(text: &str, needle: &str) -> usize {
@@ -320,11 +347,11 @@ fn a_tool_turn_revised_by_id_is_replaced_rather_than_appended() {
 
     let screen = screen(&mut convo, 70, 20);
     assert_eq!(
-        screen.matches("Bash").count(),
+        screen.matches("Ran probe key grammar").count(),
         1,
         "a tool that renders twice is the whole reason this is a revision:\n{screen}"
     );
-    assert!(screen.contains("done") && !screen.contains("running"), "{screen}");
+    assert!(!screen.contains("running"), "{screen}");
     assert!(screen.contains("48 lines"), "{screen}");
 }
 
@@ -364,6 +391,7 @@ fn a_result_is_headed_as_output_and_its_command_is_not() {
         Some(3),
     ));
 
+    press(&mut convo, "probe key grammar");
     let screen = screen(&mut convo, 60, 24);
     assert!(screen.contains("w3:p2"), "the result is drawn at all:\n{screen}");
     let head = screen
@@ -398,6 +426,7 @@ fn a_result_the_node_cut_says_how_much_of_it_is_on_screen() {
         Some(400),
     ));
 
+    press(&mut convo, "probe key grammar");
     let screen = screen(&mut convo, 60, 24);
     assert!(screen.contains("showing the first 3 of 400 lines"), "{screen}");
 }
@@ -539,7 +568,7 @@ fn a_diff_with_no_unified_headers_is_still_a_diff() {
 
     let buf = drawn(&mut convo, 60, 20);
     let screen = rows(&buf).join("\n");
-    assert!(screen.contains("+2 -1"), "counted off the prefixes:\n{screen}");
+    assert!(screen.contains("+2 −1"), "counted off the prefixes:\n{screen}");
     assert!(screen.contains("@@ -1,3 +1,4 @@"), "{screen}");
     assert_eq!(ink(&buf, "+added"), PHOSPHOR.done, "an addition reads as one");
     assert_eq!(ink(&buf, "-gone"), PHOSPHOR.blocked, "and a removal as one");
@@ -627,33 +656,15 @@ fn a_compaction_summary_is_drawn_shut_and_under_its_own_name_rather_than_the_ope
     );
 }
 
-// The transcript has no other control on it, so the two keys it takes are taken *only* where there
-// is a summary to move — anywhere else they are the agent's own, and a key this surface swallows
-// never reaches the PTY.
 #[test]
-fn an_arrow_opens_a_summary_and_is_handed_back_where_there_is_none_to_open() {
-    let right = || KeyEvent::new(KeyCode::Right, KeyModifiers::NONE);
-    let left = || KeyEvent::new(KeyCode::Left, KeyModifiers::NONE);
-
+fn a_summary_opens_where_it_is_pressed_and_shuts_again() {
     let mut convo = compacted();
-    assert!(convo.key(PANE, right()), "the summary is shut, so this opens it");
+    press(&mut convo, "compacted");
     let opened = screen(&mut convo, 60, 24);
     assert!(opened.contains("ran out of context"), "{opened}");
-    assert!(
-        !convo.key(PANE, right()),
-        "and a second one has nothing left to open, so the agent gets it"
-    );
-
-    assert!(convo.key(PANE, left()), "and it puts it away again");
+    press(&mut convo, "compacted");
     let shut = screen(&mut convo, 60, 24);
     assert!(!shut.contains("ran out of context"), "{shut}");
-    assert!(!convo.key(PANE, left()), "with nothing left to shut");
-
-    let mut plain = three_turns();
-    assert!(
-        !plain.key(PANE, right()) && !plain.key(PANE, left()),
-        "a transcript that was never compacted keeps its arrow keys for the agent"
-    );
 }
 
 // ---- paging ------------------------------------------------------------------------------
@@ -722,7 +733,7 @@ fn paging_past_the_top_of_what_is_held_hands_the_key_back_for_a_convo_load() {
 fn a_transcript_scrolled_back_does_not_move_when_the_agent_says_more() {
     let turns = |n: usize| -> Vec<Value> {
         (0..n)
-            .map(|n| turn(&format!("t_{n}"), "assistant", None, md(&format!("line {n}"))))
+            .map(|n| turn(&format!("t_{n}"), "user", None, md(&format!("line {n}"))))
             .collect()
     };
     for (rows, up) in [(8, 9), (8, usize::MAX)] {
@@ -783,7 +794,7 @@ fn the_wheel_at_the_top_of_what_is_held_asks_for_the_page_before_it_once() {
 
 #[test]
 fn a_transcript_scrolled_back_keeps_its_place_when_earlier_turns_land_above_it() {
-    let line = |n: usize| turn(&format!("t_{n}"), "assistant", None, md(&format!("line {n}")));
+    let line = |n: usize| turn(&format!("t_{n}"), "user", None, md(&format!("line {n}")));
     let mut convo = Convo::new();
     convo.absorb(&page(
         PANE,

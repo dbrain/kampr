@@ -1,42 +1,48 @@
 //! Markdown. The node passes it through verbatim so that the client can render it — which is the
 //! whole reason a table is still a table by the time it gets here.
 
-use super::{Block, Laying, Piece, lay_block, pad};
-use crate::theme::Theme;
-use pulldown_cmark::{Alignment, CodeBlockKind, Event as Md, Options, Parser, Tag, TagEnd};
+use super::ink::{Ink, Row, cols, wrap};
+use super::links::{Target, as_path, found, written};
+use super::table::{Grid, table};
+use super::{Laying, Piece, Spot, lay_code};
+use pulldown_cmark::{CodeBlockKind, Event as Md, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
 
-const MIN_COLUMN: usize = 3;
-
-#[derive(Default)]
-struct Grid {
-    aligns: Vec<Alignment>,
-    rows: Vec<Vec<String>>,
-    row: Vec<String>,
-    head: usize,
-}
-
-struct Doc<'t> {
-    width: usize,
-    t: &'t Theme,
+struct Doc<'a> {
+    at: &'a Laying<'a>,
     out: Vec<Piece>,
-    inline: Vec<Span<'static>>,
+    inline: Vec<Ink>,
     bold: usize,
     italic: usize,
     strike: usize,
-    link: usize,
+    heading: Option<HeadingLevel>,
+    /// The links being written, and what each opens where this client opens it.
+    links: Vec<Option<Spot>>,
     marker: Option<String>,
     lists: Vec<Option<u64>>,
+    /// The columns each open list item stands its text at.
+    items: Vec<usize>,
     quote: usize,
     fence: Option<(Option<String>, String)>,
     grid: Option<Grid>,
-    cell: Option<String>,
+    /// Whether a hand typed it, whose line ends are meant.
+    typed: bool,
 }
 
 impl Doc<'_> {
     fn style(&self) -> Style {
-        let mut style = Style::default().fg(self.t.text);
+        let t = self.at.theme;
+        let mut style = Style::default().fg(t.text);
+        match self.heading {
+            Some(HeadingLevel::H1) => {
+                style = style
+                    .fg(t.accent_hi)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            }
+            Some(HeadingLevel::H2) => style = style.fg(t.accent_hi).add_modifier(Modifier::BOLD),
+            Some(_) => style = style.add_modifier(Modifier::BOLD),
+            None => {}
+        }
         if self.bold > 0 {
             style = style.add_modifier(Modifier::BOLD);
         }
@@ -46,8 +52,8 @@ impl Doc<'_> {
         if self.strike > 0 {
             style = style.add_modifier(Modifier::CROSSED_OUT);
         }
-        if self.link > 0 {
-            style = style.fg(self.t.accent).add_modifier(Modifier::UNDERLINED);
+        if !self.links.is_empty() {
+            style = style.fg(t.accent).add_modifier(Modifier::UNDERLINED);
         }
         style
     }
@@ -57,110 +63,112 @@ impl Doc<'_> {
             body.push_str(text);
             return;
         }
-        if let Some(cell) = self.cell.as_mut() {
-            cell.push_str(text);
+        let style = self.style();
+        if let Some(spot) = self.links.last().cloned() {
+            self.push(text, style, spot);
             return;
         }
-        let style = self.style();
-        self.inline.push(Span::styled(text.to_string(), style));
+        let mut from = 0;
+        for (at, target) in found(text) {
+            let Some(spot) = self.spot(target) else { continue };
+            self.push(&text[from..at.start], style, None);
+            let link = style.fg(self.at.theme.accent).add_modifier(Modifier::UNDERLINED);
+            self.push(&text[at.clone()], link, Some(spot));
+            from = at.end;
+        }
+        self.push(&text[from..], style, None);
     }
 
-    fn indent(&self) -> String {
-        format!(
-            "  {}{}",
-            "│ ".repeat(self.quote),
-            "  ".repeat(self.lists.len().saturating_sub(1))
-        )
+    fn code(&mut self, text: &str) {
+        let t = self.at.theme;
+        let style = Style::default().fg(t.accent).bg(t.surface);
+        let spot = match (self.links.last(), found(text).into_iter().next()) {
+            (Some(link), _) => link.clone(),
+            (None, Some((_, url @ Target::Url(_)))) => self.spot(url),
+            _ => as_path(text, false).and_then(|path| self.spot(Target::Path(path))),
+        };
+        self.push(text, style, spot);
+    }
+
+    fn push(&mut self, text: &str, style: Style, spot: Option<Spot>) {
+        if text.is_empty() {
+            return;
+        }
+        let ink = Ink {
+            text: text.chars().filter(|c| *c == '\n' || !c.is_control()).collect(),
+            style,
+            spot,
+        };
+        match self.grid.as_mut() {
+            Some(grid) => grid.cell.push(ink),
+            None => self.inline.push(ink),
+        }
+    }
+
+    /// The node refuses a device that may not write a file by its path.
+    fn spot(&self, target: Target) -> Option<Spot> {
+        match target {
+            Target::Url(url) => Some(Spot::Url(url)),
+            Target::Path(path) => self.at.writes.then_some(Spot::Path(path)),
+        }
     }
 
     fn flush(&mut self) {
         if self.inline.is_empty() {
             return;
         }
-        let spans = std::mem::take(&mut self.inline);
-        let indent = self.indent();
-        let (first, rest) = match self.marker.take() {
-            Some(marker) => {
-                let pad = " ".repeat(Span::raw(marker.as_str()).width());
-                (format!("{indent}{marker}"), format!("{indent}{pad}"))
-            }
-            None => (indent.clone(), indent),
-        };
-        wrap(&spans, self.width, &first, &rest, self.t, &mut self.out);
-    }
-
-    fn rule(&mut self) {
-        let width = self.width.saturating_sub(4);
-        self.out.push(Piece::Line(Line::styled(
-            format!("  {}", "─".repeat(width)),
-            Style::default().fg(self.t.line),
-        )));
-    }
-}
-
-fn wrap(spans: &[Span<'static>], width: usize, first: &str, rest: &str, theme: &Theme, out: &mut Vec<Piece>) {
-    let room = |prefix: &str| width.saturating_sub(Span::raw(prefix).width()).max(8);
-    let ground = Style::default().fg(theme.text);
-    let mut line: Vec<Span<'static>> = vec![Span::styled(first.to_string(), ground)];
-    let mut used = 0usize;
-    let mut limit = room(first);
-    let mut opened = false;
-    let push = |line: &mut Vec<Span<'static>>, out: &mut Vec<Piece>| {
-        out.push(Piece::Line(Line::from(std::mem::take(line))));
-    };
-    for span in spans {
-        for word in span.content.split_whitespace() {
-            if word == "\n" {
-                push(&mut line, out);
-                line.push(Span::styled(rest.to_string(), ground));
-                used = 0;
-                limit = room(rest);
-                opened = false;
-                continue;
-            }
-            let size = Span::raw(word).width();
-            let lead = usize::from(opened);
-            if opened && used + lead + size > limit {
-                push(&mut line, out);
-                line.push(Span::styled(rest.to_string(), ground));
-                used = 0;
-                limit = room(rest);
-                opened = false;
-            }
-            let text = match opened {
-                true => format!(" {word}"),
-                false => word.to_string(),
+        let inks = std::mem::take(&mut self.inline);
+        let quiet = Style::default().fg(self.at.theme.mute);
+        let bars = format!("  {}", "│ ".repeat(self.quote));
+        let inner: usize = self.items.iter().sum();
+        let marker = self.marker.take();
+        let own = marker.as_ref().and(self.items.last()).copied().unwrap_or(0);
+        let first = format!("{bars}{}", " ".repeat(inner - own));
+        let rest = format!("{bars}{}", " ".repeat(inner));
+        let room = (self.at.width as usize).saturating_sub(cols(&rest)).max(8);
+        for (i, row) in wrap(&inks, room).into_iter().enumerate() {
+            let mut line = match (i, &marker) {
+                (0, Some(marker)) => {
+                    let mut line = Row::starting(&first, quiet);
+                    line.push(marker, Style::default().fg(self.at.theme.dim), None);
+                    line
+                }
+                _ => Row::starting(&rest, quiet),
             };
-            used += usize::from(opened) + size;
-            line.push(Span::styled(text, span.style));
-            opened = true;
+            line.append(row);
+            self.out.push(Piece::row(line));
         }
     }
-    if opened {
-        push(&mut line, out);
+
+    /// Paragraphs stand apart; what is inside a list or a quote does not.
+    fn apart(&mut self) {
+        self.flush();
+        if self.lists.is_empty() && self.quote == 0 && !self.out.is_empty() {
+            self.out.push(Piece::blank());
+        }
     }
 }
 
-pub fn markdown(text: &str, width: u16, theme: &Theme, out: &mut Vec<Piece>) {
+/// `typed` is a person's own words, whose line ends are kept.
+pub(super) fn markdown(text: &str, typed: bool, at: &Laying<'_>, out: &mut Vec<Piece>) {
     let mut doc = Doc {
-        width: width as usize,
-        t: theme,
+        at,
         out: Vec::new(),
         inline: Vec::new(),
         bold: 0,
         italic: 0,
         strike: 0,
-        link: 0,
+        heading: None,
+        links: Vec::new(),
         marker: None,
         lists: Vec::new(),
+        items: Vec::new(),
         quote: 0,
         fence: None,
         grid: None,
-        cell: None,
+        typed,
     };
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     for event in Parser::new_ext(text, options) {
         step(&mut doc, event);
     }
@@ -170,173 +178,152 @@ pub fn markdown(text: &str, width: u16, theme: &Theme, out: &mut Vec<Piece>) {
 
 fn step(doc: &mut Doc<'_>, event: Md<'_>) {
     match event {
-        Md::Start(Tag::Paragraph) => {}
-        Md::End(TagEnd::Paragraph) => doc.flush(),
-        Md::Start(Tag::Heading { .. }) => doc.bold += 1,
-        Md::End(TagEnd::Heading(_)) => {
-            let style = Style::default().fg(doc.t.accent_hi).add_modifier(Modifier::BOLD);
-            for span in doc.inline.iter_mut() {
-                span.style = style;
+        Md::Start(tag) => start(doc, tag),
+        Md::End(tag) => end(doc, tag),
+        Md::Text(text) => doc.write(&text),
+        Md::Html(text) | Md::InlineHtml(text)
+            if text.trim_start().to_ascii_lowercase().starts_with("<br") =>
+        {
+            doc.write("\n");
+        }
+        Md::Html(text) | Md::InlineHtml(text) => doc.write(&text),
+        Md::Code(text) => doc.code(&text),
+        Md::SoftBreak if doc.typed => doc.write("\n"),
+        Md::SoftBreak => doc.write(" "),
+        Md::HardBreak => doc.write("\n"),
+        Md::TaskListMarker(done) => {
+            doc.marker = Some(if done { "☑ " } else { "☐ " }.to_string());
+        }
+        Md::Rule => {
+            doc.apart();
+            let width = (doc.at.width as usize).saturating_sub(4);
+            let row = Row::starting(
+                &format!("  {}", "─".repeat(width)),
+                Style::default().fg(doc.at.theme.line),
+            );
+            doc.out.push(Piece::row(row));
+        }
+        _ => {}
+    }
+}
+
+fn start(doc: &mut Doc<'_>, tag: Tag<'_>) {
+    match tag {
+        Tag::Paragraph | Tag::HtmlBlock => {
+            if doc.marker.is_none() {
+                doc.apart();
             }
+        }
+        Tag::Heading { level, .. } => {
+            doc.apart();
+            doc.heading = Some(level);
+        }
+        Tag::BlockQuote(_) => {
+            doc.apart();
+            doc.quote += 1;
+        }
+        Tag::List(first) => {
+            doc.apart();
+            doc.lists.push(first);
+        }
+        Tag::Item => {
             doc.flush();
-            doc.bold = doc.bold.saturating_sub(1);
-        }
-        Md::Start(Tag::BlockQuote(_)) => doc.quote += 1,
-        Md::End(TagEnd::BlockQuote(_)) => doc.quote = doc.quote.saturating_sub(1),
-        Md::Start(Tag::List(first)) => doc.lists.push(first),
-        Md::End(TagEnd::List(_)) => {
-            doc.lists.pop();
-        }
-        Md::Start(Tag::Item) => {
-            doc.marker = Some(match doc.lists.last_mut() {
+            let marker = match doc.lists.last_mut() {
                 Some(Some(n)) => {
                     let marker = format!("{n}. ");
                     *n += 1;
                     marker
                 }
                 _ => "• ".to_string(),
-            });
+            };
+            doc.items.push(cols(&marker));
+            doc.marker = Some(marker);
         }
-        Md::End(TagEnd::Item) => doc.flush(),
-        Md::Start(Tag::CodeBlock(kind)) => {
+        Tag::CodeBlock(kind) => {
+            doc.apart();
             let lang = match kind {
                 CodeBlockKind::Fenced(name) if !name.is_empty() => Some(name.to_string()),
                 _ => None,
             };
-            doc.flush();
             doc.fence = Some((lang, String::new()));
         }
-        Md::End(TagEnd::CodeBlock) => {
-            if let Some((lang, body)) = doc.fence.take() {
-                let width = doc.width as u16;
-                let theme = doc.t;
-                lay_block(
-                    &Block::Code {
-                        lang,
-                        text: body,
-                        role: None,
-                    },
-                    &Laying::bare(width, theme),
-                    None,
-                    &mut doc.out,
-                );
-            }
+        Tag::Emphasis => doc.italic += 1,
+        Tag::Strong => doc.bold += 1,
+        Tag::Strikethrough => doc.strike += 1,
+        Tag::Link { dest_url, .. } => {
+            let spot = written(&dest_url).and_then(|target| doc.spot(target));
+            doc.links.push(spot);
         }
-        Md::Start(Tag::Emphasis) => doc.italic += 1,
-        Md::End(TagEnd::Emphasis) => doc.italic = doc.italic.saturating_sub(1),
-        Md::Start(Tag::Strong) => doc.bold += 1,
-        Md::End(TagEnd::Strong) => doc.bold = doc.bold.saturating_sub(1),
-        Md::Start(Tag::Strikethrough) => doc.strike += 1,
-        Md::End(TagEnd::Strikethrough) => doc.strike = doc.strike.saturating_sub(1),
-        Md::Start(Tag::Link { .. }) => doc.link += 1,
-        Md::End(TagEnd::Link) => doc.link = doc.link.saturating_sub(1),
-        Md::Start(Tag::Image { title, .. }) => doc.write(&format!("[{title}]")),
-        Md::Start(Tag::Table(aligns)) => {
-            doc.flush();
-            doc.grid = Some(Grid {
-                aligns,
-                ..Grid::default()
-            });
+        Tag::Image { dest_url, .. } => {
+            let spot = written(&dest_url).and_then(|target| doc.spot(target));
+            doc.links.push(spot);
+            doc.write("[image: ");
         }
-        Md::End(TagEnd::Table) => {
-            if let Some(grid) = doc.grid.take() {
-                table(grid, doc.width, doc.t, &mut doc.out);
-            }
-        }
-        Md::Start(Tag::TableHead) => {}
-        Md::End(TagEnd::TableHead) => {
-            if let Some(grid) = doc.grid.as_mut() {
-                let row = std::mem::take(&mut grid.row);
-                grid.rows.push(row);
-                grid.head = grid.rows.len();
-            }
-        }
-        Md::End(TagEnd::TableRow) => {
-            if let Some(grid) = doc.grid.as_mut() {
-                let row = std::mem::take(&mut grid.row);
-                grid.rows.push(row);
-            }
-        }
-        Md::Start(Tag::TableCell) => doc.cell = Some(String::new()),
-        Md::End(TagEnd::TableCell) => {
-            if let (Some(cell), Some(grid)) = (doc.cell.take(), doc.grid.as_mut()) {
-                grid.row.push(cell);
-            }
-        }
-        Md::Text(text) | Md::Html(text) | Md::InlineHtml(text) => doc.write(&text),
-        Md::Code(text) => {
-            let style = Style::default().fg(doc.t.accent).bg(doc.t.surface);
-            match (doc.fence.is_some(), doc.cell.as_mut()) {
-                (true, _) => {}
-                (false, Some(cell)) => cell.push_str(&text),
-                (false, None) => doc.inline.push(Span::styled(text.to_string(), style)),
-            }
-        }
-        Md::SoftBreak => doc.write(" "),
-        Md::HardBreak => doc.write(" \n "),
-        Md::Rule => {
-            doc.flush();
-            doc.rule();
+        Tag::Table(aligns) => {
+            doc.apart();
+            doc.grid = Some(Grid::new(aligns));
         }
         _ => {}
     }
 }
 
-fn table(grid: Grid, width: usize, theme: &Theme, out: &mut Vec<Piece>) {
-    let columns = grid.rows.iter().map(Vec::len).max().unwrap_or(0);
-    if columns == 0 {
-        return;
-    }
-    let mut widths: Vec<usize> = (0..columns)
-        .map(|column| {
-            grid.rows
-                .iter()
-                .filter_map(|row| row.get(column))
-                .map(|cell| Span::raw(cell.as_str()).width())
-                .max()
-                .unwrap_or(1)
-                .max(1)
-        })
-        .collect();
-    let room = width.saturating_sub(2);
-    let frame = |widths: &[usize]| widths.iter().sum::<usize>() + 3 * widths.len() + 1;
-    while frame(&widths) > room {
-        let Some(widest) = widths
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| **w > MIN_COLUMN)
-            .max_by_key(|(_, w)| **w)
-            .map(|(i, _)| i)
-        else {
-            break;
-        };
-        widths[widest] -= 1;
-    }
-    let border = Style::default().fg(theme.line);
-    let rule = |left: &str, mid: &str, right: &str| {
-        let bars: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
-        Line::styled(
-            format!("  {left}{}{right}", bars.join(mid)),
-            Style::default().fg(theme.line),
-        )
-    };
-    out.push(Piece::Line(rule("┌", "┬", "┐")));
-    for (index, row) in grid.rows.iter().enumerate() {
-        if index == grid.head && grid.head > 0 {
-            out.push(Piece::Line(rule("├", "┼", "┤")));
+fn end(doc: &mut Doc<'_>, tag: TagEnd) {
+    match tag {
+        TagEnd::Paragraph | TagEnd::HtmlBlock => doc.flush(),
+        TagEnd::Heading(_) => {
+            doc.flush();
+            doc.heading = None;
         }
-        let ink = match index < grid.head {
-            true => Style::default().fg(theme.accent_hi).add_modifier(Modifier::BOLD),
-            false => Style::default().fg(theme.text),
-        };
-        let mut spans = vec![Span::styled("  │".to_string(), border)];
-        for (column, size) in widths.iter().enumerate() {
-            let cell = row.get(column).map(String::as_str).unwrap_or("");
-            let align = grid.aligns.get(column).copied().unwrap_or(Alignment::None);
-            spans.push(Span::styled(format!(" {} ", pad(cell, *size, align)), ink));
-            spans.push(Span::styled("│".to_string(), border));
+        TagEnd::BlockQuote(_) => {
+            doc.flush();
+            doc.quote = doc.quote.saturating_sub(1);
         }
-        out.push(Piece::Line(Line::from(spans)));
+        TagEnd::List(_) => {
+            doc.lists.pop();
+        }
+        TagEnd::Item => {
+            doc.flush();
+            // An item with nothing in it is still an item.
+            if let Some(marker) = doc.marker.take() {
+                let inner: usize = doc.items.iter().rev().skip(1).sum();
+                let lead = format!("  {}{}{marker}", "│ ".repeat(doc.quote), " ".repeat(inner));
+                doc.out.push(Piece::row(Row::starting(
+                    &lead,
+                    Style::default().fg(doc.at.theme.dim),
+                )));
+            }
+            doc.items.pop();
+        }
+        TagEnd::CodeBlock => {
+            if let Some((lang, body)) = doc.fence.take() {
+                lay_code(lang.as_deref(), &body, doc.at, &mut doc.out);
+            }
+        }
+        TagEnd::Emphasis => doc.italic = doc.italic.saturating_sub(1),
+        TagEnd::Strong => doc.bold = doc.bold.saturating_sub(1),
+        TagEnd::Strikethrough => doc.strike = doc.strike.saturating_sub(1),
+        TagEnd::Link => {
+            doc.links.pop();
+        }
+        TagEnd::Image => {
+            doc.write("]");
+            doc.links.pop();
+        }
+        TagEnd::TableCell => {
+            if let Some(grid) = doc.grid.as_mut() {
+                grid.end_cell();
+            }
+        }
+        TagEnd::TableHead | TagEnd::TableRow => {
+            if let Some(grid) = doc.grid.as_mut() {
+                grid.end_row(matches!(tag, TagEnd::TableHead));
+            }
+        }
+        TagEnd::Table => {
+            if let Some(grid) = doc.grid.take() {
+                table(grid, doc.at, &mut doc.out);
+            }
+        }
+        _ => {}
     }
-    out.push(Piece::Line(rule("└", "┴", "┘")));
 }

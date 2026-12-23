@@ -161,7 +161,7 @@ impl Composer {
             // Return sends and a modifier with it writes the second line, which is what every
             // agent CLI this targets does at its own prompt.
             KeyCode::Enter if alt || shift => {
-                draft.insert('\n');
+                super::lists::new_line(draft);
                 Typed::Changed
             }
             KeyCode::Enter => {

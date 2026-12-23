@@ -218,10 +218,14 @@ async fn trouble_and_the_turn_being_written_are_drawn_while_they_stand() {
         screen.contains("the API is overloaded · retry 2 of 10 in 4s · held until 12:40"),
         "{screen}"
     );
-    assert!(
-        screen.contains("thinking ~2k · now the parser · Bash cargo test"),
-        "{screen}"
-    );
+    for said in [
+        "agent still writing",
+        "thought ~2k",
+        "Reading the file now the parser",
+        "Bash cargo test · running",
+    ] {
+        assert!(screen.contains(said), "{said:?}:\n{screen}");
+    }
     assert!(
         screen.contains("1 running · cargo build · backgrounded"),
         "{screen}"

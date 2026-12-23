@@ -84,6 +84,9 @@ pub struct Layout {
     pub hooks: Vec<(String, crate::convo::HookChoice, Rect)>,
     /// An attachment's marker: pane, id, and the row it was drawn on.
     pub attachments: Vec<(String, String, Rect)>,
+    /// What else a transcript opens, folds or copies where it is clicked.
+    pub spots: Vec<(String, crate::convo::Spot, Rect)>,
+    pub sound: Option<super::media::SoundRow>,
     pub status: Rect,
     pub footer: Rect,
     /// The boundaries between mosaic boxes a press may take hold of, before the pane under it.
@@ -121,6 +124,7 @@ impl App {
         self.settle_admin();
         self.follow_route();
         self.tick_docker();
+        self.settle_media();
         self.graphics.begin();
         let area = frame.area();
         let t = self.options.theme;
@@ -157,6 +161,7 @@ impl App {
         layout.status = borrowed;
         layout.footer = borrowed;
         match self.screen {
+            _ if self.viewer.is_some() => self.draw_viewer(frame, panes),
             _ if self.drawer() => self.draw_sidebar(frame, panes, &mut layout),
             Screen::Panes => self.draw_panes(frame, panes, &mut layout),
             Screen::Herd => self.draw_herd(frame, panes, &mut layout),
@@ -417,11 +422,18 @@ impl App {
                 .height(&typing, surface.width, role.writes(), worker.as_ref());
             let rows = wanted.min(surface.height.saturating_sub(1));
             let draft = worker.is_none().then(|| self.composer.text(pane));
-            let declared = {
+            let mut declared = {
                 let swap = self.router.keys.swapping();
                 self.declared
                     .lines(pane, draft, surface.width, swap.as_deref(), &t)
             };
+            let sound = (Some(pane) == self.focus.as_deref())
+                .then(|| self.sound_line(Rect { height: 1, ..surface }))
+                .flatten()
+                .map(|(line, spots)| {
+                    declared.insert(0, line);
+                    spots
+                });
             let told = (declared.len() as u16).min(surface.height.saturating_sub(rows + 1));
             let above = Rect {
                 height: surface.height - rows - told,
@@ -435,6 +447,18 @@ impl App {
                     surface.width,
                 );
             }
+            layout.sound = sound.filter(|_| told > 0).map(|spots| spots.on(above.bottom()));
+            let seek = self.search.words(pane).map(str::to_string);
+            self.convo.seek(pane, seek.as_deref());
+            let working = {
+                let state = self.client.state();
+                state
+                    .herd
+                    .pane(pane)
+                    .is_some_and(|e| e.agent_status == kampr_core::provider::AgentStatus::Working)
+            };
+            self.convo
+                .working(pane, working && self.convo.pending(pane).is_none());
             let box_at = Rect {
                 y: surface.y + above.height + told,
                 height: rows,
@@ -465,6 +489,9 @@ impl App {
             }
             for (id, rect) in marks.attachments {
                 layout.attachments.push((pane.to_string(), id, rect));
+            }
+            for (spot, rect) in marks.spots {
+                layout.spots.push((pane.to_string(), spot, rect));
             }
             layout.panes.push(placed);
             return None;
@@ -603,7 +630,8 @@ impl App {
         if area.height == 0 {
             return;
         }
-        let Some(text) = self.manage.footer().or_else(|| self.router.footer()) else {
+        let modal = self.manage.footer().or_else(|| self.reading_footer());
+        let Some(text) = modal.or_else(|| self.router.footer()) else {
             return;
         };
         let t = self.options.theme;

@@ -4,24 +4,37 @@
 //! `alt+v`, offered on the pane entry's `converses` — the adapter half of the question,
 //! true from the moment the harness opens rather than from the moment it first writes.
 
+mod blocks;
 mod composer;
 mod context;
 mod declared;
 mod draft;
 mod form;
+mod ink;
+mod lay;
+mod links;
+mod lists;
+mod live;
 mod markdown;
 mod output;
+mod paint;
+mod parts;
 mod pictures;
+mod reading;
 mod search;
 mod sheet;
 mod stamps;
 mod strip;
+mod table;
+mod thoughts;
 mod worker;
 
 pub use composer::{Answering, Composer, Typed, box_of};
 pub use declared::{Declared, Held, task_name};
 pub use form::Form;
+pub use links::resolve;
 pub use pictures::{Part, plain};
+pub use reading::{Go, Pressed, Spot};
 pub use search::{Search, Took as Searched};
 pub use sheet::{Do as SheetDo, Kind as SheetKind, Sheet, Took as SheetTook};
 pub use worker::{Lost, Worker};
@@ -31,8 +44,7 @@ use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::{ClaudeHooks, Event, Pending, Role};
 use kampr_core::wire::ConvoMatch;
-use markdown::markdown;
-use pulldown_cmark::Alignment;
+use lay::{Laying, Piece, lay_code};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -42,7 +54,6 @@ use serde_json::Value;
 use stamps::running_for;
 pub(crate) use stamps::when;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 use strip::{hooking, prompt, waiting};
 
 /// The node's reserved id for the message a harness is still writing. It is scraped off the
@@ -59,16 +70,9 @@ const OUTPUT: &str = "output";
 /// And the other: the plan the call presented, which is prose to be read rather than code.
 const PLAN: &str = "plan";
 
-/// The call Claude presents one with.
-const PRESENTS: &str = "ExitPlanMode";
-
 /// Kampr's own `kind`, and the one that never rides the wire: the node sends the queue as
 /// `convo.facets` and this is what a folded prompt is called once it is a turn.
 const QUEUED: &str = "queued";
-
-/// What an attachment is allowed to take of a pane once its bytes have actually landed. A header
-/// that never resolves keeps the single row its marker text already needed.
-const IMAGE_ROWS: u16 = 12;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -138,10 +142,14 @@ pub(super) enum Block {
         #[serde(default)]
         title: Option<String>,
     },
-    /// Thinking, by its size. Its words are asked for, and this client does not.
+    /// Thinking, by its size. Its words are asked for by `id`, where there is one.
     Think {
         #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
         tokens: u64,
+        #[serde(skip)]
+        running: bool,
     },
     /// A `b` this build has never heard of. The wire is additive, so an unknown block is ignored
     /// rather than failing the page it arrived in.
@@ -240,24 +248,6 @@ struct Launched {
     since: Option<String>,
 }
 
-pub(super) enum Piece {
-    Line(Line<'static>),
-    /// The rule above a code block, carrying the block's **own** text. A copy takes this rather
-    /// than the rows that were painted: those are clipped at the pane's width, and a command
-    /// pasted with its tail missing is worse than one that could not be copied at all.
-    Code {
-        head: Line<'static>,
-        text: String,
-    },
-    Image {
-        att: Attachment,
-        marker: Line<'static>,
-        /// The second id form: a path a tool call named, asked for by path rather than by a
-        /// record id. `None` is an ordinary `att` header off an `md` block.
-        file: Option<String>,
-    },
-}
-
 /// What a choice on the hooks offer does. An install's mode is the wire's own word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hooking {
@@ -283,27 +273,9 @@ pub struct Marks {
     /// The chip that commits a question taking several answers, while something is ticked.
     pub submit: Option<Rect>,
     pub hooks: Vec<(HookChoice, Rect)>,
-    /// An attachment's marker row, by id.
+    /// An attachment's marker row, or the picture drawn in its place, by id.
     pub attachments: Vec<(String, Rect)>,
-}
-
-struct Laid {
-    width: u16,
-    revision: u64,
-    /// Where each turn starts, so a search hit can be aimed at by the id it names rather than by
-    /// a row number that means nothing until the page holding it has landed.
-    heads: Vec<(String, usize)>,
-    /// A read-only device is never offered a path out of a tool call — the node answers one
-    /// `403` — so the affordance is laid against the **live** role and re-laid when it moves.
-    writes: bool,
-    pieces: Vec<Piece>,
-}
-
-impl Laid {
-    /// The furthest a view `rows` tall can be scrolled back.
-    fn ceiling(&self, rows: usize) -> usize {
-        self.pieces.len().saturating_sub(rows)
-    }
+    pub spots: Vec<(Spot, Rect)>,
 }
 
 #[derive(Default)]
@@ -342,16 +314,25 @@ struct Transcript {
     /// out: a hit forty turns back names a turn this client does not hold yet, and the walk to it
     /// is pages arriving one at a time.
     aiming: Option<String>,
-    /// The summaries the reader has opened. A summary is drawn shut, so this is the departure
-    /// from the default rather than the state of every turn.
-    open: HashSet<String>,
+    /// What the reader folded or opened, by its key. Everything has a default, so this is the
+    /// departures from it.
+    moved: HashSet<String>,
+    /// The words a search is standing on, in lower case.
+    seek: Option<String>,
+    thoughts: thoughts::Thoughts,
+    /// The message being written, where its source says it as it goes.
+    live: Option<Turn>,
+    working: bool,
+    pointer: Option<(Spot, usize)>,
+    /// A fold just moved and the row of the screen it was on, which it keeps.
+    anchor: Option<(Spot, usize)>,
     /// What the harness has queued, held apart from the turns because it is not a record: it is
     /// republished whole whenever it moves, so it is replaced rather than merged.
     queued: Vec<Turn>,
     /// What it has launched and has not been told is over. Same republished-whole rule, and the
     /// instant each one started rather than a duration, because the stopwatch runs here.
     running: Vec<Launched>,
-    laid: Option<Laid>,
+    laid: Option<paint::Laid>,
 }
 
 impl Transcript {
@@ -414,29 +395,6 @@ impl Transcript {
         self.revision += 1;
     }
 
-    /// Opens every summary this transcript holds, or puts every one of them away, and says whether
-    /// that changed anything. **Nothing to move is not consumed**: the two keys this costs are the
-    /// agent's own everywhere else on the surface.
-    fn unfold(&mut self, open: bool) -> bool {
-        let ids: Vec<String> = self
-            .turns
-            .iter()
-            .filter(|t| t.summary() && t.visible() && self.open.contains(&t.id) != open)
-            .map(|t| t.id.clone())
-            .collect();
-        if ids.is_empty() {
-            return false;
-        }
-        for id in ids {
-            match open {
-                true => self.open.insert(id),
-                false => self.open.remove(&id),
-            };
-        }
-        self.touch();
-        true
-    }
-
     /// The newest code block at or above the bottom edge of the view. **Not "on screen"**: a
     /// block the reader has scrolled past the top of is still the one they were last looking at,
     /// and only what lies below the fold is a block they have not reached yet.
@@ -447,11 +405,12 @@ impl Transcript {
             .iter()
             .take(bottom)
             .rev()
-            .find_map(|piece| match piece {
+            .flat_map(|piece| piece.marks())
+            .find_map(|mark| match &mark.spot {
                 // **Without the newline a fence ends with.** A command copied with its return still
                 // on it is a command the paste *runs*, in whatever shell the operator pasted it into,
                 // and the wire's own `code` blocks do not carry one either.
-                Piece::Code { text, .. } => Some(text.trim_end_matches('\n')),
+                Spot::Code(text) => Some(text.trim_end_matches('\n')),
                 _ => None,
             })
     }
@@ -472,7 +431,7 @@ impl Transcript {
     }
 
     fn showing(&self) -> bool {
-        self.turns.iter().chain(self.queued.iter()).any(Turn::visible)
+        self.live.is_some() || self.turns.iter().chain(self.queued.iter()).any(Turn::visible)
     }
 
     fn height(&self) -> usize {
@@ -543,6 +502,8 @@ pub struct Convo {
     pub launch_keys: Option<String>,
     /// What swaps this view for the terminal.
     pub swap_keys: Option<String>,
+    /// Code and patches kept to one row a line and moved this far sideways, instead of wrapped.
+    wide: Option<u16>,
 }
 
 impl std::fmt::Debug for Reading {
@@ -655,6 +616,7 @@ impl Convo {
                 held.more = page.more;
                 self.follow_said(event);
             }
+            Event::ConvoUpdate { pane, update } => self.absorb_live(pane, update),
             Event::ConvoTurn { pane, turns, sub } => {
                 let Some(held) = self.receiving(pane, sub.as_deref()) else {
                     return;
@@ -686,7 +648,12 @@ impl Convo {
                 for held in self.panes.values_mut() {
                     held.pending = None;
                     held.hooks = None;
+                    held.live = None;
                     held.touch();
+                }
+                for reading in self.launched.values_mut() {
+                    reading.held.live = None;
+                    reading.held.touch();
                 }
                 let panes: Vec<String> = self.launched.keys().cloned().collect();
                 panes.iter().for_each(|pane| self.follow_context(pane));
@@ -713,6 +680,13 @@ impl Convo {
         match self.launched.get_mut(pane) {
             Some(reading) => Some(&mut reading.held),
             None => self.panes.get_mut(pane),
+        }
+    }
+
+    fn showing(&self, pane: &str) -> Option<&Transcript> {
+        match self.launched.get(pane) {
+            Some(reading) => Some(&reading.held),
+            None => self.panes.get(pane),
         }
     }
 
@@ -761,12 +735,8 @@ impl Convo {
     /// The same search over the turns this client holds, for a node that never promised the verb.
     /// **Newest first**, the order the node answers in and the direction paging goes.
     pub fn search_held(&self, pane: &str, query: &str) -> Vec<ConvoMatch> {
-        let held = match self.launched.get(pane) {
-            Some(reading) => &reading.held,
-            None => match self.panes.get(pane) {
-                Some(held) => held,
-                None => return Vec::new(),
-            },
+        let Some(held) = self.showing(pane) else {
+            return Vec::new();
         };
         let needle = query.to_lowercase();
         let visible: Vec<&Turn> = held.turns.iter().filter(|turn| turn.visible()).collect();
@@ -793,11 +763,7 @@ impl Convo {
     /// What the copy key takes off the transcript on screen, which is a launched conversation's
     /// while one is open.
     pub fn code(&self, pane: &str) -> Option<String> {
-        let held = match self.launched.get(pane) {
-            Some(reading) => &reading.held,
-            None => self.panes.get(pane)?,
-        };
-        held.code().map(str::to_string)
+        self.showing(pane)?.code().map(str::to_string)
     }
 
     /// Every conversation this pane's transcript says its agent launched, oldest first.
@@ -942,11 +908,6 @@ impl Convo {
         };
         let page = held.height().clamp(1, 20);
         match key.code {
-            // The only thing on this surface that opens, and the transcript takes the key only
-            // where there is a summary to move — a pane that was never compacted goes on handing
-            // its arrows to the agent's own prompt.
-            KeyCode::Right => return held.unfold(true),
-            KeyCode::Left => return held.unfold(false),
             KeyCode::Up => held.scroll = held.scroll.saturating_add(1),
             KeyCode::Down => held.scroll = held.scroll.saturating_sub(1),
             KeyCode::PageDown => held.scroll = held.scroll.saturating_sub(page),
@@ -1075,11 +1036,20 @@ impl Convo {
             };
         }
         let launch_keys = self.launch_keys.clone();
+        let wide = self.wide;
         let Some(held) = self.showing_mut(pane) else {
             return Marks::default();
         };
-        held.lay(body.width, theme, role.writes(), launch_keys.as_deref());
-        let mut marks = held.paint(buf, body, pane, images, role);
+        let made = paint::Made {
+            width: body.width,
+            theme: *theme,
+            revision: held.revision,
+            writes: role.writes(),
+            wide,
+            launch_keys,
+        };
+        held.lay(made, theme, body.height.into());
+        let mut marks = held.paint(buf, body, pane, theme, images, role);
         let chips = strip.chips;
         for (row, line) in strip.lines.into_iter().enumerate().take(rows.into()) {
             let y = below + row as u16;
@@ -1159,524 +1129,6 @@ fn fill(buf: &mut Buffer, x: u16, y: u16, width: u16, bg: Color) {
     }
 }
 
-impl Transcript {
-    fn lay(&mut self, width: u16, theme: &Theme, writes: bool, launch_keys: Option<&str>) {
-        if self
-            .laid
-            .as_ref()
-            .is_some_and(|l| l.width == width && l.revision == self.revision && l.writes == writes)
-        {
-            return;
-        }
-        let mut pieces = Vec::new();
-        match self.showing() {
-            true => pieces.push(Piece::Line(edge(self.cursor.as_deref(), self.more, theme))),
-            false => pieces.push(Piece::Line(Line::styled(
-                "  nothing in this transcript yet".to_string(),
-                Style::default().fg(theme.mute),
-            ))),
-        }
-        let newest = self.launches().pop().map(|launch| launch.id);
-        let at = Laying {
-            width,
-            theme,
-            inline: &self.inline,
-            notes: &self.notes,
-            writes,
-            newest_launch: newest.as_deref(),
-            launch_keys,
-        };
-        // The queue stands at the foot, after everything recorded: it is what has not happened
-        // yet, and the transcript is pinned to its own end.
-        let mut heads = Vec::new();
-        for turn in self
-            .turns
-            .iter()
-            .chain(self.queued.iter())
-            .filter(|t| t.visible())
-        {
-            heads.push((turn.id.clone(), pieces.len()));
-            lay_turn(turn, &at, &self.open, &mut pieces);
-        }
-        let held = self.top_line();
-        self.laid = Some(Laid {
-            width,
-            revision: self.revision,
-            heads,
-            writes,
-            pieces,
-        });
-        // A reader who has scrolled back keeps the line they are on, whatever landed either side.
-        if let Some((turn, offset)) = held
-            && let Some(laid) = self.laid.as_ref()
-            && let Some((_, head)) = laid.heads.iter().find(|(id, _)| *id == turn)
-        {
-            self.scroll = laid
-                .ceiling(self.rows)
-                .saturating_sub(head.saturating_add_signed(offset))
-                .max(1);
-        }
-    }
-
-    /// The turn the top of a scrolled-back view is in, and how far into it.
-    fn top_line(&self) -> Option<(String, isize)> {
-        let laid = self.laid.as_ref().filter(|_| self.scroll > 0)?;
-        let top = laid.ceiling(self.rows).saturating_sub(self.scroll);
-        laid.heads
-            .iter()
-            .rev()
-            .find(|(_, at)| *at <= top)
-            .or_else(|| laid.heads.first())
-            .map(|(id, at)| (id.clone(), top as isize - *at as isize))
-    }
-
-    fn paint(&mut self, buf: &mut Buffer, area: Rect, pane: &str, images: &mut Images, role: Role) -> Marks {
-        let Some(laid) = self.laid.as_ref() else {
-            return Marks::default();
-        };
-        let rows = area.height as usize;
-        let ceiling = laid.ceiling(rows);
-        self.rows = rows;
-        // The aim is spent here rather than where it was taken, because this is the first place
-        // that knows both where the turn was drawn and how much of it a screen this tall holds.
-        if let Some(at) = self
-            .aiming
-            .as_deref()
-            .and_then(|want| laid.heads.iter().find(|(id, _)| id == want))
-            .map(|(_, at)| *at)
-        {
-            self.scroll = ceiling.saturating_sub(at);
-            self.aiming = None;
-        }
-        self.scroll = self.scroll.min(ceiling);
-        let top = ceiling - self.scroll;
-        let mut marks = Marks::default();
-        let mut seen: Vec<(Attachment, Option<String>)> = Vec::new();
-        for (row, piece) in laid.pieces.iter().skip(top).take(rows).enumerate() {
-            let y = area.y + row as u16;
-            match piece {
-                Piece::Line(line) | Piece::Code { head: line, .. } => {
-                    buf.set_line(area.x, y, line, area.width);
-                }
-                Piece::Image { att, marker, file } => {
-                    let drawn = self.inline.contains(&att.id)
-                        && images.draw(
-                            buf,
-                            Rect {
-                                x: area.x,
-                                y,
-                                width: area.width,
-                                height: IMAGE_ROWS.min(area.height - row as u16),
-                            },
-                            pane,
-                            &att.id,
-                        );
-                    if !drawn {
-                        buf.set_line(area.x, y, marker, area.width);
-                        marks.attachments.push((
-                            att.id.clone(),
-                            Rect {
-                                x: area.x,
-                                y,
-                                width: area.width,
-                                height: 1,
-                            },
-                        ));
-                    }
-                    seen.push((att.clone(), file.clone()));
-                }
-            }
-        }
-        for (att, file) in &seen {
-            // The turn is on screen, so the bytes are worth the round trip they cost — and only
-            // now, because a header is cheap and an 8 MiB body is not.
-            if !self.requested.insert(att.id.clone()) {
-                continue;
-            }
-            match file {
-                // A path form is refused for a read-only device by the node, so it is refused
-                // here first rather than spending the round trip to be told.
-                Some(path) => {
-                    images.request_file(pane, path, role);
-                }
-                None => images.request(pane, att),
-            }
-        }
-        for (att, _) in &seen {
-            let Some(offer) = images.offer(pane, &att.id) else {
-                continue;
-            };
-            let ready = offer.ready && offer.inline;
-            let note = aside(&offer);
-            let changed = match ready {
-                true => self.inline.insert(att.id.clone()),
-                false => self.inline.remove(&att.id),
-            };
-            let renoted = match note {
-                Some(note) => self.notes.insert(att.id.clone(), note.clone()) != Some(note),
-                None => self.notes.remove(&att.id).is_some(),
-            };
-            if changed || renoted {
-                self.touch();
-            }
-        }
-        marks
-    }
-}
-
-/// What sits above the oldest turn held. The three states are distinct on the wire, and a client
-/// that folds them together offers a `convo.load` it can never send.
-fn edge(cursor: Option<&str>, more: bool, theme: &Theme) -> Line<'static> {
-    let dim = Style::default().fg(theme.mute);
-    match (cursor, more) {
-        (Some(_), true) => Line::styled("  ⟨ pgup for earlier turns ⟩".to_string(), dim),
-        (None, true) => Line::styled("  ⟨ earlier turns are not pageable ⟩".to_string(), dim),
-        _ => Line::styled("  ⟨ the start of this transcript ⟩".to_string(), dim),
-    }
-}
-
-/// Everything a block needs to be laid out that is not the block. It travels as one value
-/// because every arm of [`lay_block`] wants a different half of it.
-pub(super) struct Laying<'a> {
-    pub width: u16,
-    pub theme: &'a Theme,
-    pub inline: &'a HashSet<String>,
-    pub notes: &'a HashMap<String, String>,
-    pub writes: bool,
-    /// The newest launched conversation this transcript holds, which is the one the key opens and
-    /// so the only card that may say so.
-    pub newest_launch: Option<&'a str>,
-    /// What opens it, or none where nothing does.
-    pub launch_keys: Option<&'a str>,
-}
-
-impl Laying<'_> {
-    pub fn bare(width: u16, theme: &Theme) -> Laying<'_> {
-        static NONE: OnceLock<(HashSet<String>, HashMap<String, String>)> = OnceLock::new();
-        let (inline, notes) = NONE.get_or_init(Default::default);
-        Laying {
-            width,
-            theme,
-            inline,
-            notes,
-            writes: false,
-            newest_launch: None,
-            launch_keys: None,
-        }
-    }
-}
-
-fn lay_turn(turn: &Turn, at: &Laying<'_>, open: &HashSet<String>, out: &mut Vec<Piece>) {
-    let theme = at.theme;
-    let summary = turn.summary();
-    // **Not "you".** The queue belongs to the pane, so a prompt standing in it may have been
-    // typed at the desk by somebody else entirely.
-    let (who, colour) = match (summary, turn.queued(), turn.person()) {
-        (true, _, _) => ("compacted", theme.dim),
-        (_, true, _) => ("queued", theme.working),
-        (_, _, true) => ("you", theme.accent_hi),
-        _ => ("agent", theme.done),
-    };
-    out.push(Piece::Line(Line::default()));
-    let mut head = vec![Span::styled(
-        format!("  {who}"),
-        Style::default().fg(colour).add_modifier(Modifier::BOLD),
-    )];
-    if let Some(stamp) = turn.at.as_deref().and_then(when) {
-        head.push(Span::styled(
-            format!("  {stamp}"),
-            Style::default().fg(theme.mute),
-        ));
-    }
-    out.push(Piece::Line(Line::from(head)));
-    if summary && !open.contains(&turn.id) {
-        out.push(Piece::Line(Line::styled(
-            format!("  ⟨ {} lines · → to open ⟩", turn.lines()),
-            Style::default().fg(theme.mute),
-        )));
-        return;
-    }
-    // What the card above a result claims the whole of it came to, which is the only way a block
-    // that was clipped on the node can say so.
-    let mut produced = None;
-    for block in &turn.blocks {
-        if let Block::Tool { lines, .. } = block {
-            produced = *lines;
-        }
-        lay_block(block, at, produced, out);
-    }
-    if summary {
-        out.push(Piece::Line(Line::styled(
-            "  ⟨ ← to put it away ⟩".to_string(),
-            Style::default().fg(theme.mute),
-        )));
-    }
-    if turn.id == LIVE {
-        // The wording may still change under the reader, so it is marked rather than drawn as a
-        // recorded turn. Kampr's own conversation view puts a caret and *still writing*.
-        out.push(Piece::Line(Line::from(vec![
-            Span::styled(
-                "  ▏".to_string(),
-                Style::default().fg(theme.working).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " still writing".to_string(),
-                Style::default().fg(theme.working).add_modifier(Modifier::ITALIC),
-            ),
-        ])));
-    }
-}
-
-pub(super) fn lay_block(block: &Block, at: &Laying<'_>, produced: Option<u32>, out: &mut Vec<Piece>) {
-    let (width, theme) = (at.width, at.theme);
-    match block {
-        Block::Md { text, att: None } => markdown(text, width, theme, out),
-        Block::Md { text, att: Some(att) } => {
-            let header = att.header();
-            let marker = Line::from(vec![
-                Span::styled(
-                    format!("  {}", marker(text, &header)),
-                    Style::default().fg(theme.accent),
-                ),
-                Span::styled(
-                    at.notes.get(&header.id).cloned().unwrap_or_default(),
-                    Style::default().fg(theme.mute),
-                ),
-            ]);
-            // `kind` is an open string and a client that does not recognise one treats it as a
-            // file rather than dropping the block, so a later `video` needs no client release.
-            out.push(Piece::Image {
-                att: header,
-                marker,
-                file: None,
-            });
-            if at.inline.contains(&att.id) {
-                for _ in 1..IMAGE_ROWS {
-                    out.push(Piece::Line(Line::default()));
-                }
-            }
-        }
-        Block::Code { text, role, .. } if role.as_deref() == Some(PLAN) => markdown(text, width, theme, out),
-        Block::Code { lang, text, role } => {
-            let result = role.as_deref() == Some(OUTPUT);
-            let head = match (result, lang) {
-                (true, _) => OUTPUT.to_string(),
-                (false, Some(lang)) => lang.clone(),
-                (false, None) => "code".to_string(),
-            };
-            let rule = (width as usize).saturating_sub(head.chars().count() + 4);
-            out.push(Piece::Code {
-                head: Line::styled(
-                    format!("  {head} {}", "─".repeat(rule)),
-                    Style::default().fg(theme.mute),
-                ),
-                text: text.clone(),
-            });
-            let mut shown = 0;
-            for line in text.lines() {
-                shown += 1;
-                out.push(Piece::Line(Line::styled(
-                    format!("  {}", clip(line, width.saturating_sub(2) as usize)),
-                    Style::default().fg(theme.text).bg(theme.surface),
-                )));
-            }
-            // The node clips a result to the head of it and leaves the card counting all of it, so
-            // a total above what arrived is the rest still sitting on the host.
-            if let Some(total) = produced.filter(|total| result && *total as usize > shown) {
-                out.push(Piece::Line(Line::styled(
-                    format!("  ⟨ showing the first {shown} of {total} lines ⟩"),
-                    Style::default().fg(theme.mute),
-                )));
-            }
-        }
-        Block::Tool {
-            name,
-            summary,
-            lines,
-            state,
-        } => {
-            let (mark, colour) = match state.as_str() {
-                "running" => ("◐", theme.working),
-                "error" => ("✗", theme.blocked),
-                _ => ("✓", theme.done),
-            };
-            let (called, stands) = match (name.as_str(), state.as_str()) {
-                (PRESENTS, "done") => ("Plan", "approved"),
-                (PRESENTS, "error") => ("Plan", "changes asked for"),
-                (PRESENTS, state) => ("Plan", state),
-                (name, state) => (name, state),
-            };
-            let mut spans = vec![
-                Span::styled(format!("  {mark} "), Style::default().fg(colour)),
-                Span::styled(
-                    called.to_string(),
-                    Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
-                ),
-            ];
-            if let Some(summary) = summary {
-                spans.push(Span::styled(
-                    format!(" · {summary}"),
-                    Style::default().fg(theme.dim),
-                ));
-            }
-            if let Some(lines) = lines {
-                spans.push(Span::styled(
-                    format!(" · {lines} lines"),
-                    Style::default().fg(theme.mute),
-                ));
-            }
-            spans.push(Span::styled(format!(" · {stands}"), Style::default().fg(colour)));
-            out.push(Piece::Line(Line::from(spans)));
-            // A picture a tool call named by path, for one whose record has been rewritten out
-            // from under its id. **Only a device that may send input may ask for one**, so the
-            // affordance is gated on the live role rather than on the greeting's.
-            if let Some(path) = at.writes.then(|| summary.as_deref().and_then(picture)).flatten() {
-                let id = crate::image::file_id(path);
-                let marker = Line::from(vec![
-                    Span::styled(format!("  [{path}]"), Style::default().fg(theme.accent)),
-                    Span::styled(
-                        at.notes.get(&id).cloned().unwrap_or_default(),
-                        Style::default().fg(theme.mute),
-                    ),
-                ]);
-                let inline = at.inline.contains(&id);
-                out.push(Piece::Image {
-                    att: Attachment {
-                        id,
-                        kind: "image".into(),
-                        mime: None,
-                        bytes: None,
-                        name: std::path::Path::new(path)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .map(str::to_string),
-                    },
-                    marker,
-                    file: Some(path.to_string()),
-                });
-                if inline {
-                    for _ in 1..IMAGE_ROWS {
-                        out.push(Piece::Line(Line::default()));
-                    }
-                }
-            }
-        }
-        Block::Diff { path, text } => diff(path.as_deref(), text, width, theme, out),
-        // Offered, not inlined. The hint rides on the newest, which is the one the key opens.
-        Block::Sub { id, kind, title } => {
-            let mut spans = vec![
-                Span::styled("  ⇲ ".to_string(), Style::default().fg(theme.accent)),
-                Span::styled(
-                    headline(kind.as_deref(), title.as_deref()),
-                    Style::default().fg(theme.text),
-                ),
-            ];
-            if at.newest_launch == Some(id.as_str())
-                && let Some(keys) = at.launch_keys
-            {
-                spans.push(Span::styled(
-                    format!("  ⟨ {keys} to open ⟩"),
-                    Style::default().fg(theme.mute),
-                ));
-            }
-            out.push(Piece::Line(Line::from(spans)));
-        }
-        Block::Think { tokens } => out.push(Piece::Line(Line::styled(
-            format!("  thought ~{}", declared::tokens(*tokens)),
-            Style::default().fg(theme.mute).add_modifier(Modifier::ITALIC),
-        ))),
-        Block::Unknown => {}
-    }
-}
-
-/// What the offer says beside the marker. The `413` is worth saying out loud because the picture
-/// is there and is simply bigger than the ceiling; the single `404` is not, because an id names a
-/// record in a transcript and stops resolving when the transcript is rewritten.
-fn aside(offer: &crate::image::Offer<'_>) -> Option<String> {
-    if offer.too_large {
-        return Some(" · too large to fetch".to_string());
-    }
-    if offer.inline {
-        return None;
-    }
-    match (offer.ready, offer.bytes) {
-        (true, Some(bytes)) => Some(format!(" · {} · click to save", size(bytes))),
-        (true, None) => Some(" · click to save".to_string()),
-        (false, _) => None,
-    }
-}
-
-fn size(bytes: u64) -> String {
-    match bytes {
-        n if n < 1024 => format!("{n} B"),
-        n if n < 1024 * 1024 => format!("{:.0} kB", n as f64 / 1024.0),
-        n => format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)),
-    }
-}
-
-/// An absolute path with an image extension, out of a tool call's own words. Anything looser
-/// would ask the node for whatever a summary happened to contain.
-fn picture(summary: &str) -> Option<&str> {
-    summary
-        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | ')' | ','))
-        .find(|word| word.starts_with('/') && crate::image::image_mime(word).is_some())
-}
-
-/// The `text` beside an `att` is the marker an installed client already renders — `[image · png]`
-/// — so it is what goes on the screen when the bytes are not here.
-fn marker(text: &str, att: &Attachment) -> String {
-    match text.trim().is_empty() {
-        false => text.trim().to_string(),
-        true => {
-            let name = att.name.clone().unwrap_or_else(|| att.kind.clone()).to_string();
-            match att.mime.as_deref() {
-                Some(mime) => format!("[{name} · {mime}]"),
-                None => format!("[{name}]"),
-            }
-        }
-    }
-}
-
-/// Claude rebuilds a unified diff from `structuredPatch`; Codex sends its `*** Begin Patch`
-/// envelope verbatim; `agy` sends hunk headers and no `---`/`+++` at all. All three share the
-/// `+`/`-` line prefixes, so the prefixes are the classifier and a header is never assumed.
-fn diff(path: Option<&str>, text: &str, width: u16, theme: &Theme, out: &mut Vec<Piece>) {
-    let lines: Vec<&str> = text.lines().collect();
-    let added = lines
-        .iter()
-        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-        .count();
-    let removed = lines
-        .iter()
-        .filter(|l| l.starts_with('-') && !l.starts_with("---"))
-        .count();
-    let mut head = vec![Span::styled(
-        "  diff".to_string(),
-        Style::default().fg(theme.mute).add_modifier(Modifier::BOLD),
-    )];
-    if let Some(path) = path {
-        head.push(Span::styled(format!(" · {path}"), Style::default().fg(theme.dim)));
-    }
-    head.push(Span::styled(
-        format!("  +{added} -{removed}"),
-        Style::default().fg(theme.done),
-    ));
-    out.push(Piece::Line(Line::from(head)));
-    for line in lines {
-        let ink = match () {
-            _ if line.starts_with("***") || line.starts_with("+++") || line.starts_with("---") => theme.mute,
-            _ if line.starts_with("@@") => theme.accent,
-            _ if line.starts_with('+') => theme.done,
-            _ if line.starts_with('-') => theme.blocked,
-            _ => theme.dim,
-        };
-        out.push(Piece::Line(Line::styled(
-            format!("  {}", clip(line, width.saturating_sub(2) as usize)),
-            Style::default().fg(ink).bg(theme.surface),
-        )));
-    }
-}
-
 /// What to do, and the keys that do it where there are any.
 pub(super) fn keyed(what: &str, keys: Option<&str>) -> String {
     match keys {
@@ -1685,7 +1137,7 @@ pub(super) fn keyed(what: &str, keys: Option<&str>) -> String {
     }
 }
 
-pub(super) fn clip(text: &str, width: usize) -> String {
+pub(crate) fn clip(text: &str, width: usize) -> String {
     if Span::raw(text).width() <= width {
         return text.to_string();
     }
@@ -1698,17 +1150,4 @@ pub(super) fn clip(text: &str, width: usize) -> String {
         out.push(ch);
     }
     out
-}
-
-pub(super) fn pad(text: &str, width: usize, align: Alignment) -> String {
-    let text = clip(text, width);
-    let slack = width.saturating_sub(Span::raw(text.as_str()).width());
-    match align {
-        Alignment::Right => format!("{}{text}", " ".repeat(slack)),
-        Alignment::Center => {
-            let left = slack / 2;
-            format!("{}{text}{}", " ".repeat(left), " ".repeat(slack - left))
-        }
-        _ => format!("{text}{}", " ".repeat(slack)),
-    }
 }

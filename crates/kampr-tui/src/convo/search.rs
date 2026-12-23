@@ -7,13 +7,20 @@
 //! searching that page, and cannot know by how much its count is short.
 
 use crate::find::{Prompt, Typing};
+use crate::popup;
 use crate::theme::Theme;
 use kampr_core::wire::ConvoMatch;
+use ratatui::style::Style;
+use ratatui::text::Line;
+
+use super::clip;
+use super::stamps::when;
 
 #[derive(Debug, Default)]
 pub struct Search {
     prompt: Option<Prompt>,
     result: Option<Result>,
+    listed: bool,
 }
 
 #[derive(Debug)]
@@ -93,6 +100,51 @@ impl Search {
     pub fn close(&mut self) {
         self.prompt = None;
         self.result = None;
+        self.listed = false;
+    }
+
+    /// The hits as a list, or as the one line again.
+    pub fn list(&mut self) {
+        self.listed = !self.listed;
+    }
+
+    /// The words standing over this pane, which its transcript lights.
+    pub fn words(&self, pane: &str) -> Option<&str> {
+        let result = self.result.as_ref().filter(|r| r.pane == pane && !r.waiting)?;
+        Some(&result.query)
+    }
+
+    fn rows(result: &Result, width: usize, t: &Theme) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        for (n, hit) in result.matches.iter().enumerate() {
+            let picked = n == result.at;
+            let who = if hit.role == "user" { "you" } else { "agent" };
+            let mut said = vec![who.to_string()];
+            said.extend(hit.at.as_deref().and_then(when));
+            if hit.hits > 1 {
+                said.push(format!("{}×", hit.hits));
+            }
+            said.push(match hit.from_end {
+                0 => "newest".to_string(),
+                back => format!("{back} back"),
+            });
+            let mark = if picked { "▸ " } else { "  " };
+            let ink = if picked { t.accent_hi } else { t.dim };
+            lines.push(Line::styled(
+                format!("{mark}{}", said.join(" · ")),
+                Style::default().fg(ink),
+            ));
+            let text = clip(hit.text.trim(), width.saturating_sub(4));
+            lines.push(Line::styled(format!("    {text}"), Style::default().fg(t.text)));
+        }
+        let counted = result.matches.len() as u32;
+        let covers = match (result.whole, result.total > counted) {
+            (true, true) => format!("the newest {counted} of {} found", result.total),
+            (true, false) => "the whole transcript was searched".to_string(),
+            (false, _) => "only the turns held here were searched".to_string(),
+        };
+        lines.push(Line::styled(covers, Style::default().fg(t.mute)));
+        lines
     }
 
     /// Where the search is standing, without moving it.
@@ -143,7 +195,10 @@ impl Search {
             (false, _) => format!("{} of {} so far", result.at + 1, result.total),
         };
         let text = result.matches[result.at].text.trim();
-        Some(format!("{} · {of} · n/N step · esc done · {text}", result.query))
+        Some(format!(
+            "{} · {of} · n/N step · l list · esc done · {text}",
+            result.query
+        ))
     }
 
     pub fn render(
@@ -153,12 +208,24 @@ impl Search {
         pane: Option<&str>,
         t: &Theme,
     ) {
-        use ratatui::style::Style;
-        use ratatui::text::{Line, Span};
+        use ratatui::text::Span;
         use ratatui::widgets::{Clear, Paragraph, Widget};
         let Some(text) = self.line(pane) else { return };
         if area.height == 0 || area.width == 0 {
             return;
+        }
+        if let Some(result) = self
+            .result
+            .as_ref()
+            .filter(|r| self.listed && Some(r.pane.as_str()) == pane && !r.matches.is_empty())
+        {
+            let over = ratatui::layout::Rect {
+                height: area.height - 1,
+                ..area
+            };
+            let rows = Self::rows(result, popup::inside(over).0, t);
+            let keys = " n/N or ↑↓ step · l the line · enter done ";
+            popup::draw(&result.query, keys, rows, result.at * 2 + 1, over, buf, t);
         }
         let row = ratatui::layout::Rect {
             x: area.x,

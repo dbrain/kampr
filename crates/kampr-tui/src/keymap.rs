@@ -128,6 +128,18 @@ pub enum Action {
     /// The sidebar narrowed to the navigator's machine until the focus is cleared (docs/30 §2).
     FocusMachine,
     ClearFocus,
+    CopyReply,
+    CopyExchange,
+    FoldAll,
+    ToggleWrap,
+    Pictures,
+    Usage,
+    PlayPause,
+    SeekBack,
+    SeekOn,
+    StopSound,
+    /// The hits of a transcript search as a list, or as the one line again.
+    ListMatches,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +254,7 @@ pub fn results(key: KeyEvent) -> Option<Bind> {
         KeyCode::Esc | KeyCode::Enter => Bind::Leave,
         KeyCode::Down | KeyCode::Char('n') | KeyCode::Char('j') => Bind::Do(RepeatSearch),
         KeyCode::Up | KeyCode::Char('N') | KeyCode::Char('k') => Bind::Do(RepeatSearchBack),
+        KeyCode::Char('l') => Bind::Do(ListMatches),
         KeyCode::Char('q') => Bind::Leave,
         _ => return None,
     };

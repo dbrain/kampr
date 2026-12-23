@@ -3182,6 +3182,7 @@ dependencies = [
  "qrcode",
  "ratatui",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

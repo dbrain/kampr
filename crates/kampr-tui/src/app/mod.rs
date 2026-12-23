@@ -11,12 +11,15 @@ mod headless;
 mod hidden;
 mod history;
 mod host;
+mod media;
+mod read;
 mod strip;
 mod tiles;
 mod worker;
 
 pub(crate) use approvals::outstanding;
 pub use chrome::{Chips, Layout, Placed};
+pub use media::SoundRow;
 
 use crate::convo::Convo;
 use crate::filter::Subject;
@@ -206,6 +209,9 @@ pub struct App {
     pub declared: crate::convo::Declared,
     pub graphics: crate::graphics::Graphics,
     sheet: Option<crate::convo::Sheet>,
+    pub sounds: crate::sound::Sounds,
+    viewer: Option<media::Viewer>,
+    awaited: Option<media::Awaited>,
     new_claude: Option<crate::headless::NewClaude>,
     new_muffit: Option<crate::muffit::NewMuffit>,
     /// What each node kept to resume after a reboot, the nodes asked on this socket with the mark each
@@ -340,6 +346,9 @@ impl App {
             declared: crate::convo::Declared::default(),
             graphics: crate::graphics::Graphics::default(),
             sheet: None,
+            sounds: crate::sound::Sounds::system(),
+            viewer: None,
+            awaited: None,
             new_claude: None,
             new_muffit: None,
             resumes: HashMap::new(),
@@ -788,7 +797,12 @@ impl App {
                 self.search.found(pane, query, matches.clone(), *total, true);
                 self.aim_at_match(&pane.clone());
             }
-            Event::ConvoUpdate { .. } | Event::ConvoHeard { .. } => self.absorb_declared(event),
+            Event::ConvoUpdate { .. } => {
+                self.convo.absorb(event);
+                self.absorb_declared(event);
+                self.ask_thoughts_again(event);
+            }
+            Event::ConvoHeard { .. } => self.absorb_declared(event),
             Event::Convo(_)
             | Event::ConvoTurn { .. }
             | Event::ConvoFacets { .. }
@@ -797,6 +811,7 @@ impl App {
             | Event::Pending(_) => {
                 self.convo.absorb(event);
                 self.settle_answers();
+                self.ask_thoughts_again(event);
                 // **The walk to a hit is pages arriving one at a time.** A turn forty back is in
                 // a page this client has never held, and asking for the next one only as the last
                 // lands is what keeps the walk bounded by the transcript rather than by a loop.
@@ -925,7 +940,14 @@ impl App {
             Click::Answer { pane, key, id } => self.press(&pane, &key, id),
             Click::Submit { pane, id } => self.submit(&pane, id.as_deref()),
             Click::Hooks { pane, act } => self.hooks(&pane, act),
-            Click::Save { pane, id } => self.save(&pane, &id),
+            Click::Save { pane, id } => self.open_attachment(&pane, &id),
+            Click::Touch { pane, spot } => {
+                if self.focus.as_deref() != Some(pane.as_str()) {
+                    self.focus(pane.clone());
+                }
+                self.touch(&pane, &spot);
+            }
+            Click::Sound(knob) => self.turn(knob),
             Click::Passthrough { pane, text } => {
                 let modes = self.client.state().herd.pane(&pane).and_then(|e| e.modes);
                 if crate::mouse::hears_reports(modes) {

@@ -5,7 +5,7 @@ The terminal client (`crates/kampr-tui`) against everything the wire carries, ge
 (2026-11-27). "Web" is the Compose client; "TUI before" is this crate before this pass. Decoding is
 `kampr-client/src/convo.rs`; drawing is `kampr-tui/src/convo/declared.rs` (rows above the reply
 box), `convo/sheet.rs` (session and tasks sheets), `headless.rs`, `resume.rs`, `program.rs`.
-Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `tests/it/pointer.rs`.
+Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers}.rs`, `tests/it/pointer.rs`.
 
 ## Server frames
 
@@ -24,8 +24,9 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `pasted` | yes | no | a picture in a conversation is handed over with `typed: false` and stands in the reply box as a label until the reply goes; a refusal takes the label out and says why. The terminal view still sends typed pastes |
 | `fleet.book` | Saved and recent commands | no | listed under the runs on the fleet board |
 | `convo.abilities` | gates pieces | no | gates every piece below |
-| `convo.live` | live turn | no | `✎` row: thinking estimate, last line, tool calls; empty withdraws it |
-| `think` blocks, `convo.thought`, `convo.sub.live` | thinking row, its words when opened | no | `thought ~N` row; the words are never asked for, and a worker's live message is not drawn |
+| `convo.live` | live turn | no | the last turn of the transcript, `still writing`; empty withdraws it |
+| `think` blocks, `convo.thought` | thinking row, its words when opened | no | `thought ~N` row, opened by a click or `enter` while reading; asked for again at each `convo.abilities`, and at each `fresh` page of a launched conversation |
+| `convo.sub.live` | live turn of the open launched conversation | no | the same, drawn as that transcript's last turn |
 | `convo.tasks`, `convo.task` | activity bar, task sheet | no | `◐ N running` row; tasks sheet, output via `convo.follow`, asked again at each `convo.abilities`; an error answering it is said in the sheet, as on the web |
 | `convo.state` | gates stop and queue | no | same gates |
 | `convo.trouble` | banner | no | `⚠` row with retry and hold; `null` clears |
@@ -48,7 +49,8 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `convo.load`, `convo.sub`, `convo.find` | yes | yes | `convo.sub` also from the tasks sheet |
 | `convo.steer` | interrupt only | no | `alt+k` interrupt; every other declared steer from the session sheet (`rename`, `aside` ask for words); `stoptask` from the tasks sheet |
 | `convo.set`, `convo.act` | yes | no | session sheet |
-| `convo.follow` | yes | no | tasks sheet |
+| `convo.follow` | yes | no | tasks sheet; `↑`/`↓` and `pgup`/`pgdn` scroll the output |
+| `convo.think` | yes | no | a thought opened or shut; leaving a launched conversation shuts its live one |
 | `convo.say` | yes | no | the reply box while a launched conversation is open, under `workers`; see [workers](#talking-to-a-worker) |
 | `convo.suggest` | yes | no | as the box changes: `/` with `slash`, `@` with `mention` |
 | `approve` | allow, always, deny | no | on an approval on the herd board, `1` allow, `2` always, `3` deny, the digits a permission question answers with; a full device only, a read-only one sees them unanswerable |
@@ -124,6 +126,40 @@ On a dropped socket the messages `convo.said` had accepted keep waiting, the res
 and the same words go out again under the same id. A new socket asks for the open worker again.
 Without `workers` the box stays the pane's with a launched conversation open.
 
+## Reading a conversation
+
+A transcript is laid out as the web client's is (`convo/parts.rs`, `lay.rs`): what was asked, then the whole
+reply to it with its steps and calls counted; a call by its verb with its lines and `+N −M`; three or more
+calls in a row as one line that still says what failed. Each folds, with its default the web's: calls, runs,
+thoughts and compaction summaries shut, the rest open. The header of whatever fills the view is pinned to
+the first row. A search opens what holds its words and lights them.
+
+Everything that opens is a click, or a stop for the reading keys: `alt+r` or `prefix [`.
+
+| Reading key | Does |
+|---|---|
+| `j`/`k`, `tab`, arrows · `ctrl+d`/`u`, `pgup`/`pgdn` · `g`/`G` | the next stop · by page · either end |
+| `enter`, `space`, `o` | fold or open it; open a link, a file or a picture; play a recording; copy a code block |
+| `y` · `Y` | copy what is there, as it was written · the question with all that was said to it |
+| `z` · `w` · `h`/`l` | fold every message · wrap long code lines or not · move unwrapped code sideways |
+| `i` · `s` · `/` | the pictures, one at a time · save an attachment or a file · search |
+| `p` · `<`/`>` · `x` | pause · seek 5 s · stop the recording |
+
+Out of that mode: `prefix shift+y` copies the last reply, `ctrl+y` the exchange, `shift+z` folds, `\`
+wraps, `shift+i` pictures, `shift+u` usage, `;` `.` pause and stop, `<` `>` seek 15 s. While stepping a search, `l`
+lists the hits.
+
+Links open in the desktop's browser, `http` and `https` only. A path is fetched from the pane's machine under
+the pane's directory, up to 8 MiB, and only for a device that may write: a recording is played, a picture shown,
+anything else saved to the downloads directory.
+
+**Sound** (`sound.rs`) is played by the first of `mpv`, `ffplay`, `afplay`, `pw-play` and `paplay` there is; only
+the first two seek. The player is given a private file whose bytes begin as a recording's do, with playlists,
+scripts and network off. Over ssh, with no player, or for bytes that are no recording, the attachment is saved
+instead and the note says why.
+
+In the reply box a new line (`alt+enter`) goes on with a list, a task list or a quote, and an empty item ends it.
+
 ## Keys
 
 The prefix, the prefix keymap, navigate mode, `alt+g` (`direct-go-to`) and `alt+v` (`direct-toggle-view`)
@@ -141,6 +177,7 @@ In a conversation view. Each is answered only where its gate holds; otherwise th
 |---|---|---|
 | `alt+g` | the switcher, in any view (the web's `ctrl+k`); `KAMPR_TUI_GOTO` moves it | |
 | `ctrl+v`, or dropped files | holds each picture in the box for the next reply; backspace takes one out | the source takes `images` or `files`, or declares no input |
+| `alt+r` | read by key, see [reading](#reading-a-conversation) | |
 | `alt+v` | terminal ⇄ conversation, also a click on the top row; the pane's own key elsewhere | a terminal with an adapter |
 | `enter` | send; queues behind a running turn; to the worker on screen | queues under `queuenext`; the worker under `workers` |
 | `alt+n` | send now | a turn runs and `sendnow` |
@@ -149,6 +186,8 @@ In a conversation view. Each is answered only where its gate holds; otherwise th
 | `alt+s` | session sheet: facts, controls, actions, steers | any of those declared |
 | `alt+t` | tasks sheet; `enter` opens output or a subagent, `x` stops one | tasks listed; `x` needs `stoptask` |
 | `tab` | take the first suggestion | suggestions for the current `/` or `@` word |
+
+The session sheet's `/` narrows what it lists.
 
 In a sheet: `↑`/`↓` move, `enter` changes or runs, `esc` backs out or closes, `y`/`n` answer a
 confirm sentence. Host menu (navigate mode `.`): `c` Claude without a terminal (directory,

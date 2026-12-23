@@ -38,6 +38,7 @@ mod replace;
 pub mod resume;
 pub mod route;
 pub mod sidebar;
+pub mod sound;
 pub mod switcher;
 pub mod theme;
 
@@ -471,7 +472,10 @@ static SECTIONS: &[Section] = &[
         rows: &[
             ("type", "writes in the reply box; nothing reaches the agent yet"),
             ("enter", "sends what is in the box"),
-            ("alt+enter", "a second line"),
+            (
+                "alt+enter",
+                "a second line; a list or a quote goes on, and an empty item ends it",
+            ),
             ("esc", "leaves a launched conversation, or clears the box"),
             ("up/down pgup/pgdn", "move the transcript, not the pane's ring"),
             (
@@ -479,7 +483,29 @@ static SECTIONS: &[Section] = &[
                 "read the conversation this agent launched — newest first",
             ),
             ("{copy}", "copy the code block you are looking at"),
-            ("{search}", "search this transcript · n/N step · esc done"),
+            ("{copy-reply}", "copy the last message of the reply on screen"),
+            ("{copy-exchange}", "copy a question with all that was said to it"),
+            (
+                "{copy-mode}, or alt+r",
+                "read by key: j/k move, enter opens, y copies, esc done",
+            ),
+            (
+                "click",
+                "opens a fold, a thought, a link, a file, a picture or a recording",
+            ),
+            ("{fold-all}", "put every message away, or bring them back"),
+            ("{toggle-wrap}", "wrap long code lines, or keep a row a line"),
+            ("{pictures}", "the pictures in it, one at a time"),
+            (
+                "{play-pause/stop-sound}",
+                "pause or stop the recording being played",
+            ),
+            ("{seek-back/seek-on}", "15 seconds back or on in it"),
+            ("{usage}", "what is paying for the session, and what is left"),
+            (
+                "{search}",
+                "search this transcript · n/N step · l lists · esc done",
+            ),
             (
                 "{take-desk-line}",
                 "take the line left at the pane's own keyboard",

@@ -213,6 +213,10 @@ impl Images {
         self.slots[at].decoded.as_ref()
     }
 
+    pub fn bytes(&self, pane: &str, id: &str) -> Option<&[u8]> {
+        self.slots[self.at(pane, id)?].data()
+    }
+
     /// Asked for and answered with anything but bytes.
     pub fn gone(&self, pane: &str, id: &str) -> bool {
         self.at(pane, id)
