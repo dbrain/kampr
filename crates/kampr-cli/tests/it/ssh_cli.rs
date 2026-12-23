@@ -156,12 +156,11 @@ fn a_machine_that_cannot_be_run_is_not_added_and_says_why() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("its own node");
-    for _ in 0..200 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
-        }
+    let up = (0..1200).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    assert!(up, "its own node never answered");
 
     for (target, more, why) in [
         ("auth@box", &[][..], "refused the login"),
