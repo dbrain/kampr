@@ -29,10 +29,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.files.FilesHost
 import dev.kampr.conversation.files.NumberedLines
-import dev.kampr.conversation.files.SideBySideDiff
+import dev.kampr.conversation.files.PatchView
 import dev.kampr.conversation.files.Stack
 import dev.kampr.conversation.files.TextStream
-import dev.kampr.conversation.files.UnifiedDiff
 import dev.kampr.conversation.md.Markdown
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.net.AttachmentBytes
@@ -106,9 +105,9 @@ private class Surface(val name: String, vararg val code: String, val draw: @Comp
 
 private val SURFACES = listOf(
     Surface("code block", "let a = 1") { CodeCard("rs", "let a = 1", "") },
-    Surface("diff card", "+new >= 3", "n.kt") { DiffCard("src/n.kt", PATCH, "") },
-    Surface("unified diff", "+new >= 3") { UnifiedDiff(PATCH, Modifier.fillMaxSize()) },
-    Surface("side by side diff", "old != 2", "119") { SideBySideDiff(PATCH, Modifier.fillMaxSize()) },
+    Surface("diff card", "new >= 3", "n.kt") { DiffCard("src/n.kt", PATCH, "") },
+    Surface("unified diff", "new >= 3") { PatchView(PATCH, null, split = false) },
+    Surface("side by side diff", "old != 2", "119") { PatchView(PATCH, null, split = true) },
     Surface("file view", "val q = 1", "1") { NumberedLines(LINES, "kt") },
     Surface("tool summary and output", "cargo test -q", "3 passed") {
         ToolCard(
@@ -122,7 +121,7 @@ private val SURFACES = listOf(
         )
     },
     Surface("pending context", "rm -rf build") { PendingContext("rm -rf build") },
-    Surface("commit", "    the subject", "n.kt", "+new >= 3") { FilesHost(COMMIT_PLACE, Stack(COMMIT_PLACE), Modifier.fillMaxSize()) },
+    Surface("commit", "    the subject", "n.kt", "new >= 3") { FilesHost(COMMIT_PLACE, Stack(COMMIT_PLACE), Modifier.fillMaxSize()) },
     Surface("task output", "npm run dev", "listening on 3000") {
         Column(Modifier.fillMaxSize()) { TaskOutputSheet(TASK_PANE, SHELL, RecordingIo, Breakpoint.Portrait, onDismiss = {}, now = 0.0) }
     },
@@ -235,7 +234,7 @@ class CodeFontSurfaceTest {
                 On(tokens) {
                     Column {
                         Box(Modifier.height(90.dp)) { NumberedLines(LINES, "kt") }
-                        Box(Modifier.height(90.dp)) { SideBySideDiff(PATCH) }
+                        Box(Modifier.height(90.dp)) { PatchView(PATCH, null, split = true) }
                     }
                 }
             }

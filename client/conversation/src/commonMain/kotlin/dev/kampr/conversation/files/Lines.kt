@@ -49,7 +49,7 @@ internal const val READ_AHEAD = 200
 // million characters is a frame nobody gets back. The rest of such a line is still in Copy.
 private const val LONGEST_DRAWN = 2_000
 
-private fun drawn(line: String): String {
+internal fun drawn(line: String): String {
     val bare = line.removeSuffix("\r")
     return if (bare.length <= LONGEST_DRAWN) bare else bare.take(LONGEST_DRAWN) + " … ${bare.length - LONGEST_DRAWN} more characters"
 }

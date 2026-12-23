@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.kampr.conversation.diff.DiffCounts
+import dev.kampr.conversation.diff.diffCounts
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Icon
 import dev.kampr.shared.ui.IconGlyph
@@ -46,25 +48,15 @@ fun toolKind(name: String): ToolKind = when (name.lowercase().replace("_", "").r
 
 fun toolVerb(tool: Block.Tool): String = toolKind(tool.name).verb?.takeIf { tool.state == "done" } ?: tool.name
 
-data class DiffTally(val added: Int, val removed: Int)
-
-fun diffTally(detail: List<Block>): DiffTally? {
-    val lines = detail.filterIsInstance<Block.Diff>().flatMap { parseDiff(it.text) }
-    if (lines.isEmpty()) return null
-    return DiffTally(lines.count { it.kind == DiffKind.Added }, lines.count { it.kind == DiffKind.Removed })
+fun diffTally(detail: List<Block>): DiffCounts? {
+    val counts = detail.filterIsInstance<Block.Diff>().map { diffCounts(it.text) }
+    if (counts.isEmpty()) return null
+    return DiffCounts(counts.sumOf { it.added }, counts.sumOf { it.removed })
 }
 
 @Composable
 fun ToolGlyph(icon: Icon, tone: Color) {
     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { IconGlyph(icon, 14.dp, tone) }
-}
-
-@Composable
-fun TallyWords(tally: DiffTally) {
-    val tokens = Kampr.tokens
-    val palette = rememberConversationPalette()
-    if (tally.added > 0) KText("+${tally.added}", tokens.type.meta, palette.added)
-    if (tally.removed > 0) KText("−${tally.removed}", tokens.type.meta, palette.removed)
 }
 
 @Composable

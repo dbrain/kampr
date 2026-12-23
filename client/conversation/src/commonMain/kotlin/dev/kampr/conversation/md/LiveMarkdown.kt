@@ -8,9 +8,15 @@ data class Inked(val from: Int, val to: Int, val ink: Ink)
 // `> ` a reader is shown as a bar.
 data class QuotedLine(val from: Int, val text: Int, val to: Int)
 
+// An item of a list: `from` is where its line starts past any quote, `marker` its bullet or number,
+// and `text` its words, past a task's box.
+data class ListItem(val from: Int, val marker: Int, val text: Int, val to: Int, val bullet: String, val task: Boolean) {
+    val indent: Int get() = marker - from
+}
+
 // A reply's markdown while it is being written, as places in the words as typed. Nothing is taken
 // out of them here: the box's words are also the pane's own line.
-class LiveMarkdown(val inks: List<Inked>, val quotes: List<QuotedLine>, val bullets: List<Int>)
+class LiveMarkdown(val inks: List<Inked>, val quotes: List<QuotedLine>, val bullets: List<Int>, val items: List<ListItem>)
 
 // Past this a paste is not being read as it is typed, and every keystroke would scan it again.
 private const val MOST_READ = 20_000
@@ -18,13 +24,15 @@ private const val MOST_READ = 20_000
 private val QUOTE = Regex("^(> )+")
 private val FENCE = Regex("^ {0,3}(`{3,}|~{3,}).*$")
 private val HEADING = Regex("^#{1,6} +\\S")
-private val BULLET = Regex("^ *([-*+]) ")
+private val ITEM = Regex("^ *([-*+]|\\d{1,9}[.)]) (?:\\[[ xX]] )?")
+private val RULE = Regex("^ *([-*]) *(?:\\1 *){2,}$")
 
 fun liveMarkdown(source: String): LiveMarkdown {
     val inks = mutableListOf<Inked>()
     val quotes = mutableListOf<QuotedLine>()
     val bullets = mutableListOf<Int>()
-    if (source.length > MOST_READ) return LiveMarkdown(inks, quotes, bullets)
+    val items = mutableListOf<ListItem>()
+    if (source.length > MOST_READ) return LiveMarkdown(inks, quotes, bullets, items)
     var fence: String? = null
     var from = 0
     for (line in source.split('\n')) {
@@ -47,19 +55,25 @@ fun liveMarkdown(source: String): LiveMarkdown {
                 if (quoted > 0) quotes += QuotedLine(from, from + quoted, to)
                 val text = line.substring(quoted)
                 val at = from + quoted
-                val bullet = BULLET.find(text)
+                val item = ITEM.find(text)?.takeUnless { RULE.matches(text) }?.let {
+                    val mark = it.groups[1]!!
+                    ListItem(at, at + mark.range.first, at + it.value.length, to, mark.value, it.value.endsWith("] "))
+                }
                 if (HEADING.containsMatchIn(text)) {
                     inks += Inked(at, to, Ink.Heading)
                     inks += Inked(at, at + text.indexOf(' '), Ink.Marker)
                 }
-                bullet?.let { bullets += at + it.groups[1]!!.range.first }
-                val skip = bullet?.value?.length ?: 0
+                item?.let {
+                    items += it
+                    if (!it.bullet[0].isDigit()) bullets += it.marker
+                }
+                val skip = if (item == null) 0 else item.text - at
                 Scan(text.substring(skip), at + skip, inks).run()
             }
         }
         from = to + 1
     }
-    return LiveMarkdown(inks.filter { it.to > it.from }, quotes, bullets)
+    return LiveMarkdown(inks.filter { it.to > it.from }, quotes, bullets, items)
 }
 
 private class Scan(private val src: String, private val base: Int, private val out: MutableList<Inked>) {
@@ -120,32 +134,3 @@ private class Scan(private val src: String, private val base: Int, private val o
         out += Inked(base + close, base + end, Ink.Marker)
     }
 }
-
-// What an edit beside a quote's hidden `> ` was meant as, with where the caret goes, or null for
-// one that is already what was meant. The bar is one thing to whoever is typing: a backspace at the
-// front of the line takes it whole, words typed there go inside it, a new line carries it on, and a
-// new line in an empty one ends it. An edit made against the front of the words arrives with the
-// hidden marker in its range, so a letter deleted or typed there would take the quote with it.
-fun quoteKept(before: String, after: String, caret: Int): Pair<String, Int>? {
-    val rest = after.substring(caret)
-    if (!before.endsWith(rest)) return null
-    val to = before.length - rest.length
-    val from = minOf(before.commonPrefixWith(after).length, caret, to)
-    val typed = after.substring(from, caret)
-    val quotes = liveMarkdown(before).quotes
-    val quote = quotes.firstOrNull { from in it.from..it.to } ?: quotes.firstOrNull { from == it.from - 1 && to in it.from..it.text } ?: return null
-    val bar = before.substring(quote.from, quote.text)
-    val within = to <= quote.text
-    return when {
-        typed == "\n" && quote.text == quote.to -> before.removeRange(quote.from, quote.to) to quote.from
-        typed == "\n" && from >= quote.text -> before.take(from) + "\n" + bar + rest to from + 1 + bar.length
-        typed == "\n" && within -> before.take(quote.from) + "\n" + before.substring(quote.from) to quote.from + 1
-        from >= quote.text -> null
-        typed.isEmpty() && within && to > from -> before.removeRange(quote.from, quote.text) to quote.from
-        typed.isEmpty() && oneLetter(before.substring(quote.text, maxOf(to, quote.text))) -> before.removeRange(quote.text, to) to quote.text
-        typed.isNotEmpty() && within -> before.take(quote.text) + typed + before.substring(quote.text) to quote.text + typed.length
-        else -> null
-    }
-}
-
-private fun oneLetter(text: String) = text.length == 1 || (text.length == 2 && text[0].isHighSurrogate())

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import dev.kampr.conversation.diff.CountWords
 import dev.kampr.shared.net.filePathOf
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.code
@@ -98,7 +99,7 @@ fun ToolCard(
                         maxLines = if (path != null) 1 else 2,
                     )
                 }
-                tally?.let { TallyWords(it) }
+                tally?.let { CountWords(it, Kampr.tokens.type.meta) }
                 if (running || failed) KText(outcome, tokens.type.captionSmall, tone)
                 if (body) FoldGlyph(expanded)
             }

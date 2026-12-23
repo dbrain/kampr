@@ -1,5 +1,9 @@
 package dev.kampr.conversation
 
+import dev.kampr.conversation.diff.DiffCounts
+import dev.kampr.conversation.diff.PatchRow
+import dev.kampr.conversation.diff.diffCounts
+import dev.kampr.conversation.diff.parsePatch
 import dev.kampr.conversation.md.MdBlock
 import dev.kampr.conversation.md.parseMarkdown
 import dev.kampr.shared.model.KamprStore
@@ -9,6 +13,7 @@ import dev.kampr.shared.wire.Wire
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -37,7 +42,7 @@ class FixtureTest {
         val call = groupBlocks(turn.blocks).single() as Piece.Call
         assertEquals("Edit", call.tool.name)
         assertEquals(1, call.detail.size)
-        assertTrue(parseDiff((call.detail.single() as Block.Diff).text).any { it.kind == DiffKind.Added })
+        assertTrue(diffCounts((call.detail.single() as Block.Diff).text).added > 0)
     }
 
     @Test
@@ -45,10 +50,8 @@ class FixtureTest {
         val store = storeWith(CODEX_CONVO)
         val diff = store.pane("01JNODE.../w4:p1").turns
             .flatMap { it.blocks }.filterIsInstance<Block.Diff>().single()
-        val lines = parseDiff(diff.text)
-        assertEquals(DiffKind.Meta, lines.first().kind)
-        assertEquals(1, lines.count { it.kind == DiffKind.Added })
-        assertEquals(1, lines.count { it.kind == DiffKind.Removed })
+        assertIs<PatchRow.Note>(parsePatch(diff.text).first())
+        assertEquals(DiffCounts(1, 1), diffCounts(diff.text))
     }
 
     // Probe #43: an unmatched custom_tool_call is Codex's pending signal, and it reaches the

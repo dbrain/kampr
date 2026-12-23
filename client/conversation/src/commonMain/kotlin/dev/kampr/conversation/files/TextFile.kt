@@ -93,7 +93,7 @@ fun TextFile(anchor: String, name: String, path: String?, stream: TextStream, mo
                 is Changes.Got -> if (c.patches.isEmpty()) {
                     Note("No changes since HEAD — the file is unchanged, untracked, or not in a git work tree.", tokens.color.mute)
                 } else {
-                    ChangesView(c.patches, Modifier.weight(1f))
+                    ChangesView(path, c.patches, Modifier.weight(1f))
                 }
             }
         }

@@ -123,12 +123,12 @@ class FileTargetSurfaceTest {
         // The viewer's controls arrive with the fetch, which runs off the test clock.
         waitUntilExactlyOneExists(hasContentDescription("Changes +1 −1 tab"), 5_000)
         onNodeWithContentDescription("Changes +1 −1 tab").performClick()
-        waitUntilAtLeastOneExists(hasText("+the fourth hop drops it", substring = true), 5_000)
+        waitUntilAtLeastOneExists(hasText("the fourth hop drops it", substring = true), 5_000)
         assertEquals(
             setOf(fileAttachmentId(PATH), diffAttachmentId(PATH), stagedAttachmentId(PATH), unstagedAttachmentId(PATH)),
             io.asked.map { it.second }.toSet(),
         )
         assertEquals(setOf(PANE_ID), io.asked.map { it.first }.toSet())
-        onNodeWithText("+the fourth hop drops it", substring = true).assertExists()
+        onNodeWithText("the fourth hop drops it", substring = true).assertExists()
     }
 }
