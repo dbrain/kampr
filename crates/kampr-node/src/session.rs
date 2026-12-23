@@ -3857,6 +3857,15 @@ pub async fn pump_pane(ctx: PaneStreamCtx) {
             Some(published) => asking = keep_asking(published, asking),
         }
     }
+    // A question that went while this client was not watching was never taken back.
+    if wire.asked(&global)
+        && hooked_ask.is_none()
+        && asked.is_none()
+        && !asks_in_conversation(&herd.borrow(), &herd_pane)
+        && !wire.send(&pending::frame(&global, None, PendingSource::Screen))
+    {
+        return;
+    }
     // The ring's own signal, so this socket is told when there is history to send instead of
     // asking herdr for it again on a timer. A pane with no accumulator behind it has none, and
     // nothing on a quiet pane ever fires: the old timer rendered the whole ring every three

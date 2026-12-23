@@ -3,6 +3,7 @@ use kampr_core::registry::PaneUpdate;
 use kampr_core::scrollback::ScrollbackDoc;
 use kampr_core::wire::{Encoder, ErrorCode, ServerMsg};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// One connection's view of the protocol: its own style table, its own queue.
@@ -13,6 +14,8 @@ use std::sync::{Arc, Mutex};
 pub struct Wire {
     outbox: Arc<Outbox>,
     encoder: Mutex<Encoder>,
+    /// The panes this client was last told a question about, and keeps until it is told otherwise.
+    asked: Mutex<HashSet<String>>,
 }
 
 impl Wire {
@@ -20,7 +23,12 @@ impl Wire {
         Self {
             outbox,
             encoder: Mutex::new(Encoder::new()),
+            asked: Mutex::default(),
         }
+    }
+
+    pub fn asked(&self, pane: &str) -> bool {
+        self.asked.lock().unwrap().contains(pane)
     }
 
     pub fn outbox(&self) -> &Arc<Outbox> {
@@ -28,6 +36,13 @@ impl Wire {
     }
 
     pub fn send(&self, msg: &ServerMsg) -> bool {
+        if let ServerMsg::Pending { pane, question, .. } = msg {
+            let mut asked = self.asked.lock().unwrap();
+            match question {
+                Some(_) => asked.insert(pane.clone()),
+                None => asked.remove(pane),
+            };
+        }
         match serde_json::to_string(msg) {
             Ok(json) => self.outbox.push(match msg {
                 ServerMsg::ConvoLive { pane, .. } => live("convo.live", pane, "", json),

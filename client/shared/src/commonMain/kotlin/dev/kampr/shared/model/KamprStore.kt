@@ -258,6 +258,10 @@ class KamprStore {
         paneStates[pane]?.pruneConversation()
     }
 
+    fun forgetQuestion(pane: String) {
+        paneStates[pane]?.pending = null
+    }
+
     fun markStale() {
         publish(_herd.value.copy(stale = true))
         paneStates.values.forEach { it.markStale() }

@@ -152,6 +152,9 @@ class KamprConnection(
         conversation: Boolean = true,
     ) {
         val owners = watched.getOrPut(pane) { LinkedHashMap() }
+        // A question that went while nobody here watched was never taken back; the node says one that
+        // still stands.
+        if (owners.isEmpty()) store.forgetQuestion(pane)
         val before = owners.values.wants()
         owners[owner] = Wants(scrollback, conversation)
         // A viewer that wants more than the pane is watched for re-sends its watch, which the node

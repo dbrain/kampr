@@ -832,6 +832,14 @@ impl Convo {
         self.launched.remove(pane).is_some()
     }
 
+    pub fn forget_question(&mut self, pane: &str) {
+        if let Some(held) = self.panes.get_mut(pane).filter(|held| held.pending.is_some()) {
+            held.pending = None;
+            held.touch();
+            self.follow_context(pane);
+        }
+    }
+
     pub fn pending(&self, pane: &str) -> Option<&Pending> {
         self.panes.get(pane)?.pending.as_ref()
     }

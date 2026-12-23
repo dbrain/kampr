@@ -4,18 +4,40 @@ import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.KamprConnection
+import dev.kampr.shared.wire.ServerMsg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 private const val PANE = "01JNODE/w1:p1"
 
 // A map watches a pane for its grid alone, so the pane screen it leads to is the viewer that asks
 // for the history and the transcript.
 class WatchWantsTest {
+    @Test
+    fun aQuestionLeftFromAnEarlierWatchIsForgottenByTheNextAndKeptByASecondViewer() {
+        val scope = CoroutineScope(SupervisorJob())
+        val store = KamprStore()
+        val connection = KamprConnection(scope, store)
+        val asked = ServerMsg.Pending(PANE, "Proceed?", emptyList(), "screen")
+        try {
+            connection.watch(PANE)
+            store.accept(asked)
+            connection.watch(PANE, "map")
+            assertEquals(asked, store.pane(PANE).pending, "a second viewer takes nothing away")
+            connection.unwatch(PANE)
+            connection.unwatch(PANE, "map")
+            connection.watch(PANE)
+            assertNull(store.pane(PANE).pending)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test
     fun aViewerThatWantsMoreAsksForItAndAReconnectAsksForTheSame() {
         val node = StubNode()

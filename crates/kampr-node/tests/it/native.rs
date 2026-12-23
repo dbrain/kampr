@@ -1826,6 +1826,54 @@ async fn a_dialog_on_a_native_claude_is_answered_with_the_moves_its_cursor_needs
     }
 }
 
+/// A client keeps the question it was last told about a pane, so one that went while the pane was
+/// not being watched has to be taken back by the next watch.
+#[tokio::test]
+async fn a_question_that_went_while_nobody_watched_is_taken_back_by_the_next_watch() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::start().await;
+    let work = h.work();
+    let claude = work.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncat \"$1\"\nwhile [ ! -e answered ]; do sleep 0.01; done\nprintf '\\033[2J\\033[Hworking on it\\n'\nexec sleep 600\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dialog = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/dialogs/claude-single.txt")
+        .display()
+        .to_string();
+    let mut client = h.client().await;
+    let id = client
+        .create(
+            &[&claude.display().to_string(), &dialog],
+            json!({ "cwd": work.display().to_string(), "cols": 120, "rows": 40 }),
+        )
+        .await;
+    client.pane(&id, |p| p["agent_status"] == "blocked").await;
+    let last = |c: &Client, id: &str| {
+        c.others
+            .iter()
+            .rfind(|v| v["t"] == "pending" && v["pane"] == json!(id))
+            .map(|v| v["question"].is_null())
+    };
+    client.watch(&id, false).await;
+    client
+        .until("the question", |c| (last(c, &id) == Some(false)).then_some(()))
+        .await;
+    client.send(json!({ "t": "unwatch", "pane": id })).await;
+    std::fs::write(work.join("answered"), b"").unwrap();
+    client.pane(&id, |p| p["agent_status"] != "blocked").await;
+
+    client.watch(&id, false).await;
+    client
+        .until("the question taken back", |c| {
+            (last(c, &id) == Some(true)).then_some(())
+        })
+        .await;
+}
+
 /// **A dialog is read off the frame that paints it.** Claude says it is blocked over `OSC 7501`
 /// before its dialog has finished painting, so the first read finds nothing; the next is the
 /// pane's next frame, not a retry timer's.
