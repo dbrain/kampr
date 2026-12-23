@@ -19,7 +19,11 @@ pub fn numbered_option(line: &str) -> Option<PendingOption> {
         return None;
     }
     let rest = &body[digits.len()..];
-    let label = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))?.trim();
+    // The space is what tells `1. 6G` from the `1.6G` a `du` prints.
+    let label = rest
+        .strip_prefix(['.', ')'])
+        .filter(|label| label.starts_with(char::is_whitespace))?
+        .trim();
     if label.is_empty() {
         return None;
     }
@@ -269,6 +273,13 @@ mod tests {
             unbox(line),
             "2. Yes, and don't ask again for: curl -s https://example.com | head -3",
         );
+    }
+
+    #[test]
+    fn a_size_is_not_an_option() {
+        for line in ["1.6G  picode", "2.2G\tkampr-resume", "1.100.1", "3)x"] {
+            assert!(numbered_option(line).is_none(), "{line}");
+        }
     }
 
     #[test]
