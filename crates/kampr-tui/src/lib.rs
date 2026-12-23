@@ -23,6 +23,7 @@ pub mod input;
 pub mod keymap;
 pub mod keys;
 pub mod kind;
+pub mod layouts;
 pub mod manage;
 pub mod mosaic;
 pub mod mouse;
@@ -41,6 +42,7 @@ pub mod sidebar;
 pub mod sound;
 pub mod switcher;
 pub mod theme;
+pub mod theme_picker;
 
 use app::{App, Options};
 use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEvent, KeyEventKind};
@@ -419,6 +421,22 @@ static SECTIONS: &[Section] = &[
             ),
             ("{next-pane/previous-pane}", "cycle the panes on screen"),
             ("{last-pane}", "back to the last pane"),
+            (
+                "{needs-you}",
+                "the next pane that needs you, then what finished unread · first in an empty go-to box too",
+            ),
+            (
+                "{previous-machine/next-machine}",
+                "previous / next machine, at the pane last looked at there",
+            ),
+            (
+                "{layouts}",
+                "mosaics kept by name: save what is on screen, open, rename, delete · the last one is back on open",
+            ),
+            (
+                "{theme}",
+                "the colours, shown as you move over them · this terminal's own are among them",
+            ),
             (
                 "{focus-left/focus-down/focus-up/focus-right}",
                 "focus the pane on that side",

@@ -1,3 +1,4 @@
+use crate::layouts::Layout;
 use crate::sidebar::{Hosts, Order};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -21,7 +22,20 @@ pub struct Prefs {
     /// docs/30's standing filters, as their terms read: hidden on this desk until taken off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<String>,
+    /// The focus held on each herd, by its origin, until it is cleared.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub focus: BTreeMap<String, Vec<String>>,
+    /// A name of [`crate::theme::THEMES`].
+    pub theme: Option<String>,
+    /// Whether that theme's own colours are a pane's sixteen slots too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skin: bool,
     pub hosts: Hosts,
+    /// The mosaics kept by name on each herd, and the one each was left showing.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub layouts: BTreeMap<String, Vec<Layout>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mosaic: BTreeMap<String, Layout>,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
     #[serde(skip)]
@@ -37,9 +51,15 @@ pub struct Prefs {
     /// The fields those are about, which this launch does not know and so never writes.
     #[serde(skip)]
     unread: Vec<&'static str>,
+    /// Each of kampr's own fields as this launch last read or wrote it. Only what moved since is
+    /// written, so two clients open at once do not undo each other.
+    #[serde(skip)]
+    settled: toml::Table,
 }
 
-const OWN: [&str; 5] = ["order", "sidebar", "recent", "hosts", "filters"];
+const OWN: [&str; 10] = [
+    "order", "sidebar", "recent", "hosts", "filters", "focus", "theme", "skin", "layouts", "mosaic",
+];
 
 impl Prefs {
     pub fn path(config_dir: &Path) -> PathBuf {
@@ -64,9 +84,15 @@ impl Prefs {
         prefs.recent = prefs.field(&mut table, "recent").unwrap_or_default();
         prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
         prefs.filters = prefs.field(&mut table, "filters").unwrap_or_default();
+        prefs.focus = prefs.field(&mut table, "focus").unwrap_or_default();
+        prefs.theme = prefs.field(&mut table, "theme");
+        prefs.skin = prefs.field(&mut table, "skin").unwrap_or_default();
+        prefs.layouts = prefs.field(&mut table, "layouts").unwrap_or_default();
+        prefs.mosaic = prefs.field(&mut table, "mosaic").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.keys = table.remove("keys");
+        prefs.settled = toml::Table::try_from(&prefs).unwrap_or_default();
         prefs
     }
 
@@ -89,8 +115,13 @@ impl Prefs {
         }
     }
 
-    pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
-        if OWN.iter().all(|key| self.unread.contains(key)) {
+    pub fn save(&mut self, config_dir: &Path) -> std::io::Result<()> {
+        let now = toml::Table::try_from(&*self).map_err(std::io::Error::other)?;
+        let moved: Vec<&str> = OWN
+            .into_iter()
+            .filter(|key| !self.unread.contains(key) && self.settled.get(*key) != now.get(*key))
+            .collect();
+        if moved.is_empty() {
             return Ok(());
         }
         std::fs::create_dir_all(config_dir)?;
@@ -109,13 +140,28 @@ impl Prefs {
             .map_err(std::io::Error::other)?
             .parse()
             .map_err(std::io::Error::other)?;
-        for key in OWN.iter().filter(|key| !self.unread.contains(key)) {
+        for key in moved {
             match mine.remove(key) {
                 Some(item) => file.insert(key, item),
                 None => file.remove(key),
             };
         }
-        crate::replace::whole(&path, &file.to_string())
+        crate::replace::whole(&path, &file.to_string())?;
+        self.settled = now;
+        Ok(())
+    }
+
+    /// The layouts as another client open on this desk may have left them since.
+    pub fn reread_layouts(&mut self, config_dir: &Path) {
+        let mut now = Self::load(config_dir);
+        if self.unread.contains(&"layouts") || !now.unread.is_empty() {
+            return;
+        }
+        self.layouts = now.layouts;
+        match now.settled.remove("layouts") {
+            Some(settled) => self.settled.insert("layouts".into(), settled),
+            None => self.settled.remove("layouts"),
+        };
     }
 
     pub fn recent(&self, origin: &str) -> &[String] {

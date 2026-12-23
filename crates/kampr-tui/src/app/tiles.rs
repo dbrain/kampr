@@ -56,6 +56,7 @@ impl App {
             return;
         };
         let by = if grow { STEP } else { -STEP };
+        self.mosaic_moved();
         if !self.tiling.grow(&shape, at, axis, by) {
             self.note(match axis {
                 Axis::Across => "nothing beside this pane to give it width",
@@ -70,6 +71,7 @@ impl App {
             return;
         }
         self.tiling.arrange = self.tiling.arrange.next();
+        self.mosaic_moved();
         self.note(format!("the mosaic is {}", self.tiling.arrange.name()));
     }
 
@@ -84,6 +86,7 @@ impl App {
 
     pub(super) fn divide(&mut self, divider: Divider, to: u16) {
         self.tiling.drag(&divider, to);
+        self.mosaic_moved();
     }
 
     pub(super) fn edge(&mut self, width: u16, done: bool) {

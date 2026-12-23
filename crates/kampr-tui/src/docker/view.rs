@@ -32,7 +32,10 @@ fn badge(text: String, colour: Color, t: &Theme) -> [Span<'static>; 2] {
         Span::raw(" "),
         Span::styled(
             format!(" {text} "),
-            Style::default().fg(t.bg).bg(colour).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(t.on_accent)
+                .bg(colour)
+                .add_modifier(Modifier::BOLD),
         ),
     ]
 }

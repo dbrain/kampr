@@ -33,12 +33,13 @@ fn machine(id: &str, name: &str) -> Value {
 pub(crate) struct Desk {
     pub(crate) app: App,
     pub(crate) conn: Conn,
+    events: tokio::sync::broadcast::Receiver<Event>,
     _client: Arc<Client>,
     _fake: Fake,
 }
 
 impl Desk {
-    async fn open(dir: Option<&std::path::Path>) -> Self {
+    pub(crate) async fn open(dir: Option<&std::path::Path>) -> Self {
         let nodes = json!([machine("01JNODE", "comingclean"), machine("01JOTHER", "threnody")]);
         let panes = json!([
             named("01JNODE/w1:p1", "alpha", "builder", &["deploy"]),
@@ -65,8 +66,30 @@ impl Desk {
         Self {
             app,
             conn,
+            events,
             _client: client,
             _fake: fake,
+        }
+    }
+
+    /// A fresh client on the same herd, reading what `dir` keeps.
+    pub(crate) fn reopen(&mut self, dir: &std::path::Path) {
+        self.app = App::new(self._client.clone(), Options::default(), Images::default());
+        self.app.remember_in(dir.to_path_buf());
+        self.app.refocus();
+    }
+
+    /// Everything up to the next herd the node sends, taken in.
+    pub(crate) async fn heard_herd(&mut self) {
+        loop {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), self.events.recv())
+                .await
+                .expect("no herd arrived")
+                .expect("the event stream ended");
+            self.app.absorb(&event);
+            if matches!(event, Event::Herd) {
+                return;
+            }
         }
     }
 
@@ -308,5 +331,46 @@ async fn a_panes_tags_sit_beside_it_and_its_menu_replaces_them() {
         desk.ops().await,
         [json!({ "op": "pane.tags", "at": "01JNODE/w1:p1", "tags": [] })],
         "nothing typed takes them all off"
+    );
+}
+
+#[tokio::test]
+async fn a_focus_outlives_the_client_until_it_is_taken_off() {
+    let dir = tempfile::tempdir().expect("a config dir");
+    let mut desk = Desk::open(Some(dir.path())).await;
+    let kept = |dir: &std::path::Path| {
+        let prefs = kampr_tui::prefs::Prefs::load(dir);
+        prefs.focus.into_values().next().unwrap_or_default()
+    };
+    desk.goto("@threnody #deploy");
+    desk.screen();
+    desk.hit(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(kept(dir.path()), ["@threnody", "#deploy"]);
+
+    desk.reopen(dir.path());
+    let line = desk.sidebar();
+    assert!(
+        line.contains("@threnody ×") && line.contains("#deploy ×"),
+        "{line}"
+    );
+
+    desk.app.clicked(Click::Unfilter(Some("#deploy".into())));
+    assert_eq!(kept(dir.path()), ["@threnody"]);
+    desk.reopen(dir.path());
+    assert!(!desk.sidebar().contains("notebook"), "still only that machine");
+
+    desk.prefix('u');
+    assert!(kept(dir.path()).is_empty());
+    desk.reopen(dir.path());
+    assert!(desk.sidebar().contains("notebook"));
+
+    let mut elsewhere = Desk::open(Some(dir.path())).await;
+    desk.goto("@threnody");
+    desk.screen();
+    desk.hit(KeyCode::Enter, KeyModifiers::NONE);
+    elsewhere.reopen(dir.path());
+    assert!(
+        elsewhere.sidebar().contains("notebook"),
+        "another herd's focus is its own"
     );
 }

@@ -37,6 +37,10 @@ impl App {
         if self.pairing.as_mut().is_some_and(|pairing| pairing.key(key)) {
             return;
         }
+        if self.overlay.is_some() && !self.manage.active() {
+            self.overlay_key(key);
+            return;
+        }
         if self.detail.is_some() && !self.manage.active() {
             self.docker_key(key);
             return;
@@ -525,6 +529,9 @@ impl App {
             modal.paste(&line);
             return true;
         }
+        if self.overlay_paste(&line) {
+            return true;
+        }
         if self.detail.is_some() || self.host.is_some() || self.sheet.is_some() {
             return true;
         }
@@ -959,6 +966,7 @@ impl App {
             ClearMosaic => {
                 self.pinned.clear();
                 self.sync_watches();
+                self.mosaic_moved();
                 self.note("the mosaic is this tab's panes again");
             }
             SwitchWorkspace(n) => {
@@ -1027,6 +1035,10 @@ impl App {
             SearchBack => self.open_find(true),
             RepeatSearch => self.step_search(true),
             RepeatSearchBack => self.step_search(false),
+            NeedsYou => self.needs_you(),
+            StepMachine(by) => self.step_machine(by),
+            Themes => self.open_themes(),
+            Layouts => self.open_layouts(),
             ReloadConfig | EditScrollback => self.note("not in this build"),
             other => self.begin_manage(other),
         }
@@ -1497,14 +1509,21 @@ impl App {
         let Some(pane) = rows.get(self.pick).and_then(|r| r.pane()).map(str::to_string) else {
             return;
         };
-        if self.pinned.is_empty() {
-            self.pinned = self.mosaic();
+        let mut pinned = match self.pinned.is_empty() {
+            true => self.mosaic(),
+            false => self.pinned.clone(),
+        };
+        if !pinned.contains(&pane) {
+            pinned.push(pane.clone());
         }
-        if !self.pinned.contains(&pane) {
-            self.pinned.push(pane.clone());
+        if pinned.len() > super::MOSAIC_MOST {
+            self.note(format!("a mosaic holds {} panes at most", super::MOSAIC_MOST));
+            return;
         }
+        self.pinned = pinned;
         self.zoomed = false;
         self.focus(pane);
+        self.keep_mosaic();
         self.note(format!("{} panes side by side", self.pinned.len()));
     }
 

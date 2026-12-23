@@ -42,6 +42,8 @@ pub fn action_name(action: Action) -> String {
         CycleArea(_) => "next-list",
         MoveMachine(by) if by < 0 => "machine-up",
         MoveMachine(_) => "machine-down",
+        StepMachine(by) if by < 0 => "previous-machine",
+        StepMachine(_) => "next-machine",
         Keybinds => "help",
         Settings => "settings",
         Detach => "detach",
@@ -121,6 +123,9 @@ pub fn action_name(action: Action) -> String {
         SeekOn => "seek-on",
         StopSound => "stop-sound",
         ListMatches => "list-matches",
+        NeedsYou => "needs-you",
+        Themes => "theme",
+        Layouts => "layouts",
     };
     fixed.into()
 }

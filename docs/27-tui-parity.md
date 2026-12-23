@@ -94,6 +94,20 @@ A read-only device sees its node, the machines and its own alerts, and is told t
 Not here, because they are a phone's or a browser's: push subscriptions, passkeys, installing to a home
 screen, and the check for destructive commands, which guards a thumb on glass (`guard/Destructive.kt`).
 
+## On this desk
+
+| Web | TUI |
+|---|---|
+| theme and light/dark in Settings | `prefix t` (`theme`): the app's four themes, dark and light, and `terminal`, the emulator's own sixteen colours. Moving shows one, `enter` or a second click keeps it, `esc` puts back what was there. `s` gives a pane's own sixteen slots the theme's skin (`KAMPR_TUI_SKIN=1` does it for one run). Kept as `theme` and `skin` in `tui.toml` |
+| the arrangement kept per device, one of them | the mosaic a herd was left with, its panes, arrangement and sizes, is back on the next open, and `prefix shift+l` (`layouts`) keeps any number by name: `s` save, `enter` open, `r` rename, `x` twice delete. Kept under `[mosaic]` and `[layouts]` by the herd's origin; there is no op for either, and nothing is shared with the web |
+| Command deck "Needs you", and stepping through machines | `prefix a` (`needs-you`), and the first row of an empty go-to box, so `alt+g` `enter`: blocked panes newest first, then finished ones not yet read, around the end, never the pane in hand. `prefix shift+k` / `shift+j` (`previous-machine` / `next-machine`) open a machine at the pane last looked at there |
+| filters and focus | both kept, see below |
+
+A pane that closed leaves the mosaic; one whose machine is offline keeps its box, which says so. A saved
+layout keeps all its panes whatever closed, lists how many are gone, and names them when it is opened.
+A pane outside the mosaic that is gone to is shown in its own tab, and the mosaic is there again from any of its
+panes. A mosaic holds four panes at most.
+
 ## Asks and the node
 
 `pending.kind` says what answering means (`permission`, `question`, `plan`, `form`) and a form
@@ -167,7 +181,8 @@ move in `[keys]` of `tui.toml`; the rest of the table below is fixed. `prefix :`
 lists commands by their `[keys]` names with their keys and runs them, as the web's palette does. Help,
 footers and hints name the keys bound, and a hint names none for an action on none. What `[keys]` gets wrong
 is said in the startup note and ignored. So is any other value that cannot be read, and it alone is lost.
-Only the running TUI writes `tui.toml`, when it remembers something: whole, through a symlink, and leaving
+Only the running TUI writes `tui.toml`, when it remembers something, and only the fields that moved, so two
+open at once keep each other's: whole, through a symlink, and leaving
 `[keys]`, `[toast]`, comments, tables not its own and whatever it could not read as they are. A file that is
 not TOML is said at startup and not written that run.
 
@@ -196,7 +211,7 @@ over the records to resume (three at a time, the picked one's command in full un
 resume, `R` twice resume all, `x` dismiss, `X` twice dismiss all, `r` fold the list, which this device remembers.
 
 Filters (docs/30 §2) are typed in the go-to box. A query made only of terms lists what they pick out
-under its offers: `Focus on …`, held until cleared, and for terms that only hide, `Always hide …` or
+under its offers: `Focus on …`, held until cleared, across restarts too, and for terms that only hide, `Always hide …` or
 `Stop always hiding …`, kept as `filters` in `tui.toml`. Any other query lists what a filter hides too,
 marked `hidden`. While anything is in force, one line above the sidebar has a chip per term, standing
 ones dimmed, each with a `×` a click takes off, and `clear` for the focus. `prefix u` (`clear-focus`,

@@ -44,7 +44,24 @@ pub fn shown(top: usize, at: usize, room: usize) -> Range<usize> {
     top..top.saturating_add(room)
 }
 
-/// Scrolled to show line `at`, the one being written or chosen.
+/// The rows the first `count` lines of a box [`draw`] drew are on, empty for one scrolled out of it.
+pub fn rects(popup: Rect, top: usize, count: usize) -> Vec<Rect> {
+    let room = popup.height.saturating_sub(2) as usize;
+    (0..count)
+        .map(|i| match i.checked_sub(top).filter(|row| *row < room) {
+            Some(row) => Rect {
+                x: popup.x + 1,
+                y: popup.y + 1 + row as u16,
+                width: popup.width.saturating_sub(2),
+                height: 1,
+            },
+            None => Rect::default(),
+        })
+        .collect()
+}
+
+/// Scrolled to show line `at`, the one being written or chosen. Answers the box and the line it
+/// begins at.
 pub fn draw(
     title: &str,
     keys: &str,
@@ -53,7 +70,7 @@ pub fn draw(
     area: Rect,
     buf: &mut Buffer,
     t: &Theme,
-) {
+) -> (Rect, usize) {
     let width = area.width.min(WIDTH);
     let height = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect {
@@ -77,4 +94,5 @@ pub fn draw(
         )
         .style(Style::default().bg(t.surface))
         .render(rect, buf);
+    (rect, top)
 }

@@ -173,6 +173,7 @@ fn a_save_replaces_the_file_whole_and_keeps_the_link_and_the_mode() {
     }
 
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o440)).expect("a mode");
+    prefs.sidebar = Some(30);
     assert!(
         prefs.save(dir.path()).is_err(),
         "a read-only file is not replaced"
@@ -182,4 +183,19 @@ fn a_save_replaces_the_file_whole_and_keeps_the_link_and_the_mode() {
         .save(dir.path())
         .expect("a link to nothing is written through");
     assert!(real.is_file());
+}
+
+#[test]
+fn two_clients_open_at_once_each_keep_what_the_other_wrote() {
+    let dir = tempfile::tempdir().expect("a config dir");
+    let (mut one, mut two) = (Prefs::load(dir.path()), Prefs::load(dir.path()));
+    one.filters = vec!["-is:agent".into()];
+    one.save(dir.path()).expect("saved");
+    two.sidebar = Some(44);
+    two.save(dir.path()).expect("saved");
+    let kept = Prefs::load(dir.path());
+    assert_eq!(
+        (kept.filters, kept.sidebar),
+        (vec!["-is:agent".to_string()], Some(44))
+    );
 }

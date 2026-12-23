@@ -11,10 +11,14 @@ mod headless;
 mod hidden;
 mod history;
 mod host;
+mod layouts;
 mod media;
+mod overlay;
 mod read;
 mod strip;
+mod themes;
 mod tiles;
+mod waiting;
 mod worker;
 
 pub(crate) use approvals::outstanding;
@@ -32,7 +36,7 @@ use crate::sidebar;
 use crate::theme::Theme;
 use crossterm::event::KeyEvent;
 use kampr_client::{Client, Event, Managed};
-use kampr_core::provider::Reflow;
+use kampr_core::provider::{AgentStatus, Reflow};
 use kampr_core::registry::PaneUpdate;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -47,6 +51,9 @@ const WHEEL: u16 = 3;
 
 /// The node clamps a reflow to this; below it a box is a sliver, not something to read.
 const REFLOW_MIN_COLS: u16 = 10;
+
+/// The most panes kampr tiles by itself.
+const MOSAIC_MOST: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -266,6 +273,11 @@ pub struct App {
     /// tab, which is the herdr-shaped default.
     pinned: Vec<String>,
     tiling: crate::mosaic::Tiling,
+    /// The mosaic this desk was left showing, until the herd says which of its panes are there.
+    resuming: Option<crate::layouts::Layout>,
+    /// When the mosaic last changed, until it is kept.
+    moved: Option<std::time::Instant>,
+    overlay: Option<overlay::Overlay>,
     rung: Option<Rung>,
     fitted: Option<(Need, (u16, u16))>,
     note: String,
@@ -383,6 +395,9 @@ impl App {
             zoomed: false,
             pinned: Vec::new(),
             tiling: crate::mosaic::Tiling::default(),
+            resuming: None,
+            moved: None,
+            overlay: None,
             rung: None,
             fitted: None,
             note: String::new(),
@@ -428,6 +443,9 @@ impl App {
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
         self.read_standing();
+        self.read_focus();
+        self.read_theme();
+        self.resuming = self.prefs.mosaic.get(&self.origin()).cloned();
         self.router = Router::with(self.options.keys(self.prefs.keys.as_ref()));
         self.convo.launch_keys = self.router.keys.keys("open-launched");
         self.convo.swap_keys = self.router.keys.swapping();
@@ -548,7 +566,8 @@ impl App {
         }))
     }
 
-    /// Every pane a click could open: the ones last visited first, the way tmux's last-session is
+    /// Every pane a click could open: with nothing typed the next one that needs the operator, so
+    /// that enter alone goes there; then the ones last visited, the way tmux's last-session is
     /// one key, then the triage order so the rest of an empty query is the queue; then every
     /// container, whose pick opens its panel.
     pub(super) fn switch_items(&self) -> Vec<crate::switcher::Item> {
@@ -569,6 +588,10 @@ impl App {
         let asked = crate::filter::parse(self.switcher.query());
         let in_force = self.in_force();
         let recent = self.recent();
+        let next = match self.switcher.query().is_empty() {
+            true => self.next_waiting(),
+            false => None,
+        };
         let state = self.client.state();
         let herd = &state.herd;
         let machine = |node: &str| {
@@ -581,8 +604,9 @@ impl App {
                 .is_none_or(|clauses| crate::filter::admits(clauses, subject))
         };
         let hidden = |subject: &Subject<'_>| !crate::filter::admits(&in_force, subject);
-        let mut panes: Vec<&kampr_core::wire::PaneEntry> = recent
+        let mut panes: Vec<&kampr_core::wire::PaneEntry> = next
             .iter()
+            .chain(&recent)
             .filter(|pane| self.focus.as_deref() != Some(pane.as_str()))
             .filter_map(|pane| herd.pane(pane))
             .collect();
@@ -620,6 +644,15 @@ impl App {
                     })
                 }),
         );
+        if next.is_some()
+            && let Some(first) = items.first_mut()
+        {
+            let why = match first.mark {
+                crate::switcher::Mark::Agent(AgentStatus::Done) => "finished",
+                _ => "needs you",
+            };
+            first.place = format!("{why} · {}", first.place);
+        }
         for node in herd.ordered_nodes().into_iter().filter(|n| n.is_serving()) {
             let subject = Subject::Container {
                 machine: crate::filter::Machine::of(node),
@@ -710,6 +743,7 @@ impl App {
             Event::Herd => {
                 self.hidden.counted(&self.client.state().herd.panes);
                 self.follow_moved();
+                self.prune_mosaic();
                 self.refocus();
                 self.sync_watches();
                 self.watch_alerts();
@@ -924,9 +958,11 @@ impl App {
                 self.go_to(to);
             }
             Click::Dismiss => {
+                self.overlay_dismiss();
                 self.switcher.close();
                 self.manage.close();
             }
+            Click::Choose(i) if self.overlay.is_some() && !self.manage.active() => self.overlay_choose(i),
             Click::Choose(i) => {
                 let went = self.manage.choose(i);
                 self.manage_went(went);
@@ -1210,7 +1246,7 @@ impl App {
         if self.zoomed {
             return vec![focus];
         }
-        if !self.pinned.is_empty() {
+        if self.pinned.contains(&focus) {
             return self.pinned.clone();
         }
         let state = self.client.state();
@@ -1252,19 +1288,26 @@ impl App {
                 .map(|pane| state.herd.pane(pane).and_then(|p| p.tile.clone()))
                 .collect()
         };
-        if let Some(tiles) = tiles.filter(|t| t.len() > 1 && !self.zoomed && self.pinned.is_empty())
+        if let Some(tiles) = tiles.filter(|t| t.len() > 1 && !self.zoomed && !self.pinning())
             && tiles.iter().all(|t| t.group == tiles[0].group)
         {
             let group = tiles[0].group.clone();
             let paths = tiles.into_iter().map(|t| t.path).collect();
             return (mosaic, Shape::Tree { group, paths });
         }
-        mosaic.truncate(4);
+        mosaic.truncate(MOSAIC_MOST);
         let count = mosaic.len();
         (mosaic, Shape::Count(count))
     }
 
+    /// Whether the operator's own mosaic is what is on screen. A pane outside it that is gone to
+    /// is shown in its own tab, and the mosaic is there again on the way back to one of its panes.
+    pub(super) fn pinning(&self) -> bool {
+        !self.zoomed && self.focus.as_ref().is_some_and(|f| self.pinned.contains(f))
+    }
+
     pub fn refocus(&mut self) {
+        self.resume_mosaic();
         let alive = self
             .focus
             .as_ref()

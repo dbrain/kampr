@@ -479,7 +479,8 @@ bare IP puts one on `auth.token_days`.
 
 `alt+g` (or `prefix g`) jumps to any pane on any node by a few letters of its title, workspace or machine, and
 opens a container's panel by its name, image, compose project or service ([docs/19](./docs/19-docker.md));
-with nothing typed it lists the panes last visited first, and `1`–`9` (or `alt+1`–`9` once something is
+with nothing typed it leads with the next pane that needs you, so `alt+g` `enter` goes there (`ctrl+b a`
+does too), then the panes last visited, and `1`–`9` (or `alt+1`–`9` once something is
 typed) or a click opens one. `kampr` reopens on the pane it was last showing, and remembers the
 sidebar's order, in `tui.toml` beside `client.toml`. The sidebar's header switches between `grouped`
 (node, workspace, pane) and `priority` (blocked first), by click or `o` in the navigator. `K` and `J` there move a machine up and down, for every client
@@ -500,7 +501,10 @@ A herdr tab is laid out the way herdr has it — every pane, at herdr's ratios, 
 moved at the desk — and a kampr session split with `ctrl+b -` or `ctrl+b v` starts another session
 beside it, kept in one tree by its node so every client lays the two out alike. Resize mode
 (`ctrl+b r`) and dragging a divider move this screen's boxes only, until the tree's keeper moves that
-divider itself; a pinned mosaic, or a tab from a node too old to send a tree, is tiled by count.
+divider itself; a pinned mosaic, or a tab from a node too old to send a tree, is tiled by count. The mosaic
+you left is back on the next open, and `ctrl+b L` keeps any number of them by name.
+
+`ctrl+b t` picks the colours: the app's themes, dark or light, or your terminal's own.
 
 A program that says how to bring itself back (`OSC 7577`) is listed by its node under **Resume after
 reboot** once a boot or a crash has taken it, in the web client and on the terminal client's herd screen

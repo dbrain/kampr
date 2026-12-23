@@ -118,6 +118,7 @@ pub(super) fn rows_of(area: Rect, from: usize, count: usize) -> Vec<Rect> {
 impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
         self.settle_manage();
+        self.settle_mosaic();
         self.ask_outputs();
         self.list_ended();
         self.settle_pairing();
@@ -181,9 +182,14 @@ impl App {
         if self.keybinds {
             self.draw_keybinds(frame, area);
         }
+        let overlay = self.draw_overlay(modal, frame.buffer_mut());
         let admin = self.draw_admin(area, frame.buffer_mut());
         layout.admin = admin.is_some();
-        layout.menu = self.manage.render(frame.buffer_mut(), panes, &t).or(admin);
+        layout.menu = self
+            .manage
+            .render(frame.buffer_mut(), panes, &t)
+            .or(admin)
+            .or(overlay);
         // Under the manage strip in the draw order, so a modal that is up covers it rather than
         // the other way round: the modal has the keyboard, and a line under it that looks live
         // would be a control the operator cannot reach.
@@ -203,6 +209,7 @@ impl App {
                 .switcher
                 .render(frame.buffer_mut(), area, &items, note.as_deref(), &t);
         }
+        t.settle(frame.buffer_mut());
         if self.graphics.end() {
             self.images.clear();
             self.graphics.clear();
@@ -336,6 +343,7 @@ impl App {
             ring: 0,
             placement: None,
         };
+        let absent = self.absence(pane);
         let (title, detail, stale, painted) = {
             let state = self.client.state();
             let entry = state.herd.pane(pane).cloned();
@@ -344,11 +352,13 @@ impl App {
                 entry
                     .as_ref()
                     .map(label)
-                    .unwrap_or_else(|| match self.archived.get(pane) {
-                        Some(title) => format!("{title} · ended"),
-                        None => pane.to_string(),
-                    }),
-                entry.as_ref().and_then(|e| e.detail.clone()),
+                    .or_else(|| self.archived.get(pane).map(|title| format!("{title} · ended")))
+                    .or_else(|| absent.as_ref().map(|(called, _)| called.clone()))
+                    .unwrap_or_else(|| pane.to_string()),
+                entry
+                    .as_ref()
+                    .and_then(|e| e.detail.clone())
+                    .or(absent.map(|(_, why)| why)),
                 held.is_some_and(|p| p.stale()),
                 held.is_some_and(|p| p.painted()),
             )

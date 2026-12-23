@@ -267,7 +267,7 @@ impl Switcher {
                         ),
                     },
                     Span::styled(name, body),
-                    Span::styled(" ".repeat(pad + 1), Style::default().bg(ground)),
+                    Span::styled(" ".repeat(pad + 2), Style::default().bg(ground)),
                     Span::styled(place, Style::default().fg(t.mute).bg(ground)),
                 ])
                 .style(Style::default().bg(ground)),
