@@ -121,6 +121,9 @@ pub enum Action {
     /// The list under the navigator's host: terminals, containers or background sessions.
     CycleArea(i8),
     HostMenu,
+    /// The focused pane's folder, and what git says of it.
+    Files,
+    Changes,
     QuickSession,
     MakeOnHost,
     /// The navigator's machine among the others, for every client of the hub.

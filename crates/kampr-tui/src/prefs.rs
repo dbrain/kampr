@@ -22,6 +22,8 @@ pub struct Prefs {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<String>,
     pub hosts: Hosts,
+    #[serde(skip_serializing_if = "is_default")]
+    pub files: crate::files::Ways,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
     #[serde(skip)]
@@ -39,7 +41,11 @@ pub struct Prefs {
     unread: Vec<&'static str>,
 }
 
-const OWN: [&str; 5] = ["order", "sidebar", "recent", "hosts", "filters"];
+const OWN: [&str; 6] = ["order", "sidebar", "recent", "hosts", "filters", "files"];
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
 
 impl Prefs {
     pub fn path(config_dir: &Path) -> PathBuf {
@@ -64,6 +70,7 @@ impl Prefs {
         prefs.recent = prefs.field(&mut table, "recent").unwrap_or_default();
         prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
         prefs.filters = prefs.field(&mut table, "filters").unwrap_or_default();
+        prefs.files = prefs.field(&mut table, "files").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.keys = table.remove("keys");

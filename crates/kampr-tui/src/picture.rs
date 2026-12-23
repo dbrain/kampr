@@ -109,7 +109,7 @@ pub fn dropped(text: &str) -> Vec<(Vec<u8>, String)> {
 }
 
 /// The words of a drop, quoted or escaped as each terminal does it.
-fn paths(text: &str) -> Vec<String> {
+pub(crate) fn paths(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut quote = None;

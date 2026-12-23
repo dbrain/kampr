@@ -9,6 +9,7 @@ mod copy;
 mod desk;
 mod docker;
 mod docker_rows;
+mod files;
 mod filters;
 mod fleet;
 mod graphics;

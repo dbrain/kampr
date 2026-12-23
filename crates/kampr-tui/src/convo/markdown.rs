@@ -141,6 +141,17 @@ fn wrap(spans: &[Span<'static>], width: usize, first: &str, rest: &str, theme: &
     }
 }
 
+/// A document on its own, with nothing to press in it.
+pub fn page(text: &str, width: u16, theme: &Theme) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    markdown(text, width, theme, &mut out);
+    out.into_iter()
+        .map(|piece| match piece {
+            Piece::Line(line) | Piece::Code { head: line, .. } | Piece::Image { marker: line, .. } => line,
+        })
+        .collect()
+}
+
 pub fn markdown(text: &str, width: u16, theme: &Theme, out: &mut Vec<Piece>) {
     let mut doc = Doc {
         width: width as usize,

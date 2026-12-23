@@ -21,6 +21,7 @@ mod worker;
 pub use composer::{Answering, Composer, Typed, box_of};
 pub use declared::{Declared, Held, task_name};
 pub use form::Form;
+pub use markdown::page;
 pub use pictures::{Part, plain};
 pub use search::{Search, Took as Searched};
 pub use sheet::{Do as SheetDo, Kind as SheetKind, Sheet, Took as SheetTook};

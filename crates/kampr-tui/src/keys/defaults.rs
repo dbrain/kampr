@@ -35,6 +35,8 @@ pub fn prefix() -> Vec<Default> {
         (Bind::Do(Copy), &["y"]),
         (Bind::Do(SearchForward), &["/"]),
         (Bind::Do(ZoomPane), &["z"]),
+        (Bind::Do(Files), &["f"]),
+        (Bind::Do(Changes), &["d"]),
         (Bind::Enter(Mode::Resize), &["r"]),
         (Bind::Do(ToggleSidebar), &["b"]),
         (Bind::Do(HerdView), &["shift+h"]),

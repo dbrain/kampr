@@ -91,6 +91,10 @@ pub struct Layout {
     pub hits: Vec<(sidebar::Hit, Rect)>,
     /// The chips above the sidebar, by the term each takes off; `None` is the whole focus.
     pub filters: Vec<(Option<String>, Rect)>,
+    /// The file browser, while it stands where the panes would.
+    pub files: Option<Rect>,
+    /// Paths a conversation names: pane, path, and the cells it is in.
+    pub mentions: Vec<(String, String, Rect)>,
 }
 
 impl Layout {
@@ -118,6 +122,7 @@ impl App {
         self.settle_pairing();
         self.follow_route();
         self.tick_docker();
+        self.tick_files();
         self.graphics.begin();
         let area = frame.area();
         let t = self.options.theme;
@@ -155,6 +160,7 @@ impl App {
         layout.footer = borrowed;
         match self.screen {
             _ if self.drawer() => self.draw_sidebar(frame, panes, &mut layout),
+            _ if self.files.is_some() => self.draw_files(frame, panes, &mut layout),
             Screen::Panes => self.draw_panes(frame, panes, &mut layout),
             Screen::Herd => self.draw_herd(frame, panes, &mut layout),
             Screen::Fleet => self.draw_fleet(frame, panes, &mut layout),
@@ -463,6 +469,12 @@ impl App {
             }
             for (id, rect) in marks.attachments {
                 layout.attachments.push((pane.to_string(), id, rect));
+            }
+            if role.writes() {
+                let found = crate::files::mark(frame.buffer_mut(), above).into_iter();
+                layout
+                    .mentions
+                    .extend(found.map(|(path, rect)| (pane.to_string(), path, rect)));
             }
             layout.panes.push(placed);
             return None;

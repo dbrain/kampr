@@ -70,6 +70,27 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `mcp.install` | Agents screen | no | host menu `i` "Install Kampr MCP into Claude", full devices only; says installed, already installed or the refusal |
 | `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
 
+## Files, git and diffs
+
+`crates/kampr-tui/src/files/` over `/api/attachment/{node}/_/{id}` and `/api/upload/{node}/_`, for a device that may
+type, as the web has it. It stands where the panes do; `diff/` and `syntax/` are its viewers, on their own.
+
+| Web | TUI |
+|---|---|
+| Files on a pane or a machine | `prefix f` (`files`), the pane menu's `b`, a host menu's `b`; a click on a path in a conversation, underlined there, opens the file at its line |
+| Changes | `prefix d` (`changes`), the pane menu's `v`, `c` in a folder |
+| folder: git marks, sizes, times, hidden, parent, home | the same, with `s` for largest or newest first; `/` filters as it is typed and lists the names below |
+| text a slice at a time, encodings, find, wrap | the same, with `:` to a line or a path; `d` past 32 MB |
+| rendered Markdown, CSV table, laid-out JSON | `t` |
+| pictures | where the terminal draws them; else `d` saves it |
+| an archive's list | the same |
+| save, a folder as zip, send | `d` into the downloads directory, numbered past a name already there; `u`, or a file dropped on the terminal, sends |
+| repository, staged and not, log, commit | the same; a section's heading or `a` reads all its files in one scroll |
+| unified and side by side | `s`, side by side by default from 90 columns, kept as `files.diff` in `tui.toml`; the words that changed are marked, `n`/`p` hunk, `]`/`[` file, `z`/`Z` fold |
+| video and audio played, picture zoom | no: `d` saves the file |
+
+The node refuses a diff of a file that is gone, so the TUI draws one from `show` at `HEAD`.
+
 The TUI has no Agents screen: a grant's mode, its rules and its activity (`/api/grants`, `/api/audit`) are
 the web and phone clients' only, for now.
 

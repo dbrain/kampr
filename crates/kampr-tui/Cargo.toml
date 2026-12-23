@@ -17,7 +17,7 @@ kampr-core = { path = "../kampr-core" }
 kampr-term = { path = "../kampr-term" }
 pulldown-cmark.workspace = true
 ratatui.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["query", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

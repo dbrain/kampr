@@ -114,6 +114,10 @@ impl App {
             self.switcher.open();
             return;
         }
+        if self.router.mode() == Mode::Pane && self.files.is_some() && !self.router.prefixes(key) {
+            self.with_files(|files| files.key(key));
+            return;
+        }
         if self.router.mode() == Mode::Pane && self.screen != Screen::Panes && !self.router.prefixes(key) {
             self.board_key(key);
             return;
@@ -459,6 +463,10 @@ impl App {
         if self.prompted(data) {
             return;
         }
+        if self.files.is_some() {
+            self.with_files(|files| files.paste(data));
+            return;
+        }
         if self.screen != Screen::Panes {
             return;
         }
@@ -638,6 +646,7 @@ impl App {
         match went {
             Progress::Idle | Progress::Consumed | Progress::Cancelled => {}
             Progress::Make(making, node) => self.make(making, &node),
+            Progress::Browse { node, ask } => self.browse(&node, ask),
             Progress::Send(op) => self.dispatch(op),
         }
     }
@@ -972,6 +981,8 @@ impl App {
             Shorter => self.resize(Axis::Down, false),
             Arrange => self.arrange(),
             Docker(op) => self.docker_on_pick(op),
+            Files => self.browse_here(false),
+            Changes => self.browse_here(true),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
             FocusMachine => self.focus_machine_on_pick(),
