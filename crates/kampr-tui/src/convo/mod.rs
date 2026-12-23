@@ -9,6 +9,7 @@ mod context;
 mod declared;
 mod draft;
 mod form;
+mod lists;
 mod markdown;
 mod output;
 mod pictures;
