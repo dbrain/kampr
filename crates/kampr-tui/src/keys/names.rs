@@ -108,6 +108,8 @@ pub fn action_name(action: Action) -> String {
         Shorter => "shorter",
         Arrange => "arrange",
         HostMenu => "host-menu",
+        Files => "files",
+        Changes => "changes",
         QuickSession => "new-session",
         MakeOnHost => "make-on-host",
         FocusMachine => "focus-machine",

@@ -96,6 +96,8 @@ pub struct Layout {
     pub hits: Vec<(sidebar::Hit, Rect)>,
     /// The chips above the sidebar, by the term each takes off; `None` is the whole focus.
     pub filters: Vec<(Option<String>, Rect)>,
+    /// The file browser, while it stands where the panes would.
+    pub files: Option<Rect>,
 }
 
 impl Layout {
@@ -126,6 +128,7 @@ impl App {
         self.follow_route();
         self.tick_docker();
         self.settle_media();
+        self.tick_files();
         self.graphics.begin();
         let area = frame.area();
         let t = self.options.theme;
@@ -164,6 +167,7 @@ impl App {
         match self.screen {
             _ if self.viewer.is_some() => self.draw_viewer(frame, panes),
             _ if self.drawer() => self.draw_sidebar(frame, panes, &mut layout),
+            _ if self.files.is_some() => self.draw_files(frame, panes, &mut layout),
             Screen::Panes => self.draw_panes(frame, panes, &mut layout),
             Screen::Herd => self.draw_herd(frame, panes, &mut layout),
             Screen::Fleet => self.draw_fleet(frame, panes, &mut layout),

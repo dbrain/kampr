@@ -33,6 +33,7 @@ pub use composer::{Answering, Composer, Typed, box_of};
 pub use declared::{Declared, Held, task_name};
 pub use form::Form;
 pub use links::resolve;
+pub use markdown::page;
 pub use pictures::{Part, plain};
 pub use reading::{Go, Pressed, Spot};
 pub use search::{Search, Took as Searched};

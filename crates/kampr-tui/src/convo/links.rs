@@ -73,7 +73,7 @@ fn path_at(text: &str) -> Option<(usize, String)> {
 
 /// `bare` is a word of prose, where a slash is common English and a dotted word an abbreviation, so
 /// only an anchored path or a nested one ending in an extension is taken. A code span is somebody
-/// saying "this is a name", so there a lone file name will do.
+/// saying "this is a name", so there a lone file name will do. A line written after it is kept.
 pub(super) fn as_path(token: &str, bare: bool) -> Option<String> {
     let path = without_line(token);
     if path.len() < 2 || path.len() > LONGEST_PATH {
@@ -100,7 +100,7 @@ pub(super) fn as_path(token: &str, bare: bool) -> Option<String> {
         _ if path.contains('/') || !bare => named,
         _ => false,
     };
-    taken.then(|| path.to_string())
+    taken.then(|| token.to_string())
 }
 
 fn extension(name: &str) -> bool {
@@ -131,7 +131,7 @@ pub(super) fn written(dest: &str) -> Option<Target> {
     let scheme = dest
         .split_once(':')
         .is_some_and(|(s, _)| s.starts_with(|c: char| c.is_ascii_alphabetic()) && !s.contains(['/', '.']));
-    let path = without_line(dest.split(['#', '?']).next().unwrap_or_default());
+    let path = dest.split(['#', '?']).next().unwrap_or_default();
     if scheme || path.is_empty() || path.starts_with("//") || path.chars().any(char::is_control) {
         return None;
     }
@@ -175,7 +175,7 @@ mod tests {
             ("(https://a.dev/b)", vec![url("https://a.dev/b")]),
             (
                 "edit ./a.sh. and src/main.rs:12:4",
-                vec![path("./a.sh"), path("src/main.rs")],
+                vec![path("./a.sh"), path("src/main.rs:12:4")],
             ),
             ("and/or 1/2 e.g. v1.2 main.rs", vec![]),
             (

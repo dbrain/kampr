@@ -1,8 +1,9 @@
-//! A block of code or a patch as rows. [`code`] and [`patch`] are the only two places either gets its
-//! colours, so a highlighter or a diff renderer goes behind them and nowhere else.
+//! A block of code or a patch as rows, coloured by [`syntax`] and drawn by [`diff`].
 
 use super::ink::cols;
 use super::{Laying, Piece};
+use crate::diff::{self, Look, Mode};
+use crate::syntax::{self, Fold, Scanner};
 use crate::theme::Theme;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -10,39 +11,52 @@ use ratatui::text::{Line, Span};
 const TAB: &str = "    ";
 const FURTHER: &str = "↳ ";
 
-pub(super) fn code(_lang: Option<&str>, text: &str, theme: &Theme) -> Vec<Line<'static>> {
-    let ink = Style::default().fg(theme.text);
-    text.lines().map(|line| Line::styled(plain(line), ink)).collect()
-}
-
-/// Claude rebuilds a unified diff from `structuredPatch`; Codex sends its `*** Begin Patch`
-/// envelope verbatim; `agy` sends hunk headers and no `---`/`+++` at all. All three share the
-/// `+`/`-` line prefixes, so the prefixes are the classifier and a header is never assumed.
-pub(super) fn patch(_path: Option<&str>, text: &str, theme: &Theme) -> Vec<Line<'static>> {
+pub(super) fn code(lang: Option<&str>, text: &str, theme: &Theme) -> Vec<Line<'static>> {
+    let mut scanner = lang.and_then(syntax::of_tag).map(Scanner::new);
     text.lines()
         .map(|line| {
-            let ink = match () {
-                _ if line.starts_with("***") || line.starts_with("+++") || line.starts_with("---") => {
-                    theme.mute
-                }
-                _ if line.starts_with("@@") => theme.accent,
-                _ if line.starts_with('+') => theme.done,
-                _ if line.starts_with('-') => theme.blocked,
-                _ => theme.dim,
-            };
-            Line::styled(plain(line), Style::default().fg(ink))
+            let line = plain(line);
+            let spans = scanner.as_mut().map(|s| s.line(&line)).unwrap_or_default();
+            let runs = syntax::paint(&line, &spans, Style::default(), theme);
+            Line::from_iter(
+                runs.into_iter()
+                    .map(|s| Span::styled(s.content.into_owned(), s.style)),
+            )
         })
         .collect()
 }
 
+/// Always unified: a transcript is read down, and a half of one is rarely wide enough for a side.
+pub(super) fn patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut Vec<Piece>) {
+    let width = (at.width as usize).saturating_sub(2).max(4);
+    let look = Look {
+        mode: Mode::Unified,
+        fold: at.wide.map_or(Fold::Wrap, |pan| Fold::From(pan.into())),
+    };
+    let mut files = diff::parse(text);
+    if let ([file], Some(path)) = (files.as_mut_slice(), path)
+        && file.path.is_empty()
+    {
+        file.path = path.to_string();
+    }
+    let many = files.len() > 1;
+    for file in &files {
+        let head = many.then(|| diff::header(file, false, false, width, at.theme));
+        let rows = diff::lay(file, look, width, at.theme)
+            .into_iter()
+            .map(|row| row.line);
+        for mut line in head.into_iter().chain(rows) {
+            line.spans.insert(0, Span::raw("  "));
+            out.push(Piece::Line(line));
+        }
+    }
+}
+
 /// Lines added and removed.
 pub(super) fn tally(text: &str) -> (usize, usize) {
-    let of = |sign: char, header: &str| {
-        text.lines()
-            .filter(|l| l.starts_with(sign) && !l.starts_with(header))
-            .count()
-    };
-    (of('+', "+++"), of('-', "---"))
+    diff::parse(text)
+        .iter()
+        .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed))
 }
 
 /// A tab is as wide as it is drawn, and a control character draws nothing.

@@ -116,6 +116,8 @@ pub enum Click {
     Sidebar(crate::sidebar::Hit),
     /// A chip above the sidebar: the term it takes off, or the whole focus.
     Unfilter(Option<String>),
+    Files(u16, u16),
+    FilesWheel(bool),
 }
 
 /// What a press on a boundary took hold of, and how far from the boundary itself it landed, so
@@ -282,6 +284,9 @@ impl Mouse {
         if let Some(knob) = layout.sound.and_then(|row| row.knob(at)) {
             return Click::Sound(knob);
         }
+        if layout.files.is_some_and(|rect| inside(rect, at)) {
+            return Click::Files(at.0, at.1);
+        }
         if let Some(placed) = layout.panes.iter().find(|p| inside(p.rect, at)) {
             let pane = placed.pane.clone();
             let arriving = self.focus.as_deref() != Some(pane.as_str());
@@ -384,6 +389,9 @@ impl Mouse {
     }
 
     fn wheel(&mut self, at: (u16, u16), up: bool, layout: &Layout, role: Role) -> Click {
+        if layout.files.is_some_and(|rect| inside(rect, at)) {
+            return Click::FilesWheel(up);
+        }
         if let Some((pane, cell)) = self.driving(at, layout, role) {
             let button = if up { 64 } else { 65 };
             return Click::ArmedWheel {

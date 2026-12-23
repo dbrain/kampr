@@ -570,14 +570,14 @@ fn a_diff_with_no_unified_headers_is_still_a_diff() {
     let screen = rows(&buf).join("\n");
     assert!(screen.contains("+2 −1"), "counted off the prefixes:\n{screen}");
     assert!(screen.contains("@@ -1,3 +1,4 @@"), "{screen}");
-    assert_eq!(ink(&buf, "+added"), PHOSPHOR.done, "an addition reads as one");
-    assert_eq!(ink(&buf, "-gone"), PHOSPHOR.blocked, "and a removal as one");
+    assert_eq!(ink(&buf, "+ added"), PHOSPHOR.done, "an addition reads as one");
+    assert_eq!(ink(&buf, "- gone"), PHOSPHOR.blocked, "and a removal as one");
 
     let light = kampr_tui::theme::theme("warm-light").expect("a theme");
     let mut buf = Buffer::empty(buf.area);
     let area = buf.area;
     convo.render(&mut buf, area, PANE, &light, &mut Images::default(), Role::Full);
-    assert_eq!(ink(&buf, "+added"), light.done, "a new theme lays it out again");
+    assert_eq!(ink(&buf, "+ added"), light.done, "a new theme lays it out again");
 }
 
 #[test]

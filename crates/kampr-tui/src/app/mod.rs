@@ -6,6 +6,7 @@ mod chrome;
 mod copy;
 mod declared;
 mod docker;
+mod files;
 mod filters;
 mod headless;
 mod hidden;
@@ -325,6 +326,10 @@ pub struct App {
     keybinds: bool,
     help_top: usize,
     detail: Option<crate::docker::Detail>,
+    files: Option<crate::files::Files>,
+    saves: Option<std::path::PathBuf>,
+    /// Browsers that were closed with something still being saved or sent.
+    stowed_files: Vec<crate::files::Files>,
     /// The `docker.watch` the node is pushing to this client, and the last rid handed out.
     docker_watched: Option<u64>,
     docker_rids: u64,
@@ -419,6 +424,9 @@ impl App {
             keybinds: false,
             help_top: 0,
             detail: None,
+            files: None,
+            saves: None,
+            stowed_files: Vec::new(),
             docker_watched: None,
             docker_rids: 0,
             host: None,
@@ -786,6 +794,7 @@ impl App {
             Event::Role(role) => {
                 if !role.writes() {
                     self.manage.close();
+                    self.shut_files();
                 }
                 self.note(format!("this device is now {}", role.as_str()));
             }
@@ -861,7 +870,7 @@ impl App {
 
     fn on_screen(&self) -> Vec<String> {
         match self.screen {
-            Screen::Panes => self.mosaic(),
+            Screen::Panes if self.files.is_none() => self.mosaic(),
             _ => Vec::new(),
         }
     }
@@ -1005,6 +1014,8 @@ impl App {
             Click::Edge { width, done } => self.edge(width, done),
             Click::Sidebar(hit) => self.hit(hit),
             Click::Unfilter(term) => self.unfilter(term),
+            Click::Files(col, row) => self.with_files(|files| files.click(col, row)),
+            Click::FilesWheel(up) => self.with_files(|files| files.wheel(up)),
         }
     }
 
@@ -1126,6 +1137,7 @@ impl App {
 
     fn open(&mut self, screen: Screen) {
         self.shut_drawer();
+        self.shut_files();
         if self.screen == screen {
             return;
         }

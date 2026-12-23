@@ -7,6 +7,7 @@ use super::parts::{self, Call, Part, Said, Step, calls, exchange, has, many, par
 use super::stamps::{span, when};
 use super::thoughts::Thoughts;
 use super::{Block, LIVE, OUTPUT, Spot, Turn, clip, declared, headline};
+use crate::files::place_in;
 use crate::image::Attachment;
 use crate::theme::Theme;
 use ratatui::style::{Color, Modifier, Style};
@@ -109,6 +110,25 @@ pub(super) struct Laying<'a> {
 }
 
 impl Laying<'_> {
+    /// A document on its own: nothing in it is folded, looked for or pressed.
+    pub fn bare(width: u16, theme: &Theme, lay: impl FnOnce(&Laying<'_>)) {
+        let none = HashSet::new();
+        lay(&Laying {
+            width,
+            theme,
+            inline: &none,
+            notes: &HashMap::new(),
+            writes: false,
+            wide: None,
+            newest_launch: None,
+            launch_keys: None,
+            moved: &none,
+            seek: None,
+            thoughts: &Thoughts::default(),
+            working: false,
+        });
+    }
+
     fn open(&self, key: &str, by_default: bool, holds: impl Fn(&str) -> bool) -> bool {
         self.moved.contains(key) != by_default || self.seek.is_some_and(holds)
     }
@@ -564,7 +584,7 @@ fn lay_patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut Vec<Piec
         None,
     );
     out.push(head_rule(head, at, Spot::Code(text.to_string())));
-    blocks::lay(blocks::patch(path, text, at.theme), at, out);
+    blocks::patch(path, text, at, out);
 }
 
 /// Offered, not inlined: drawing its turns here would be saying the pane's agent said them.
@@ -658,7 +678,7 @@ pub(super) fn named(reply: &[&Turn]) -> Vec<String> {
     for text in reply.iter().flat_map(|t| parts::spoken(t)) {
         for (_, target) in super::links::found(&text.replace('`', " ")) {
             if let super::links::Target::Path(path) = target
-                && !out.contains(&path)
+                && !out.iter().any(|had| place_in(had).0 == place_in(&path).0)
             {
                 out.push(path);
             }

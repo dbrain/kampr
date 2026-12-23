@@ -47,6 +47,10 @@ pub enum Progress {
     Send(Value),
     /// A form of its own collects what this makes.
     Make(Making, String),
+    Browse {
+        node: String,
+        ask: crate::files::Ask,
+    },
     Cancelled,
 }
 
@@ -100,6 +104,7 @@ enum Next {
     Ask(Ask),
     Pick { title: String, rows: Vec<Row> },
     Make(Making, String),
+    Browse(String, crate::files::Ask),
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +233,7 @@ impl Manage {
             Target::Pane => {
                 let mut rows = claude_rows(herd, entry);
                 rows.extend(pane_rows(entry, self.matched));
+                rows.extend(file_rows(entry));
                 rows.extend(tag_row(herd, entry));
                 rows.extend(kept_rows(herd, entry).into_iter().map(|row| Row {
                     key: row.key.filter(|k| *k != 'h'),
@@ -269,6 +275,10 @@ impl Manage {
             Taken::Next(Next::Make(making, node)) => {
                 self.open = None;
                 Progress::Make(making, node)
+            }
+            Taken::Next(Next::Browse(node, ask)) => {
+                self.open = None;
+                Progress::Browse { node, ask }
             }
             Taken::Next(next) => {
                 let title = match &next {
@@ -1510,6 +1520,21 @@ fn pane_rows(entry: &PaneEntry, matched: Matched) -> Vec<Row> {
     rows
 }
 
+fn file_rows(entry: &PaneEntry) -> [Row; 2] {
+    let dir = entry.cwd.clone().unwrap_or_else(|| "~".into());
+    let row = |key, label: &str, note: &str, ask| Row {
+        key: Some(key),
+        label: label.into(),
+        note: note.into(),
+        next: Next::Browse(entry.node_id.clone(), ask),
+    };
+    use crate::files::Ask;
+    [
+        row('b', "files", "browse the folder it is in", Ask::Dir(dir.clone())),
+        row('v', "changes", "what git says of that folder", Ask::Repo(dir)),
+    ]
+}
+
 const WORKTREE_DIRTY: &str = "worktree_dirty";
 
 /// The one answer that is a list: `pane.tags` replaces them all, so nothing typed is none.
@@ -1911,6 +1936,7 @@ fn stage_of(next: Next) -> Stage {
         // fired rather than staged.
         Next::Send(op) => unreachable!("a bare send never becomes a stage: {op}"),
         Next::Make(making, _) => unreachable!("{making:?} has a form of its own"),
+        Next::Browse(..) => unreachable!("the file browser is a screen of its own"),
     }
 }
 

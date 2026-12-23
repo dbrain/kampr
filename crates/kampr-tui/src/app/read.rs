@@ -3,8 +3,10 @@
 
 use super::{App, View, open_url};
 use crate::convo::{Go, Pressed, Spot, resolve};
+use crate::files::{Ask, place_in};
+use crate::image::{Protocol, image_mime};
 use crate::keymap::Mode;
-use crate::sound::Knob;
+use crate::sound::{Knob, named};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use kampr_client::{ConvoUpdate, Event};
 
@@ -198,13 +200,30 @@ impl App {
         }
     }
 
-    /// A file a transcript named, on the machine its pane is on. The one place a path is opened.
-    fn fetch_path(&mut self, pane: &str, path: &str, save: bool) {
-        let cwd = {
+    /// A file a transcript named, on the machine its pane is on. The one place a path is opened: a
+    /// sound and a picture this terminal can show are fetched, and anything else is read as a file.
+    fn fetch_path(&mut self, pane: &str, said: &str, save: bool) {
+        let at = {
             let state = self.client.state();
-            state.herd.pane(pane).and_then(|entry| entry.cwd.clone())
+            state
+                .herd
+                .pane(pane)
+                .map(|entry| (entry.node_id.clone(), entry.cwd.clone()))
         };
-        let path = resolve(path, cwd.as_deref());
+        let Some((node, cwd)) = at else { return };
+        let (path, line) = place_in(said);
+        let shown = image_mime(&path).is_some() && self.images.protocol() != Protocol::None;
+        if !save && !shown && !named(None, Some(&path)) {
+            let before = self.router.mode();
+            if before == Mode::Copy {
+                self.router.leave();
+                self.reading_follows(before);
+            }
+            let near = cwd.unwrap_or_else(|| "~".into());
+            self.browse(&node, Ask::Look { path, near, line });
+            return;
+        }
+        let path = resolve(&path, cwd.as_deref());
         let role = self.client.state().role;
         match self.images.request_file(pane, &path, role) {
             Some(id) => self.await_file(pane, &id, save),

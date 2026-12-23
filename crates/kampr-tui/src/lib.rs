@@ -11,8 +11,10 @@ pub mod app;
 
 pub mod convo;
 pub mod copy;
+pub mod diff;
 pub mod docker;
 pub mod field;
+pub mod files;
 pub mod filter;
 mod find;
 pub mod graphics;
@@ -41,6 +43,7 @@ pub mod route;
 pub mod sidebar;
 pub mod sound;
 pub mod switcher;
+pub mod syntax;
 pub mod theme;
 pub mod theme_picker;
 
@@ -413,7 +416,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "in a host's menu",
-                "c Claude without a terminal · u a muffit session, where it has them · t its tags",
+                "b its files · c Claude without a terminal · u a muffit session, where it has them · t its tags",
             ),
             (
                 "{toggle-sidebar}",
@@ -536,6 +539,28 @@ static SECTIONS: &[Section] = &[
                 "alt+o",
                 "reads a question's whole context, such as a plan · esc comes back",
             ),
+        ],
+    },
+    Section {
+        title: "files, and what git says of them",
+        manage: false,
+        rows: &[
+            ("{files}", "browse the folder this pane is in"),
+            ("{changes}", "what has changed there, and its log"),
+            ("click a path", "in a conversation, opens that file at its line"),
+            (
+                "in a folder",
+                "/ filter, and names below it · enter open · backspace up · ~ home · . hidden · s sort · d save · u send a file there",
+            ),
+            (
+                "in a file",
+                "/ find · n/N next, last · : a line · w wrap · t rendered or source · c its changes · f its folder · y/Y copy path, text",
+            ),
+            (
+                "in a diff",
+                "s unified or side by side · n/p hunk · ]/[ file · z/Z fold · a staged or not · enter open the file · / find, then . and ,",
+            ),
+            ("esc, q", "back a step, close"),
         ],
     },
     Section {

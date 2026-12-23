@@ -261,7 +261,7 @@ impl Keymap {
     pub fn footer(&self, mode: Mode) -> Option<String> {
         let template = match mode {
             Mode::Prefix => {
-                "PREFIX  esc cancel · {prefix} send prefix · {go-to} go to · {commands} commands · {navigate-mode} sidebar · {herd} herd · {fleet} fleet · {help} help"
+                "PREFIX  esc cancel · {help} help · {prefix} send prefix · {go-to} go to · {commands} commands · {navigate-mode} sidebar · {herd} herd · {fleet} fleet"
             }
             Mode::Navigate => {
                 "NAVIGATE the sidebar  {move-up/move-down} row · {open} open · {switch-machine} machine · {machine-up/machine-down} move machine · {new-session} new there · {make-on-host} more · {previous-list/next-list} its lists · {host-menu} its menu · {pin-pane} beside · {toggle-order} order · esc back"

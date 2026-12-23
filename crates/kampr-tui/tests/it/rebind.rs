@@ -285,7 +285,9 @@ async fn the_help_and_the_footers_say_the_keys_as_they_are_now() {
     app.press(ctrl('a'));
     let footer = painted(&mut app, 180, 30);
     assert!(
-        footer.contains("PREFIX  esc cancel · ctrl+a send prefix · shift+s go to · : commands · f2 sidebar"),
+        footer.contains(
+            "PREFIX  esc cancel · ? help · ctrl+a send prefix · shift+s go to · : commands · f2 sidebar"
+        ),
         "{footer}"
     );
     app.press(ch('?'));

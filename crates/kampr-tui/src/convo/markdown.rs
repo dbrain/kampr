@@ -5,8 +5,10 @@ use super::ink::{Ink, Row, cols, wrap};
 use super::links::{Target, as_path, found, written};
 use super::table::{Grid, table};
 use super::{Laying, Piece, Spot, lay_code};
+use crate::theme::Theme;
 use pulldown_cmark::{CodeBlockKind, Event as Md, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
 
 struct Doc<'a> {
     at: &'a Laying<'a>,
@@ -147,6 +149,18 @@ impl Doc<'_> {
             self.out.push(Piece::blank());
         }
     }
+}
+
+/// A document on its own, with nothing to press in it.
+pub fn page(text: &str, width: u16, theme: &Theme) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    Laying::bare(width, theme, |at| markdown(text, false, at, &mut out));
+    out.into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Line(line) | Piece::Marked { line, .. } | Piece::Image { marker: line, .. } => Some(line),
+            Piece::Working { .. } => None,
+        })
+        .collect()
 }
 
 /// `typed` is a person's own words, whose line ends are kept.

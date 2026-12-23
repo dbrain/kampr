@@ -192,6 +192,18 @@ fn markdown_keeps_its_breaks_its_tasks_its_nesting_and_its_links() {
 }
 
 #[test]
+fn code_and_patches_are_in_the_colours_of_their_language() {
+    let mut convo = one_turn(json!([
+        { "b": "md", "text": "```rust\nlet a = \"b\";\n```" },
+        { "b": "diff", "path": "src/lib.rs", "text": "@@ -1 +1 @@\n-fn one() {}\n+fn two() {}\n" },
+    ]));
+    let buf = drawn(&mut convo, 60, 20);
+    assert_eq!(ink(&buf, "let a"), PHOSPHOR.accent);
+    assert_eq!(ink(&buf, "\"b\""), PHOSPHOR.done);
+    assert_eq!(ink(&buf, "fn two"), PHOSPHOR.accent, "{}", rows(&buf).join("\n"));
+}
+
+#[test]
 fn a_table_wraps_its_cells_and_one_with_no_room_is_read_down() {
     let table = "| name | what it does |\n|---|--:|\n| **a** | a sentence with rather a lot of words in it |\n| b | short |";
     let mut convo = one_turn(md(table));

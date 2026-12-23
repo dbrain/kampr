@@ -49,8 +49,16 @@ fn names() -> BTreeSet<String> {
 fn chords() -> Vec<(String, String)> {
     let letters = HELD
         .iter()
-        .flat_map(|held| ('a'..='z').map(move |c| format!("{held}{c}")));
-    let moved = names().into_iter().zip(letters);
+        .flat_map(|held| ('a'..='z').map(move |c| format!("{held}{c}")))
+        .chain(('0'..='9').map(|c| format!("ctrl+alt+{c}")))
+        .collect::<Vec<_>>();
+    let names = names();
+    assert!(
+        names.len() <= letters.len(),
+        "a chord for each of {}",
+        names.len()
+    );
+    let moved = names.into_iter().zip(letters);
     let direct = DIRECT
         .iter()
         .map(|(name, chord)| (name.to_string(), chord.to_string()));

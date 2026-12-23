@@ -108,6 +108,27 @@ layout keeps all its panes whatever closed, lists how many are gone, and names t
 A pane outside the mosaic that is gone to is shown in its own tab, and the mosaic is there again from any of its
 panes. A mosaic holds four panes at most.
 
+## Files, git and diffs
+
+`crates/kampr-tui/src/files/` over `/api/attachment/{node}/_/{id}` and `/api/upload/{node}/_`, for a device that may
+type, as the web has it. It stands where the panes do; `diff/` and `syntax/` are its viewers, on their own.
+
+| Web | TUI |
+|---|---|
+| Files on a pane or a machine | `prefix f` (`files`), the pane menu's `b`, a host menu's `b`; a path in a conversation, clicked or by `enter` while reading, opens the file at its line |
+| Changes | `prefix d` (`changes`), the pane menu's `v`, `c` in a folder |
+| folder: git marks, sizes, times, hidden, parent, home | the same, with `s` for largest or newest first; `/` filters as it is typed and lists the names below |
+| text a slice at a time, encodings, find, wrap | the same, with `:` to a line or a path; `d` past 32 MB |
+| rendered Markdown, CSV table, laid-out JSON | `t` |
+| pictures | where the terminal draws them; else `d` saves it |
+| an archive's list | the same |
+| save, a folder as zip, send | `d` into the downloads directory, numbered past a name already there; `u`, or a file dropped on the terminal, sends |
+| repository, staged and not, log, commit | the same; a section's heading or `a` reads all its files in one scroll |
+| unified and side by side | `s`, side by side by default from 90 columns, kept as `files.diff` in `tui.toml`; the words that changed are marked, `n`/`p` hunk, `]`/`[` file, `z`/`Z` fold |
+| video and audio played, picture zoom | no: `d` saves the file |
+
+The node refuses a diff of a file that is gone, so the TUI draws one from `show` at `HEAD`.
+
 ## Asks and the node
 
 `pending.kind` says what answering means (`permission`, `question`, `plan`, `form`) and a form
