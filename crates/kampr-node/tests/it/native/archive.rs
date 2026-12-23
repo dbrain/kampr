@@ -198,7 +198,8 @@ async fn a_search_that_wakes_an_archived_session_waits_for_its_replay() {
 /// An agent's run stays long enough for a `kampr_run` still waiting on it to read its end, then goes.
 #[tokio::test]
 async fn an_agents_run_lingers_after_it_exits_and_then_leaves_for_history() {
-    let h = Harness::start_with(Harness::home(), |c| c.history.linger_secs = 2).await;
+    // An end is kept to the second, so up to one of these is already gone when it is seen.
+    let h = Harness::start_with(Harness::home(), |c| c.history.linger_secs = 3).await;
     let mut client = h.client().await;
     let mut agent = agent(&h).await;
     let id = run(&mut agent, "echo the agent ran this", json!({})).await;
