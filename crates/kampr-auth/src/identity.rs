@@ -28,13 +28,21 @@ impl NodeIdentity {
         if let Some(existing) = Self::load(path)? {
             return Ok(existing);
         }
+        let dir = path.parent().unwrap_or(Path::new("."));
+        crate::files::private_dir(dir).map_err(|e| IdentityError::Io(dir.display().to_string(), e))?;
+        // Two first links to a new hub ask at once, and each would sign as a node of its own.
+        let _creating = std::fs::File::open(dir)
+            .and_then(|held| held.lock().map(|()| held))
+            .ok();
+        if let Some(existing) = Self::load(path)? {
+            return Ok(existing);
+        }
         let bytes: [u8; 32] = secret::random_bytes(32)?
             .try_into()
             .map_err(|_| IdentityError::Malformed(path.display().to_string()))?;
-        if let Some(dir) = path.parent() {
-            crate::files::private_dir(dir).map_err(|e| IdentityError::Io(dir.display().to_string(), e))?;
-        }
-        write_private(path, &hex::encode(bytes))
+        let staged = path.with_extension("new");
+        write_private(&staged, &hex::encode(bytes))
+            .and_then(|()| std::fs::rename(&staged, path))
             .map_err(|e| IdentityError::Io(path.display().to_string(), e))?;
         Ok(Self {
             signing: SigningKey::from_bytes(&bytes),
@@ -139,6 +147,27 @@ mod tests {
                 .fingerprint()
         );
         assert_eq!(first.fingerprint().len(), 19);
+    }
+
+    #[test]
+    fn everyone_who_asks_for_a_new_identity_at_once_is_given_the_same_one() {
+        for _ in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("keys/node.key");
+            let start = std::sync::Barrier::new(8);
+            let seen: std::collections::HashSet<String> = std::thread::scope(|s| {
+                let askers: Vec<_> = (0..8)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            NodeIdentity::load_or_create(&path).unwrap().public_hex()
+                        })
+                    })
+                    .collect();
+                askers.into_iter().map(|a| a.join().unwrap()).collect()
+            });
+            assert_eq!(seen.len(), 1, "{seen:?}");
+        }
     }
 
     #[test]
