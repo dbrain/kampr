@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
@@ -43,9 +44,10 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import dev.kampr.conversation.md.quoteKept
 import dev.kampr.shared.model.BoxEdit
 import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.DeskLine
@@ -89,7 +91,6 @@ private const val SETTLE_EVERY = 250L
 
 private const val STOP_AFTER_SEND = 1000L
 private val CARD_INSET = 12.dp
-private const val CHIP_GROUND = 0.16f
 
 // A plain multi-line text box on purpose: the native keyboard's own dictation button then works,
 // which no custom input surface can offer.
@@ -193,6 +194,10 @@ fun Composer(
             replace(0, length, text)
             placeCursorBeforeCharAt(caret)
         }
+        quoteKept(before, asCharSequence().toString(), selection.max)?.let { (text, caret) ->
+            replace(0, length, text)
+            placeCursorBeforeCharAt(caret)
+        }
         val after = asCharSequence().toString()
         labels.filter { it in before && it !in after }.forEach(labelGone)
         return after
@@ -215,8 +220,9 @@ fun Composer(
         onDraft(value.text.toString())
         edited(before, value.text.toString())
     }
-    val chipInk = tokens.color.accent
-    val chips = remember(named, chipInk) { LabelChips(named, SpanStyle(color = chipInk, background = chipInk.copy(alpha = CHIP_GROUND))) }
+    val ink = rememberReplyInk(named)
+    val scroll = rememberScrollState()
+    var laid by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
     // Outside edits are the box's own, never keys for the pane: a label stands for a file the
     // reply carries, and the box stops being the pane's line while it holds one.
     val edit by rememberUpdatedState(onEdit)
@@ -265,6 +271,7 @@ fun Composer(
         onDispose { flush() }
     }
     val typed = value.text.toString()
+    val shown = remember(typed, named) { ShownReply(typed, named) }
     // A fixed radius and not `pill`, which is 999 dp and therefore always half the height of
     // whatever it is put on. That reads as a chip on one line of reply and as an oval by four,
     // which is the shape this box spends most of its life in. The send button beside it keeps the
@@ -485,10 +492,13 @@ fun Composer(
                         state = value,
                         enabled = enabled,
                         inputTransformation = report,
-                        outputTransformation = chips,
+                        outputTransformation = ink,
+                        onTextLayout = { laid = it },
+                        scrollState = scroll,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 96.dp)
+                            .quoteBars(shown, { laid?.invoke() }, { scroll.value }, tokens.color.accent)
                             .focusRequester(replyFocus)
                             .onPreviewKeyEvent { onReturn(it) || onUp(it) || lineEditing(it) }
                             .named(if (enabled) "Reply to ${agent ?: "the agent"}" else "Read-only device — replies are refused"),
