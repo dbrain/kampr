@@ -69,9 +69,28 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,workers}.rs`, `
 | `history.list`, `history.search` (docs/30 §1, §3) | `is:ended`, In output | no | `is:ended` in force asks `history.list` of each node naming it and lists what the filter admits under the live list, newest first. The go-to box asks `history.search` of each node naming it once a query of 3 or more characters has held still for 300 ms, lists the lines under the name matches, drops answers to a query since replaced and says when a node stopped early; `output_search = false` in `tui.toml` turns it off. A hit opens its pane with the in-pane find started; an ended hit or entry opens read-only, and typing into it is refused here |
 | `mcp.install` | Agents screen | no | host menu `i` "Install Kampr MCP into Claude", full devices only; says installed, already installed or the refusal |
 | `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
+| `herd.tags` | a machine's menu | no | host menu `t`, or `t` on a machine in settings, under the hub's `herd.tags`: words split by spaces replace them, nothing typed clears them |
 
-The TUI has no Agents screen: a grant's mode, its rules and its activity (`/api/grants`, `/api/audit`) are
-the web and phone clients' only, for now.
+## Settings
+
+`prefix s` (`settings`) opens one panel over the panes, its sections on `1`–`6`, `h`/`l` or a click. `j`/`k`
+pick a row, the line at the foot names what its keys do, `enter` does it where there is only one, `r` asks the
+node again. What takes access away, or gives an agent or a device all of it, is asked about first and done on
+`y`. The code is `src/admin/`, over `kampr-client/src/admin.rs`; tests are `tests/it/admin.rs`.
+
+| Section | Web | TUI |
+|---|---|---|
+| This node | Setup | address, build, herdr, an update and the command for it, plain HTTP and what a certificate turns on; `x` signs this device out and forgets a saved herd |
+| Devices | Devices | live, expired and revoked, this one marked; `o` full or read-only (the web has no role change), `n` renew, `x` revoke |
+| Agents | Agents | asks (`a` allow, `A` always, `d` deny), each grant's mode (`f` new places, `e` every time, `v` look only, `w` everything), `x` revoke; its rules, `x` removes one; its last five acts, `m` for fifty |
+| Pair | Setup | `prefix shift+a` opens it with a full code; `f` full, `o` read-only, `y` copies the code, `c` the command, `v` the QR alone for a small window. The QR carries the unlock link behind a gate |
+| Machines | Setup lists them | every machine with its build, update and tags, `x` revokes a peer, `i` a join command on a hub (the web has neither) |
+| Alerts | Notifications | mute or snooze every agent or one. The rules are this device's, and its toasts keep to them |
+
+A read-only device sees its node, the machines and its own alerts, and is told the rest needs a full one.
+
+Not here, because they are a phone's or a browser's: push subscriptions, passkeys, installing to a home
+screen, and the check for destructive commands, which guards a thumb on glass (`guard/Destructive.kt`).
 
 ## Asks and the node
 

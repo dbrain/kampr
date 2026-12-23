@@ -3179,6 +3179,7 @@ dependencies = [
  "kampr-term",
  "kampr-testkit",
  "pulldown-cmark",
+ "qrcode",
  "ratatui",
  "reqwest",
  "serde",

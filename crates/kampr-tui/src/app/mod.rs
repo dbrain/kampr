@@ -1,4 +1,5 @@
 mod act;
+mod admin;
 mod approvals;
 mod board;
 mod chrome;
@@ -14,6 +15,7 @@ mod strip;
 mod tiles;
 mod worker;
 
+pub(crate) use approvals::outstanding;
 pub use chrome::{Chips, Layout, Placed};
 
 use crate::convo::Convo;
@@ -190,7 +192,9 @@ pub struct App {
     pub manage: Manage,
     pub find: crate::find::Find,
     switcher: crate::switcher::Switcher,
-    invite: Option<crate::invite::Invite>,
+    admin: Option<crate::admin::Admin>,
+    admin_area: ratatui::layout::Rect,
+    hushing: admin::Hushing,
     pictures: crate::picture::Reader,
     alerts: crate::alert::Alerts,
     /// The transcript's own search, which is a different history from the one `find` asks about.
@@ -323,7 +327,9 @@ impl App {
             manage: Manage::new(),
             find: crate::find::Find::default(),
             switcher: crate::switcher::Switcher::default(),
-            invite: None,
+            admin: None,
+            admin_area: ratatui::layout::Rect::default(),
+            hushing: None,
             pictures: crate::picture::system(),
             alerts: crate::alert::Alerts::new(options.toast, options.toast_delay),
             search: crate::convo::Search::default(),
@@ -689,6 +695,7 @@ impl App {
                 self.sync_watches();
                 self.watch_alerts();
                 self.ask_resumes();
+                self.ask_hushed();
                 self.follow_workers();
             }
             Event::Herd => {
@@ -886,6 +893,9 @@ impl App {
 
     pub fn clicked(&mut self, click: crate::mouse::Click) {
         use crate::mouse::Click;
+        if self.admin_clicked(&click) {
+            return;
+        }
         match click {
             Click::None => {}
             Click::Focus(pane) => {

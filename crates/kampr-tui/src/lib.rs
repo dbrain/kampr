@@ -5,6 +5,7 @@
 //! everything else is a module it dispatches into: [`manage`], [`mouse`], [`image`] and
 //! [`convo`], all of them reached through [`app::App`].
 
+pub mod admin;
 pub mod alert;
 pub mod app;
 
@@ -19,7 +20,6 @@ pub mod headless;
 pub mod host;
 pub mod image;
 pub mod input;
-pub mod invite;
 pub mod keymap;
 pub mod keys;
 pub mod kind;
@@ -410,7 +410,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "in a host's menu",
-                "c Claude without a terminal · u a muffit session, where it has them",
+                "c Claude without a terminal · u a muffit session, where it has them · t its tags",
             ),
             (
                 "{toggle-sidebar}",
@@ -426,8 +426,12 @@ static SECTIONS: &[Section] = &[
             ("{switch-tab}", "switch to a tab by number"),
             ("{detach}", "detach"),
             (
+                "{settings}",
+                "settings: this node, devices, agents and their rules, pairing, machines, alerts",
+            ),
+            (
                 "{pair-device}",
-                "a code to pair another device with the herd you are in",
+                "a code and its QR, to pair another device with the herd you are in",
             ),
             (
                 "a toast",

@@ -137,7 +137,7 @@ characters, at most 16 on a pane.
 kept in its database), and set from the machine's … menu. `#work` matches every session and
 container on a machine tagged `work`, as well as sessions tagged `work` anywhere, and `-#work`
 takes a work machine away whole, heading included. The terminal client filters by them the same
-way but has no editor for them yet.
+way, and edits them from a host's menu or its settings.
 
 ## Configuration
 

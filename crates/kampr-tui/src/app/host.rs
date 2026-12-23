@@ -152,6 +152,7 @@ impl App {
             claude: self.offers_claude(&node),
             muffit: self.offers_muffit(&node),
             mcp: self.offers_mcp(),
+            tags: self.tags_machines(),
             records: &records,
             folded: self.prefs.hosts.resumes_folded(&node),
         };
@@ -208,6 +209,10 @@ impl App {
                 }
             }
             Took::FocusMachine => self.focus_machine(&node),
+            Took::Tags => {
+                self.router.leave();
+                self.open_machine_tags(&node);
+            }
             Took::Fold => {
                 self.prefs.hosts.flip_resumes(&node);
                 self.keep_prefs();
@@ -224,6 +229,7 @@ impl App {
             claude: self.offers_claude(&menu.node),
             muffit: self.offers_muffit(&menu.node),
             mcp: self.offers_mcp(),
+            tags: self.tags_machines(),
             records: self
                 .resumes
                 .get(&menu.node)

@@ -8,7 +8,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// The node announces no lapse, so a pending one past its `expires_at` is taken as lapsed here.
-pub(super) fn outstanding(approvals: &[Approval], now: i64) -> impl Iterator<Item = &Approval> {
+pub(crate) fn outstanding(approvals: &[Approval], now: i64) -> impl Iterator<Item = &Approval> {
     approvals
         .iter()
         .filter(move |a| a.state == ApprovalState::Pending && a.expires_at > now)

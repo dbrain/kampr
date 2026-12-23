@@ -26,6 +26,7 @@ pub enum Took {
     Fold,
     InstallMcp,
     FocusMachine,
+    Tags,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
@@ -34,6 +35,7 @@ pub struct Offers<'a> {
     pub claude: bool,
     pub muffit: bool,
     pub mcp: bool,
+    pub tags: bool,
     pub records: &'a [resume::Record],
     pub folded: bool,
 }
@@ -84,6 +86,12 @@ fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
             "lets Claude run things on the herd",
             offers.mcp,
         ),
+        (
+            't',
+            "Tags",
+            "words #tag finds it and its sessions by",
+            offers.tags,
+        ),
     ]
     .into_iter()
     .filter(|(.., on)| *on)
@@ -128,6 +136,7 @@ impl HostMenu {
             KeyCode::Char('c') if offers.claude => Took::Claude,
             KeyCode::Char('u') if offers.muffit => Took::Muffit,
             KeyCode::Char('i') if offers.mcp => Took::InstallMcp,
+            KeyCode::Char('t') if offers.tags => Took::Tags,
             KeyCode::Up => {
                 self.at = self.at.saturating_sub(1);
                 Took::Stay
