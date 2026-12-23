@@ -6,7 +6,7 @@ use super::output::Output;
 use super::plain;
 use crate::theme::Theme;
 use kampr_client::Event;
-use kampr_client::convo::{Abilities, Control, ConvoUpdate, Live, Task, Trouble};
+use kampr_client::convo::{Abilities, Control, ConvoUpdate, Task, Trouble};
 use kampr_core::conversation::{
     Action, ContextUse, Fact, InputAbility, Limits, SessionFacts, Steer, Suggestion,
 };
@@ -26,7 +26,6 @@ pub struct Declared {
 #[derive(Debug, Default, Clone)]
 pub struct Held {
     pub abilities: Abilities,
-    pub live: Option<Live>,
     pub tasks: Vec<Task>,
     pub output: HashMap<String, Output>,
     pub state: Option<String>,
@@ -113,6 +112,44 @@ impl Held {
         parts
     }
 
+    /// The usage sheet's rows, each only where the source says it.
+    pub fn usage(&self) -> Vec<(&'static str, String)> {
+        let session = self.session.as_ref();
+        let billing = session.map(|s| &s.billing);
+        let limits = self.limits.as_ref();
+        let used = match limits.and_then(|l| l.usage.as_ref()) {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Number(n)) => Some(format!("{n}%")),
+            _ => None,
+        };
+        let context = self.context.map(|c| match c.total {
+            0 => tokens(c.used),
+            total => format!("{} of {}", tokens(c.used), tokens(total)),
+        });
+        let throttled = billing.is_some_and(|b| b.rate_limited);
+        [
+            (
+                "limited",
+                throttled.then(|| "the provider is rate-limiting it".to_string()),
+            ),
+            ("key", billing.and_then(|b| b.key.clone())),
+            ("provider", billing.and_then(|b| b.provider.clone())),
+            ("account", session.and_then(|s| s.account.clone())),
+            ("plan", limits.and_then(|l| l.plan.clone())),
+            ("used", used),
+            (
+                "resets",
+                limits
+                    .and_then(|l| l.resets_at.as_deref())
+                    .map(|at| super::stamps::when(at).unwrap_or_else(|| at.to_string())),
+            ),
+            ("context", context),
+        ]
+        .into_iter()
+        .filter_map(|(what, says)| Some((what, says?)))
+        .collect()
+    }
+
     /// The `/` or `@` word at the end of a draft, and the kind a source suggests for it.
     pub fn asking(&self, draft: &str) -> Option<(&'static str, String)> {
         if self.can(InputAbility::Slash)
@@ -156,7 +193,6 @@ impl Declared {
             Event::Disconnected { .. } => {
                 self.entered.clear();
                 for held in self.panes.values_mut() {
-                    held.live = None;
                     held.state = None;
                     held.trouble = None;
                     held.output.clear();
@@ -175,10 +211,6 @@ impl Declared {
         let held = self.panes.entry(pane.to_string()).or_default();
         match update {
             ConvoUpdate::Abilities(a) => held.abilities = a,
-            ConvoUpdate::Live(live) => {
-                held.live = (!live.text.is_empty() || !live.tools.is_empty() || live.thinking.is_some())
-                    .then_some(live)
-            }
             ConvoUpdate::Tasks(tasks) => held.tasks = tasks,
             ConvoUpdate::Task {
                 id,
@@ -206,7 +238,12 @@ impl Declared {
             ConvoUpdate::Suggested { kind, query, items } => {
                 held.suggested = Some(Suggested { kind, query, items })
             }
-            ConvoUpdate::Acted { .. } | ConvoUpdate::Said { .. } | ConvoUpdate::Input { .. } => {}
+            ConvoUpdate::Live(_)
+            | ConvoUpdate::SubLive { .. }
+            | ConvoUpdate::Thought { .. }
+            | ConvoUpdate::Acted { .. }
+            | ConvoUpdate::Said { .. }
+            | ConvoUpdate::Input { .. } => {}
         }
     }
 
@@ -251,7 +288,7 @@ impl Declared {
         Some(queued.remove(at).1)
     }
 
-    /// The rows above the reply box, top to bottom: trouble, the turn being written, what is
+    /// The rows above the reply box, top to bottom: trouble, what is
     /// running, the session's facts, and the suggestions for the word being typed. No `draft` is a
     /// box that is not the pane's, which the pane's own words and queue keys are no part of.
     pub fn lines(
@@ -269,9 +306,6 @@ impl Declared {
         let mut lines = Vec::new();
         if let Some(trouble) = &held.trouble {
             lines.push(row(" ⚠ ", &trouble_text(trouble, swap), t.blocked, t, room));
-        }
-        if let Some(live) = &held.live {
-            lines.push(row(" ✎ ", &live_text(live), t.working, t, room));
         }
         let running: Vec<&Task> = held.tasks.iter().filter(|t| t.running()).collect();
         if !running.is_empty() {
@@ -346,20 +380,6 @@ fn trouble_text(trouble: &Trouble, swap: Option<&str>) -> String {
     parts.join(" · ")
 }
 
-fn live_text(live: &Live) -> String {
-    let mut parts = Vec::new();
-    if let Some(n) = live.thinking {
-        parts.push(format!("thinking ~{}", tokens(n)));
-    }
-    if let Some(last) = live.text.lines().rev().find(|l| !l.trim().is_empty()) {
-        parts.push(last.trim().to_string());
-    }
-    for tool in &live.tools {
-        parts.push(format!("{} {}", tool.tool, tool.args.replace('\n', " ")));
-    }
-    parts.join(" · ")
-}
-
 fn limits(l: &Limits) -> Option<String> {
     let mut parts: Vec<String> = l.plan.iter().cloned().collect();
     match &l.usage {
@@ -368,6 +388,7 @@ fn limits(l: &Limits) -> Option<String> {
         _ => {}
     }
     if let Some(at) = &l.resets_at {
+        let at = super::stamps::when(at).unwrap_or_else(|| at.clone());
         parts.push(format!("resets {at}"));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))

@@ -55,6 +55,8 @@ impl Abilities {
 pub struct Live {
     pub text: String,
     pub thinking: Option<u64>,
+    /// What the words of the thinking in progress are asked for by, where they can be.
+    pub thought: Option<String>,
     pub tools: Vec<LiveTool>,
 }
 
@@ -127,6 +129,19 @@ pub struct Control {
 pub enum ConvoUpdate {
     Abilities(Abilities),
     Live(Live),
+    /// The same of the launched conversation that is open.
+    SubLive {
+        sub: String,
+        live: Live,
+    },
+    /// Words of a thinking this client opened.
+    Thought {
+        sub: Option<String>,
+        id: String,
+        /// `text` replaces what is held.
+        start: bool,
+        text: String,
+    },
     Tasks(Vec<Task>),
     Task {
         id: String,
@@ -181,6 +196,16 @@ pub fn decode(t: &str, message: &Value) -> Option<(String, ConvoUpdate)> {
     let update = match t {
         "convo.abilities" => ConvoUpdate::Abilities(field(message, "abilities")?),
         "convo.live" => ConvoUpdate::Live(field(message, "live")?),
+        "convo.sub.live" => ConvoUpdate::SubLive {
+            sub: text(message, "sub")?,
+            live: field(message, "live")?,
+        },
+        "convo.thought" => ConvoUpdate::Thought {
+            sub: text(message, "sub"),
+            id: text(message, "id")?,
+            start: message["start"].as_bool().unwrap_or_default(),
+            text: text(message, "text").unwrap_or_default(),
+        },
         "convo.tasks" => ConvoUpdate::Tasks(field(message, "tasks")?),
         "convo.task" => ConvoUpdate::Task {
             id: text(message, "id")?,
@@ -241,6 +266,15 @@ impl Client {
 
     pub fn convo_follow(&self, pane: &str, id: &str, from: u64) -> bool {
         self.send(json!({ "t": "convo.follow", "pane": pane, "id": id, "from": from }))
+    }
+
+    /// Opens or closes the words of a thinking, answered by [`ConvoUpdate::Thought`].
+    pub fn convo_think(&self, pane: &str, sub: Option<&str>, id: &str, open: bool) -> bool {
+        let mut message = json!({ "t": "convo.think", "pane": pane, "id": id, "open": open });
+        if let Some(sub) = sub {
+            message["sub"] = json!(sub);
+        }
+        self.send(message)
     }
 
     pub fn convo_suggest(&self, pane: &str, kind: &str, query: &str) -> bool {

@@ -110,6 +110,17 @@ pub fn action_name(action: Action) -> String {
         MakeOnHost => "make-on-host",
         FocusMachine => "focus-machine",
         ClearFocus => "clear-focus",
+        CopyReply => "copy-reply",
+        CopyExchange => "copy-exchange",
+        FoldAll => "fold-all",
+        ToggleWrap => "toggle-wrap",
+        Pictures => "pictures",
+        Usage => "usage",
+        PlayPause => "play-pause",
+        SeekBack => "seek-back",
+        SeekOn => "seek-on",
+        StopSound => "stop-sound",
+        ListMatches => "list-matches",
     };
     fixed.into()
 }

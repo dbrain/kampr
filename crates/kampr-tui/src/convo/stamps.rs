@@ -24,6 +24,24 @@ pub fn when(at: &str) -> Option<String> {
     })
 }
 
+/// When something started and when it stopped: the second half is a bare clock where the day is the
+/// one already said, and is not drawn at all within the same minute.
+pub fn span(from: &str, until: Option<&str>) -> Option<String> {
+    let opened = when(from)?;
+    let zoned = |at: &str| split_zone(at).is_some_and(|(_, zone)| zone.is_some());
+    let Some(closed) = until.filter(|at| zoned(at) && zoned(from)).and_then(when) else {
+        return Some(opened);
+    };
+    if closed == opened {
+        return Some(opened);
+    }
+    let shown = match (opened.rsplit_once(' '), closed.rsplit_once(' ')) {
+        (Some((day, _)), Some((same, clock))) if day == same => clock,
+        _ => &closed,
+    };
+    Some(format!("{opened} → {shown}"))
+}
+
 /// A stopwatch rather than a stamp: how long something has been going, which is what an instant
 /// is carried for instead of a duration — the node does not have to send a frame a second.
 ///

@@ -57,6 +57,10 @@ impl App {
             self.sheet_key(key);
             return;
         }
+        if self.viewer.is_some() && !self.manage.active() {
+            self.viewer_key(key);
+            return;
+        }
         if let Some(invite) = self.invite.as_mut() {
             match invite.key(key) {
                 crate::invite::Done::Closed => self.invite = None,
@@ -140,7 +144,7 @@ impl App {
             return;
         }
         let before = self.router.mode();
-        if before == Mode::Copy && self.copy_key(key) {
+        if before == Mode::Copy && (self.reading_key(key) || self.copy_key(key)) {
             return;
         }
         let outcome = self.router.key(key);
@@ -163,6 +167,7 @@ impl App {
             Outcome::ToKeys(keys) => self.send_keys(&keys),
         }
         self.copy_follows(before);
+        self.reading_follows(before);
         // The navigator has to have something to navigate, and the sidebar may be hidden.
         if before != Mode::Navigate && self.router.mode() == Mode::Navigate {
             self.sidebar_open = true;
@@ -255,6 +260,10 @@ impl App {
             }
             return true;
         }
+        if key.modifiers == KeyModifiers::ALT && key.code == KeyCode::Char('r') {
+            self.start_reading();
+            return true;
+        }
         if key.modifiers == KeyModifiers::ALT
             && key.code == KeyCode::Char('o')
             && self.convo.open_context(&pane)
@@ -286,8 +295,11 @@ impl App {
         // what they were writing to the pane underneath it.
         if key.code == KeyCode::Esc
             && self.composer.answering(&pane).is_none()
-            && self.convo.leave_launched(&pane)
+            && self.convo.reading(&pane).is_some()
         {
+            self.leave_thinking(&pane);
+            self.convo.leave_launched(&pane);
+            self.teardown();
             return true;
         }
         // The transcript's own scrolling, which is a different surface from the pane's ring and
@@ -938,9 +950,7 @@ impl App {
             },
             WordNext | WordBack | WordEnd | ParagraphNext | ParagraphBack | LineStart | FirstNonBlank
             | LineEnd | HistoryTop | HistoryBottom | HalfPageUp | HalfPageDown => {
-                if !self.walk(action) {
-                    self.note("copy mode walks a terminal, not a conversation");
-                }
+                self.walk(action);
             }
             OpenWorkspace => self.open_pick(),
             ToggleOrder => self.flip_order(),
@@ -979,6 +989,17 @@ impl App {
             MoveMachine(by) => self.move_machine(by),
             QuickSession => self.add_on_pick(Self::quick_session),
             MakeOnHost => self.add_on_pick(Self::make_menu),
+            CopyReply => self.copy_reply(),
+            CopyExchange => self.copy_exchange(),
+            FoldAll => self.fold_all(),
+            ToggleWrap => self.toggle_wrap(),
+            Pictures => self.open_pictures(),
+            Usage => self.open_usage(),
+            PlayPause => self.turn(crate::sound::Knob::Toggle),
+            SeekBack => self.turn(crate::sound::Knob::By(-15)),
+            SeekOn => self.turn(crate::sound::Knob::By(15)),
+            StopSound => self.turn(crate::sound::Knob::Stop),
+            ListMatches => self.search.list(),
             OpenLaunched => self.open_launched(),
             TakeDeskLine => self.take_desk_line(),
             ToggleView => self.toggle_view(),
@@ -1179,6 +1200,7 @@ impl App {
             None => launches.len() - 1,
         };
         let launch = launches[at].clone();
+        self.leave_thinking(&pane);
         self.convo.open_launched(&pane, &launch);
         self.client.convo_sub(&pane, &launch.id, None);
         match launches.len() {

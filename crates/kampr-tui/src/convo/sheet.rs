@@ -16,6 +16,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::{Map, Value, json};
 
+/// More of a task's output than any screen has rows for.
+const OUTPUT_ROWS: usize = 200;
+
 /// Steers that say nothing without words: a rename is a name, an aside is a question.
 const WORDED: [Steer; 2] = [Steer::Rename, Steer::Aside];
 /// Steers with a home of their own: stop is `alt+k`, and stopping a task is the tasks sheet's `x`.
@@ -25,6 +28,7 @@ const ELSEWHERE: [Steer; 2] = [Steer::Interrupt, Steer::StopTask];
 pub enum Kind {
     Session,
     Tasks,
+    Usage,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +80,11 @@ pub struct Sheet {
     at: usize,
     stage: Stage,
     acted: Option<String>,
+    /// The words the list is narrowed to, and whether keys are writing them.
+    narrow: Field,
+    narrowing: bool,
+    /// Lines of a task's output scrolled back from its end.
+    back: usize,
 }
 
 impl Sheet {
@@ -86,6 +95,9 @@ impl Sheet {
             at: 0,
             stage: Stage::List,
             acted: None,
+            narrow: Field::default(),
+            narrowing: false,
+            back: 0,
         }
     }
 
@@ -114,8 +126,14 @@ impl Sheet {
                         .filter(|s| !elsewhere.contains(s))
                         .map(|s| Row::Steer(s.clone())),
                 );
+                let words = self.narrow.text().to_lowercase();
+                rows.retain(|row| {
+                    let (label, note) = row_text(row, held);
+                    format!("{label} {note}").to_lowercase().contains(words.trim())
+                });
                 rows
             }
+            Kind::Usage => Vec::new(),
             Kind::Tasks => (0..held.tasks.len()).map(Row::Task).collect(),
         }
     }
@@ -178,15 +196,48 @@ impl Sheet {
             },
             Stage::Output(id) => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => (Stage::List, Took::Stay),
-                _ => (Stage::Output(id), Took::Stay),
+                code => {
+                    let last = held.output.get(&id).map_or(0, |out| out.lines.len());
+                    self.back = match code {
+                        KeyCode::Up | KeyCode::Char('k') => self.back + 1,
+                        KeyCode::Down | KeyCode::Char('j') => self.back.saturating_sub(1),
+                        KeyCode::PageUp => self.back + 15,
+                        KeyCode::PageDown => self.back.saturating_sub(15),
+                        KeyCode::Home | KeyCode::Char('g') => last,
+                        KeyCode::End | KeyCode::Char('G') => 0,
+                        _ => self.back,
+                    }
+                    .min(last);
+                    (Stage::Output(id), Took::Stay)
+                }
             },
         }
     }
 
     fn list(&mut self, key: KeyEvent, held: &Held) -> (Stage, Took) {
+        if self.narrowing {
+            match key.code {
+                KeyCode::Esc => {
+                    self.narrow.clear();
+                    self.narrowing = false;
+                }
+                KeyCode::Up | KeyCode::Down | KeyCode::Enter => self.narrowing = false,
+                _ => {
+                    self.narrow.key(key);
+                    self.at = 0;
+                }
+            }
+            if !matches!(key.code, KeyCode::Enter) {
+                return (Stage::List, Took::Stay);
+            }
+        }
         let rows = self.rows(held);
         self.at = self.at.min(rows.len().saturating_sub(1));
         match key.code {
+            KeyCode::Esc if !self.narrow.is_empty() => {
+                self.narrow.clear();
+                (Stage::List, Took::Stay)
+            }
             KeyCode::Esc | KeyCode::Char('q') => (Stage::List, Took::Close),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.at = self.at.saturating_sub(1);
@@ -194,6 +245,10 @@ impl Sheet {
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.at = (self.at + 1).min(rows.len().saturating_sub(1));
+                (Stage::List, Took::Stay)
+            }
+            KeyCode::Char('/') if self.kind == Kind::Session => {
+                self.narrowing = true;
                 (Stage::List, Took::Stay)
             }
             KeyCode::Char('x') => match rows.get(self.at) {
@@ -263,10 +318,13 @@ impl Sheet {
                             head: task_name(task),
                         }),
                     ),
-                    _ => (
-                        Stage::Output(task.id.clone()),
-                        Took::Do(Do::Follow(task.id.clone())),
-                    ),
+                    _ => {
+                        self.back = 0;
+                        (
+                            Stage::Output(task.id.clone()),
+                            Took::Do(Do::Follow(task.id.clone())),
+                        )
+                    }
                 }
             }
         }
@@ -285,15 +343,28 @@ impl Sheet {
                 lines.push(Line::default());
             }
         }
+        if self.kind == Kind::Usage {
+            for (what, says) in held.usage() {
+                lines.push(popup::labelled(what, says, t));
+            }
+        }
+        if self.narrowing || !self.narrow.is_empty() {
+            lines.push(popup::field("find", &self.narrow, self.narrowing, t));
+        }
         match &self.stage {
+            _ if self.kind == Kind::Usage => {}
             Stage::Output(id) => {
                 let out = held.output.get(id).cloned().unwrap_or_default();
                 if let Some(note) = out.note() {
                     lines.extend(wrapped(note, width, dim));
                 }
-                let first = out.lines.len().saturating_sub(20);
-                let shown = out.lines[first..].iter();
+                let end = out.lines.len() - self.back.min(out.lines.len());
+                let shown = out.lines[end.saturating_sub(OUTPUT_ROWS)..end].iter();
                 lines.extend(shown.flat_map(|l| folded(l, width)).map(Line::from));
+                if self.back > 0 {
+                    let more = format!("⟨ {} more lines below ⟩", self.back);
+                    lines.push(Line::styled(more, dim));
+                }
                 if let Some(end) = &out.ended {
                     let word = if end.ok { "ended" } else { "failed" };
                     let why = end.summary.as_ref().map(|s| format!(": {s}")).unwrap_or_default();
@@ -378,8 +449,9 @@ impl Sheet {
             lines.extend(acted.lines().flat_map(|said| wrapped(said, width, style)));
         }
         let (title, keys) = match (self.kind, &self.stage) {
-            (_, Stage::Output(_)) => ("output", " esc back "),
-            (Kind::Session, _) => ("session", " ↑↓ move · enter change or run · esc close "),
+            (Kind::Usage, _) => ("usage", " esc close "),
+            (_, Stage::Output(_)) => ("output", " ↑↓ pgup pgdn scroll · esc back "),
+            (Kind::Session, _) => ("session", " ↑↓ move · enter change or run · / find · esc close "),
             (Kind::Tasks, _) => ("tasks", " ↑↓ move · enter open · x stop · esc close "),
         };
         popup::draw(title, keys, lines, at, area, buf, t);
