@@ -15,6 +15,7 @@
 //! optimistically mutated: a `manage` op waits for the `herd.patch`, because the node is
 //! authoritative.
 
+pub mod admin;
 pub mod client;
 pub mod convo;
 pub mod dial;

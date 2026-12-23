@@ -16,6 +16,7 @@ kampr-client = { path = "../kampr-client" }
 kampr-core = { path = "../kampr-core" }
 kampr-term = { path = "../kampr-term" }
 pulldown-cmark.workspace = true
+qrcode.workspace = true
 ratatui.workspace = true
 reqwest.workspace = true
 serde.workspace = true

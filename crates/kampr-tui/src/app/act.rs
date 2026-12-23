@@ -57,15 +57,8 @@ impl App {
             self.sheet_key(key);
             return;
         }
-        if let Some(invite) = self.invite.as_mut() {
-            match invite.key(key) {
-                crate::invite::Done::Closed => self.invite = None,
-                crate::invite::Done::Copy(code) => {
-                    crate::osc52(&code);
-                    self.note(format!("copied {code}"));
-                    self.invite = None;
-                }
-            }
+        if self.admin.is_some() && !self.manage.active() {
+            self.admin_key(key);
             return;
         }
         if self.switcher.active() {
@@ -493,7 +486,11 @@ impl App {
     /// line being typed takes it, and a menu takes nothing.
     fn prompted(&mut self, data: &str) -> bool {
         let line = data.split_whitespace().collect::<Vec<_>>().join(" ");
-        if self.keybinds || (self.invite.is_some() && !self.manage.active()) {
+        if self.keybinds {
+            return true;
+        }
+        if let Some(admin) = self.admin.as_mut().filter(|_| !self.manage.active()) {
+            admin.paste(&line);
             return true;
         }
         if let Some(pairing) = self.pairing.as_mut() {
@@ -946,7 +943,8 @@ impl App {
             ToggleOrder => self.flip_order(),
             Switcher => self.switcher.open(),
             Commands => self.switcher.open_commands(),
-            PairDevice => self.invite = Some(crate::invite::Invite::mint(self.client.session())),
+            PairDevice => self.open_pair_device(),
+            Settings => self.open_admin(crate::admin::Section::Node),
             PinPane => self.pin(),
             ClearMosaic => {
                 self.pinned.clear();
@@ -1008,7 +1006,7 @@ impl App {
             SearchBack => self.open_find(true),
             RepeatSearch => self.step_search(true),
             RepeatSearchBack => self.step_search(false),
-            ReloadConfig | Settings | EditScrollback => self.note("not in this build"),
+            ReloadConfig | EditScrollback => self.note("not in this build"),
             other => self.begin_manage(other),
         }
     }

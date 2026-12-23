@@ -177,6 +177,17 @@ impl Mouse {
 
     pub fn hit(&mut self, event: MouseEvent, layout: &Layout, role: Role) -> Click {
         let at = (event.column, event.row);
+        if layout.admin {
+            return match event.kind {
+                MouseEventKind::Down(MouseButton::Left) => self.press(at, false, layout, role),
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => Click::Wheel {
+                    pane: None,
+                    up: event.kind == MouseEventKind::ScrollUp,
+                    cell: None,
+                },
+                _ => Click::None,
+            };
+        }
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.press(at, event.modifiers.contains(KeyModifiers::ALT), layout, role)

@@ -234,8 +234,8 @@ the card, not the app opening.
 4. **Managing it.** The **Agents** screen (Settings) lists each grant with its mode, its rules
    (each deletable), its pending approvals and what it has done recently. It reads
    `/api/grants` and `/api/audit`, full devices only. A grant is still a device, so it is revoked
-   from there or from Devices. The terminal client answers approvals and installs, and has no
-   Agents screen (docs/27).
+   from there or from Devices. The terminal client has the same in its settings (`prefix s`,
+   docs/27).
 
 ## Threat model changes (docs/08)
 

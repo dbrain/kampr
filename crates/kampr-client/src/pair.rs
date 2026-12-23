@@ -1,3 +1,4 @@
+use crate::admin::Change;
 use crate::http::{Address, Api};
 use crate::profile::{ClientConfig, Profile};
 use crate::resolve::hostname;
@@ -11,8 +12,10 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(20);
 pub enum PairError {
     #[error("reaching {0}: {1}")]
     Unreachable(String, String),
-    #[error("{0} refused the code: {1}")]
+    #[error("{0} refused: {1}")]
     Refused(String, String),
+    #[error("{0} answered something this build cannot read: {1}")]
+    Unread(String, String),
     #[error(
         "{0} answered 404 to everything. If it is behind `kampr gate`, use its unlock link \
          (https://<host>/_gate/<secret>) as the address"
@@ -91,13 +94,11 @@ pub async fn redeem(address: &Address, code: &str, device: &str) -> Result<Redee
 
 /// Sets an agent grant's mode (docs/28) with the operator's own credential.
 pub async fn set_grant_mode(session: &crate::Session, device: &str, mode: &str) -> Result<(), PairError> {
-    let api = Api::new(session, PAIR_TIMEOUT)?;
-    api.json(
-        api.request(Method::PUT, &format!("/api/grants/{device}/mode"))
-            .json(&serde_json::json!({ "mode": mode })),
-    )
-    .await
-    .map(drop)
+    let change = Change::GrantMode {
+        device: device.into(),
+        mode: mode.into(),
+    };
+    Api::new(session, PAIR_TIMEOUT)?.change(&change).await
 }
 
 /// A code another device redeems against this session's herd. Asked for over an authenticated

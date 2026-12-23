@@ -1515,7 +1515,7 @@ const WORKTREE_DIRTY: &str = "worktree_dirty";
 /// The one answer that is a list: `pane.tags` replaces them all, so nothing typed is none.
 const TAGS: &str = "tags";
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|word| word.trim_start_matches('#').to_lowercase())
         .filter(|word| !word.is_empty())

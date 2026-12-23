@@ -70,6 +70,8 @@ pub struct Layout {
     pub switcher: Option<(Rect, Vec<(Rect, crate::switcher::Pick)>)>,
     /// The manage menu while it is up, and the row each of its choices is on.
     pub menu: Option<(Rect, Vec<Rect>)>,
+    /// The settings panel is up, and no pane under it hears the mouse.
+    pub admin: bool,
     pub tabs: Vec<(String, Rect)>,
     /// The strip's `+`, which opens the New menu.
     pub add: Option<Rect>,
@@ -116,6 +118,7 @@ impl App {
         self.ask_outputs();
         self.list_ended();
         self.settle_pairing();
+        self.settle_admin();
         self.follow_route();
         self.tick_docker();
         self.graphics.begin();
@@ -173,7 +176,9 @@ impl App {
         if self.keybinds {
             self.draw_keybinds(frame, area);
         }
-        layout.menu = self.manage.render(frame.buffer_mut(), panes, &t);
+        let admin = self.draw_admin(area, frame.buffer_mut());
+        layout.admin = admin.is_some();
+        layout.menu = self.manage.render(frame.buffer_mut(), panes, &t).or(admin);
         // Under the manage strip in the draw order, so a modal that is up covers it rather than
         // the other way round: the modal has the keyboard, and a line under it that looks live
         // would be a control the operator cannot reach.
@@ -192,9 +197,6 @@ impl App {
             layout.switcher = self
                 .switcher
                 .render(frame.buffer_mut(), area, &items, note.as_deref(), &t);
-        }
-        if let Some(invite) = self.invite.as_mut() {
-            invite.render(frame.buffer_mut(), area, &t);
         }
         if self.graphics.end() {
             self.images.clear();

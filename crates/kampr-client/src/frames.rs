@@ -61,6 +61,8 @@ pub struct Caps {
     pub convo_find: bool,
     #[serde(rename = "herd.order")]
     pub herd_order: bool,
+    #[serde(rename = "herd.tags")]
+    pub herd_tags: bool,
     /// Absent, a file goes as the one `paste` frame and everything else waits behind it.
     #[serde(rename = "paste.chunk")]
     pub paste_chunk: bool,

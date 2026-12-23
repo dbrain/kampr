@@ -1,4 +1,5 @@
 use kampr_client::Herd;
+use kampr_client::admin::{ALL_PANES, PushRule};
 use kampr_core::provider::AgentStatus;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,6 +66,8 @@ pub struct Toast {
 pub struct Alerts {
     pub delivery: Delivery,
     pub delay: Duration,
+    /// This device's mutes, as the node keeps them.
+    pub hushed: Vec<PushRule>,
     seen: Option<HashMap<String, AgentStatus>>,
     waiting: HashMap<String, (AgentStatus, Instant, Toast)>,
 }
@@ -74,6 +77,7 @@ impl Alerts {
         Self {
             delivery,
             delay,
+            hushed: Vec::new(),
             seen: None,
             waiting: HashMap::new(),
         }
@@ -160,9 +164,20 @@ impl Alerts {
             .filter(|(_, (_, at, _))| *at <= now)
             .map(|(pane, _)| pane.clone())
             .collect();
-        due.into_iter()
+        let clock = crate::app::unix_now();
+        let due: Vec<Toast> = due
+            .into_iter()
             .filter_map(|pane| self.waiting.remove(&pane).map(|(_, _, toast)| toast))
+            .collect();
+        due.into_iter()
+            .filter(|toast| !self.hushes(&toast.pane, clock))
             .collect()
+    }
+
+    fn hushes(&self, pane: &str, now: i64) -> bool {
+        self.hushed
+            .iter()
+            .any(|rule| (rule.pane_id == ALL_PANES || rule.pane_id == pane) && rule.holds(now))
     }
 
     pub fn raise(&self, toast: &Toast) {
