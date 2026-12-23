@@ -3,7 +3,7 @@ use crate::herd::{HerdModel, Stamps};
 use crate::sessions::{SessionNode, Sessions};
 use anyhow::{Context, Result};
 use kampr_auth::{AuditLog, Auth, NodeIdentity, Store, Tier};
-use kampr_core::program::ProgramRecords;
+use kampr_core::program::{ProgramRecords, ProgramState};
 use kampr_core::provider::{AgentStatus, PaneInfo};
 use kampr_core::wire::{NodeEntry, PaneEntry};
 use kampr_journal::{FacetFold, Harness, Ledger, Registry as Journals, SessionMarker, SessionRef, Titles};
@@ -1033,13 +1033,18 @@ async fn build_model(
             if let Some(tui) = &tui {
                 entry.agent = Some(kampr_muffit::AGENT.into());
                 entry.agent_status = kampr_muffit::agent_status(tui);
-            } else if info
-                .native
-                .as_ref()
-                .and_then(|n| n.program.as_ref())
-                .and_then(ProgramRecords::fold)
-                .is_none()
+            } else if let Some(native) = info.native.as_ref()
+                && let Some(program) = native.program.as_ref()
+                && let Some(folded) = program.fold()
             {
+                if folded.state == ProgramState::Working && shell_left(program, marker.as_ref()) {
+                    entry.agent_status = if native.unread {
+                        AgentStatus::Done
+                    } else {
+                        AgentStatus::Idle
+                    };
+                }
+            } else {
                 let said = kampr_journal::title_status(info.agent.as_deref(), info.terminal_title.as_deref());
                 entry.agent_status = settled_status(entry.agent_status, marker.as_ref(), said);
             }
@@ -1103,6 +1108,17 @@ fn settled_status(seen: AgentStatus, marker: Option<&SessionMarker>, said: Optio
         Some(status) => status,
         None => seen,
     }
+}
+
+/// Whether Claude has ended its turn and only a shell it started is still up. It reports that as
+/// `working` over `OSC 7501`, on the root and on the shell's own record, and its marker as `shell`,
+/// which a subagent or a `!` command never is (#729). The marker is some milliseconds behind when
+/// the next turn starts, so a root that has just said a bare `working` is believed over it.
+fn shell_left(program: &ProgramRecords, marker: Option<&SessionMarker>) -> bool {
+    marker.and_then(|m| m.status.as_deref()) == Some("shell")
+        && program
+            .get("")
+            .is_some_and(|root| root.state != ProgramState::Working || root.msg.is_some())
 }
 
 /// What the harness says it is doing, mapped onto the herd's five.

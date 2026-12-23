@@ -1152,6 +1152,78 @@ async fn a_harness_reporting_over_osc_7501_is_the_status_and_a_restart_keeps_it(
     );
 }
 
+/// Claude as 2.1.357 ends a turn with a shell of its own still up (#729): each step is what its
+/// marker says and what it reports, in the order they reach the node. The root's `msg` is
+/// "1 shell still running", and the shell is a record of its own.
+fn shell_left_claude(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("claude");
+    let script = r#"#!/bin/sh
+home=$1
+start=$(cut -d' ' -f22 /proc/$$/stat 2>/dev/null || LC_ALL=C TZ=UTC ps -o lstart= -p $$ | sed 's/^ *//; s/ *$//')
+mkdir -p "$home/.claude/sessions"
+says() {
+  printf '{"pid":%s,"sessionId":"78787878-7777-4777-8777-777777777777","cwd":"%s","procStart":"%s","version":"2.1.357","kind":"interactive","entrypoint":"cli","status":"%s"}' $$ "$(pwd -P)" "$start" "$1" > "$home/.claude/sessions/$$.json"
+}
+report() { printf '\033]7501;state=%s\007' "$1"; }
+says idle
+stty -echo
+while read -r step; do
+  case $step in
+    turn) report working:app=claude-code ;;
+    busy) says busy ;;
+    serve) report working:app=claude-code:id=beksjeji6:title=RGV2IHNlcnZlcg== ;;
+    left) report working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n; says shell ;;
+    done) report done:app=claude-code; says shell ;;
+    ask) report blocked:app=claude-code:kind=permission:msg=bGV0IG1l ;;
+  esac
+  printf 'AT-%s\n' "$step"
+done
+"#;
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// The report: a Claude that left a web server up read as working for as long as the server ran, so
+/// the turn it had finished was never news.
+#[tokio::test]
+async fn a_claude_that_ended_its_turn_with_a_shell_still_up_is_done_and_not_working() {
+    let h = Harness::start().await;
+    let home = h.home.as_ref().unwrap().path().to_path_buf();
+    let work = h.work();
+    let claude = shell_left_claude(&work);
+    let mut client = h.client().await;
+    let id = client
+        .create(
+            &[&claude.display().to_string(), &home.display().to_string()],
+            json!({ "cwd": work.display().to_string() }),
+        )
+        .await;
+    client.pane(&id, |p| p["agent"] == "claude").await;
+    client.watch(&id, false).await;
+    for (step, want) in [
+        ("turn", "working"),
+        ("busy", "working"),
+        ("serve", "working"),
+        ("left", "done"),
+        // The marker says `shell` for some milliseconds into the next turn.
+        ("turn", "working"),
+        ("busy", "working"),
+        ("done", "done"),
+        ("ask", "blocked"),
+    ] {
+        client.type_text(&id, &format!("{step}\r")).await;
+        client.shows(&id, &format!("AT-{step}")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        client.pane(&id, |p| p["agent_status"] == want).await;
+    }
+    client.type_text(&id, "done\r").await;
+    client.pane(&id, |p| p["agent_status"] == "done").await;
+    client.type_text(&id, "x").await;
+    client.pane(&id, |p| p["agent_status"] == "idle").await;
+}
+
 /// Keys typed by name reach a program that pushed kitty keyboard flags in the encoding it asked
 /// for, so Esc is no longer the start of an escape and shift+Enter is not Enter (#594).
 #[tokio::test]

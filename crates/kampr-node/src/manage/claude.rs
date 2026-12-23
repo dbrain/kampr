@@ -239,7 +239,7 @@ fn terminal_stops(status: Option<&str>) -> Vec<String> {
         None | Some("idle") => return Vec::new(),
         Some("busy") => "the turn in progress".to_string(),
         Some("waiting") => "the question or permission it is waiting on".to_string(),
-        Some("shell") => "the ! command it is running".to_string(),
+        Some("shell") => "the shell it left running".to_string(),
         Some(other) => format!("what it is doing ({other})"),
     };
     vec![what]

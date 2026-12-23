@@ -137,6 +137,8 @@ pub struct NativePane {
     pub exited: Option<NativeExit>,
     /// What programs say over `OSC 7501` (#600, docs/24), `None` while no record is held.
     pub program: Option<ProgramRecords>,
+    /// Nobody has typed here since the latest of those reports.
+    pub unread: bool,
     /// The container a `docker.shell` session is a shell into (docs/19).
     pub container: Option<String>,
 }

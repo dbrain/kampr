@@ -245,7 +245,13 @@ For a native pane it sits above layer 1: while the channel is up, `state.rs` doe
 marker or the title on it, and `kampr-native` does not run its screen dialog detector or its 1.5 s
 output window. `done` stays until somebody types into the session from a node, the error is shown
 as `idle` (the wire has no error state), and a restarted node rebuilds the last state from the log.
-A session that never negotiated falls back to all of them. A herdr pane cannot have this layer:
+A session that never negotiated falls back to all of them.
+
+One word of the channel is not taken as it stands. A Claude that ended its turn with a background
+shell still up, a web server say, reports `working` until the shell ends (#729). Its marker says
+`shell` then, so the pane is `done`, and `idle` once somebody has typed. A background subagent is
+still work: the marker stays `busy`.
+ A herdr pane cannot have this layer:
 herdr answers DA1 and not 7501 (#611), and the query is asked once, at boot. A native session
 *hosted* in a herdr pane does, because `kampr attach` answers 7501 ahead of herdr's DA1 (#612).
 

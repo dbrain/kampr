@@ -349,6 +349,7 @@ fn a_native_pane_says_so_and_a_herdr_pane_carries_none_of_it() {
                 size_holder: Some("spawn".into()),
                 exited,
                 program: None,
+                unread: false,
                 container: None,
             }),
             ..herdr.clone()

@@ -1034,6 +1034,7 @@ impl Inner {
                     None => None,
                 },
                 program,
+                unread: live.is_some_and(Live::unread),
                 container: spec.container.clone(),
             }),
             modes,

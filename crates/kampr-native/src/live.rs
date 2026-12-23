@@ -408,6 +408,12 @@ impl Live {
         (!records.is_empty()).then(|| records.clone())
     }
 
+    /// Nobody has typed since the latest report.
+    pub fn unread(&self) -> bool {
+        let reports = self.state.lock().unwrap().screen.program_reports();
+        self.activity.lock().unwrap().typed_at_report != Some(reports)
+    }
+
     /// The harness's own report when it makes them (#600), the output window otherwise. Its `done`
     /// is read, as the window's is, once somebody types; it has no error word, so an error is idle.
     pub fn status(&self) -> AgentStatus {
