@@ -404,6 +404,43 @@ class ComposerMirrorTest {
         assertEquals(listOf(PASTE, "!", "\r"), mirror.submit("look /p/notes.txt [Image #1]!", now = 3_010))
     }
 
+    // The report: words already sent stood in the reply box again. A loaded Claude draws them, whole,
+    // part typed or scrolled to their end, for seconds after the send, and none of that is the desk.
+    @Test
+    fun theSentWordsStillDrawnInThePaneAreNotPutBackInTheReplyBox() {
+        val sent = "push the branch\nthen open the pull request"
+        for (read in listOf(sent, "push the bra", "open the pull request")) {
+            val mirror = inStep()
+            mirror.flush(sent, live = true, now = 10)
+            assertEquals(listOf("\r"), mirror.submit(sent, now = 1_000), read)
+            assertNull(mirror.heard(drawn(read), box = "", now = 1_100), read)
+            assertNull(mirror.settled(box = "", now = 3_000), "$read: put back once the quiet was over")
+            assertNull(mirror.heard(drawn("$read "), box = "", now = 5_000), "$read: put back by a later reading")
+            assertNull(mirror.heard(drawn(""), box = "", now = 6_000), read)
+            assertEquals(read, mirror.heard(drawn(read), box = "", now = 9_000), "$read: typed at the desk after the box emptied")
+        }
+    }
+
+    // Sent before a reading of it was ever taken up, the emptied box is the same reading as the one
+    // before the words, and the one between them was still waiting out the quiet.
+    @Test
+    fun aQuickSendWhoseBoxIsSeenToEmptyIsNotPutBack() {
+        val mirror = inStep()
+        mirror.submit("yes", now = 10)
+        assertNull(mirror.heard(drawn("yes"), box = "", now = 100))
+        assertNull(mirror.heard(drawn(""), box = "", now = 400))
+        assertNull(mirror.settled(box = "", now = 2_000), "the sent words came back")
+    }
+
+    @Test
+    fun sentWordsThePaneNeverLetGoOfAreShownAgain() {
+        val mirror = inStep()
+        mirror.flush("push", live = true, now = 10)
+        mirror.submit("push", now = 1_000)
+        assertNull(mirror.heard(drawn("push"), box = "", now = 1_100))
+        assertEquals("push", mirror.settled(box = "", now = 17_000))
+    }
+
     // Codex numbers from 1 again once its line holds no picture (#620), so a token the pane's own
     // keyboard pasted after the line was sent or cleared is not the file this box placed before.
     @Test

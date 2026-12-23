@@ -41,6 +41,11 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
     private val passed = ArrayDeque<String>()
     private var passedAt = 0L
 
+    // What the last send submitted, until the pane's box is seen without it. Claude under load draws
+    // the words for seconds after their Enter, and taken for the desk they stood in the box again.
+    private var sent: String? = null
+    private var sentAt = 0L
+
     // A desk line held back until the box's own keys have come back: the only time there is
     // anything for the box to look at again.
     val waiting: Boolean get() = unheard != null
@@ -82,11 +87,23 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
         // The node publishes a box gone only after it stayed gone (GONE_AFTER) and publishes it
         // again when it is drawn, so a reading waiting on the quiet is of a box no longer there:
         // the send's line before its Enter landed, which taken up put the sent words back.
-        if (desk == null) unheard = null
-        if (desk == null || desk.keys == null || desk == taken) return null
+        if (desk == null) {
+            unheard = null
+            sent = null
+        }
+        if (desk == null || desk.keys == null) return null
+        if (desk.text.isBlank()) sent = null
+        if (desk == taken) {
+            unheard = null
+            return null
+        }
         val held = line
         if (now - passedAt > STALE_AFTER || (held != null && sameWords(held, desk.text))) passed.clear()
         if (passed.any { sameWords(it, desk.text) }) {
+            unheard = desk
+            return null
+        }
+        if (stillLeaving(desk.text, now)) {
             unheard = desk
             return null
         }
@@ -177,6 +194,8 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
             }
         }
         out += SUBMIT
+        sent = box
+        sentAt = now
         returning.clear()
         line = ""
         caret = 0
@@ -203,6 +222,15 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
     // a picture draws a token: the next new one the pane's line shows is that file.
     fun placed(text: String) {
         if (text.startsWith(BRACKETED_PASTE)) placing += text
+    }
+
+    private fun stillLeaving(read: String, now: Long): Boolean {
+        val words = sent ?: return false
+        val leaving = now - sentAt <= STALE_AFTER + arriving(words) &&
+            read.isNotBlank() &&
+            (solid(words).startsWith(solid(read)) || scrolled(words, read))
+        if (!leaving) sent = null
+        return leaving
     }
 
     private fun typedOver(before: String, now: Long) {
@@ -286,7 +314,9 @@ class ComposerMirror(clock: TimeSource = TimeSource.Monotonic) {
 
     // A harness draws nothing for the space it wrapped at, and some cut a word across rows, so
     // only what is not space says whether two readings hold the same words.
-    private fun sameWords(a: String, b: String): Boolean = a.filterNot { it.isWhitespace() } == b.filterNot { it.isWhitespace() }
+    private fun sameWords(a: String, b: String): Boolean = solid(a) == solid(b)
+
+    private fun solid(text: String): String = text.filterNot { it.isWhitespace() }
 
     // The pane's caret, read off a reading spaced differently from `held`: after as many
     // characters that are not space, and as many spaces after them as both have.
