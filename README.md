@@ -16,7 +16,11 @@ running at your desk.
 - **A live terminal, not a text mirror.** Kampr streams Herdr's own rendered frames and
   reconstructs the grid exactly — truecolour, cursor, hyperlinks and all.
 - **A conversation view for agents.** Claude, Codex and Antigravity transcripts render as real markdown, so a
-  table is a table. This is the default view for agent panes.
+  table is a table. This is the default view for agent panes. The reply box writes markdown too: return in a
+  list or a quote carries it on.
+- **Files and diffs from the machine itself.** Browse a machine's files, a repository's changes and its
+  commits. A diff shows line numbers, syntax colours and the words that changed, in one column or two;
+  each device remembers which.
 - **A terminal font per device.** Settings → Appearance picks JetBrains Mono (the default) or Hack; the
   open terminals change under you.
 - **A code font per device.** The same screen picks the face code is set in across conversations: the
