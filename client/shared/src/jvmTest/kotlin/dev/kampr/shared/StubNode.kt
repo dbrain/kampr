@@ -3,6 +3,7 @@ package dev.kampr.shared
 import kotlinx.coroutines.delay
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.BindException
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
@@ -39,7 +40,7 @@ internal class StubNode(@Volatile var greeting: String = HELLO) {
         private set
 
     fun start() {
-        val socket = if (port == 0) unclaimed() else ServerSocket(port)
+        val socket = if (port == 0) unclaimed() else reclaimed()
         port = socket.localPort
         server = socket
         thread(isDaemon = true) {
@@ -49,6 +50,18 @@ internal class StubNode(@Volatile var greeting: String = HELLO) {
                 thread(isDaemon = true) { serve(client) }
             }
         }
+    }
+
+    // A closed listener keeps its port until the thread that was in `accept` has let go of it.
+    private fun reclaimed(): ServerSocket {
+        repeat(100) {
+            try {
+                return ServerSocket(port)
+            } catch (_: BindException) {
+                Thread.sleep(50)
+            }
+        }
+        return ServerSocket(port)
     }
 
     private fun unclaimed(): ServerSocket {
