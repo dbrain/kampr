@@ -86,8 +86,9 @@ keystroke and a status line, and this client has neither.
 **3. Colour: the emulator keeps its own 16 slots.** `Default` and `Indexed(0..=15)` pass through as
 ordinary SGR so the operator's terminal skins them; `Rgb` and `Indexed(16..=255)` pass verbatim.
 ADR 0009's concern — absolute values staying absolute — is preserved, while the thing the operator
-already themed stays theirs. Kampr's own chrome uses the Phosphor tokens so the three clients agree
-where it matters.
+already themed stays theirs. Kampr's own chrome uses the app's theme tokens, Phosphor unless another
+is picked, so the three clients agree where it matters; picking `terminal` gives the chrome the
+emulator's slots too, and a pane takes the theme's skin only when asked to.
 
 ## Consequences
 

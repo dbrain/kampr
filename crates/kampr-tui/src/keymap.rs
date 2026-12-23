@@ -128,6 +128,12 @@ pub enum Action {
     /// The sidebar narrowed to the navigator's machine until the focus is cleared (docs/30 §2).
     FocusMachine,
     ClearFocus,
+    /// The next pane waiting on the operator, and the machine before or after this one. Their
+    /// prefix keys, and those of the two boxes below, are unbound in #289's table.
+    NeedsYou,
+    StepMachine(i8),
+    Themes,
+    Layouts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

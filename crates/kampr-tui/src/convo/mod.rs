@@ -295,6 +295,7 @@ struct Laid {
     /// A read-only device is never offered a path out of a tool call — the node answers one
     /// `403` — so the affordance is laid against the **live** role and re-laid when it moves.
     writes: bool,
+    theme: Theme,
     pieces: Vec<Piece>,
 }
 
@@ -1160,11 +1161,9 @@ fn fill(buf: &mut Buffer, x: u16, y: u16, width: u16, bg: Color) {
 
 impl Transcript {
     fn lay(&mut self, width: u16, theme: &Theme, writes: bool, launch_keys: Option<&str>) {
-        if self
-            .laid
-            .as_ref()
-            .is_some_and(|l| l.width == width && l.revision == self.revision && l.writes == writes)
-        {
+        if self.laid.as_ref().is_some_and(|l| {
+            l.width == width && l.revision == self.revision && l.writes == writes && l.theme == *theme
+        }) {
             return;
         }
         let mut pieces = Vec::new();
@@ -1203,6 +1202,7 @@ impl Transcript {
             revision: self.revision,
             heads,
             writes,
+            theme: *theme,
             pieces,
         });
         // A reader who has scrolled back keeps the line they are on, whatever landed either side.

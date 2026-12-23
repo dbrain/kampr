@@ -8,6 +8,7 @@
 use crate::keymap::Dir;
 use kampr_core::tile::{Cut, Split};
 use ratatui::layout::Rect;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 const WHOLE: u32 = kampr_core::tile::WHOLE as u32;
@@ -15,7 +16,8 @@ const WHOLE: u32 = kampr_core::tile::WHOLE as u32;
 const LEAST: u16 = 100;
 const MOST: u16 = 900;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Arrange {
     /// One full, two side by side, one beside two stacked, then two by two.
     #[default]
@@ -94,6 +96,9 @@ pub struct Divider {
     given: u16,
 }
 
+/// One divider the operator moved: which split, the share its keeper gave it, and theirs.
+pub type Size = (u64, u16, u16);
+
 #[derive(Debug, Default)]
 pub struct Tiles {
     pub boxes: Vec<Rect>,
@@ -114,6 +119,28 @@ pub struct Tiling {
 }
 
 impl Tiling {
+    pub fn sizes(&self, shape: &Shape) -> Vec<Size> {
+        let key = self.key(shape);
+        let mut sizes: Vec<Size> = self
+            .ratios
+            .iter()
+            .filter(|(split, _)| split.shape == key)
+            .map(|(split, (given, mine))| (split.at, *given, *mine))
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    }
+
+    pub fn resized(&mut self, shape: &Shape, sizes: &[Size]) {
+        let shape = self.key(shape);
+        self.ratios.retain(|split, _| split.shape != shape);
+        self.ratios.extend(
+            sizes
+                .iter()
+                .map(|(at, given, mine)| (SplitId { shape, at: *at }, (*given, clamp(*mine as i32)))),
+        );
+    }
+
     /// Whether `area` is too small for the shape as its keeper lays it out. The operator's own
     /// ratios are left out: a divider dragged to make one box tiny is a choice, not a small screen.
     pub fn cramped(&self, area: Rect, shape: &Shape, least: (u16, u16)) -> bool {

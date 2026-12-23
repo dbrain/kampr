@@ -1,3 +1,4 @@
+use crate::layouts::Layout;
 use crate::sidebar::{Hosts, Order};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -24,7 +25,17 @@ pub struct Prefs {
     /// The focus held on each herd, by its origin, until it is cleared.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub focus: BTreeMap<String, Vec<String>>,
+    /// A name of [`crate::theme::THEMES`].
+    pub theme: Option<String>,
+    /// Whether that theme's own colours are a pane's sixteen slots too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skin: bool,
     pub hosts: Hosts,
+    /// The mosaics kept by name on each herd, and the one each was left showing.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub layouts: BTreeMap<String, Vec<Layout>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mosaic: BTreeMap<String, Layout>,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
     #[serde(skip)]
@@ -46,7 +57,9 @@ pub struct Prefs {
     settled: toml::Table,
 }
 
-const OWN: [&str; 6] = ["order", "sidebar", "recent", "hosts", "filters", "focus"];
+const OWN: [&str; 10] = [
+    "order", "sidebar", "recent", "hosts", "filters", "focus", "theme", "skin", "layouts", "mosaic",
+];
 
 impl Prefs {
     pub fn path(config_dir: &Path) -> PathBuf {
@@ -72,6 +85,10 @@ impl Prefs {
         prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
         prefs.filters = prefs.field(&mut table, "filters").unwrap_or_default();
         prefs.focus = prefs.field(&mut table, "focus").unwrap_or_default();
+        prefs.theme = prefs.field(&mut table, "theme");
+        prefs.skin = prefs.field(&mut table, "skin").unwrap_or_default();
+        prefs.layouts = prefs.field(&mut table, "layouts").unwrap_or_default();
+        prefs.mosaic = prefs.field(&mut table, "mosaic").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.keys = table.remove("keys");
@@ -132,6 +149,19 @@ impl Prefs {
         crate::replace::whole(&path, &file.to_string())?;
         self.settled = now;
         Ok(())
+    }
+
+    /// The layouts as another client open on this desk may have left them since.
+    pub fn reread_layouts(&mut self, config_dir: &Path) {
+        let mut now = Self::load(config_dir);
+        if self.unread.contains(&"layouts") || !now.unread.is_empty() {
+            return;
+        }
+        self.layouts = now.layouts;
+        match now.settled.remove("layouts") {
+            Some(settled) => self.settled.insert("layouts".into(), settled),
+            None => self.settled.remove("layouts"),
+        };
     }
 
     pub fn recent(&self, origin: &str) -> &[String] {
