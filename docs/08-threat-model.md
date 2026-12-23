@@ -141,7 +141,9 @@ Defended by:
   scheme is offered for Copy and nothing else. This is why link handling looks over-cautious: it is
   over-cautious on purpose.
 - **A conversation link opens on tap.** A markdown link in the conversation view opens on a single
-  tap, but only for the same three schemes; anything else keeps its styling and opens nothing. The residual is phishing:
+  tap, but only for the same three schemes; one with no scheme is a path, which opens Kampr's own file
+  viewer or scrolls to a heading and never leaves the app, and any other scheme keeps its styling and
+  opens nothing. The same holds in a markdown file being read. The residual is phishing:
   link text the agent chose over a URL it chose, one tap from a browser.
 - **The conversation view passes markdown through to the client renderer** rather than to a DOM.
 

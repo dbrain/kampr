@@ -47,13 +47,13 @@ fun rememberCopying(text: String): Copying {
 }
 
 @Composable
-fun CopyButton(text: String, lang: String? = null) {
+fun CopyButton(text: String, what: String) {
     val tokens = Kampr.tokens
     val copying = rememberCopying(text)
     Row(
         Modifier
             .touchable(LANDSCAPE_TOUCH)
-            .action(if (copying.copied) "Copied" else "Copy the ${lang ?: "code"} block", copying.copy),
+            .action(if (copying.copied) "Copied" else "Copy the $what", copying.copy),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {

@@ -305,6 +305,8 @@ class AppState(
     var sidebarCollapsed: Boolean by mutableStateOf(prefs.get(KEY_RAIL) == "1")
         private set
 
+    val reading = ReadingWidth(prefs)
+
     var confirmRisky: Boolean by mutableStateOf(prefs.get(KEY_CONFIRM) == "1")
         private set
 

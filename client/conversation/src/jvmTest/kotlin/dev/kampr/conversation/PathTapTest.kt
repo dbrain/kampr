@@ -36,7 +36,7 @@ import kotlin.test.assertNull
 private const val PANE = "01JNODE/w1:p1"
 
 @OptIn(ExperimentalTestApi::class)
-private fun aLink() = SemanticsMatcher("a link inside prose") { node ->
+internal fun aLink() = SemanticsMatcher("a link inside prose") { node ->
     node.config.contains(SemanticsActions.OnClick) &&
         node.config.getOrNull(SemanticsProperties.Text) == null &&
         node.config.getOrNull(SemanticsProperties.ContentDescription) == null

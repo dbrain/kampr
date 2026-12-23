@@ -13,6 +13,12 @@ import dev.kampr.shared.model.nearer
 // handler is the one thing that has to tell them apart.
 private const val PATH_SCHEME = "kampr-path:"
 
+private const val HEADING_SCHEME = "kampr-heading:"
+
+private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+private val LINE_SUFFIX = Regex("(:\\d+)+$")
+
 private const val SENTENCE_TAIL = ".,;:!?)'\""
 
 // Neither a path nor `asPath` will hold a control character, so the directories a relative path
@@ -29,6 +35,37 @@ fun tapOfLink(uri: String): PathTap? {
     val path = fields.first().ifEmpty { return null }
     return PathTap(path, fields.drop(1))
 }
+
+fun headingOfLink(uri: String): String? = if (uri.startsWith(HEADING_SCHEME)) uri.removePrefix(HEADING_SCHEME) else null
+
+// What `#the-last-part` names, as the forges that host markdown spell it.
+fun headingSlug(text: String): String = text.trim().lowercase().filter { it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_' }.replace(' ', '-')
+
+// The target of a written link that is a file or a section of this one. The brackets around it say it
+// is a link, so unlike a path in prose it needs no shape of one: only a scheme makes it something else.
+internal fun linkedFile(target: String, near: List<String>): String? {
+    val whole = percentDecoded(target)
+    if (whole.any { it.code < 0x20 } || whole.startsWith("//")) return null
+    val path = whole.substringBefore('#').substringBefore('?').replace(LINE_SUFFIX, "")
+    if (SCHEME.containsMatchIn(path)) return null
+    if (path.isNotEmpty()) return pathLink(path, near)
+    return whole.substringAfter('#', "").ifEmpty { null }?.let { HEADING_SCHEME + it.lowercase() }
+}
+
+private fun percentDecoded(text: String): String {
+    if ('%' !in text) return text
+    val bytes = text.encodeToByteArray()
+    val out = ArrayList<Byte>(bytes.size)
+    var at = 0
+    while (at < bytes.size) {
+        val code = if (bytes[at] == '%'.code.toByte() && at + 2 < bytes.size) hexAt(bytes, at + 1) else null
+        out += code ?: bytes[at]
+        at += if (code == null) 1 else 3
+    }
+    return out.toByteArray().decodeToString()
+}
+
+private fun hexAt(bytes: ByteArray, at: Int): Byte? = bytes.decodeToString(at, at + 2).takeIf { pair -> pair.all { it.isLetterOrDigit() } }?.toIntOrNull(16)?.toByte()
 
 private fun startsWord(src: CharSequence, at: Int): Boolean = at == 0 || src[at - 1].isWhitespace() || src[at - 1] in "([\"'"
 

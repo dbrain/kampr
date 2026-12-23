@@ -142,8 +142,9 @@ private class Inline(
         if (close + 1 >= src.length || src[close + 1] != '(') return false
         val end = matching(close + 1, '(', ')') ?: return false
         val label = src.substring(at + 1, close)
-        val target = src.substring(close + 2, end).substringBefore(' ')
-        val url = safeUrl(target)
+        val written = src.substring(close + 2, end).trim()
+        val target = if (written.startsWith('<')) written.drop(1).substringBefore('>') else written.substringBefore(' ')
+        val url = safeUrl(target) ?: linkedFile(target, near)
         val start = out.length
         Inline(label, styles, out, linkify = false).run()
         out.addStyle(styles.link, start, out.length)

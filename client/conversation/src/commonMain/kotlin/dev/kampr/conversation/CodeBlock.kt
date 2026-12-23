@@ -52,7 +52,7 @@ fun CodeCard(lang: String?, code: String, query: String, modifier: Modifier = Mo
                 KText(lang ?: "text", tokens.type.meta, tokens.color.mute)
                 // A caption is chrome: dragging across the card must copy the code, not the word
                 // sitting above it offering to copy the code.
-                DisableSelection { CopyButton(code, lang) }
+                DisableSelection { CopyButton(code, "${lang ?: "code"} block") }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.rule))
             val style = tokens.code(tokens.type.caption).copy(fontWeight = FontWeight.W400, color = palette.plain)

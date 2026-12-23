@@ -77,7 +77,8 @@ private fun MarkdownBlock(block: MdBlock, query: String, near: List<String>) {
                 inlineMarkdown(block.text, inline, near).markMatches(query, palette.match)
             }
             val style = headingStyle(block.level, tokens.type.body.copy(color = tokens.color.text))
-            BasicText(text.glyphFallback(style), Modifier.padding(top = 4.dp), style = style)
+            val target = LocalHeadings.current?.heading(text.text) ?: Modifier
+            BasicText(text.glyphFallback(style), target.padding(top = 4.dp), style = style)
         }
 
         is MdBlock.Fence -> CodeCard(block.lang, block.code, query, near = near)

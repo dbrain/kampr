@@ -2,6 +2,7 @@ package dev.kampr.conversation.md
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -30,6 +33,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.ConversationPalette
+import dev.kampr.conversation.CopyButton
 import dev.kampr.conversation.markMatches
 import dev.kampr.conversation.rememberConversationPalette
 import dev.kampr.conversation.rememberInlineStyles
@@ -68,6 +72,7 @@ fun MarkdownTable(table: MdBlock.Table, query: String, modifier: Modifier = Modi
     val body = remember(table, inline, query, palette, near) {
         table.rows.map { row -> row.map { inlineMarkdown(it, inline, near).markMatches(query, palette.match) } }
     }
+    val copied = remember(table, inline) { tableText(table) { inlineMarkdown(it, inline).text } }
     // Measured as drawn: a glyph borrowed from another face is not the width it has in this one.
     val drawnHead = head.map { it.glyphFallback(headStyle) }
     val drawnBody = body.map { row -> row.map { it.glyphFallback(cellStyle) } }
@@ -94,13 +99,15 @@ fun MarkdownTable(table: MdBlock.Table, query: String, modifier: Modifier = Modi
                     }
                 }
             }
-            // The overflow is invisible until you try to scroll, so the table says there is more.
-            if (widths.sum() > available) {
-                BasicText(
-                    text = "swipe the table →",
-                    modifier = Modifier.padding(top = 5.dp),
-                    style = tokens.type.micro.copy(color = tokens.color.mute),
-                )
+            DisableSelection {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    // The overflow is invisible until you try to scroll, so the table says there is more.
+                    BasicText(
+                        text = if (widths.sum() > available) "swipe the table →" else "",
+                        style = tokens.type.micro.copy(color = tokens.color.mute),
+                    )
+                    CopyButton(copied, "table")
+                }
             }
         }
     }

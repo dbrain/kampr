@@ -24,6 +24,7 @@ import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Turn
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private const val QUOTED =
     "Herdr's `truncated` means there was more than you asked for.\nA short read can be truncated too."
@@ -88,8 +89,54 @@ private fun Screen(board: HeldClipboard, pane: PaneState) {
     }
 }
 
+private const val TABLE = """Here:
+
+| crate | what it **does** | tests |
+|:--|---|--:|
+| `core` | [wire](https://kampr.dev) ✅ | 203 |
+| tui | 日本 | 9 |
+"""
+
+private const val LONG_CELL = "the pane reads the outer box rather than the layout rect because the column it keeps back belongs to the scrollbar and not to the text"
+
 @OptIn(ExperimentalTestApi::class)
 class CopyTest {
+    private fun copiedTable(markdown: String): String? {
+        val board = HeldClipboard()
+        runComposeUiTest {
+            setContent { Screen(board, paneOf(ASKING, saying("a-1", markdown))) }
+            onNodeWithContentDescription("Copy the table").performClick()
+            waitForIdle()
+            onNodeWithContentDescription("Copied").assertIsDisplayed()
+        }
+        return board.held
+    }
+
+    // A chat app draws no markdown table and its prose face lines nothing up, so what is pasted is
+    // a code block already padded, with the words as they were read.
+    @Test
+    fun a_table_is_copied_as_a_code_block_that_keeps_its_columns() {
+        val expected = """
+            ```
+            | crate | what it does | tests |
+            |-------|--------------|-------|
+            | core  | wire ✅      |   203 |
+            | tui   | 日本         |     9 |
+            ```
+        """.trimIndent()
+        assertEquals(expected, copiedTable(TABLE))
+    }
+
+    @Test
+    fun a_table_too_wide_for_a_chat_wraps_inside_its_cells_and_rules_off_its_rows() {
+        val copied = copiedTable("| theme | what |\n|---|---|\n| soft | $LONG_CELL |\n| hard | short |").orEmpty()
+        val lines = copied.lines().drop(1).dropLast(1)
+        assertEquals(1, lines.map { it.length }.distinct().size, copied)
+        assertTrue(lines.first().length <= 90, copied)
+        assertEquals(LONG_CELL, lines.drop(2).takeWhile { !it.startsWith("|-") }.joinToString(" ") { it.split('|')[2].trim() })
+        assertEquals(2, lines.count { it.startsWith("|-") }, copied)
+    }
+
     // A quote is the one block a reader wants out of the transcript verbatim and cannot select
     // cleanly on a phone. What comes off the button is what was quoted: no `> ` down the left, and
     // the line breaks the writer wrote rather than the ones the paragraph was laid out with.

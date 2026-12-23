@@ -1,10 +1,13 @@
 package dev.kampr.conversation.files
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -18,19 +21,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.kampr.conversation.PathLinks
+import dev.kampr.conversation.md.HeadingLinks
+import dev.kampr.conversation.md.Headings
 import dev.kampr.conversation.md.Markdown
 import dev.kampr.conversation.syntax.langOf
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.LocalReadingWidth
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.Segmented
 import dev.kampr.shared.ui.announce
 import kotlinx.coroutines.launch
+
+// About eighty characters of body text.
+private val COLUMN = 680.dp
 
 private sealed interface Changes {
     data object Asking : Changes
@@ -73,7 +85,7 @@ fun TextFile(anchor: String, name: String, path: String?, stream: TextStream, mo
             }
         }
         if (tab == 0 || path == null) {
-            Contents(name, stream, Modifier.weight(1f))
+            Contents(anchor, name, path, stream, Modifier.weight(1f))
         } else {
             when (val c = changes) {
                 Changes.Asking -> Skeleton(SkeletonShape.Lines, "the changes")
@@ -96,7 +108,7 @@ private fun Note(words: String, tint: Color) {
 // A file with a reading other than its source lines — markdown laid out, a spreadsheet as a table —
 // opens on that reading, and the source is a press away.
 @Composable
-private fun Contents(name: String, stream: TextStream, modifier: Modifier) {
+private fun Contents(anchor: String, name: String, path: String?, stream: TextStream, modifier: Modifier) {
     val markdown = isMarkdown(name)
     val delimiter = remember(name, stream) { csvDelimiter(name, stream.lines.lines.firstOrNull().orEmpty()) }
     val json = isJson(name)
@@ -115,23 +127,35 @@ private fun Contents(name: String, stream: TextStream, modifier: Modifier) {
         }
         if (reading != null) {
             DisableSelection {
-                Segmented(
-                    listOf(reading, "Source"),
-                    if (rendered) 0 else 1,
-                    { rendered = it == 0 },
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
-                    what = "view",
-                    compact = true,
-                )
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
+                    val roomy = maxWidth > COLUMN
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Segmented(
+                            listOf(reading, "Source"),
+                            if (rendered) 0 else 1,
+                            { rendered = it == 0 },
+                            Modifier.weight(1f),
+                            what = "view",
+                            compact = true,
+                        )
+                        if (markdown && rendered && roomy) WidthChoice()
+                    }
+                }
             }
         }
         when {
             !rendered -> NumberedLines(stream, langOf(name), Modifier.weight(1f))
             delimiter != null -> CsvTable(stream, delimiter, Modifier.weight(1f))
             json -> Formatted(stream, Modifier.weight(1f))
-            else -> Rendered(stream, Modifier.weight(1f))
+            else -> PathLinks(anchor, path?.substringBeforeLast('/')?.ifEmpty { "/" }) { Rendered(stream, Modifier.weight(1f)) }
         }
     }
+}
+
+@Composable
+private fun WidthChoice() {
+    val width = LocalReadingWidth.current
+    Segmented(listOf("Narrow", "Full"), if (width.full) 1 else 0, { width.fill(it == 1) }, what = "width", compact = true)
 }
 
 // Markdown is laid out whole, so it is rendered from what has been read and the rest is a press
@@ -140,16 +164,23 @@ private fun Contents(name: String, stream: TextStream, modifier: Modifier) {
 private fun Rendered(stream: TextStream, modifier: Modifier) {
     val safe = LocalSafeArea.current
     val text = remember(stream.version) { stream.lines.text() }
+    val scroll = rememberScrollState()
+    val headings = remember(scroll) { Headings(scroll) }
+    val most = if (LocalReadingWidth.current.full) Dp.Unspecified else COLUMN
     SelectionContainer(modifier) {
+        // The whole width scrolls, margins and all, and only what is read in it is held to a column.
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
+                .then(headings.page())
                 .padding(start = 12.dp + safe.left, end = 12.dp + safe.right, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Markdown(text, "")
-            ReadOn(stream)
+            Column(Modifier.widthIn(max = most).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeadingLinks(headings) { Markdown(text, "") }
+                ReadOn(stream)
+            }
         }
     }
 }
