@@ -39,6 +39,7 @@ pub mod resume;
 pub mod route;
 pub mod sidebar;
 pub mod switcher;
+pub mod syntax;
 pub mod theme;
 
 use app::{App, Options};
