@@ -2806,6 +2806,7 @@ dependencies = [
  "kampr-mesh",
  "kampr-node",
  "kampr-term",
+ "kampr-testkit",
  "reqwest",
  "serde",
  "serde_json",
@@ -3158,6 +3159,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -90,6 +90,7 @@ async fn agent_named(f: &Fixture, name: &str) -> kampr_client::Session {
     kampr_client::Session {
         origin: f.herd.c.h.origin.clone(),
         token: f.herd.c.h.token_named(Role::Agent, name).await,
+        gate: None,
         via: kampr_client::Via::Profile { name: "agent".into() },
     }
 }
@@ -401,6 +402,7 @@ async fn an_allowed_agent_is_enrolled_as_an_agent_device_and_remembered() {
     let operator = kampr_client::Session {
         origin: h.origin.clone(),
         token: h.token(Role::Full).await,
+        gate: None,
         via: kampr_client::Via::Profile { name: "hub".into() },
     };
     let config = tempfile::tempdir().unwrap();

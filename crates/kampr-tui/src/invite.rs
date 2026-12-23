@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 /// A code for another device, minted by the herd this client is signed in to — the app's "Pair a
 /// device", from a keyboard. Asked for over an authenticated request, so it works as handed back.
 pub struct Invite {
-    origin: String,
+    address: String,
     state: State,
 }
 
@@ -29,7 +29,7 @@ pub enum Done {
 impl Invite {
     pub fn mint(session: &Session) -> Self {
         let (done, minting) = oneshot::channel();
-        let origin = session.origin.trim_end_matches('/').to_string();
+        let address = session.address().link();
         let session = session.clone();
         tokio::spawn(async move {
             let _ = done.send(
@@ -39,17 +39,22 @@ impl Invite {
             );
         });
         Self {
-            origin,
+            address,
             state: State::Minting(minting),
         }
     }
 
-    /// `y` copies the code; anything else puts it away.
+    /// `y` copies the code and `c` the whole command; anything else puts it away.
     pub fn key(&mut self, key: KeyEvent) -> Done {
         match (&self.state, key.code) {
             (State::Ready { code, .. }, KeyCode::Char('y')) => Done::Copy(code.clone()),
+            (State::Ready { code, .. }, KeyCode::Char('c')) => Done::Copy(self.command(code)),
             _ => Done::Closed,
         }
+    }
+
+    fn command(&self, code: &str) -> String {
+        format!("kampr connect {} --code {code}", self.address)
     }
 
     fn settle(&mut self) {
@@ -89,10 +94,7 @@ impl Invite {
                     ]),
                     Line::from(""),
                     Line::from(Span::styled(" on the other machine:", mute)),
-                    Line::from(Span::styled(
-                        format!("   kampr connect {} --code {code}", self.origin),
-                        text,
-                    )),
+                    Line::from(Span::styled(format!("   {}", self.command(code)), text)),
                     Line::from(Span::styled(
                         " or in the app or a browser, type it where it asks for a code",
                         mute,
@@ -100,7 +102,8 @@ impl Invite {
                 ]
             }
         };
-        let width = area.width.saturating_sub(4).min(76);
+        let widest = lines.iter().map(Line::width).max().unwrap_or_default() as u16;
+        let width = area.width.saturating_sub(4).min(widest.saturating_add(3).max(76));
         let height = (lines.len() as u16 + 2).min(area.height);
         if width < 24 || height < 3 {
             return;
@@ -121,7 +124,10 @@ impl Invite {
                         " pair a device ",
                         Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
                     ))
-                    .title_bottom(Span::styled(" y copy · esc ", Style::default().fg(t.mute))),
+                    .title_bottom(Span::styled(
+                        " y copy code · c copy command · esc ",
+                        Style::default().fg(t.mute),
+                    )),
             )
             .style(Style::default().bg(t.surface))
             .render(popup, buf);

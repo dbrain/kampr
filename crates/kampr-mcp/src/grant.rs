@@ -42,6 +42,11 @@ pub(crate) async fn link(
         .context("this machine has no herd to reach")?
         .session;
     if let Some(saved) = saved(config_dir, &operator.origin)? {
+        // The operator's address is the current one: a gate rotated since the grant was saved.
+        let saved = AgentGrant {
+            gate: operator.gate.clone(),
+            ..saved
+        };
         match Link::open(session(&saved), saved.name.clone(), Some(asking.session.clone())).await {
             Ok(link) => return Ok(link),
             Err(e) if e.is::<Refused>() => forget(config_dir)?,
@@ -64,7 +69,7 @@ pub async fn enrol(
     let minted = kampr_client::mint(operator, Role::Agent)
         .await
         .context("asking the herd for an agent pairing")?;
-    let redeemed = kampr_client::redeem(&operator.origin, &minted.code, name)
+    let redeemed = kampr_client::redeem(&operator.address(), &minted.code, name)
         .await
         .context("redeeming the agent pairing")?;
     kampr_client::set_grant_mode(operator, &redeemed.device, mode)
@@ -75,6 +80,7 @@ pub async fn enrol(
         origin: operator.origin.clone(),
         token,
         name: name.to_string(),
+        gate: operator.gate.clone(),
     };
     let mut config = ClientConfig::load(config_dir)?;
     config.agent = Some(grant.clone());
@@ -146,6 +152,7 @@ fn session(grant: &AgentGrant) -> Session {
     Session {
         origin: grant.origin.clone(),
         token: grant.token.clone(),
+        gate: grant.gate.clone(),
         via: Via::Profile {
             name: grant.name.clone(),
         },

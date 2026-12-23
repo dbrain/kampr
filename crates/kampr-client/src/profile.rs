@@ -26,12 +26,17 @@ pub struct AgentGrant {
     pub token: String,
     /// The device's name, which is what every run it starts is labelled with.
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
     pub origin: String,
     pub token: String,
+    /// The secret of the `kampr gate` in front of this herd.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

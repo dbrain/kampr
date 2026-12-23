@@ -1,12 +1,14 @@
 use crate::field::Field;
 use crossterm::event::{KeyCode, KeyEvent};
-use kampr_client::{ClientConfig, HubOffer, Session, Via};
+use kampr_client::{Address, ClientConfig, DialError, HubOffer, Session};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+const DIAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The code prompt for pairing with this machine's hub, and the pair request it sends.
 ///
@@ -64,9 +66,13 @@ impl Pairing {
             KeyCode::Esc => self.code = None,
             KeyCode::Char(' ') => {}
             KeyCode::Enter if !code.is_empty() => {
-                let code = code.text().to_string();
+                let typed = code.text().to_string();
+                let read = Address::parse(&typed);
                 self.sending = true;
-                self.send(code);
+                match read.gate.is_some() {
+                    true => self.unlock(read),
+                    false => self.send(typed),
+                }
             }
             _ => {
                 code.key(key);
@@ -80,6 +86,17 @@ impl Pairing {
         let done = self.done.clone();
         tokio::spawn(async move {
             let _ = done.send(pair(&hub, &code).await);
+        });
+    }
+
+    /// An unlock link where a code was asked for: the hub's address with its gate's secret, which is
+    /// all that was missing where this device is still known.
+    fn unlock(&mut self, address: Address) {
+        self.hub.address = address;
+        let hub = self.hub.clone();
+        let done = self.done.clone();
+        tokio::spawn(async move {
+            let _ = done.send(unlocked(&hub).await);
         });
     }
 
@@ -126,7 +143,7 @@ impl Pairing {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!(" code from `kampr pair` on {hub}, or any signed-in kampr: "),
+                format!(" code from `kampr pair` on {hub}, or any signed-in kampr; an unlock link where it is gated: "),
                 Style::default().fg(t.dim).bg(t.accent_soft),
             ),
             Span::styled(
@@ -143,8 +160,29 @@ impl Pairing {
     }
 }
 
+async fn unlocked(hub: &HubOffer) -> Result<Session, String> {
+    let mut config = ClientConfig::load(&hub.config_dir).map_err(|e| e.to_string())?;
+    let known = config
+        .profiles
+        .iter_mut()
+        .find(|(_, saved)| saved.origin.trim_end_matches('/') == hub.address.origin);
+    let Some((name, profile)) = known else {
+        return Err(format!("{} is unlocked · now the pairing code", hub.name));
+    };
+    profile.gate.clone_from(&hub.address.gate);
+    let session = Session::saved(name, profile);
+    kampr_client::dial::connect(&session.address(), &session.token, None, DIAL)
+        .await
+        .map_err(|e| match e {
+            DialError::Refused(_) => format!("{} is unlocked · now the pairing code", hub.name),
+            e => e.to_string(),
+        })?;
+    config.save(&hub.config_dir).map_err(|e| e.to_string())?;
+    Ok(session)
+}
+
 async fn pair(hub: &HubOffer, code: &str) -> Result<Session, String> {
-    let paired = kampr_client::pair(&hub.config_dir, &hub.origin, code, Some(&hub.name), None)
+    let paired = kampr_client::pair(&hub.config_dir, &hub.address, code, Some(&hub.name), None)
         .await
         .map_err(|e| e.to_string())?;
     let config = ClientConfig::load(&hub.config_dir).map_err(|e| e.to_string())?;
@@ -152,9 +190,5 @@ async fn pair(hub: &HubOffer, code: &str) -> Result<Session, String> {
         .profiles
         .get(&paired.name)
         .ok_or_else(|| format!("paired, but no profile named {} was saved", paired.name))?;
-    Ok(Session {
-        origin: profile.origin.clone(),
-        token: profile.token.clone(),
-        via: Via::Profile { name: paired.name },
-    })
+    Ok(Session::saved(&paired.name, profile))
 }

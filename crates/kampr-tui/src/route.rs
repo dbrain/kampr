@@ -58,7 +58,7 @@ impl Route {
     pub fn offer(&self) -> HubOffer {
         HubOffer {
             name: self.hub_name(),
-            origin: self.hub.origin.clone(),
+            address: self.hub.address(),
             config_dir: self.config_dir.clone(),
         }
     }
@@ -126,7 +126,7 @@ impl Watch {
                     route.on_hub = true;
                     return Step::Go(route.hub.clone());
                 }
-                Ok(Err(DialError::Refused(_))) => {
+                Ok(Err(DialError::Refused(_) | DialError::Gated(_))) => {
                     self.trying = None;
                     route.refused = true;
                 }
@@ -140,7 +140,7 @@ impl Watch {
             let (done, trying) = oneshot::channel();
             let hub = route.hub.clone();
             tokio::spawn(async move {
-                let dialled = kampr_client::dial::connect(&hub.origin, &hub.token, None, DIAL)
+                let dialled = kampr_client::dial::connect(&hub.address(), &hub.token, None, DIAL)
                     .await
                     .map(drop);
                 let _ = done.send(dialled);

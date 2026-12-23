@@ -11,6 +11,7 @@
 //! every pane is blank — and reporting it as "not installed" is how that defect hides.
 
 pub mod alloc;
+mod bouncer;
 pub mod docker;
 pub mod elf;
 mod keeper;
@@ -19,6 +20,7 @@ pub mod release;
 pub mod resume;
 mod static_kampr;
 
+pub use bouncer::Bouncer;
 pub use keeper::{kampr, keeper, target_binary};
 pub use keepers::{Keepers, stop_keepers};
 pub use static_kampr::static_kampr;

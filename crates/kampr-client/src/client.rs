@@ -976,7 +976,7 @@ async fn supervise(inner: Arc<Inner>) {
     let mut backoff = inner.config.backoff.start();
     loop {
         let dialled = dial::connect(
-            &inner.session.origin,
+            &inner.session.address(),
             &inner.session.token,
             inner.label.as_deref(),
             inner.config.connect_timeout,
@@ -990,6 +990,10 @@ async fn supervise(inner: Arc<Inner>) {
                 if at.elapsed() >= SETTLED_AFTER {
                     backoff.reset();
                 }
+            }
+            Err(dial::DialError::Gated(origin)) => {
+                inner.closed(&dial::DialError::Gated(origin.clone()).to_string());
+                inner.emit(Event::Refused { origin });
             }
             Err(dial::DialError::Refused(origin)) => {
                 inner.closed(&format!("{origin} no longer accepts this device"));

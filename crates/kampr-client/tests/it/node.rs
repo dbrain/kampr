@@ -7,7 +7,7 @@
 
 use kampr_auth::{Role, Store};
 use kampr_client::profile::{ClientConfig, Profile};
-use kampr_client::{Client, Event, Policy, Via, resolve};
+use kampr_client::{Address, Client, Event, Policy, Via, resolve};
 use kampr_core::Backoff;
 use kampr_node::{Config, Node, http};
 use std::path::PathBuf;
@@ -245,6 +245,7 @@ async fn a_saved_profile_is_the_second_rung_and_a_dead_node_falls_through_to_it(
         Profile {
             origin: "https://kampr.example.com".into(),
             token: "from-a-previous-pair".into(),
+            gate: None,
         },
     );
     client_config.save(&home.config()).expect("client.toml");
@@ -284,7 +285,13 @@ async fn a_socket_that_spells_its_token_any_other_way_is_refused() {
     let running = Running::start(&home).await;
     let origin = running.node.config.origin();
 
-    let refused = kampr_client::dial::connect(&origin, "not-a-token", None, Duration::from_secs(2)).await;
+    let refused = kampr_client::dial::connect(
+        &Address::parse(&origin),
+        "not-a-token",
+        None,
+        Duration::from_secs(2),
+    )
+    .await;
     assert!(
         matches!(refused, Err(kampr_client::DialError::Refused(_))),
         "there is no code path that authenticates without a token, and the refusal says so: {:?}",
@@ -306,7 +313,7 @@ async fn a_signed_in_client_mints_a_code_another_device_redeems_with_no_keypress
     let elsewhere = tempfile::tempdir().expect("another machine's config");
     let paired = kampr_client::pair(
         elsewhere.path(),
-        &signed_in.origin,
+        &signed_in.address(),
         &minted.code,
         Some("desk"),
         Some("laptop"),
@@ -314,6 +321,62 @@ async fn a_signed_in_client_mints_a_code_another_device_redeems_with_no_keypress
     .await
     .expect("the code is armed as handed back");
     assert_eq!(paired.name, "desk");
+    running.stop();
+}
+
+/// The proxy `kampr gate` describes answers 404 to anything without the secret, so one route that
+/// forgets it is one thing that never works away from home.
+#[tokio::test]
+async fn a_gated_herd_is_paired_with_opened_and_asked_through_its_unlock_link() {
+    let home = Home::new();
+    let running = Running::start(&home).await;
+    let signed_in = resolve(&home.config(), None, true).await.expect("a herd").session;
+    let bouncer = kampr_testkit::Bouncer::in_front_of(&signed_in.origin, "s3cret").await;
+    let elsewhere = tempfile::tempdir().expect("another machine's config");
+    let code = || async {
+        kampr_client::mint(&signed_in, kampr_client::Role::Full)
+            .await
+            .expect("a code")
+            .code
+    };
+    let pair = async |address: &str| {
+        let address = Address::parse(address);
+        kampr_client::pair(elsewhere.path(), &address, &code().await, Some("desk"), None).await
+    };
+
+    let shut = pair(&bouncer.origin).await.err().expect("no secret").to_string();
+    assert!(shut.contains("unlock link"), "{shut}");
+    pair(&format!("{}/_gate/s3cret", bouncer.origin))
+        .await
+        .expect("paired through the gate");
+
+    let session = resolve(elsewhere.path(), None, false)
+        .await
+        .expect("a herd")
+        .session;
+    assert_eq!(session.origin, bouncer.origin);
+    kampr_client::mint(&session, kampr_client::Role::Full)
+        .await
+        .expect("a route asked through the gate");
+    let turned_away = bouncer.turned_away.load(std::sync::atomic::Ordering::SeqCst);
+    let client = Client::with_policy(session.clone(), policy());
+    let mut events = client.events();
+    until(&mut events, |e| matches!(e, Event::Connected(_)).then_some(())).await;
+    assert_eq!(
+        bouncer.turned_away.load(std::sync::atomic::Ordering::SeqCst),
+        turned_away,
+    );
+
+    let bare = Address {
+        gate: None,
+        ..session.address()
+    };
+    let refused = kampr_client::dial::connect(&bare, &session.token, None, Duration::from_secs(2)).await;
+    assert!(
+        matches!(refused, Err(kampr_client::DialError::Gated(_))),
+        "{:?}",
+        refused.err()
+    );
     running.stop();
 }
 
@@ -379,7 +442,7 @@ async fn a_peer_opens_its_hubs_herd_once_paired_and_offers_the_hub_until_then() 
     assert!(matches!(unpaired.session.via, Via::LocalNode { .. }));
     let hub = unpaired.hub.expect("the hub this node dials is offered");
     assert_eq!(hub.name, "giftofthemagi2");
-    assert_eq!(hub.origin, "https://kampr.example.com");
+    assert_eq!(hub.address.origin, "https://kampr.example.com");
 
     let mut client = ClientConfig::load(&home.config()).expect("the client config");
     client.profiles.insert(
@@ -387,6 +450,7 @@ async fn a_peer_opens_its_hubs_herd_once_paired_and_offers_the_hub_until_then() 
         Profile {
             origin: "https://kampr.example.com".into(),
             token: "hub-token".into(),
+            gate: None,
         },
     );
     client.default = Some("giftofthemagi2".into());

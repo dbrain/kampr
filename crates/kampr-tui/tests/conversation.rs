@@ -1021,6 +1021,7 @@ impl Fake {
             Session {
                 origin: self.origin.clone(),
                 token: "scripted-token".into(),
+                gate: None,
                 via: Via::Profile {
                     name: "scripted".into(),
                 },
@@ -1414,6 +1415,7 @@ async fn serving(body: Vec<u8>, mime: &'static str) -> Session {
     Session {
         origin,
         token: "scripted-token".into(),
+        gate: None,
         via: Via::Profile {
             name: "scripted".into(),
         },

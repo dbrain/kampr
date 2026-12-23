@@ -1,3 +1,5 @@
+use crate::http::Address;
+use kampr_mesh::dial::GATE_HEADER;
 use kampr_mesh::ws::{self, ConnectError, HttpRequestBuilder};
 use reqwest::header::HeaderValue;
 use std::time::Duration;
@@ -19,6 +21,10 @@ pub enum DialError {
     /// since been reset. Retrying the same token cannot fix it.
     #[error("{0} no longer accepts this device")]
     Refused(String),
+    /// A node always has a `/ws`, so a 404 is a proxy's: a gate that was sent no secret, or an old
+    /// one.
+    #[error("{0} answered 404: its gate wants a secret this device lacks. Pair again with the unlock link")]
+    Gated(String),
 }
 
 /// `ws://host:port/ws` from the origin the node published. A `wss` or `ws` origin is taken as
@@ -47,21 +53,26 @@ pub fn ws_url(origin: &str) -> String {
 /// `label` names this socket's session to the node, for an agent grant whose one device serves
 /// every agent on its machine (docs/28).
 pub async fn connect(
-    origin: &str,
+    address: &Address,
     token: &str,
     label: Option<&str>,
     timeout: Duration,
 ) -> Result<Socket, DialError> {
+    let origin = address.origin.as_str();
     let url = socket_url(origin, label);
     let protocol = HeaderValue::from_str(&format!("{TOKEN_PROTOCOL}{token}"))
         .map_err(|_| DialError::Url(url.clone(), "the token is not a header value".into()))?;
-    let request = HttpRequestBuilder::new().header("sec-websocket-protocol", protocol);
+    let mut request = HttpRequestBuilder::new().header("sec-websocket-protocol", protocol);
+    if let Some(gate) = &address.gate {
+        request = request.header(GATE_HEADER, gate);
+    }
     // A node's frames are read here the way a hub reads a peer's, scrollback documents included.
     ws::connect(&url, request, kampr_mesh::MAX_MESSAGE_BYTES, timeout)
         .await
         .map_err(|e| match e {
             ConnectError::Timeout => DialError::Timeout(url.clone()),
             ConnectError::Status(401) => DialError::Refused(origin.trim_end_matches('/').to_string()),
+            ConnectError::Status(404) => DialError::Gated(origin.trim_end_matches('/').to_string()),
             ConnectError::Url(e) => DialError::Url(url.clone(), e),
             e => DialError::Connect(url.clone(), e.to_string()),
         })

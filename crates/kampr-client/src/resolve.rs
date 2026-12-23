@@ -1,4 +1,5 @@
-use crate::profile::{ClientConfig, LocalDevice};
+use crate::http::Address;
+use crate::profile::{ClientConfig, LocalDevice, Profile};
 use kampr_auth::store::{Role, Store};
 use kampr_auth::{AuditLog, Entry};
 use kampr_core::local_node::{self, LocalNode};
@@ -24,10 +25,29 @@ pub enum Via {
 pub struct Session {
     pub origin: String,
     pub token: String,
+    pub gate: Option<String>,
     pub via: Via,
 }
 
 impl Session {
+    pub fn address(&self) -> Address {
+        Address {
+            origin: self.origin.trim_end_matches('/').to_string(),
+            gate: self.gate.clone(),
+        }
+    }
+
+    pub fn saved(name: &str, profile: &Profile) -> Self {
+        Self {
+            origin: profile.origin.clone(),
+            token: profile.token.clone(),
+            gate: profile.gate.clone(),
+            via: Via::Profile {
+                name: name.to_string(),
+            },
+        }
+    }
+
     /// What `kampr` prints before it opens: which herd, and how it got in.
     pub fn describe(&self) -> String {
         match &self.via {
@@ -44,7 +64,7 @@ impl Session {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubOffer {
     pub name: String,
-    pub origin: String,
+    pub address: Address,
     /// Where a pairing with it is saved.
     pub config_dir: PathBuf,
 }
@@ -99,21 +119,24 @@ pub async fn resolve(
     let client = ClientConfig::load(config_dir)?;
     if let Ok(config) = LocalNode::load(config_dir) {
         let origin = config.origin();
-        if answers_healthz(&origin).await {
+        if answers_healthz(&origin, own_gate(config_dir).as_deref()).await {
             let hub = hub_of(&config, state_dir, config_dir).await;
             let saved = hub.as_ref().and_then(|hub| {
                 client
                     .profiles
                     .iter()
-                    .find(|(_, profile)| same_origin(&profile.origin, &hub.origin))
+                    .find(|(_, profile)| same_origin(&profile.origin, &hub.address.origin))
             });
             let session = local_session(&config, config_dir, state_dir, origin).await?;
             if !local && let Some((name, profile)) = saved {
                 return Ok(Resolved {
+                    // The mesh link's secret is the one kept current: a rotation re-joins the peer.
                     session: Session {
-                        origin: profile.origin.clone(),
-                        token: profile.token.clone(),
-                        via: Via::Profile { name: name.clone() },
+                        gate: hub
+                            .as_ref()
+                            .and_then(|hub| hub.address.gate.clone())
+                            .or_else(|| profile.gate.clone()),
+                        ..Session::saved(name, profile)
                     },
                     hub: None,
                     local: Some(session),
@@ -130,11 +153,7 @@ pub async fn resolve(
     }
     if let Some((name, profile)) = client.chosen() {
         return Ok(Resolved {
-            session: Session {
-                origin: profile.origin.clone(),
-                token: profile.token.clone(),
-                via: Via::Profile { name: name.clone() },
-            },
+            session: Session::saved(name, profile),
             hub: None,
             local: None,
             config_dir: config_dir.to_path_buf(),
@@ -151,7 +170,10 @@ async fn hub_of(config: &LocalNode, state_dir: Option<&Path>, config_dir: &Path)
     let hubs = store.mesh().nodes(kampr_auth::MeshRole::Hub).await.ok()?;
     let hub = hubs.into_iter().find(|hub| hub.active() && hub.url.is_some())?;
     Some(HubOffer {
-        origin: web_origin(hub.url.as_deref()?),
+        address: Address {
+            origin: web_origin(hub.url.as_deref()?),
+            gate: hub.gate,
+        },
         name: hub.name,
         config_dir: config_dir.to_path_buf(),
     })
@@ -182,12 +204,16 @@ fn same_origin(a: &str, b: &str) -> bool {
 ///
 /// A TCP connection is not the question — something else may hold the port — so this asks for the
 /// one route that answers without a credential and reads the answer.
-pub async fn answers_healthz(origin: &str) -> bool {
+pub async fn answers_healthz(origin: &str, gate: Option<&str>) -> bool {
     let Ok(client) = reqwest::Client::builder().timeout(HEALTH_TIMEOUT).build() else {
         return false;
     };
     let url = format!("{}/healthz", origin.trim_end_matches('/'));
-    match client.get(url).send().await {
+    let mut request = client.get(url);
+    if let Some(gate) = gate {
+        request = request.header(kampr_mesh::dial::GATE_HEADER, gate);
+    }
+    match request.send().await {
         Ok(response) => response.status().is_success(),
         Err(_) => false,
     }
@@ -201,6 +227,13 @@ pub async fn answers_healthz(origin: &str) -> bool {
 /// state database, and anything that can write that database can already enrol itself a device of
 /// any role by other means — the boundary this crosses was crossed by having the file open.
 /// `08-threat-model.md` §5, "The CLI mints itself a device", carries the whole argument.
+/// The secret `kampr gate` keeps beside this node's config. This machine may reach its own origin
+/// through the proxy that asks for it.
+fn own_gate(config_dir: &Path) -> Option<String> {
+    let secret = std::fs::read_to_string(config_dir.join("gate")).ok()?;
+    Some(secret.trim().to_string()).filter(|secret| !secret.is_empty())
+}
+
 async fn local_session(
     config: &LocalNode,
     config_dir: &Path,
@@ -223,6 +256,7 @@ async fn local_session(
         return Ok(Session {
             origin,
             token: local.token.clone(),
+            gate: own_gate(config_dir),
             via: Via::LocalNode {
                 node_name: config.node_name.clone(),
                 device: device.name,
@@ -261,6 +295,7 @@ async fn local_session(
     Ok(Session {
         origin,
         token,
+        gate: own_gate(config_dir),
         via: Via::LocalNode {
             node_name: config.node_name.clone(),
             device: device.name,

@@ -511,7 +511,7 @@ impl App {
             (kampr_client::Via::Profile { name }, Some(config_dir)) => {
                 self.offer_hub(kampr_client::HubOffer {
                     name: name.clone(),
-                    origin: origin.to_string(),
+                    address: session.address(),
                     config_dir: config_dir.clone(),
                 });
                 self.note(format!("{name} no longer accepts this device — pair again"));
@@ -1314,6 +1314,9 @@ impl App {
         let want: HashSet<String> = self.mosaic().into_iter().collect();
         let caps = self.client.state().caps();
         for pane in want.difference(&self.watching) {
+            // One that went while nobody here watched was never taken back; the node says one that
+            // still stands.
+            self.convo.forget_question(pane);
             self.client.watch(pane, caps.scrollback, caps.conversation);
             self.hidden.opened(pane, std::time::Instant::now());
         }

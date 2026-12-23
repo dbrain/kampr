@@ -427,13 +427,18 @@ The gate is a lock in Caddy, in front of Kampr and independent of it. Caddy answ
 request that does not carry a 256-bit secret, so a stranger never reaches a Kampr route at all.
 Someone who steals a Kampr token still needs the gate secret. The secret travels two ways:
 
-- **as a header**, `X-Kampr-Gate`, from the Android app and from mesh peers. A WebSocket sends it
+- **as a header**, `X-Kampr-Gate`, from the Android app, from `kampr` itself and from mesh peers. A WebSocket sends it
   once, on the upgrade;
 - **as a cookie**, `kampr_gate`, from browsers, which cannot put a header on a WebSocket. Opening
   the unlock link `https://kampr.example.com/_gate/<secret>` once sets it for a year and redirects
   to `/`. The cookie is `Secure; HttpOnly; SameSite=Lax`.
 
 Caddy strips both before proxying, so the node never sees the secret.
+
+**The terminal client** takes the unlock link where it takes an address: `kampr connect <unlock
+link> --code <code>` keeps the secret beside the token in `client.toml` and sends it on every
+request. On a mesh peer it uses the secret its node joined with, so `kampr connect --code <code>` is
+enough. After a rotation, the unlock link typed into the "pair with" prompt is all it needs.
 
 **The unlock link takes a tail.** `/_gate/<secret>/<path>` sets the same cookie and redirects to
 `/<path>`, query string included. The cookie belongs to one host, so this is how a forwarded port

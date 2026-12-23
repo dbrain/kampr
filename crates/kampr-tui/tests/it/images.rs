@@ -162,6 +162,7 @@ impl Node {
         Session {
             origin: self.origin.clone(),
             token: "scripted-token".into(),
+            gate: None,
             via: Via::Profile {
                 name: "scripted".into(),
             },

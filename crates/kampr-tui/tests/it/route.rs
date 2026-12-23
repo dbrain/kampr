@@ -67,6 +67,7 @@ fn session(origin: &str, via: Via) -> Session {
     Session {
         origin: origin.to_string(),
         token: "a-token".into(),
+        gate: None,
         via,
     }
 }

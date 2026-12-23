@@ -60,6 +60,7 @@ async fn node() -> Arc<Client> {
         Session {
             origin,
             token: "local-token".into(),
+            gate: None,
             via: Via::LocalNode {
                 node_name: "comingclean".into(),
                 device: "cli@comingclean".into(),
@@ -159,7 +160,7 @@ async fn the_sidebar_offers_the_hub_and_a_code_is_all_pairing_asks_for() {
     app.refocus();
     app.offer_hub(HubOffer {
         name: "giftofthemagi2".into(),
-        origin: origin.clone(),
+        address: kampr_client::Address::parse(&origin),
         config_dir: home.clone(),
     });
 
@@ -256,6 +257,7 @@ async fn a_signed_in_terminal_mints_a_code_for_another_device() {
     let client = Arc::new(Client::start(Session {
         origin: origin.clone(),
         token: "desk-token".into(),
+        gate: None,
         via: Via::Profile {
             name: "giftofthemagi2".into(),
         },
@@ -290,4 +292,64 @@ async fn a_signed_in_terminal_mints_a_code_for_another_device() {
     );
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(!painted(&mut app).contains("ab12-cd34"), "esc puts it away");
+}
+
+/// A gate's secret can change while the device stays paired, and then the link is all that is
+/// missing: typed where the code goes, it opens the herd with the token already saved.
+#[tokio::test]
+async fn an_unlock_link_typed_for_the_code_opens_a_herd_this_device_is_already_paired_with() {
+    let behind = node().await;
+    let bouncer = kampr_testkit::Bouncer::in_front_of(&behind.session().origin, "s3cret").await;
+    let home = tempfile::tempdir().expect("a config dir");
+    let mut config = kampr_client::ClientConfig::default();
+    config.profiles.insert(
+        "hub".into(),
+        kampr_client::Profile {
+            origin: bouncer.origin.clone(),
+            token: "hub-token".into(),
+            gate: Some("rotated-away".into()),
+        },
+    );
+    config.save(home.path()).expect("saved");
+    let mut app = App::new(node().await, Options::default(), Images::default());
+    app.offer_hub(HubOffer {
+        name: "hub".into(),
+        address: kampr_client::Address::parse(&bouncer.origin),
+        config_dir: home.path().to_path_buf(),
+    });
+    painted(&mut app);
+    let row = app.layout.pair.expect("the offer");
+    let click = app.mouse.hit(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: row.x + 2,
+            row: row.y,
+            modifiers: KeyModifiers::NONE,
+        },
+        &app.layout,
+        Role::Full,
+    );
+    app.clicked(click);
+    for c in format!("{}/_gate/s3cret", bouncer.origin).chars() {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    let (session, _) = tokio::time::timeout(BEAT, async {
+        loop {
+            painted(&mut app);
+            if let Some(next) = app.switching() {
+                return next;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the herd opened");
+    assert_eq!(
+        (session.token.as_str(), session.gate.as_deref()),
+        ("hub-token", Some("s3cret"))
+    );
+    let saved = kampr_client::ClientConfig::load(home.path()).expect("loads");
+    assert_eq!(saved.profiles["hub"].gate.as_deref(), Some("s3cret"));
 }

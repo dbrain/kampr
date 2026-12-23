@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use image::DynamicImage;
 use image::imageops::FilterType;
-use kampr_client::{Role, Session};
+use kampr_client::{Api, Role, Session};
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Position, Rect};
 use std::io::Write;
@@ -139,9 +139,7 @@ impl Slot {
 pub struct Images {
     protocol: Protocol,
     cell: (u16, u16),
-    origin: String,
-    token: String,
-    http: Option<reqwest::Client>,
+    http: Option<Api>,
     slots: Vec<Slot>,
     out: UnboundedSender<Landed>,
     inbox: UnboundedReceiver<Landed>,
@@ -155,8 +153,6 @@ impl Default for Images {
         Self {
             protocol: Protocol::None,
             cell: CELL,
-            origin: String::new(),
-            token: String::new(),
             http: None,
             slots: Vec::new(),
             out,
@@ -175,9 +171,7 @@ impl Images {
         Self {
             protocol: protocol_for(caps, host),
             cell: cell.filter(|(w, h)| *w > 0 && *h > 0).unwrap_or(CELL),
-            origin: session.origin.trim_end_matches('/').to_string(),
-            token: session.token.clone(),
-            http: reqwest::Client::builder().timeout(FETCH_TIMEOUT).build().ok(),
+            http: Api::new(session, FETCH_TIMEOUT).ok(),
             ..Self::default()
         }
     }
@@ -421,11 +415,10 @@ impl Images {
         let (Some(http), Ok(handle)) = (self.http.clone(), tokio::runtime::Handle::try_current()) else {
             return false;
         };
-        let url = url(&self.origin, &pane, &id);
-        let token = self.token.clone();
+        let path = path(&pane, &id);
         let out = self.out.clone();
         handle.spawn(async move {
-            let landing = fetch(&http, &url, &token).await;
+            let landing = fetch(&http, &path).await;
             let _ = out.send(Landed { pane, id, landing });
         });
         true
@@ -467,8 +460,8 @@ pub fn file_id(path: &str) -> String {
 /// The pane id's slash is sent **literally**, so the path is three segments and not two. A path of
 /// any other shape is refused by the node rather than guessed at, and percent-encoding the slash
 /// makes every fetch a `404`.
-fn url(origin: &str, pane: &str, id: &str) -> String {
-    format!("{origin}/api/attachment/{pane}/{id}")
+fn path(pane: &str, id: &str) -> String {
+    format!("/api/attachment/{pane}/{id}")
 }
 
 /// What an extension is worth, which is the only thing a path in a tool call offers. `.svg` and
@@ -519,8 +512,8 @@ fn named(host: Option<&str>) -> Protocol {
     Protocol::None
 }
 
-async fn fetch(http: &reqwest::Client, url: &str, token: &str) -> Landing {
-    let Ok(mut response) = http.get(url).bearer_auth(token).send().await else {
+async fn fetch(http: &Api, path: &str) -> Landing {
+    let Ok(mut response) = http.request(reqwest::Method::GET, path).send().await else {
         return Landing::Gone;
     };
     match response.status().as_u16() {

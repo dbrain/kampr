@@ -66,7 +66,8 @@ enum Command {
     Connect {
         #[command(flatten)]
         dirs: Dirs,
-        /// The node's URL, as its `kampr setup` printed it. Defaults to this machine's mesh hub
+        /// The node's URL, as its `kampr setup` printed it, or the unlock link `kampr gate` prints
+        /// for one behind a gate. Defaults to this machine's mesh hub
         url: Option<String>,
         /// A pairing code from that node's `kampr setup`
         #[arg(long)]
@@ -449,15 +450,22 @@ async fn run(cli: Cli) -> Result<()> {
             device,
         } => {
             let hub = kampr_client::resolve::local_hub(&dirs.config(), dirs.state_override()).await;
-            let (url, name) = match (url, hub) {
-                (Some(url), _) => (url, name),
-                (None, Some(hub)) => (hub.origin, name.or(Some(hub.name))),
+            let (address, name) = match (url, hub) {
+                (Some(url), Some(hub)) => (kampr_client::Address::parse(&url).or_gate(&hub.address), name),
+                (Some(url), None) => (kampr_client::Address::parse(&url), name),
+                (None, Some(hub)) => (hub.address, name.or(Some(hub.name))),
                 (None, None) => anyhow::bail!(
                     "no URL given, and this machine's node is not a mesh peer with a hub to default to"
                 ),
             };
-            let paired =
-                kampr_client::pair(&dirs.config(), &url, &code, name.as_deref(), device.as_deref()).await?;
+            let paired = kampr_client::pair(
+                &dirs.config(),
+                &address,
+                &code,
+                name.as_deref(),
+                device.as_deref(),
+            )
+            .await?;
             println!("paired with {} as {}", paired.origin, paired.device);
             println!("`kampr` with no arguments now opens {}", paired.name);
             Ok(())

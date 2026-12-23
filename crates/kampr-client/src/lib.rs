@@ -23,6 +23,7 @@ pub mod frames;
 pub mod herd;
 pub mod history;
 pub mod hooks;
+pub mod http;
 pub mod pair;
 pub mod pane;
 mod pastes;
@@ -38,6 +39,7 @@ pub use frames::{
 };
 pub use herd::{Gone, Herd, NodeGroup};
 pub use history::{HistoryEntry, SearchHit};
+pub use http::{Address, Api};
 pub use pair::{Minted, PairError, Paired, Redeemed, mint, pair, redeem, set_grant_mode};
 pub use pane::PaneState;
 pub use profile::{AgentGrant, ClientConfig, Profile};

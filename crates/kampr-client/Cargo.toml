@@ -26,6 +26,7 @@ tracing.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 kampr-node = { path = "../kampr-node" }
+kampr-testkit = { path = "../kampr-testkit" }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 

@@ -1,5 +1,7 @@
+use crate::http::{Address, Api};
 use crate::profile::{ClientConfig, Profile};
 use crate::resolve::hostname;
+use reqwest::Method;
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,6 +13,11 @@ pub enum PairError {
     Unreachable(String, String),
     #[error("{0} refused the code: {1}")]
     Refused(String, String),
+    #[error(
+        "{0} answered 404 to everything. If it is behind `kampr gate`, use its unlock link \
+         (https://<host>/_gate/<secret>) as the address"
+    )]
+    Gated(String),
     #[error("{0} answered a pairing with no token in it")]
     NoToken(String),
     #[error(transparent)]
@@ -30,16 +37,16 @@ pub struct Paired {
 /// second, weaker way in for a terminal.
 pub async fn pair(
     config_dir: &Path,
-    origin: &str,
+    address: &Address,
     code: &str,
     profile: Option<&str>,
     device_name: Option<&str>,
 ) -> Result<Paired, PairError> {
-    let origin = origin.trim().trim_end_matches('/').to_string();
+    let origin = address.origin.clone();
     let device = device_name
         .map(str::to_string)
         .unwrap_or_else(|| format!("cli@{}", hostname()));
-    let token = redeem(&origin, code, &device).await?.token;
+    let token = redeem(address, code, &device).await?.token;
 
     let name = profile.map(str::to_string).unwrap_or_else(|| host_of(&origin));
     let mut config = ClientConfig::load(config_dir)?;
@@ -48,6 +55,7 @@ pub async fn pair(
         Profile {
             origin: origin.clone(),
             token,
+            gate: address.gate.clone(),
         },
     );
     // The one just paired is the one meant, and a machine with two saved herds and no default
@@ -64,27 +72,17 @@ pub struct Redeemed {
     pub device: String,
 }
 
-pub async fn redeem(origin: &str, code: &str, device: &str) -> Result<Redeemed, PairError> {
-    let origin = origin.trim().trim_end_matches('/').to_string();
-    let client = reqwest::Client::builder()
-        .timeout(PAIR_TIMEOUT)
-        .build()
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    let response = client
-        .post(format!("{origin}/auth/pair"))
-        .json(&serde_json::json!({ "code": code.trim(), "device_name": device }))
-        .send()
-        .await
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.unwrap_or_default();
-    if !status.is_success() {
-        let said = body["error"].as_str().unwrap_or("no reason given").to_string();
-        return Err(PairError::Refused(origin, said));
-    }
+pub async fn redeem(address: &Address, code: &str, device: &str) -> Result<Redeemed, PairError> {
+    let api = Api::unpaired(address.clone(), PAIR_TIMEOUT)?;
+    let body = api
+        .json(
+            api.request(Method::POST, "/auth/pair")
+                .json(&serde_json::json!({ "code": code.trim(), "device_name": device })),
+        )
+        .await?;
     let token = body["token"]
         .as_str()
-        .ok_or_else(|| PairError::NoToken(origin.clone()))?;
+        .ok_or_else(|| PairError::NoToken(address.origin.clone()))?;
     Ok(Redeemed {
         token: token.to_string(),
         device: body["device"]["id"].as_str().unwrap_or_default().to_string(),
@@ -93,24 +91,13 @@ pub async fn redeem(origin: &str, code: &str, device: &str) -> Result<Redeemed, 
 
 /// Sets an agent grant's mode (docs/28) with the operator's own credential.
 pub async fn set_grant_mode(session: &crate::Session, device: &str, mode: &str) -> Result<(), PairError> {
-    let origin = session.origin.trim().trim_end_matches('/').to_string();
-    let client = reqwest::Client::builder()
-        .timeout(PAIR_TIMEOUT)
-        .build()
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    let response = client
-        .put(format!("{origin}/api/grants/{device}/mode"))
-        .bearer_auth(&session.token)
-        .json(&serde_json::json!({ "mode": mode }))
-        .send()
-        .await
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    if !response.status().is_success() {
-        let body: serde_json::Value = response.json().await.unwrap_or_default();
-        let said = body["error"].as_str().unwrap_or("no reason given").to_string();
-        return Err(PairError::Refused(origin, said));
-    }
-    Ok(())
+    let api = Api::new(session, PAIR_TIMEOUT)?;
+    api.json(
+        api.request(Method::PUT, &format!("/api/grants/{device}/mode"))
+            .json(&serde_json::json!({ "mode": mode })),
+    )
+    .await
+    .map(drop)
 }
 
 /// A code another device redeems against this session's herd. Asked for over an authenticated
@@ -121,28 +108,17 @@ pub struct Minted {
 }
 
 pub async fn mint(session: &crate::Session, role: crate::Role) -> Result<Minted, PairError> {
-    let origin = session.origin.trim().trim_end_matches('/').to_string();
-    let client = reqwest::Client::builder()
-        .timeout(PAIR_TIMEOUT)
-        .build()
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    let response = client
-        .post(format!("{origin}/api/pair"))
-        .bearer_auth(&session.token)
-        .json(&serde_json::json!({ "role": role.as_str() }))
-        .send()
-        .await
-        .map_err(|e| PairError::Unreachable(origin.clone(), e.to_string()))?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.unwrap_or_default();
-    if !status.is_success() {
-        let said = body["error"].as_str().unwrap_or("no reason given").to_string();
-        return Err(PairError::Refused(origin, said));
-    }
+    let api = Api::new(session, PAIR_TIMEOUT)?;
+    let body = api
+        .json(
+            api.request(Method::POST, "/api/pair")
+                .json(&serde_json::json!({ "role": role.as_str() })),
+        )
+        .await?;
     Ok(Minted {
         code: body["code"]
             .as_str()
-            .ok_or_else(|| PairError::NoToken(origin.clone()))?
+            .ok_or_else(|| PairError::NoToken(api.origin().to_string()))?
             .to_string(),
         expires_in: body["expires_in"].as_u64().unwrap_or_default(),
     })
