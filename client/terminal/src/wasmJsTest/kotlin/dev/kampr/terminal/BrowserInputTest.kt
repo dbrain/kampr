@@ -570,15 +570,25 @@ class BrowserInputTest {
                 )
                 assertEquals(listOf(chord.second), pane.chords, "ctrl+shift+${chord.first} reached nothing")
                 assertEquals("", pane.typed(), "ctrl+shift+${chord.first} was sent to the pane as bytes")
-
-                pane.chords.clear()
-                assertFalse(
-                    chordKey(chord.first, ctrl = false, meta = true, shift = false),
-                    "the command chord left the page its default",
-                )
-                assertEquals(listOf(chord.second), pane.chords, "the command chord reached nothing")
-                assertEquals("", pane.typed(), "the command chord was sent to the pane as bytes")
             }
+            pane.chords.clear()
+            assertFalse(chordKey("c", ctrl = false, meta = true, shift = false), "⌘C left the page its default")
+            assertEquals(listOf(PaneChord.Copy), pane.chords, "⌘C reached nothing")
+            assertEquals("", pane.typed(), "⌘C was sent to the pane as bytes")
+        } finally {
+            pane.leave()
+        }
+    }
+
+    // A picture on the clipboard reaches the page only in the browser's own paste event, which a
+    // keydown that loses its default never fires.
+    @Test
+    fun commandVIsLeftToTheBrowserSoAPictureIsPastedToo() {
+        val pane = StandingPane()
+        try {
+            assertTrue(chordKey("v", ctrl = false, meta = true, shift = false), "⌘V was taken from the browser")
+            assertTrue(pane.chords.isEmpty(), "⌘V would paste twice")
+            assertEquals("", pane.typed(), "⌘V was sent to the pane as bytes")
         } finally {
             pane.leave()
         }

@@ -221,7 +221,12 @@ private fun installDom(type: (String) -> Unit, chord: (String) -> String, reclai
 private fun answerChord(descriptor: String): String {
     val key = descriptor.firstOrNull() ?: return "pass"
     val flags = descriptor.drop(1)
-    val chord = paneChord(key, ctrl = flags.contains('c'), meta = flags.contains('m'), shift = flags.contains('s'))
+    val meta = flags.contains('m')
+    val chord = paneChord(key, ctrl = flags.contains('c'), meta = meta, shift = flags.contains('s'))
+    // The browser's own paste is the only one that carries a file (`FilePick.wasmJs.kt`), and its
+    // text comes back as `insertFromPaste`. ctrl+shift+V is a plain-text paste there, so it stays
+    // ours to read.
+    if (chord == PaneChord.Paste && meta) return "pass"
     val pane = PaneKeyboard.holder
     if (chord != null && pane != null) {
         pane.chord(chord)
@@ -231,7 +236,7 @@ private fun answerChord(descriptor: String): String {
     // a copy that reaches nothing is a copy that did nothing, and preventing the default as well
     // would take away the only other thing that might have.
     if (chord != null) return "pass"
-    return if (chordSendsControl(ctrl = flags.contains('c'), meta = flags.contains('m'))) "control" else "pass"
+    return if (chordSendsControl(ctrl = flags.contains('c'), meta = meta)) "control" else "pass"
 }
 
 private fun typeAtPane(text: String) {
