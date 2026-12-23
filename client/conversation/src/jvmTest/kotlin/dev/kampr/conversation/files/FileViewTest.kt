@@ -120,7 +120,7 @@ class FileViewTest {
         waitUntilAtLeastOneExists(hasContentDescription("Changes +1 −1 tab"), 5_000)
         onNodeWithContentDescription("Changes +1 −1 tab").performClick()
         waitForIdle()
-        onNodeWithText("+    println(\"the fourth hop drops it\")", substring = true).assertExists()
+        onNodeWithText("    println(\"the fourth hop drops it\")", substring = true).assertExists()
         onNodeWithContentDescription("Side by side diff").performClick()
         waitForIdle()
         onNodeWithText("    println(\"old\")").assertExists()

@@ -501,7 +501,11 @@ private fun ScaffoldBody(
     // that already stops at the keyboard, and against system furniture the keys have already
     // taken.
     val filesNav = remember(state) { AppFilesNav(state) }
-    CompositionLocalProvider(LocalOpenPlace provides remember(state) { state::open }, LocalReadingWidth provides state.reading) {
+    CompositionLocalProvider(
+        LocalOpenPlace provides remember(state) { state::open },
+        LocalReadingWidth provides state.reading,
+        LocalDiffLayout provides state.diffs,
+    ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
             // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,
             // and this screen is about four.

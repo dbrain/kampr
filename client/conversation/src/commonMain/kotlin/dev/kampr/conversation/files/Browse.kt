@@ -75,7 +75,8 @@ fun groupChanges(changes: List<RepoChange>): ChangeGroups {
 
 private fun String.isMarked(): Boolean = isNotBlank() && this != "?" && this != "!"
 
-data class FilePatch(val path: String, val text: String)
+// `status` is git's letter for what was done to the file, and `from` the name a renamed one had.
+data class FilePatch(val path: String, val text: String, val status: String = "M", val from: String? = null)
 
 data class CommitParts(val header: String, val files: List<FilePatch>)
 
@@ -91,7 +92,7 @@ fun splitCommit(text: String): CommitParts {
     return CommitParts(header, files)
 }
 
-private fun filePatch(section: List<String>): FilePatch {
+internal fun filePatch(section: List<String>): FilePatch {
     val plus = section.firstOrNull { it.startsWith("+++ ") }?.removePrefix("+++ ")
     val minus = section.firstOrNull { it.startsWith("--- ") }?.removePrefix("--- ")
     val path = sequenceOf(plus, minus)
@@ -102,5 +103,14 @@ private fun filePatch(section: List<String>): FilePatch {
         ?: section.first().substringAfter(" b/", section.first().removePrefix("diff --git "))
     val bodyFrom = section.indexOfFirst { it.startsWith("@@") }.takeIf { it >= 0 } ?: 1
     val body = section.subList(bodyFrom, section.size).joinToString("\n").trimEnd()
-    return FilePatch(path, body)
+    val head = section.takeWhile { !it.startsWith("@@") }
+    fun said(words: String) = head.firstOrNull { it.startsWith(words) }?.removePrefix(words)
+    val status = when {
+        said("new file mode") != null -> "A"
+        said("deleted file mode") != null -> "D"
+        said("rename from ") != null -> "R"
+        said("copy from ") != null -> "C"
+        else -> "M"
+    }
+    return FilePatch(path, body, status, said("rename from ") ?: said("copy from "))
 }

@@ -307,6 +307,8 @@ class AppState(
 
     val reading = ReadingWidth(prefs)
 
+    val diffs = DiffLayout(prefs)
+
     var confirmRisky: Boolean by mutableStateOf(prefs.get(KEY_CONFIRM) == "1")
         private set
 

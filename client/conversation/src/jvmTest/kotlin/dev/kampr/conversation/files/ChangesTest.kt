@@ -69,12 +69,12 @@ class ChangesTest {
         setContent { Stage(node, Stack(filePlace(PANE, NOTES))) }
         waitUntilAtLeastOneExists(hasContentDescription("Changes +2 −2 tab"), 5_000)
         onNodeWithContentDescription("Changes +2 −2 tab").performClick()
-        waitUntilAtLeastOneExists(hasText("+also too"), 5_000)
+        waitUntilAtLeastOneExists(hasText("also too"), 5_000)
         onNodeWithContentDescription("Staged +1 −1 changes").performClick()
-        waitUntilAtLeastOneExists(hasText("+staged two"), 5_000)
+        waitUntilAtLeastOneExists(hasText("staged two"), 5_000)
         onNodeWithContentDescription("Unstaged +1 −1 changes").performClick()
-        waitUntilAtLeastOneExists(hasText("+worktree three"), 5_000)
-        onNodeWithText("-staged two").assertExists()
+        waitUntilAtLeastOneExists(hasText("worktree three"), 5_000)
+        onNodeWithText("staged two").assertExists()
     }
 
     @Test

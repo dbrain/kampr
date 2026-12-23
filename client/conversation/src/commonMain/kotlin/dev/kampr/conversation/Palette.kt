@@ -38,6 +38,8 @@ class ConversationPalette(tokens: KamprTokens) {
     val removed: Color = color.blocked
     val addedGround: Color = color.done.copy(alpha = 0.12f).compositeOver(color.surface2)
     val removedGround: Color = color.blocked.copy(alpha = 0.12f).compositeOver(color.surface2)
+    val addedWord: Color = color.done.copy(alpha = 0.34f).compositeOver(color.surface2)
+    val removedWord: Color = color.blocked.copy(alpha = 0.34f).compositeOver(color.surface2)
     val hunk: Color = color.accent
     val hunkGround: Color = color.accent.copy(alpha = 0.10f).compositeOver(color.surface2)
 

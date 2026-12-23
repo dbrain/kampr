@@ -97,9 +97,16 @@ class BrowseTest {
         assertEquals(true, parts.header.startsWith("commit 8a50ea5"))
         assertEquals(true, parts.header.endsWith("gone.kt | 1 -"))
         assertEquals(listOf("src/a.kt", "b.png", "gone.kt"), parts.files.map { it.path })
+        assertEquals(listOf("M", "A", "D"), parts.files.map { it.status })
         assertEquals("@@ -1 +1 @@\n-old\n+new", parts.files[0].text)
         assertEquals(true, parts.files[1].text.contains("Binary files"))
         assertEquals("@@ -1 +0,0 @@\n-bye", parts.files[2].text)
+    }
+
+    @Test
+    fun aRenamedFileKeepsTheNameItHad() {
+        val patch = splitCommit("c\n\ndiff --git a/old.kt b/new.kt\nsimilarity index 100%\nrename from old.kt\nrename to new.kt\n").files.single()
+        assertEquals(Triple("new.kt", "R", "old.kt"), Triple(patch.path, patch.status, patch.from))
     }
 
     @Test

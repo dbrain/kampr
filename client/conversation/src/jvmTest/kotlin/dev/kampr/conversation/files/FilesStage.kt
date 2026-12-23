@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.platform.LocalClipboard
@@ -24,9 +25,11 @@ import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.DiffLayout
 import dev.kampr.shared.ui.FilesNav
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.FilesStack
+import dev.kampr.shared.ui.LocalDiffLayout
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalSafeArea
@@ -75,6 +78,7 @@ internal fun Stage(io: PaneIo, nav: Stack, held: HeldBytes = HeldBytes(), voices
         LocalFilms provides films,
         LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone),
         LocalPaneIo provides io,
+        LocalDiffLayout provides remember { DiffLayout() },
         LocalSafeArea provides PHONE_BARS,
         LocalHeldBytes provides held,
         LocalOpenPlace provides { nav.open(it) },

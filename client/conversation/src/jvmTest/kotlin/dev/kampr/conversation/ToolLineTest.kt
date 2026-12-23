@@ -1,5 +1,6 @@
 package dev.kampr.conversation
 
+import dev.kampr.conversation.diff.DiffCounts
 import dev.kampr.shared.wire.Block
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,7 +29,7 @@ class ToolLineTest {
     @Test
     fun aDiffIsCountedByItsChangedLinesAndNotItsHeader() {
         val diff = Block.Diff("a.md", "--- a.md\n+++ a.md\n@@ -1 +1,2 @@\n-old\n+new\n+more\n kept")
-        assertEquals(DiffTally(2, 1), diffTally(listOf(Block.Code(null, "+ not a diff"), diff)))
+        assertEquals(DiffCounts(2, 1), diffTally(listOf(Block.Code(null, "+ not a diff"), diff)))
         assertNull(diffTally(listOf(Block.Code(null, "+x"))))
     }
 }
