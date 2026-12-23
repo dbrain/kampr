@@ -38,6 +38,7 @@ mod replace;
 pub mod resume;
 pub mod route;
 pub mod sidebar;
+pub mod sound;
 pub mod switcher;
 pub mod theme;
 
