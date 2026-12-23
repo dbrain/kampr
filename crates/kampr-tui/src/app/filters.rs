@@ -24,6 +24,25 @@ impl App {
         }
     }
 
+    pub(super) fn read_focus(&mut self) {
+        let kept = self.prefs.focus.get(&self.origin());
+        self.held = kept
+            .into_iter()
+            .flatten()
+            .filter_map(|text| Clause::parse(text))
+            .collect();
+    }
+
+    fn keep_focus(&mut self) {
+        let origin = self.origin();
+        let held: Vec<String> = self.held.iter().map(Clause::to_string).collect();
+        match held.is_empty() {
+            true => self.prefs.focus.remove(&origin),
+            false => self.prefs.focus.insert(origin, held),
+        };
+        self.keep_prefs();
+    }
+
     pub(super) fn in_force(&self) -> Vec<Clause> {
         self.standing.iter().chain(&self.held).cloned().collect()
     }
@@ -31,10 +50,12 @@ impl App {
     pub(super) fn hold(&mut self, clauses: Vec<Clause>) {
         self.held = clauses;
         self.pick = 1;
+        self.keep_focus();
     }
 
     pub(super) fn clear_focus(&mut self) {
         self.held.clear();
+        self.keep_focus();
     }
 
     pub(super) fn unfilter(&mut self, term: Option<String>) {
@@ -44,6 +65,7 @@ impl App {
         };
         if self.held.contains(&clause) {
             self.held.retain(|c| *c != clause);
+            self.keep_focus();
         } else {
             self.unstand(&[clause]);
         }

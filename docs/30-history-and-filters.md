@@ -99,9 +99,9 @@ hold. An exclude removes whatever it matches.
   force.
 - **A machine's header** has "Focus on this machine" in its … menu (`f` on a heading in the
   terminal client). A second machine focus replaces the first.
-- **Where they are kept.** The app keeps standing filters and the focus per device, so a focus
-  survives a reload. The terminal client keeps standing filters in `tui.toml` (`filters = [...]`,
-  plus `output_search = false` to turn In output off) and holds a focus until it exits.
+- **Where they are kept.** Per device, both of them, so a focus survives a reload. The terminal client keeps them in
+  `tui.toml`: standing filters as `filters = [...]`, the focus of each herd under `[focus]` by the
+  herd's origin, plus `output_search = false` to turn In output off.
 - **The terminal client** takes the same terms in its goto and shows the same line above its
   sidebar.
 

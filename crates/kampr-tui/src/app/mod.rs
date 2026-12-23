@@ -413,6 +413,7 @@ impl App {
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
         self.read_standing();
+        self.read_focus();
         self.router = Router::with(self.options.keys(self.prefs.keys.as_ref()));
         self.convo.launch_keys = self.router.keys.keys("open-launched");
         self.convo.swap_keys = self.router.keys.swapping();

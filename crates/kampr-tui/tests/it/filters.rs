@@ -310,3 +310,50 @@ async fn a_panes_tags_sit_beside_it_and_its_menu_replaces_them() {
         "nothing typed takes them all off"
     );
 }
+
+#[tokio::test]
+async fn a_focus_outlives_the_client_until_it_is_taken_off() {
+    let dir = tempfile::tempdir().expect("a config dir");
+    let mut desk = Desk::open(Some(dir.path())).await;
+    let kept = |dir: &std::path::Path| {
+        let prefs = kampr_tui::prefs::Prefs::load(dir);
+        prefs.focus.into_values().next().unwrap_or_default()
+    };
+    desk.goto("@threnody #deploy");
+    desk.screen();
+    desk.hit(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(kept(dir.path()), ["@threnody", "#deploy"]);
+
+    let again = |client: &Arc<Client>| {
+        let mut app = App::new(client.clone(), Options::default(), Images::default());
+        app.remember_in(dir.path().to_path_buf());
+        app.refocus();
+        app
+    };
+    desk.app = again(&desk._client);
+    let line = desk.sidebar();
+    assert!(
+        line.contains("@threnody ×") && line.contains("#deploy ×"),
+        "{line}"
+    );
+
+    desk.app.clicked(Click::Unfilter(Some("#deploy".into())));
+    assert_eq!(kept(dir.path()), ["@threnody"]);
+    desk.app = again(&desk._client);
+    assert!(!desk.sidebar().contains("notebook"), "still only that machine");
+
+    desk.prefix('u');
+    assert!(kept(dir.path()).is_empty());
+    desk.app = again(&desk._client);
+    assert!(desk.sidebar().contains("notebook"));
+
+    let mut elsewhere = Desk::open(Some(dir.path())).await;
+    desk.goto("@threnody");
+    desk.screen();
+    desk.hit(KeyCode::Enter, KeyModifiers::NONE);
+    elsewhere.app = again(&elsewhere._client);
+    assert!(
+        elsewhere.sidebar().contains("notebook"),
+        "another herd's focus is its own"
+    );
+}

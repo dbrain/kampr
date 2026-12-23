@@ -242,6 +242,7 @@ fn saving_what_this_desk_remembers_leaves_the_keys_as_they_were_written() {
 
     let broken = "[keys\nclose-pane = \"f9\"\n";
     std::fs::write(&path, broken).expect("written");
+    prefs.sidebar = Some(40);
     assert!(prefs.save(dir.path()).is_err());
     assert_eq!(
         std::fs::read_to_string(&path).expect("read back"),
