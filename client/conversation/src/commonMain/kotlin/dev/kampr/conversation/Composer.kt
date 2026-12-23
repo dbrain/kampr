@@ -47,7 +47,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
-import dev.kampr.conversation.md.quoteKept
+import dev.kampr.conversation.md.markdownKept
 import dev.kampr.shared.model.BoxEdit
 import dev.kampr.shared.model.ComposerMirror
 import dev.kampr.shared.model.DeskLine
@@ -194,7 +194,7 @@ fun Composer(
             replace(0, length, text)
             placeCursorBeforeCharAt(caret)
         }
-        quoteKept(before, asCharSequence().toString(), selection.max)?.let { (text, caret) ->
+        markdownKept(before, asCharSequence().toString(), selection.max)?.let { (text, caret) ->
             replace(0, length, text)
             placeCursorBeforeCharAt(caret)
         }

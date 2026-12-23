@@ -98,6 +98,19 @@ class ComposerMarkdownTest {
     }
 
     @Test
+    fun aNewLineCarriesAListOnAndOneInAnEmptyItemEndsIt() = box {
+        type("1. one")
+        press(Key.Enter, shift = true)
+        type("two\n")
+        assertEquals("1. one\n2. two\n3. ", held, "the soft keyboard's own return and the chord are one thing")
+        press(Key.Enter, shift = true)
+        type("- a\nb")
+        assertEquals("1. one\n2. two\n- a\n- b", held)
+        repeat(2) { press(Key.Backspace) }
+        assertEquals("1. one\n2. two\n- a\n", held)
+    }
+
+    @Test
     fun everythingElseIsColouredAndNotTakenOut() = box {
         type("**bold** and `code`")
         assertEquals("**bold** and `code`" to "**bold** and `code`", shown() to held)

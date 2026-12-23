@@ -74,7 +74,83 @@ class LiveMarkdownTest {
             Typed("a new line elsewhere", "hi", "hi\n", 3, null),
             Typed("a quote being started", ">", "> ", 2, null),
         )) {
-            assertEquals(edit.want, quoteKept(edit.before, edit.after, edit.caret), edit.name)
+            assertEquals(edit.want, markdownKept(edit.before, edit.after, edit.caret), edit.name)
         }
+    }
+
+    // `|` is the caret in each: `before` typed as `after` is meant as `want`, or as it is.
+    private fun meant(before: String, key: String): String {
+        val at = before.indexOf('|')
+        val text = before.replace("|", "")
+        val (after, caret) = if (key == "⌫") text.removeRange(at - 1, at) to at - 1 else text.replaceRange(at, at, key) to at + key.length
+        val (kept, to) = markdownKept(text, after, caret) ?: (after to caret)
+        return kept.replaceRange(to, to, "|")
+    }
+
+    @Test
+    fun aListIsCarriedOnByReturnAndEndedByOneInAnEmptyItem() {
+        for ((before, want) in listOf(
+            "- a|" to "- a\n- |",
+            "* a|" to "* a\n* |",
+            "+ a|" to "+ a\n+ |",
+            "  - a|" to "  - a\n  - |",
+            "1. a|" to "1. a\n2. |",
+            "9) a|" to "9) a\n10) |",
+            "- [x] a|" to "- [x] a\n- [ ] |",
+            "1. [ ] a|" to "1. [ ] a\n2. [ ] |",
+            "> - a|" to "> - a\n> - |",
+            "> 1. a|" to "> 1. a\n> 2. |",
+            "- one| two" to "- one\n- |two",
+            "- |a" to "- \n- |a",
+            "1. a|\n2. b\n3. c" to "1. a\n2. |\n3. b\n4. c",
+            "1. a|\n   more\n   - in\n2. b" to "1. a\n2. |\n   more\n   - in\n3. b",
+            "1. a|\n2. b\n\n3. c" to "1. a\n2. |\n3. b\n\n3. c",
+            "1. a|\n1. b" to "1. a\n2. |\n1. b",
+            "> 1. a|\n> 2. b" to "> 1. a\n> 2. |\n> 3. b",
+            "- a\n- |" to "- a\n|",
+            "1. a\n2. |" to "1. a\n|",
+            "- [ ] |" to "|",
+            "> - a\n> - |" to "> - a\n> |",
+            "- a\n  - b\n  - |" to "- a\n  - b\n- |",
+            "1. a\n   - b\n   - |\n2. c" to "1. a\n   - b\n2. |\n3. c",
+            "  - |" to "|",
+            "|- a" to "\n|- a",
+            "-a|" to "-a\n|",
+            "---|" to "---\n|",
+            "* * *|" to "* * *\n|",
+            "```\n- a|\n```" to "```\n- a\n|\n```",
+            "1234567890. a|" to "1234567890. a\n|",
+            "999999999. a|" to "999999999. a\n|",
+        )) {
+            assertEquals(want, meant(before, "\n"), before)
+        }
+    }
+
+    @Test
+    fun aBackspaceAtTheFrontOfAnItemTakesItsMarker() {
+        for ((before, want) in listOf(
+            "- |a" to "|a",
+            "a\n- |" to "a\n|",
+            "12. |a" to "|a",
+            "  - |a" to "  |a",
+            "- [ ] |a" to "|a",
+            "> - |a" to "> |a",
+            "- a|" to "- |",
+            "-| a" to "| a",
+        )) {
+            assertEquals(want, meant(before, "⌫"), before)
+        }
+    }
+
+    @Test
+    fun aPasteIntoAnItemStaysAsItWasPasted() {
+        assertEquals("- a\nb\n|", meant("- |", "a\nb\n"))
+        assertEquals("- a\n\n|", meant("- a|", "\n\n"))
+    }
+
+    @Test
+    fun aReturnThatBringsACorrectionStillCarriesTheListOn() {
+        assertEquals("- the\n- " to 8, markdownKept("- teh", "- the\n", 6))
+        assertEquals("> the\n> " to 8, markdownKept("> teh", "> the\n", 6))
     }
 }
