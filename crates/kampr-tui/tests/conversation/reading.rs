@@ -467,13 +467,14 @@ async fn a_recording_is_played_paused_and_stopped_from_its_own_row() {
     let y = row_of(&screen, "note.wav 0:0");
     let row = screen.lines().nth(y).expect("a row");
     assert!(row.contains("⏸"), "{row}");
+    let mut given = String::new();
     for _ in 0..200 {
-        if dir.path().join("given").exists() {
+        given = std::fs::read_to_string(dir.path().join("given")).unwrap_or_default();
+        if given.ends_with('\n') {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let given = std::fs::read_to_string(dir.path().join("given")).expect("what it was given");
     assert!(
         given.trim().ends_with("/sound.wav"),
         "a name of this client's own: {given}"
