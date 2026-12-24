@@ -187,6 +187,13 @@ impl JournalAdapter for ClaudeAdapter {
         dirs
     }
 
+    fn transcripts(&self) -> Vec<PathBuf> {
+        discover::subdirectories(&self.root.path().join("projects"))
+            .iter()
+            .flat_map(|project| discover::jsonl_files(project))
+            .collect()
+    }
+
     fn parser(&self) -> Box<dyn TranscriptParser> {
         Box::new(ClaudeParser::default())
     }
