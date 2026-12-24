@@ -29,9 +29,9 @@ pub(crate) struct Judged {
     pub key: Option<String>,
 }
 
-impl Judged {
-    fn new(asked: Asked, pane: Option<String>, summary: String) -> AgentWrite {
-        AgentWrite::Judged(Self {
+impl AgentWrite {
+    fn judged(asked: Asked, pane: Option<String>, summary: String) -> Self {
+        Self::Judged(Judged {
             asked,
             also: None,
             pane,
@@ -139,7 +139,7 @@ impl Session {
             {
                 None
             }
-            "fleet.run" => Some(Judged::new(
+            "fleet.run" => Some(AgentWrite::judged(
                 Asked {
                     action: Action::Start,
                     node: op.node.clone().unwrap_or_else(here),
@@ -150,7 +150,7 @@ impl Session {
                     .map(|job| job.words().join(" "))
                     .unwrap_or_default(),
             )),
-            name if crate::git::is_git_op(name) => Some(Judged::new(
+            name if crate::git::is_git_op(name) => Some(AgentWrite::judged(
                 Asked {
                     action: Action::Manage,
                     node: op.node.clone().unwrap_or_else(here),
@@ -161,7 +161,7 @@ impl Session {
             )),
             name => Some(match op.at.as_deref() {
                 Some(at) => self.on_pane(at, Action::Manage, name),
-                None => Judged::new(
+                None => AgentWrite::judged(
                     Asked {
                         action: Action::Manage,
                         node: op.node.clone().unwrap_or_else(here),
@@ -184,7 +184,7 @@ impl Session {
         let place = entry
             .and_then(|p| p.label.clone().or_else(|| p.cwd.clone()))
             .unwrap_or_else(|| key.to_string());
-        Judged::new(
+        AgentWrite::judged(
             Asked {
                 action,
                 node: entry.map_or_else(|| self.node.node_id().to_string(), |p| p.node_id.clone()),
