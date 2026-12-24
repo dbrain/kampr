@@ -18,6 +18,7 @@ import dev.kampr.conversation.files.NumberedLines
 import dev.kampr.conversation.files.TextStream
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.Landing
+import dev.kampr.shared.platform.LocalReduceMotion
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
@@ -65,8 +66,12 @@ private class LandingIo(private val store: KamprStore) : PaneIo {
 
 @OptIn(ExperimentalTestApi::class)
 class LandingTest {
-    private fun ComposeUiTest.opened(store: KamprStore) = setContent {
-        CompositionLocalProvider(LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone), LocalPaneIo provides LandingIo(store)) {
+    private fun ComposeUiTest.opened(store: KamprStore, still: Boolean) = setContent {
+        CompositionLocalProvider(
+            LocalTokens provides tokensFor(SoftTheme, TypeScale.Phone),
+            LocalPaneIo provides LandingIo(store),
+            LocalReduceMotion provides still,
+        ) {
             Box(Modifier.size(PORTRAIT.first, PORTRAIT.second)) {
                 ConversationView(store.pane(PANE_ID), demoInfo().copy(provider = PAST), Modifier.fillMaxSize())
             }
@@ -74,10 +79,10 @@ class LandingTest {
     }
 
     // Opened before the node has sent any of it, which is how a hit in a past conversation is.
-    private fun landsOn(page: String) = runComposeUiTest {
+    private fun landsOn(page: String, still: Boolean) = runComposeUiTest {
         val store = KamprStore()
         store.pane(PANE_ID).landing = Landing("a-$page-3", "answer $page", "$page answer number 3", "assistant")
-        opened(store)
+        opened(store, still)
         waitForIdle()
         store.accept(ServerMsg.Convo(pane = PANE_ID, cursor = "u-new-0", more = true, turns = turns("new")))
         waitUntil("the page it is in", 20_000) { onAllNodesWithText("$page answer number 3", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -89,10 +94,10 @@ class LandingTest {
     }
 
     @Test
-    fun aTurnFoundFromOutsideIsPagedToAndStoodOnAndNothingCanBeSent() = landsOn("old")
+    fun aTurnFoundFromOutsideIsPagedToAndStoodOnAndNothingCanBeSent() = listOf(true, false).forEach { landsOn("old", it) }
 
     @Test
-    fun aTurnSeveralPagesBackIsPagedTo() = landsOn("oldest")
+    fun aTurnSeveralPagesBackIsPagedTo() = listOf(true, false).forEach { landsOn("oldest", it) }
 
     @Test
     fun aFileOpensAtTheLineItWasFoundOn() = runComposeUiTest {

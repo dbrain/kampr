@@ -446,6 +446,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // its last scroll is still the reader's old one until they go back again.
     var following by remember(pane.id) { mutableStateOf(true) }
     var jumped by remember(pane.id) { mutableStateOf(false) }
+    // The match being scrolled to. The list is still at its end when the scroll sets off.
+    var aiming by remember(pane.id) { mutableStateOf<Int?>(null) }
     LaunchedEffect(listState) {
         var was = 0 to 0
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { at ->
@@ -458,7 +460,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
         snapshotFlow { (listState.lastScrolledBackward && !jumped) to listState.canScrollForward }
             .collect { (backward, below) ->
                 following = when {
-                    !below -> true
+                    !below -> aiming == null
                     backward -> false
                     else -> following
                 }
@@ -481,10 +483,15 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     LaunchedEffect(aimAt) {
         val target = aimAt ?: return@LaunchedEffect
         following = false
-        if (stillness) {
-            listState.scrollToItem(target + leading)
-        } else {
-            listState.animateScrollToItem(target + leading)
+        aiming = target
+        try {
+            if (stillness) {
+                listState.scrollToItem(target + leading)
+            } else {
+                listState.animateScrollToItem(target + leading)
+            }
+        } finally {
+            if (aiming == target) aiming = null
         }
     }
 
