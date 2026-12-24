@@ -42,13 +42,19 @@ private fun turns(page: String) = (0 until 12).flatMap { n ->
     )
 }
 
+// The page before each cursor.
+private val OLDER = mapOf("u-new-0" to "old", "u-old-0" to "older", "u-older-0" to "oldest")
+
 // A node whose own search finds none of it: the words are apart in the turn that was opened.
 private class LandingIo(private val store: KamprStore) : PaneIo {
     override val searchesTranscript = true
     override fun send(msg: ClientMsg) {
         when (msg) {
             is ClientMsg.ConvoFind -> store.accept(ServerMsg.ConvoFound(PANE_ID, msg.query, emptyList(), 0))
-            is ClientMsg.ConvoLoad -> store.accept(ServerMsg.Convo(pane = PANE_ID, cursor = "u-old-0", more = false, turns = turns("old")))
+            is ClientMsg.ConvoLoad -> OLDER[msg.before]?.let { page ->
+                store.accept(ServerMsg.Convo(pane = PANE_ID, cursor = "u-$page-0", more = "u-$page-0" in OLDER, turns = turns(page)))
+            }
+
             else -> Unit
         }
     }
@@ -66,20 +72,26 @@ class LandingTest {
         }
     }
 
-    @Test
-    fun aTurnFoundFromOutsideIsPagedToAndStoodOnAndNothingCanBeSent() = runComposeUiTest {
+    // Opened before the node has sent any of it, which is how a hit in a past conversation is.
+    private fun landsOn(page: String) = runComposeUiTest {
         val store = KamprStore()
-        store.pane(PANE_ID).landing = Landing("a-old-3", "answer old", "old answer number 3", "assistant")
+        store.pane(PANE_ID).landing = Landing("a-$page-3", "answer $page", "$page answer number 3", "assistant")
         opened(store)
         waitForIdle()
         store.accept(ServerMsg.Convo(pane = PANE_ID, cursor = "u-new-0", more = true, turns = turns("new")))
-        waitUntil("the page it is in", 5000) { onAllNodesWithText("old answer number 3", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil("the page it is in", 20_000) { onAllNodesWithText("$page answer number 3", substring = true).fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
-        onAllNodesWithText("old answer number 3").onFirst().assertIsDisplayed()
-        onNodeWithContentDescription("Match 1 of 1").assertExists()
+        onAllNodesWithText("$page answer number 3").onFirst().assertIsDisplayed()
+        onNodeWithContentDescription("Match 1 of 1", substring = true).assertExists()
         assertEquals(null, store.pane(PANE_ID).landing)
         onNodeWithText("A past conversation", substring = true).assertExists()
     }
+
+    @Test
+    fun aTurnFoundFromOutsideIsPagedToAndStoodOnAndNothingCanBeSent() = landsOn("old")
+
+    @Test
+    fun aTurnSeveralPagesBackIsPagedTo() = landsOn("oldest")
 
     @Test
     fun aFileOpensAtTheLineItWasFoundOn() = runComposeUiTest {

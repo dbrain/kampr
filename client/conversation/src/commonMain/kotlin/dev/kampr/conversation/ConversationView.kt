@@ -499,6 +499,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     var reaching by remember(pane.id) { mutableStateOf(false) }
     LaunchedEffect(standing?.turn) {
         val id = standing?.turn ?: return@LaunchedEffect
+        // A conversation opened on a hit has the aim before it has its first page.
+        snapshotFlow { offering || pane.turns.any { it.id == id } }.first { it }
         if (pane.turns.any { it.id == id }) return@LaunchedEffect
         reaching = true
         try {
