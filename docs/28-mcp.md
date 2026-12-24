@@ -205,15 +205,18 @@ held against, and what the copy is checked against again when it starts. A path 
 somewhere else by then is refused. That a file is missing, in the way or too big is said without
 asking the operator, so a grant that asks can learn whether a path exists.
 
-No other read is judged: what a pane shows was put there to be seen. An agent's own runs (`fleet.grant` is its name) are never judged either,
-short of read only. A `secret` question is refused in every mode, before the policy is read.
+No other read is judged: what a pane shows was put there to be seen. An agent's own runs
+(`fleet.grant` is its name) are never judged either, short of read only. A `secret` question is
+refused in every mode, before the policy is read.
 
 A rule allows one action on one node, optionally under a directory root (`~` stands for the
 node's home, where a start that names no directory runs), optionally until an expiry. A start's
 rule covers its directory by whole path components, so `~/dev/kob` does not cover
 `~/dev/kobweb`, and a `git.*` op's covers its repository. A copy's rule covers the path it was
-about and, for a directory, what is under it. A write rule covers replacing too. Other input and manage rules cover their node, because the panes they name do not outlive
-the run that made them. Rules are coarse on purpose. A command-pattern allowlist looks precise and
+about and, for a directory, what is under it. A write rule covers replacing too. A path with a `..`
+in it is covered by no directory's rule. A manage rule covers the directory the change named, if it
+named one; a rule about a pane covers its node, because a pane does not outlive the run that made it.
+Rules are coarse on purpose. A command-pattern allowlist looks precise and
 holds nothing: `bash -c`, a script file or `make` gets around it.
 
 An approval's **Always** writes a rule back into the grant. In ask new, a plain **Allow** does too.
@@ -290,9 +293,8 @@ the card, not the app opening.
   one.
 - A copy's mode, like everything else's, is the hub's to hold. A grant that is revoked or turned
   down to look only while a copy runs has the copy ended within about 2 s.
-- **The modes do not reach the file routes.** `/api/attachment`, `/api/stream` and `/api/upload`
-  (docs/04) take any device that may type, an agent's included, whatever its mode. `kampr mcp` has
-  no tool that uses them.
+- **An agent's token is refused the file routes** in every mode. `/api/attachment` and `/api/stream`
+  for a path, and `/api/upload` (docs/04), judge nothing; a copy is judged.
 - Grants are devices, so revocation, expiry and the audit log already apply. Each MCP op is audited
   with its grant id and tool name.
 - Notification buttons open the app, which answers; the service worker never answers (§3.8).

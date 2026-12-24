@@ -1098,7 +1098,8 @@ POST /api/upload/01JNODE/_?dir=~/Downloads&name=shot.png
 ```
 
 - **Gated as typing**, on the hub's row for the device and again on the peer's row for the hub, as
-  every path form is; audited as `file.upload` with the path and size on whichever node wrote it
+  every path form is, and refused to an agent's grant, which copies with `file.copy`; audited as
+  `file.upload` with the path and size on whichever node wrote it
   (and on the hub that relayed it).
 - `{local}` is ignored; `{node}` says which node writes. `dir` is absolute or `~`/`~/…` against that
   node's home. Not there, not a directory and not writable are one `404`.

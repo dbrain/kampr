@@ -324,3 +324,47 @@ async fn grants_and_the_audit_are_a_persons_to_read() {
         "{audit}"
     );
 }
+
+/// `file.copy` is judged and these are not, so an agent's token is refused them in every mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_token_reaches_no_file_but_by_a_copy() {
+    use kampr_journal::attach::{FileRef, Source};
+    let f = Fixture::start().await;
+    let peer = f.herd.peer_id().to_string();
+    let hub = f.herd.c.h.node.node_id().to_string();
+    let agent = connect(&f.herd, Role::Agent).await;
+    let dir = tempfile::tempdir().expect("a directory");
+    let kept = dir.path().join("kept");
+    std::fs::write(&kept, "kept").expect("a file");
+    let into = dir.path().display();
+    for wanted in ["yolo", "ask_each", "read_only"] {
+        mode(&f, wanted).await;
+        for node in [&peer, &hub] {
+            let forms = [
+                Source::File(FileRef::new(&kept)),
+                Source::Ls(FileRef::new(dir.path())),
+                Source::Zip(FileRef::new(dir.path())),
+            ];
+            let mut asks: Vec<(&str, String)> = Vec::new();
+            for form in forms {
+                let path = format!("/api/attachment/{node}/_/{}", form.encode());
+                asks.extend([("GET", path.clone()), ("POST", path)]);
+            }
+            asks.push(("POST", format!("/api/upload/{node}/_?dir={into}&name=new")));
+            for (method, path) in asks {
+                let (status, said) = api(&f, agent.token(), method, &path, None).await;
+                assert!(
+                    status.contains("403"),
+                    "{wanted} {method} {path}: {status} {said}"
+                );
+            }
+        }
+    }
+    assert!(!dir.path().join("new").exists());
+    let path = format!(
+        "/api/attachment/{peer}/_/{}",
+        Source::Ls(FileRef::new(dir.path())).encode()
+    );
+    let (status, _) = api(&f, f.client.token(), "GET", &path, None).await;
+    assert!(status.contains("200"), "a person's own device: {status}");
+}

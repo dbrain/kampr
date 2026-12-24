@@ -337,6 +337,14 @@ impl Authenticated {
         }
     }
 
+    /// A file on a machine. An agent's grant is judged for one, and these routes judge nothing.
+    pub(crate) fn refused_files(&self, node: &Node, verb: &str) -> Option<Response> {
+        match self.device.role {
+            Role::Agent => self.refusal(node, verb, "an agent's grant reaches files with kampr_copy"),
+            _ => self.refused(node, verb),
+        }
+    }
+
     fn refusal(&self, node: &Node, verb: &str, message: &str) -> Option<Response> {
         node.auth.record_refusal(
             &self.device,
@@ -730,7 +738,7 @@ async fn mint_stream(
         return no_such_attachment();
     };
     if parsed.source.as_ref().is_some_and(|s| s.is_path_form())
-        && let Some(response) = auth.refused(&node, "api.attachment.path")
+        && let Some(response) = auth.refused_files(&node, "api.attachment.path")
     {
         return response;
     }
@@ -817,7 +825,7 @@ async fn serve_attachment(
     // Every path form reads a file this node can see, so every one is gated as typing is, and
     // decided here rather than after the mesh hop — a hub must refuse them on its own device row.
     if let Some(source) = source.as_ref().filter(|s| s.is_path_form()) {
-        if let Some(response) = auth.refused(&node, "api.attachment.path") {
+        if let Some(response) = auth.refused_files(&node, "api.attachment.path") {
             return response;
         }
         // Routed by node id alone: a path names a machine, not a pane, so a client with no pane

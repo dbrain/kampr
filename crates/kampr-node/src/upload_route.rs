@@ -57,7 +57,7 @@ pub async fn upload(
     body: Body,
 ) -> Response {
     let mut body = body.into_data_stream();
-    if let Some(response) = auth.refused(&node, "api.upload") {
+    if let Some(response) = auth.refused_files(&node, "api.upload") {
         drain(&node, &mut body).await;
         return response;
     }
