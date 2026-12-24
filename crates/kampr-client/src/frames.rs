@@ -146,6 +146,8 @@ pub struct Managed {
     pub sha: Option<String>,
     /// `git.pr`: the pull request opened.
     pub url: Option<String>,
+    /// `file.copy`: the ticket its bytes go under, and what they are (docs/28).
+    pub copy: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

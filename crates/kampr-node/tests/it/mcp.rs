@@ -11,24 +11,25 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
-struct Agent {
-    mcp: RunningService<rmcp::RoleClient, ()>,
+pub(crate) struct Agent {
+    pub(crate) mcp: RunningService<rmcp::RoleClient, ()>,
     peer: String,
-    f: Fixture,
+    pub(crate) f: Fixture,
 }
 
 impl Agent {
     async fn start() -> Self {
-        let f = Fixture::start().await;
+        Self::over(Fixture::start().await).await
+    }
+
+    pub(crate) async fn over(f: Fixture) -> Self {
         let link = open(agent_session(&f).await).await.expect("a link to the hub");
         Self::serving(f, kampr_mcp::Kampr::new(link)).await
     }
 
     /// The peer keeps a finished run in the herd for `linger_secs` before it goes to history.
     async fn lingering(linger_secs: u64) -> Self {
-        let f = Fixture::start_tweaked(|c| c.history.linger_secs = linger_secs).await;
-        let link = open(agent_session(&f).await).await.expect("a link to the hub");
-        Self::serving(f, kampr_mcp::Kampr::new(link)).await
+        Self::over(Fixture::start_tweaked(|c| c.history.linger_secs = linger_secs).await).await
     }
 
     async fn serving(f: Fixture, kampr: kampr_mcp::Kampr) -> Self {
@@ -39,11 +40,11 @@ impl Agent {
         }
     }
 
-    async fn call(&self, tool: &'static str, args: Value) -> (String, bool) {
+    pub(crate) async fn call(&self, tool: &'static str, args: Value) -> (String, bool) {
         call(&self.mcp, tool, args).await
     }
 
-    async fn ok(&self, tool: &'static str, args: Value) -> String {
+    pub(crate) async fn ok(&self, tool: &'static str, args: Value) -> String {
         let (text, failed) = self.call(tool, args).await;
         assert!(!failed, "{tool} failed: {text}");
         text
@@ -222,7 +223,19 @@ async fn a_pending_grant_is_asked_in_the_agents_own_terminal_and_answered_there(
     drop(f);
 }
 
-async fn call(mcp: &RunningService<rmcp::RoleClient, ()>, tool: &'static str, args: Value) -> (String, bool) {
+pub(crate) async fn call(
+    mcp: &RunningService<rmcp::RoleClient, ()>,
+    tool: &'static str,
+    args: Value,
+) -> (String, bool) {
+    call_as(mcp.peer(), tool, args).await
+}
+
+pub(crate) async fn call_as(
+    mcp: &rmcp::Peer<rmcp::RoleClient>,
+    tool: &'static str,
+    args: Value,
+) -> (String, bool) {
     let mut params = CallToolRequestParams::new(tool);
     if let Value::Object(args) = args {
         params = params.with_arguments(args);

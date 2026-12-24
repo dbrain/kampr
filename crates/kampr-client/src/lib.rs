@@ -19,6 +19,7 @@ pub mod admin;
 pub mod away;
 pub mod client;
 pub mod convo;
+pub mod copy;
 pub mod dial;
 pub mod fleet;
 pub mod forward;

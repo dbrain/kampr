@@ -16,20 +16,96 @@ use std::time::Duration;
 
 const KEY: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-pub(crate) struct Herd {
-    pub(crate) c: Client,
+/// A peer with a session of the hub's on it, over a link that is not a socket.
+pub(crate) struct Joined {
     pub(crate) peer: Arc<Node>,
     device: String,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     _state: tempfile::TempDir,
 }
 
-impl Drop for Herd {
+impl Drop for Joined {
     fn drop(&mut self) {
         for task in &self.tasks {
             task.abort();
         }
         self.peer.shutdown();
+    }
+}
+
+pub(crate) struct Herd {
+    pub(crate) c: Client,
+    pub(crate) peer: Arc<Node>,
+    joined: Joined,
+}
+
+impl Joined {
+    pub(crate) async fn to<O: Outgoing>(
+        c: &Client,
+        key: &str,
+        name: &str,
+        role: Role,
+        tweak: impl FnOnce(&mut Config),
+        link: impl FnOnce(Sender) -> O,
+    ) -> Self {
+        let state = tempfile::tempdir().expect("a state dir");
+        let home = state.path().join("home");
+        std::fs::create_dir_all(&home).expect("a home");
+        let mut config = Config::bootstrap(name);
+        config.muffit.enabled = Some(false);
+        config.update.check = false;
+        config.journals.home = home.display().to_string();
+        config.herdr.socket = state.path().join("no-herdr.sock").display().to_string();
+        config.native.root = state.path().join("native").display().to_string();
+        config.herdr.sessions = Some(Vec::new());
+        tweak(&mut config);
+        let peer = Node::start(config, state.path()).await.expect("a peer");
+
+        let device = peer
+            .auth
+            .store()
+            .create_device("hub", role, kampr_auth::now(), None, None, None)
+            .await
+            .expect("a device");
+        let device_id = device.id.clone();
+        let store = c.h.node.auth.store().clone();
+        let enrolled = store
+            .mesh()
+            .enrol(key, peer.node_id(), name, MeshRole::Peer, None, kampr_auth::now())
+            .await
+            .expect("an enrolment");
+        let (hub_side, peer_side) = pair();
+        let (out, incoming) = hub_side.split();
+        let out = link(out);
+        let accepted = Accepted {
+            node: enrolled,
+            build: "0.1.0".into(),
+            enrolled: false,
+            store,
+        };
+        let peers = c.h.node.peers.clone();
+        let serve = tokio::spawn(async move { peers.serve(accepted, out, incoming).await });
+        let (out, incoming) = peer_side.split();
+        let session = tokio::spawn(session::run_on(
+            out,
+            incoming,
+            peer.clone(),
+            device,
+            "mesh:test".into(),
+            Caller::Hub,
+        ));
+        for _ in 0..500 {
+            if c.h.node.peers.can_serve_attachments(peer.node_id()) {
+                return Self {
+                    peer,
+                    device: device_id,
+                    tasks: vec![serve, session],
+                    _state: state,
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the hub never heard the peer say it serves attachments");
     }
 }
 
@@ -60,77 +136,17 @@ impl Herd {
         link: impl FnOnce(Sender) -> O,
     ) -> Self {
         let c = Client::start_with(hub).await;
-        let state = tempfile::tempdir().expect("a state dir");
-        let home = state.path().join("home");
-        std::fs::create_dir_all(&home).expect("a home");
-        let mut config = Config::bootstrap("peer");
-        config.muffit.enabled = Some(false);
-        config.update.check = false;
-        config.journals.home = home.display().to_string();
-        config.herdr.socket = state.path().join("no-herdr.sock").display().to_string();
-        config.native.root = state.path().join("native").display().to_string();
-        config.herdr.sessions = Some(Vec::new());
-        tweak(&mut config);
-        let peer = Node::start(config, state.path()).await.expect("a peer");
-
-        let device = peer
-            .auth
-            .store()
-            .create_device("hub", role, kampr_auth::now(), None, None, None)
-            .await
-            .expect("a device");
-        let device_id = device.id.clone();
-        let store = c.h.node.auth.store().clone();
-        let enrolled = store
-            .mesh()
-            .enrol(
-                KEY,
-                peer.node_id(),
-                "peer",
-                MeshRole::Peer,
-                None,
-                kampr_auth::now(),
-            )
-            .await
-            .expect("an enrolment");
-        let (hub_side, peer_side) = pair();
-        let (out, incoming) = hub_side.split();
-        let out = link(out);
-        let accepted = Accepted {
-            node: enrolled,
-            build: "0.1.0".into(),
-            enrolled: false,
-            store,
-        };
-        let peers = c.h.node.peers.clone();
-        let serve = tokio::spawn(async move { peers.serve(accepted, out, incoming).await });
-        let (out, incoming) = peer_side.split();
-        let session = tokio::spawn(session::run_on(
-            out,
-            incoming,
-            peer.clone(),
-            device,
-            "mesh:test".into(),
-            Caller::Hub,
-        ));
-        for _ in 0..500 {
-            if c.h.node.peers.can_serve_attachments(peer.node_id()) {
-                return Self {
-                    c,
-                    peer,
-                    device: device_id,
-                    tasks: vec![serve, session],
-                    _state: state,
-                };
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        let joined = Joined::to(&c, KEY, "peer", role, tweak, link).await;
+        Self {
+            c,
+            peer: joined.peer.clone(),
+            joined,
         }
-        panic!("the hub never heard the peer say it serves attachments");
     }
 
     /// The link, gone without either end closing it in good order.
     pub(crate) fn cut(&self) {
-        self.tasks[1].abort();
+        self.joined.tasks[1].abort();
     }
 
     /// Takes the hub's own device on the peer down to read-only.
@@ -138,7 +154,7 @@ impl Herd {
         let store = self.peer.auth.store();
         assert!(
             store
-                .set_role(&self.device, Role::Readonly)
+                .set_role(&self.joined.device, Role::Readonly)
                 .await
                 .expect("a demotion")
         );

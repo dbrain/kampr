@@ -49,6 +49,7 @@ pub enum Stopped {
 /// One agent's socket to the herd, as the grant's own device.
 pub struct Link {
     client: Client,
+    herd: Session,
     grant: String,
     watched: Mutex<HashSet<String>>,
 }
@@ -57,6 +58,7 @@ impl Link {
     /// `label` tells the operator which of this machine's agents is asking.
     pub async fn open(session: Session, grant: String, label: Option<String>) -> anyhow::Result<Self> {
         let link = Self {
+            herd: session.clone(),
             client: Client::labelled(session, label),
             grant,
             watched: Mutex::new(HashSet::new()),
@@ -71,6 +73,11 @@ impl Link {
             }
         }
         Ok(link)
+    }
+
+    /// The herd as this agent's device reaches it, for what goes over HTTP.
+    pub(crate) fn herd(&self) -> &Session {
+        &self.herd
     }
 
     pub fn grant(&self) -> &str {
@@ -419,7 +426,7 @@ impl Link {
     }
 
     /// A manage op, sent again once the operator has allowed it if the grant's mode asked them.
-    async fn manage(&self, op: Value) -> anyhow::Result<Managed> {
+    pub(crate) async fn manage(&self, op: Value) -> anyhow::Result<Managed> {
         match self.client.manage(op.clone()).await {
             Err(ManageError::Refused {
                 code,

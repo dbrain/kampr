@@ -230,6 +230,10 @@ async fn what_a_killed_node_was_uploading_is_removed_when_it_starts_again() {
         .expect("an upload");
     staged.write(&pattern(MIB)).await.expect("a write");
     let _killed = std::mem::ManuallyDrop::new(staged);
+    let stage = root.join(".kampr-copy-01KILLED");
+    std::fs::create_dir(&stage).expect("a stage");
+    std::fs::write(stage.join("half"), b"half").expect("a file in it");
+    std::fs::write(state.path().join("uploads/01KILLED"), stage.display().to_string()).expect("a note of it");
     node.shutdown();
     drop(node);
     assert_eq!(temps(&root).len(), 1, "the kill should have left its temp file");
