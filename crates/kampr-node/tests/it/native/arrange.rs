@@ -229,6 +229,7 @@ async fn a_node_says_which_of_these_it_takes() {
             "history.search",
             "native.move",
             "native.swap",
+            "pane.answer",
             "pane.clear",
             "pane.tags",
             "worktree.list",
