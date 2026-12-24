@@ -76,6 +76,18 @@ fn a_reply_is_told_by_the_sentence_that_says_what_it_came_to() {
             "```\nmake\n```\nThe build passes on both machines.",
             "The build passes on both machines.",
         ),
+        (
+            "**The tide tables load again.**\n\nPR: https://example.com/a/pull/7\n\nShall I merge it?",
+            "The tide tables load again.",
+        ),
+        (
+            "PR: https://example.com/a/pull/7\n\nThe harbour map draws once.",
+            "The harbour map draws once.",
+        ),
+        (
+            "**What changed**\n\nThe harbour map draws once.",
+            "The harbour map draws once.",
+        ),
         ("301", "301"),
     ] {
         assert_eq!(lead(reply).as_deref(), Some(wanted), "{reply}");
@@ -108,10 +120,7 @@ fn a_window_counts_only_what_happened_after_it_opened() {
     ];
     let found = digest(&turns, since(10)).unwrap();
     assert_eq!(found.asked.as_deref(), Some("Fix the tide tables"));
-    assert_eq!(
-        found.did.as_deref(),
-        Some("The tide tables are fixed. PR: https://github.com/a/b/pull/12.")
-    );
+    assert_eq!(found.did.as_deref(), Some("The tide tables are fixed."));
     assert_eq!(
         found.files,
         [Touched {

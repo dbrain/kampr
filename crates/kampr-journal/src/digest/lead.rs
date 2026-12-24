@@ -41,7 +41,7 @@ pub fn lead(text: &str) -> Option<String> {
                     said.truncate(short);
                     break;
                 }
-                for sentence in sentences(words) {
+                for sentence in sentences(words).filter(|s| !bare_link(s)) {
                     let length = said.chars().count();
                     if length > THIN && length + sentence.chars().count() > ROOM {
                         return Some(end(&said));
@@ -128,11 +128,18 @@ fn paragraphs(text: &str) -> Vec<Part> {
     out
 }
 
-/// A line that is one bold run is a heading by another name.
+/// "PR: https://…", which is listed as a link and says nothing beside it.
+fn bare_link(sentence: &str) -> bool {
+    let words: Vec<&str> = sentence.split_whitespace().collect();
+    words.len() <= 3 && words.last().is_some_and(|w| w.contains("://"))
+}
+
+/// A line that is one bold run is a heading by another name, unless it is a whole sentence.
 fn bold(line: &str) -> bool {
     line.len() > 4
         && line.starts_with("**")
         && line.trim_end_matches(':').ends_with("**")
+        && !line.trim_end_matches('*').ends_with(['.', '!', '?'])
         && line.matches("**").count() == 2
         && !line.contains(". ")
         && line.chars().count() < 60
