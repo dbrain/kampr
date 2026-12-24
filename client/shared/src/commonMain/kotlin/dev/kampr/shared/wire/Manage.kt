@@ -735,6 +735,8 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             put("at", at)
             put("tags", strings(tags))
         }
+
+        is GitOp -> git(this@fields)
     }
 }
 

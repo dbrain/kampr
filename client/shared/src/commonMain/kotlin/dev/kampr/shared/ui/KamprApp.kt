@@ -505,6 +505,7 @@ private fun ScaffoldBody(
         LocalOpenPlace provides remember(state) { state::open },
         LocalReadingWidth provides state.reading,
         LocalDiffLayout provides state.diffs,
+        LocalRepoDesk provides remember(state) { AppRepoDesk(state) },
     ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
             // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,

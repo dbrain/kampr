@@ -198,6 +198,8 @@ object Wire {
                 hits = obj["hits"]?.let(::outputHits),
                 total = obj.int("total"),
                 stopped = obj.str("stopped"),
+                sha = obj.str("sha"),
+                url = obj.str("url"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)

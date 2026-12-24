@@ -50,6 +50,8 @@ import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.platform.createPrefs
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
+import dev.kampr.shared.review.Reviews
+import dev.kampr.shared.review.Viewed
 import dev.kampr.shared.theme.CodeFont
 import dev.kampr.shared.theme.TerminalFont
 import dev.kampr.shared.theme.ThemeId
@@ -308,6 +310,10 @@ class AppState(
     val reading = ReadingWidth(prefs)
 
     val diffs = DiffLayout(prefs)
+
+    val reviews = Reviews(prefs)
+
+    val viewed = Viewed(prefs)
 
     var confirmRisky: Boolean by mutableStateOf(prefs.get(KEY_CONFIRM) == "1")
         private set
