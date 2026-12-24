@@ -292,6 +292,7 @@ fun Chip(
             .touchable(LANDSCAPE_TOUCH)
             .action(label ?: text, onClick, shape, selected = selected)
             .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         DisableSelection {
             KText(

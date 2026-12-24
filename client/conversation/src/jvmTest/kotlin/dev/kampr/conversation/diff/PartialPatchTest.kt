@@ -24,7 +24,12 @@ private class Repo(private val name: String, was: String?, now: String?) {
         if (now == null) Files.delete(file.toPath()) else file.writeText(now)
     }
 
-    fun git(vararg args: String, stdin: String = ""): String {
+    fun write(text: String) = file.writeText(text)
+
+    // A merge that conflicts exits 1, and that is the point of it.
+    fun merge(branch: String) = git("merge", "-q", branch, exits = 1)
+
+    fun git(vararg args: String, stdin: String = "", exits: Int = 0): String {
         val command = listOf("git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "core.autocrlf=false") + args
         val process = ProcessBuilder(command).directory(dir).redirectErrorStream(true).apply {
             environment()["GIT_CONFIG_GLOBAL"] = "/dev/null"
@@ -32,7 +37,7 @@ private class Repo(private val name: String, was: String?, now: String?) {
         }.start()
         process.outputStream.use { it.write(stdin.toByteArray()) }
         val said = process.inputStream.readBytes().decodeToString()
-        assertEquals(0, process.waitFor(), "${args.toList()}: $said\n$stdin")
+        assertEquals(exits, process.waitFor(), "${args.toList()}: $said\n$stdin")
         return said
     }
 
@@ -135,6 +140,20 @@ class PartialPatchTest {
             assertEquals("l80" to 78, open.last().let { line -> line.text to line.new })
             assertEquals(rows.filterIsInstance<PatchRow.Line>().size + 38, open.size)
         }
+    }
+
+    @Test
+    fun aConflictReadsAgainstThisBranchsSide() = Repo("a", "1\n2\n3\n", "1\nours\n3\n").use {
+        git("commit", "-qam", "ours")
+        git("checkout", "-qb", "other", "HEAD~1")
+        write("1\ntheirs\n3\n")
+        git("commit", "-qam", "theirs")
+        git("checkout", "-q", "-")
+        merge("other")
+        val lines = parsePatch(againstOurs(git("diff"))).filterIsInstance<PatchRow.Line>()
+        assertEquals(worktree.trimEnd().lines(), lines.filter { it.kind != LineKind.Removed }.map { it.text })
+        assertEquals((1..7).toList(), lines.mapNotNull { it.new })
+        assertEquals(listOf("1", "ours", "3"), lines.filter { it.kind != LineKind.Added }.map { it.text })
     }
 
     @Test

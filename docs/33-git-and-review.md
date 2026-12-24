@@ -69,3 +69,21 @@ An overall note, where one was written.
 
 One comment is `1 comment`. The fence's tag is the file's extension, and the fence is longer than any run of
 backticks inside it.
+
+## In the app
+
+The phone, the web and the desktop app draw one screen (`client/conversation/.../git/`), reached from a folder's
+branch strip. With room for both, the files stand beside their diffs; without, a file opens the diffs as a place of
+their own.
+
+- **Whitespace** is a third field on the `staged` and `unstaged` ids, `w`. A node that predates it refuses the id,
+  and the app asks for the plain one and says whitespace is shown. Nothing is staged in part from a diff that left
+  some of it out.
+- **The lines between hunks** come from the file itself: the worktree's for what is unstaged, `HEAD`'s for what is
+  staged. No node has to be asked for more context.
+- **A file in conflict** is shown against this branch's side, and staging it is marking it resolved.
+- **Lines are picked** by their numbers: a press picks one, a press on another reaches to it, and a drag picks what
+  it crosses, at once for a pointer and after a hold for a finger, whose drag is otherwise the scroll.
+- **A comment on both sides of a change** is about the new lines. One on removed lines says so.
+- **A review with no connection is kept** rather than left in the pane as an unsent reply, and one cannot be sent to
+  an agent that is waiting on an answer, which would take it as the answer.
