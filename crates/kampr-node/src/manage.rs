@@ -145,6 +145,9 @@ pub struct ManageOp {
     pub limit: Option<usize>,
     #[serde(default)]
     pub include_ended: Option<bool>,
+    /// `search.*`: the box being typed in, so a search from it stops the one before.
+    #[serde(default)]
+    pub ask: Option<String>,
     /// `pane.tags`, which replaces a pane's, and `fleet.run`'s.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
@@ -267,7 +270,7 @@ fn fleet_geometry(op: &ManageOp) -> Result<kampr_fleet::Geometry, ManageError> {
 }
 
 /// [`kampr_core::wire::NodeEntry::ops`], sorted.
-pub fn offered(native: bool, search: bool) -> Vec<String> {
+pub fn offered(native: bool, primary: bool, search: &crate::config::history::Search) -> Vec<String> {
     let kampr: &[&str] = if native {
         &["native.move", "native.swap"]
     } else {
@@ -284,8 +287,15 @@ pub fn offered(native: bool, search: bool) -> Vec<String> {
         ])
         .map(|op| op.to_string())
         .collect();
-    if search {
-        ops.push("history.search".into());
+    // Conversations and files are the machine's, so one of its sessions answers for them.
+    for (on, op) in [
+        (search.output, "history.search"),
+        (primary && search.conversations, crate::search::CONVOS),
+        (primary && search.files, crate::search::FILES),
+    ] {
+        if on {
+            ops.push(op.into());
+        }
     }
     ops.sort();
     ops

@@ -1084,7 +1084,10 @@ impl Session {
         // An archived session has left the herd and is still watched, from its copy (docs/30).
         let herdrs = match self.node.herd().pane(target) {
             Some(p) => Some(p.provider.is_none() && p.fleet.is_none()),
-            None => session.archived(&local).then_some(false),
+            None => session
+                .archived(&local)
+                .then_some(false)
+                .or_else(|| crate::search::past::is_past(&local).then_some(false)),
         };
         let Some(herdrs) = herdrs else {
             self.wire
@@ -1099,7 +1102,16 @@ impl Session {
             );
             return;
         };
-        if let Some(convo) = session.conversation(&local)
+        let past = || {
+            crate::search::past::is_past(&local).then(|| crate::conversations::ConversationRef {
+                source: Arc::new(crate::search::past::PastSource {
+                    journals: self.node.journals(),
+                }),
+                pane: local.clone(),
+                terminal: false,
+            })
+        };
+        if let Some(convo) = session.conversation(&local).or_else(past)
             && !convo.terminal
         {
             self.watch_conversation(convo, pane, scrollback, conversation)
@@ -2869,7 +2881,7 @@ impl Session {
         };
         // A refused op is acknowledged too: a client that clears its in-flight state on the ack —
         // which is what the protocol tells it to do — hangs forever on an `error` alone.
-        if !self.device.role.writes() && !crate::history::reads(&op.op) {
+        if !self.device.role.writes() && !crate::history::reads(&op.op) && op.op != crate::search::CONVOS {
             self.audit_refused(
                 "manage",
                 op.at.as_deref(),
@@ -2903,7 +2915,8 @@ impl Session {
         }
         // Read-only and polled every 3 s while a sheet is open (docs/19), so not audited; a search
         // goes out on every pause in typing.
-        if op.op != "docker.detail" && !crate::history::reads(&op.op) {
+        let searches = crate::search::is_search_op(&op.op);
+        if op.op != "docker.detail" && !searches && !crate::history::reads(&op.op) {
             // `op` and a label say that something ran. `cwd`, `env`, `args`, `path` and `branch`
             // are what it ran, where, and against which tree — which is the whole question the
             // log exists to answer.
@@ -2914,6 +2927,15 @@ impl Session {
             self.answer_later(op, rid, async move {
                 crate::mcp_install::served(&node, &asked, raw).await
             });
+            return;
+        }
+        if searches {
+            let (node, asked) = (self.node.clone(), op.clone());
+            self.answer_later(
+                op,
+                rid,
+                async move { crate::search::served(&node, &asked, raw).await },
+            );
             return;
         }
         if crate::docker::off_the_loop(&op.op) {

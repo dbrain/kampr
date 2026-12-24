@@ -49,7 +49,8 @@ impl History {
     }
 }
 
-/// `[search]`: `history.search` over what Kampr sessions printed (docs/30 §3).
+/// `[search]`: what Kampr sessions printed (docs/30 §3), and what was said in conversations and is in
+/// the files of the repositories panes are in (docs/30 §5).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Search {
@@ -58,6 +59,11 @@ pub struct Search {
     pub max_scan_mb: u64,
     pub timeout_ms: u64,
     pub max_hits: usize,
+    /// `search.convos`, which keeps what was said under `<state dir>/search`.
+    pub conversations: bool,
+    /// `search.files`.
+    pub files: bool,
+    pub files_timeout_ms: u64,
     /// Reserved for a trigram index; `"off"` is the only value understood.
     pub index: String,
 }
@@ -70,6 +76,9 @@ impl Default for Search {
             max_scan_mb: 256,
             timeout_ms: 1500,
             max_hits: 50,
+            conversations: true,
+            files: true,
+            files_timeout_ms: 3000,
             index: "off".into(),
         }
     }

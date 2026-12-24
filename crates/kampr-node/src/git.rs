@@ -391,6 +391,12 @@ pub fn summary(dir: &Path) -> Result<RepoSummary, GitError> {
     })
 }
 
+/// The top of the worktree `dir` is in.
+pub fn toplevel(dir: &Path) -> Result<PathBuf, GitError> {
+    let top = run_text(dir, ["rev-parse", "--show-toplevel"])?;
+    Ok(PathBuf::from(top.trim_end_matches('\n')))
+}
+
 /// Every file below `dir` that the project holds — tracked, or untracked and not ignored — as
 /// paths relative to `dir`.
 pub fn files_below(dir: &Path) -> Result<Vec<String>, GitError> {

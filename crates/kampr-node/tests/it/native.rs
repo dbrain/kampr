@@ -33,6 +33,7 @@ mod put_back;
 mod reboot;
 mod reflow;
 mod resume;
+pub(crate) mod searched;
 mod shells;
 mod structure;
 mod submit;

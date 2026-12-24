@@ -51,7 +51,7 @@ pub use omp::OmpAdapter;
 pub use process::{Harness, PaneProcess, Started};
 pub use root::TranscriptRoot;
 pub use said::{Said, said};
-pub use search::{ConvoFound, ConvoHit, search_turns};
+pub use search::{ConvoFound, ConvoHit, Needle, excerpt, search_turns};
 pub use sub::SubRef;
 pub use summary::marker_of;
 pub use tail::{FileJournal, Journal, TranscriptParser};
