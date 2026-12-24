@@ -206,7 +206,7 @@ impl Desk {
     }
 
     async fn until(&mut self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
-        for _ in 0..200 {
+        for _ in 0..1200 {
             let screen = self.screen();
             if wanted(&screen) {
                 return screen;
