@@ -108,6 +108,19 @@ layout keeps all its panes whatever closed, lists how many are gone, and names t
 A pane outside the mosaic that is gone to is shown in its own tab, and the mosaic is there again from any of its
 panes. A mosaic holds four panes at most.
 
+## Ports
+
+docs/31, over `POST /api/forward` (`kampr-client/src/forward.rs`, `src/app/ports.rs`).
+
+| Web | TUI |
+|---|---|
+| a chip on the pane | `:5173` after the pane's name on the top row, clicked; `open :5173` in the pane's menu |
+| Ports in a machine's menu | `prefix i` (`ports`), this pane's first; `p` in a host's menu. `enter` opens one, or copies an address |
+| printed localhost and LAN links | the same, in a pane (`prefix o`) and in a conversation |
+
+A port on the machine this client runs on is opened as `http://localhost:<port>/`, with no forward. Over ssh, or
+with nothing to open a browser with, any link goes to the clipboard instead.
+
 ## Files, git and diffs
 
 `crates/kampr-tui/src/files/` over `/api/attachment/{node}/_/{id}` and `/api/upload/{node}/_`, for a device that may

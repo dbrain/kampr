@@ -28,6 +28,7 @@ pub enum Took {
     FocusMachine,
     Tags,
     Files,
+    Ports,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
@@ -38,6 +39,7 @@ pub struct Offers<'a> {
     pub mcp: bool,
     pub tags: bool,
     pub files: bool,
+    pub ports: bool,
     pub records: &'a [resume::Record],
     pub folded: bool,
 }
@@ -81,6 +83,7 @@ fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
             true,
         ),
         ('b', "Browse its files", "", offers.files),
+        ('p', "Ports and addresses", "what it is serving", offers.ports),
         ('c', "Claude without a terminal", "", offers.claude),
         ('u', "muffit session", "", offers.muffit),
         (
@@ -137,6 +140,7 @@ impl HostMenu {
             KeyCode::Char('N') => Took::New,
             KeyCode::Char('f') => Took::FocusMachine,
             KeyCode::Char('b') if offers.files => Took::Files,
+            KeyCode::Char('p') if offers.ports => Took::Ports,
             KeyCode::Char('c') if offers.claude => Took::Claude,
             KeyCode::Char('u') if offers.muffit => Took::Muffit,
             KeyCode::Char('i') if offers.mcp => Took::InstallMcp,

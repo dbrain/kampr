@@ -1,7 +1,7 @@
 //! What a bind does. The keymap is herdr's, the router is [`crate::input`], and this is the far
 //! end of both: one arm per [`Action`], plus the surfaces a key reaches before the pane does.
 
-use super::{Acked, App, Asker, Claim, Screen, View, navigable, open_url};
+use super::{Acked, App, Asker, Claim, Screen, View, navigable};
 use crate::convo::{Part, box_of};
 use crate::input::Outcome;
 use crate::keymap::{Action, Bind, Dir, Mode};
@@ -663,6 +663,11 @@ impl App {
             Progress::Idle | Progress::Consumed | Progress::Cancelled => {}
             Progress::Make(making, node) => self.make(making, &node),
             Progress::Browse { node, ask } => self.browse(&node, ask),
+            Progress::Port(target) => self.open_port(target),
+            Progress::Copy(text) => {
+                self.clip(&text);
+                self.note(format!("copied {text}"));
+            }
             Progress::Send(op) => self.dispatch(op),
         }
     }
@@ -999,6 +1004,7 @@ impl App {
             Docker(op) => self.docker_on_pick(op),
             Files => self.browse_here(false),
             Changes => self.browse_here(true),
+            Ports => self.ports_here(),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
             FocusMachine => self.focus_machine_on_pick(),
@@ -1038,8 +1044,7 @@ impl App {
             // The one gesture that navigates a URL a pane's output offered, and it is the
             // operator's rather than the pane's.
             OpenNotificationTarget => match self.offered.take() {
-                Some(url) if open_url(&url) => self.note(format!("opened {url}")),
-                Some(url) => self.note(format!("nothing here could open {url}")),
+                Some(link) => self.open_link(&link.url, link.node.as_deref()),
                 None => self.note("no link has been offered"),
             },
             SearchForward => self.open_find(false),
@@ -1241,7 +1246,7 @@ impl App {
     /// because pane output is attacker-influenceable. A declared one is narrowed to the two
     /// schemes a terminal client has any business handing to a desktop opener, for the same
     /// reason: a harness declares the URI, but so can anything else writing to that PTY.
-    pub(super) fn pointed(&mut self, copied: Option<String>, link: Option<Link>) {
+    pub(super) fn pointed(&mut self, pane: &str, copied: Option<String>, link: Option<Link>) {
         if let Some(text) = copied {
             self.clip(&text);
             self.note(format!("copied {} characters", text.chars().count()));
@@ -1259,7 +1264,10 @@ impl App {
                     let keys = self.router.keys.keys("open-link").unwrap_or("open-link".into());
                     self.note(format!("{url} — not a web link; {keys} will not open it"));
                 }
-                self.offered = Some(url);
+                self.offered = Some(super::Offered {
+                    url,
+                    node: self.machine_of(pane),
+                });
             }
             None => {}
         }

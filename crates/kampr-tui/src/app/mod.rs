@@ -15,6 +15,7 @@ mod host;
 mod layouts;
 mod media;
 mod overlay;
+mod ports;
 mod read;
 mod strip;
 mod themes;
@@ -169,6 +170,12 @@ pub enum Screen {
     Fleet,
 }
 
+/// A link on screen, and the machine its pane is on.
+pub(super) struct Offered {
+    url: String,
+    node: Option<String>,
+}
+
 /// A pane, and the grid a window is asking to hold it at.
 pub(super) type Claim = (String, u16, u16);
 
@@ -285,7 +292,11 @@ pub struct App {
     noted: std::time::Instant,
     /// A **detected** URL, waiting for the operator to say so. Pane output is
     /// attacker-influenceable, so nothing here is navigated on a click.
-    offered: Option<String>,
+    offered: Option<Offered>,
+    port: Option<ports::Opening>,
+    opener: fn(&str) -> bool,
+    /// This terminal is at the far end of an ssh, where a browser would open for nobody.
+    remote: bool,
     copying: Option<crate::copy::Cursor>,
     clipboard: Option<String>,
     watching: HashSet<String>,
@@ -408,6 +419,9 @@ impl App {
             note: String::new(),
             noted: std::time::Instant::now(),
             offered: None,
+            port: None,
+            opener: open_url,
+            remote: crate::sound::over_ssh(),
             copying: None,
             clipboard: None,
             watching: HashSet::new(),
@@ -1014,6 +1028,7 @@ impl App {
             Click::Edge { width, done } => self.edge(width, done),
             Click::Sidebar(hit) => self.hit(hit),
             Click::Unfilter(term) => self.unfilter(term),
+            Click::Port(node, port) => self.open_port(kampr_client::forward::Target { node, port }),
             Click::Files(col, row) => self.with_files(|files| files.click(col, row)),
             Click::FilesWheel(up) => self.with_files(|files| files.wheel(up)),
         }

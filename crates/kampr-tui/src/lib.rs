@@ -416,7 +416,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "in a host's menu",
-                "b its files · c Claude without a terminal · u a muffit session, where it has them · t its tags",
+                "b its files · p its ports and addresses · c Claude without a terminal · u a muffit session, where it has them · t its tags",
             ),
             (
                 "{toggle-sidebar}",
@@ -547,6 +547,7 @@ static SECTIONS: &[Section] = &[
         rows: &[
             ("{files}", "browse the folder this pane is in"),
             ("{changes}", "what has changed there, and its log"),
+            ("{ports}", "what its machine is serving, opened in your browser"),
             ("click a path", "in a conversation, opens that file at its line"),
             (
                 "in a folder",

@@ -20,6 +20,7 @@ pub mod client;
 pub mod convo;
 pub mod dial;
 pub mod fleet;
+pub mod forward;
 pub mod frames;
 pub mod herd;
 pub mod history;

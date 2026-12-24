@@ -124,6 +124,7 @@ pub enum Action {
     /// The focused pane's folder, and what git says of it.
     Files,
     Changes,
+    Ports,
     QuickSession,
     MakeOnHost,
     /// The navigator's machine among the others, for every client of the hub.

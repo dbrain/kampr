@@ -1,6 +1,6 @@
 # Forwarded ports
 
-**Status: built 2026-12-10, not yet released.** A dev server you start on a machine in the herd usually
+**Status: built, and on every client (the terminal client: docs/27).** A dev server you start on a machine in the herd usually
 listens on that machine's `localhost`, which nothing else can reach, and the phone you test from is
 often off the LAN. Kampr already holds an outbound link from every node to the hub, so the hub serves
 each such port at a name of its own and carries the traffic down that link.

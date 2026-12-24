@@ -146,15 +146,18 @@ fn find(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter().map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
+pub fn over_ssh() -> bool {
+    ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
 impl Sounds {
     pub fn system() -> Self {
         let dirs: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).filter(|p| p.is_absolute()).collect())
             .unwrap_or_default();
-        let remote = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some());
-        Self::with(&dirs, remote)
+        Self::with(&dirs, over_ssh())
     }
 
     pub fn with(dirs: &[PathBuf], remote: bool) -> Self {

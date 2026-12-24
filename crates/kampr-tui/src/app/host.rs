@@ -154,6 +154,7 @@ impl App {
             mcp: self.offers_mcp(),
             tags: self.tags_machines(),
             files: self.writes(),
+            ports: self.listens(&node),
             records: &records,
             folded: self.prefs.hosts.resumes_folded(&node),
         };
@@ -214,6 +215,10 @@ impl App {
                 self.router.leave();
                 self.open_machine_tags(&node);
             }
+            Took::Ports => {
+                self.router.leave();
+                self.list_ports(&node, &[]);
+            }
             Took::Files => {
                 self.router.leave();
                 self.browse(&node, crate::files::Ask::Dir("~".into()));
@@ -236,6 +241,7 @@ impl App {
             mcp: self.offers_mcp(),
             tags: self.tags_machines(),
             files: self.writes(),
+            ports: self.listens(&menu.node),
             records: self
                 .resumes
                 .get(&menu.node)

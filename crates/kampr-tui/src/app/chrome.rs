@@ -96,6 +96,8 @@ pub struct Layout {
     pub hits: Vec<(sidebar::Hit, Rect)>,
     /// The chips above the sidebar, by the term each takes off; `None` is the whole focus.
     pub filters: Vec<(Option<String>, Rect)>,
+    /// What the focused pane is serving, on the top row: machine, port and cells.
+    pub ports: Vec<(String, u16, Rect)>,
     /// The file browser, while it stands where the panes would.
     pub files: Option<Rect>,
 }
@@ -124,6 +126,7 @@ impl App {
         self.ask_outputs();
         self.list_ended();
         self.settle_pairing();
+        self.settle_port();
         self.settle_admin();
         self.follow_route();
         self.tick_docker();
@@ -632,7 +635,7 @@ impl App {
             false => (None, None),
         };
         drop(state);
-        self.pointed(pointed.0, pointed.1);
+        self.pointed(pane, pointed.0, pointed.1);
         layout.panes.push(placed);
         caret
     }

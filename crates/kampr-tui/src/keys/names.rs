@@ -110,6 +110,7 @@ pub fn action_name(action: Action) -> String {
         HostMenu => "host-menu",
         Files => "files",
         Changes => "changes",
+        Ports => "ports",
         QuickSession => "new-session",
         MakeOnHost => "make-on-host",
         FocusMachine => "focus-machine",

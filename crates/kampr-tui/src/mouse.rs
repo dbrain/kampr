@@ -116,6 +116,8 @@ pub enum Click {
     Sidebar(crate::sidebar::Hit),
     /// A chip above the sidebar: the term it takes off, or the whole focus.
     Unfilter(Option<String>),
+    /// A port on a machine, pressed on the top row.
+    Port(String, u16),
     Files(u16, u16),
     FilesWheel(bool),
 }
@@ -241,6 +243,9 @@ impl Mouse {
         }
         if layout.swap.is_some_and(|rect| inside(rect, at)) {
             return Click::Swap;
+        }
+        if let Some((node, port, _)) = layout.ports.iter().find(|(.., rect)| inside(*rect, at)) {
+            return Click::Port(node.clone(), *port);
         }
         if let Some(tab) = pick(&layout.tabs, at) {
             return Click::Tab(tab);

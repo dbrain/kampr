@@ -27,6 +27,7 @@ mod pairing;
 mod paste;
 mod pictures;
 mod pointer;
+mod ports;
 #[path = "../support/press.rs"]
 mod press;
 mod rebind;

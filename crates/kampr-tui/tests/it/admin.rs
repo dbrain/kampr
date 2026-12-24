@@ -18,14 +18,14 @@ use tokio_tungstenite::tungstenite::Message;
 const BEAT: Duration = Duration::from_secs(5);
 const SIZE: (u16, u16) = (140, 40);
 
-type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+pub(crate) type Heard = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// Every request the panel made, as `METHOD path` and its body, and every frame it sent.
-struct Hub {
-    app: App,
-    asked: Heard,
+pub(crate) struct Hub {
+    pub(crate) app: App,
+    pub(crate) asked: Heard,
     frames: Heard,
-    say: tokio::sync::broadcast::Sender<Value>,
+    pub(crate) say: tokio::sync::broadcast::Sender<Value>,
 }
 
 fn now() -> i64 {
@@ -75,6 +75,7 @@ fn answer(request: &str) -> (u16, Value) {
         "POST /api/mesh/invite" => json!({ "code": "join-code", "expires_in": 600,
             "fingerprint": "aaaa-bbbb", "url": "https://k.example.com" }),
         "GET /api/push" => json!({ "available": true, "subscribed": false, "rules": [] }),
+        "POST /api/forward" => json!({ "url": "https://5173-devbox.k.example.com/_kampr/open?t=tkt" }),
         "POST /api/pair" => json!({ "code": "ab12-cd34", "role": "full", "expires_in": 600 }),
         "POST /api/devices/D-REFUSED/revoke" => return (404, json!({ "error": "no such device" })),
         _ => json!({}),
@@ -152,7 +153,7 @@ async fn socket(
         json!({ "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "comingclean",
                 "build": "0.1.195", "role": role, "device": { "id": "D-ME", "name": "cli@desk" },
                 "security": { "encrypted": false },
-                "caps": { "manage": true, "mesh": true, "herd.tags": true } }),
+                "caps": { "manage": true, "mesh": true, "herd.tags": true, "forward": true } }),
         json!({ "t": "herd",
             "nodes": [
                 { "id": "01JNODE", "name": "comingclean", "kind": "local", "online": true,
@@ -185,7 +186,7 @@ async fn socket(
     }
 }
 
-async fn hub(role: &'static str, gate: Option<&str>) -> Hub {
+pub(crate) async fn hub(role: &'static str, gate: Option<&str>) -> Hub {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let origin = format!("http://{}", listener.local_addr().expect("an address"));
     let (asked, frames) = (Heard::default(), Heard::default());
@@ -249,11 +250,11 @@ impl Hub {
             .join("\n")
     }
 
-    fn painted(&mut self) -> String {
+    pub(crate) fn painted(&mut self) -> String {
         self.painted_at(SIZE)
     }
 
-    async fn shows(&mut self, wanted: &str) -> String {
+    pub(crate) async fn shows(&mut self, wanted: &str) -> String {
         let until = tokio::time::Instant::now() + BEAT;
         loop {
             let screen = self.painted();
@@ -268,15 +269,15 @@ impl Hub {
         }
     }
 
-    fn code(&mut self, code: KeyCode) {
+    pub(crate) fn code(&mut self, code: KeyCode) {
         self.app.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub(crate) fn keys(&mut self, keys: &str) {
         keys.chars().for_each(|c| self.code(KeyCode::Char(c)));
     }
 
-    fn prefixed(&mut self, key: char) {
+    pub(crate) fn prefixed(&mut self, key: char) {
         self.app
             .key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
         let held = match key.is_uppercase() {
@@ -286,7 +287,7 @@ impl Hub {
         self.app.key(KeyEvent::new(KeyCode::Char(key), held));
     }
 
-    fn click(&mut self, word: &str) {
+    pub(crate) fn click(&mut self, word: &str) {
         let screen = self.painted();
         let (row, column) = screen
             .lines()

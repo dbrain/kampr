@@ -12,9 +12,10 @@ use crate::field::Field;
 use crate::keymap::Action;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use kampr_client::forward::Target as ForwardTo;
 use kampr_client::{BookEntry, Caps, Event, Herd, Managed, NodeCaps, Role};
 use kampr_core::deadline;
-use kampr_core::wire::{NodeEntry, PaneEntry};
+use kampr_core::wire::{ListenPort, NodeEntry, PaneEntry};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -51,6 +52,8 @@ pub enum Progress {
         node: String,
         ask: crate::files::Ask,
     },
+    Port(ForwardTo),
+    Copy(String),
     Cancelled,
 }
 
@@ -105,6 +108,8 @@ enum Next {
     Pick { title: String, rows: Vec<Row> },
     Make(Making, String),
     Browse(String, crate::files::Ask),
+    Port(ForwardTo),
+    Copy(String),
 }
 
 #[derive(Debug, Clone)]
@@ -234,6 +239,7 @@ impl Manage {
                 let mut rows = claude_rows(herd, entry);
                 rows.extend(pane_rows(entry, self.matched));
                 rows.extend(file_rows(entry));
+                rows.extend(port_rows(entry));
                 rows.extend(tag_row(herd, entry));
                 rows.extend(kept_rows(herd, entry).into_iter().map(|row| Row {
                     key: row.key.filter(|k| *k != 'h'),
@@ -254,6 +260,41 @@ impl Manage {
             Target::Space => "space",
         }
         .to_string();
+        self.open = Some(Modal::new(title.clone(), stage_of(Next::Pick { title, rows })));
+    }
+
+    /// What a machine serves, then where it is. Listing one opens nothing.
+    pub fn list_ports(
+        &mut self,
+        node: &str,
+        name: &str,
+        ports: &[ListenPort],
+        own: &[u16],
+        addrs: &[String],
+    ) {
+        let mut rows: Vec<Row> = ports
+            .iter()
+            .map(|p| {
+                let here = own.contains(&p.port).then_some("this pane");
+                let said = [here, p.command.as_deref()];
+                Row {
+                    key: None,
+                    label: format!(":{}", p.port),
+                    note: said.into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                    next: Next::Port(ForwardTo {
+                        node: node.into(),
+                        port: p.port,
+                    }),
+                }
+            })
+            .collect();
+        rows.extend(addrs.iter().map(|addr| Row {
+            key: None,
+            label: addr.clone(),
+            note: "copy this address".into(),
+            next: Next::Copy(addr.clone()),
+        }));
+        let title = format!("ports on {name}");
         self.open = Some(Modal::new(title.clone(), stage_of(Next::Pick { title, rows })));
     }
 
@@ -279,6 +320,14 @@ impl Manage {
             Taken::Next(Next::Browse(node, ask)) => {
                 self.open = None;
                 Progress::Browse { node, ask }
+            }
+            Taken::Next(Next::Port(target)) => {
+                self.open = None;
+                Progress::Port(target)
+            }
+            Taken::Next(Next::Copy(text)) => {
+                self.open = None;
+                Progress::Copy(text)
             }
             Taken::Next(next) => {
                 let title = match &next {
@@ -1535,6 +1584,21 @@ fn file_rows(entry: &PaneEntry) -> [Row; 2] {
     ]
 }
 
+fn port_rows(entry: &PaneEntry) -> Vec<Row> {
+    let ports = entry.ports.iter().flatten();
+    ports
+        .map(|port| Row {
+            key: None,
+            label: format!("open :{port}"),
+            note: "what it is serving, in your browser".into(),
+            next: Next::Port(ForwardTo {
+                node: entry.node_id.clone(),
+                port: *port,
+            }),
+        })
+        .collect()
+}
+
 const WORKTREE_DIRTY: &str = "worktree_dirty";
 
 /// The one answer that is a list: `pane.tags` replaces them all, so nothing typed is none.
@@ -1937,6 +2001,8 @@ fn stage_of(next: Next) -> Stage {
         Next::Send(op) => unreachable!("a bare send never becomes a stage: {op}"),
         Next::Make(making, _) => unreachable!("{making:?} has a form of its own"),
         Next::Browse(..) => unreachable!("the file browser is a screen of its own"),
+        Next::Port(target) => unreachable!("{target:?} is opened, not asked about"),
+        Next::Copy(text) => unreachable!("{text} is copied, not asked about"),
     }
 }
 

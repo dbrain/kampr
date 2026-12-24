@@ -1,7 +1,7 @@
 //! Reading a conversation with the keyboard and the mouse: a place in the transcript, what is on it
 //! opened, folded and copied. Copy mode's keys, on the surface that has no cells to walk.
 
-use super::{App, View, open_url};
+use super::{App, View};
 use crate::convo::{Go, Pressed, Spot, resolve};
 use crate::files::{Ask, place_in};
 use crate::image::{Protocol, image_mime};
@@ -184,10 +184,10 @@ impl App {
                 }
             }
             Pressed::Copy(text) => self.take(&text),
-            Pressed::Url(url) => match open_url(&url) {
-                true => self.note(format!("opened {url}")),
-                false => self.note(format!("nothing here could open {url}")),
-            },
+            Pressed::Url(url) => {
+                let node = self.machine_of(pane);
+                self.open_link(&url, node.as_deref());
+            }
             Pressed::Path(path) => self.fetch_path(pane, &path, false),
             Pressed::Launch(launch) => {
                 self.leave_thinking(pane);

@@ -91,7 +91,19 @@ impl App {
         }
         let said = self.standing(layout);
         let said_at = right.saturating_sub(said.width() as u16).max(area.x);
-        spans.extend(self.place(said_at.saturating_sub(x)));
+        let place = self.place(said_at.saturating_sub(x));
+        x += place.iter().map(Span::width).sum::<usize>() as u16;
+        spans.extend(place);
+        for (node, port) in self.serving() {
+            let text = format!(" :{port}");
+            let width = cols(&text);
+            if x + width >= said_at {
+                break;
+            }
+            layout.ports.push((node, port, Rect { x, width, ..area }));
+            x += width;
+            spans.push(Span::styled(text, bar.fg(t.accent)));
+        }
         Paragraph::new(Line::from(spans))
             .style(bar)
             .render(area, frame.buffer_mut());
@@ -119,6 +131,14 @@ impl App {
                 );
             }
         }
+    }
+
+    fn serving(&self) -> Vec<(String, u16)> {
+        let state = self.client.state();
+        let pane = self.focus.as_deref().and_then(|pane| state.herd.pane(pane));
+        pane.into_iter()
+            .flat_map(|p| p.ports.iter().flatten().map(|port| (p.node_id.clone(), *port)))
+            .collect()
     }
 
     /// The other view of the pane on screen, where it has two.
@@ -248,7 +268,7 @@ impl App {
                 parts.push((footer, mute));
             }
         }
-        if let Some(url) = &self.offered {
+        if let Some(super::Offered { url, .. }) = &self.offered {
             let opens = self
                 .router
                 .keys

@@ -69,6 +69,8 @@ pub struct Caps {
     /// Absent, a container's detail is asked for every few seconds instead of pushed.
     #[serde(rename = "docker.watch")]
     pub docker_watch: bool,
+    /// The node this client is connected to serves forwards (docs/31).
+    pub forward: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
