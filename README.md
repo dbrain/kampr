@@ -650,6 +650,7 @@ Reconstructs the pane's grid from the frame stream alone and diffs it against He
 | `crates/kampr-node` | axum server, `/ws`, herd model, `manage` ops |
 | `crates/kampr-mesh` | Peer transport, node-to-node handshake, hub relay |
 | `crates/kampr-auth` | Tiers, devices, tokens, passkeys, audit log |
+| `crates/kampr-copy` | A file or directory as a sealed tar, and landing it only once the seal agrees |
 | `crates/kampr-journal` | Claude, Codex and Antigravity (`agy`) transcript adapters |
 | `crates/kampr-push` | VAPID, subscriptions, batching |
 | `crates/kampr-cli` | The `kampr` binary |

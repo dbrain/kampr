@@ -1,7 +1,7 @@
 # Kampr for agents: an MCP server
 
-**Status: built.** Phase 1 (the tools), phase 2 (modes and approvals) and phase 3 (the Agents
-screen and installing from the app). A fourth phase, `kampr_agent`, was dropped (§"Phases").
+**Status: built.** Phase 1 (the tools), phase 2 (modes and approvals), phase 3 (the Agents
+screen and installing from the app) and phase 4 (copying files). A fifth, `kampr_agent`, was dropped (§"Phases").
 
 Agents reach other machines over `ssh host 'cmd'` today. Each call is cheap enough. What it costs
 is everything around the call:
@@ -71,6 +71,7 @@ expensive. The full history stays on the node, where `kampr_grep` and `kampr_out
 | `kampr_grep` | Search one session's output, or every session the agent started, live and in history | `find` |
 | `kampr_send` | Type into a session, Enter after it unless told not to | `input` |
 | `kampr_ls` | The agent's sessions and their states: the live ones, and its 20 newest in history, with when they ended | herd listing, `history.list {grant}` |
+| `kampr_copy` | Copy a file or a directory between machines: `from` and `to`, either as `machine:path` (§"Copying files") | `file.copy`, `/api/copy` |
 | `kampr_stop` | Stop if running, then forget (into the history, docs/30), one of its sessions; one already in history is left there | `fleet.stop` / `fleet.forget` |
 
 **An agent's session is a fleet run carrying its grant** (`fleet.grant`, docs/04). A fleet run
@@ -118,6 +119,33 @@ one-off, on one that has ended, and on a shell that is not `idle`, so two comman
 A shell does not exit when a command does, so it stays in the herd until `kampr_stop` or an
 `exit` typed into it, and lingers like any run only after that.
 
+### Copying files
+
+`kampr_copy` takes `from` and `to`, written as `scp` writes them: `machine:path`, or a plain path
+for the machine the agent runs on. One string rather than a node field beside each path, because
+agents already know the form and a field is easy to leave out, which would quietly mean the wrong
+machine. A name before the first `:` that is not a machine in the herd is an error that lists the
+machines, never a local file; `./a:b` is a local file called `a:b`.
+
+- **`~` is that machine's home.** A relative path is from the home of the machine it names, or
+  from the directory `kampr mcp` runs in.
+- **`to` is the whole path the copy will have.** Ending it with `/` puts the copy in that
+  directory under its own name. Missing directories are made.
+- **Nothing is replaced without `overwrite: true`**, and the refusal says what is in the way. A
+  directory is then merged into the one there. A file never replaces a directory, nor a directory
+  a file.
+- **It lands whole or not at all.** The bytes go into a hidden directory beside the target and are
+  renamed into place once a SHA-256 taken by the machine that read them agrees. A merge is one
+  rename per file, so a failure in the middle of it can leave some files replaced. The executable
+  bit is kept; owner, times, setuid and write access for others are not.
+- **A link in a copied directory is kept only if it stays inside the copy.** Others are left out
+  and named in the result, as are sockets, pipes and devices. A link already at the destination is
+  never written through.
+
+The bytes cross as a tar with its hash after it, over HTTP to the hub and in the `att.*` and
+`up.*` lanes to a peer, each of which holds a few chunks. A copy between two peers passes through
+the hub. A machine whose Kampr is too old is named, by `file.copy` missing from its `ops`.
+
 A `secret`-shaped question (a sudo password, say) is never answered by the agent. The hub refuses
 an agent device's `input`, `paste` and `answer` on such a pane, and the tools tell the agent to
 ask the operator, who types it on the phone or opens the pane.
@@ -156,20 +184,35 @@ the next request. A grant with no policy row is yolo.
 | **ask each** ("Ask every time") | Asks for every start, every input to a session it didn't start, and every other change |
 | **read only** ("Look only") | Refused without asking, its own runs included. Reads go through |
 
-What is judged (`kampr-node/src/session/agents.rs`) is one of three actions:
+What is judged (`kampr-node/src/session/agents.rs`) is one of five actions:
 
 - **start:** `fleet.run`, on a node in a directory.
 - **input:** typing, pasting, answering or steering a pane the agent didn't start.
 - **manage:** any other change: closing, splitting or creating something that is not a run, or writing to a
   repository (docs/33). The approval for a `git.*` op names the repository and what it would do there.
+- **read:** copying a file or directory off a node.
+- **write:** copying one onto a node.
 
-Reads are never judged. An agent's own runs (`fleet.grant` is its name) are never judged either,
+A copy is judged at every end that is a node; the agent's own machine is its own business. Read
+only refuses it in both directions before either path is looked at, so nothing is learned from the
+answer. One between two nodes is one approval about both, with the reading end as `also`. The card
+names both machines and paths, and the size. `read` and `write` are actions of their own rather
+than `manage`, whose rules cover a whole node: one written for a closed pane would have let every
+file on that node be copied.
+
+The hub resolves the path first, links followed, and that is what the card shows, what a rule is
+held against, and what the copy is checked against again when it starts. A path that leads
+somewhere else by then is refused. That a file is missing, in the way or too big is said without
+asking the operator, so a grant that asks can learn whether a path exists.
+
+No other read is judged: what a pane shows was put there to be seen. An agent's own runs (`fleet.grant` is its name) are never judged either,
 short of read only. A `secret` question is refused in every mode, before the policy is read.
 
 A rule allows one action on one node, optionally under a directory root (`~` stands for the
 node's home, where a start that names no directory runs), optionally until an expiry. A start's
 rule covers its directory by whole path components, so `~/dev/kob` does not cover
-`~/dev/kobweb`, and a `git.*` op's covers its repository. Other input and manage rules cover their node, because the panes they name do not outlive
+`~/dev/kobweb`, and a `git.*` op's covers its repository. A copy's rule covers the path it was
+about and, for a directory, what is under it. A write rule covers replacing too. Other input and manage rules cover their node, because the panes they name do not outlive
 the run that made them. Rules are coarse on purpose. A command-pattern allowlist looks precise and
 holds nothing: `bash -c`, a script file or `make` gets around it.
 
@@ -245,6 +288,11 @@ the card, not the app opening.
   That includes text the agent reads: output from a remote command can carry a prompt injection.
   The stricter modes narrow what a cooperating agent does by mistake; they do not stop a subverted
   one.
+- A copy's mode, like everything else's, is the hub's to hold. A grant that is revoked or turned
+  down to look only while a copy runs has the copy ended within about 2 s.
+- **The modes do not reach the file routes.** `/api/attachment`, `/api/stream` and `/api/upload`
+  (docs/04) take any device that may type, an agent's included, whatever its mode. `kampr mcp` has
+  no tool that uses them.
 - Grants are devices, so revocation, expiry and the audit log already apply. Each MCP op is audited
   with its grant id and tool name.
 - Notification buttons open the app, which answers; the service worker never answers (§3.8).
@@ -271,7 +319,7 @@ DTrace and Endpoint Security (root, SIP or an entitlement).
 
 ## Phases
 
-1. **Built.** `kampr mcp` with the eight tools, and shells (`kampr_run`'s `shell` and `in`) since; role `agent`; the grant card on first use; runs
+1. **Built.** `kampr mcp` with its first eight tools, and shells (`kampr_run`'s `shell` and `in`) since; role `agent`; the grant card on first use; runs
    labelled with their grant and listed under Agents in both clients; the secret refusal; the
    macOS waiting rung. The live test is `kampr-node/tests/it/mcp.rs`: an agent device on a hub
    runs, answers, waits on, greps and stops a job on the peer behind it, over MCP itself.
@@ -281,7 +329,10 @@ DTrace and Endpoint Security (root, SIP or an entitlement).
    the operator, allowed and denied), `push.rs` (who an approval reaches).
 3. **Built.** The Agents screen, `/api/grants` and `/api/audit`, approvals in the herd's
    needs-you list in both clients, and `mcp.install` from a node's menu.
-4. **Dropped: `kampr_agent`** (start a harness with a brief and wait for its `done`). An agent
+4. **Built.** `kampr_copy`. Tests: `kampr-copy/tests/it` (the format, and hostile archives and
+   trees) and `kampr-node/tests/it/copies.rs` (through a hub and its peers, over MCP: every mode,
+   both directions and between two peers, a link lost half way, an old node).
+5. **Dropped: `kampr_agent`** (start a harness with a brief and wait for its `done`). An agent
    with `kampr_run` and `kampr_send` already drives a Claude on another node: it starts one,
    types into it and reads its output, and its `waiting` state says when it wants something. A
    dedicated tool would add a second way to do the same thing.
