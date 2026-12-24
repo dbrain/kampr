@@ -9,7 +9,6 @@ mod partial;
 mod pick;
 mod render;
 mod view;
-mod widen;
 mod within;
 
 pub use parse::{deleted, message, parse};
@@ -17,7 +16,6 @@ pub use partial::{Holds, Part, by_file, partial};
 pub use pick::{Target, lossy};
 pub use render::{Cells, Look, Mark, Row, header, lay};
 pub use view::{Did, DiffView};
-pub use widen::widen;
 pub use within::Span;
 
 use std::ops::Range;

@@ -1,6 +1,6 @@
 # Git, and reviewing an agent's work
 
-**Status: being built; the node's half is.** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
+**Status: being built; the node's half and the terminal client's (docs/27) are.** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
 from any client. The reads are the ones there were (`crates/kampr-node/src/git.rs`: the repository summary, a
 diff, a commit, a file at a revision); this adds the writes and the review.
 

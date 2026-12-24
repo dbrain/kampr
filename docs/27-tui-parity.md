@@ -160,7 +160,6 @@ part, `review.rs` holds the comments and writes the message.
 - A discard asks first. From "all changes" only staging is offered for part of a file: `a` goes to what is staged or
   not, where the patch is against the side it is applied to.
 - A file that is not all UTF-8 goes whole, since its bytes did not survive being read as text.
-- The node gives no more context for what is committed, so `diff/widen.rs` takes it from each file as `show` has it.
 - Comments, the note and ticks are in `reviews.json` beside `tui.toml`, by node, root and branch. A comment follows its
   lines by what they say, and is marked as moved.
 - An agent that is asking something is sent nothing, because the first line of the review would answer it.

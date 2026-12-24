@@ -1,13 +1,14 @@
-//! Staging, committing and reviewing from the terminal client, against a scripted node that runs
-//! the ops of docs/33 on a real repository of its own.
+//! Staging, committing and reviewing from the terminal client. The herd is scripted, for a pane with an
+//! agent in it, and everything about git is passed on to a real node with a repository of its own.
 
+use crate::files::Machine;
 use crate::press::Press as _;
 use crate::shell::{self, Fake, painted, until};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use kampr_client::{Client, Event, Role};
+use kampr_client::{Api, Client, Event, ManageError, Role};
+use kampr_node::Node;
 use kampr_tui::app::App;
+use reqwest::Method;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,7 +28,6 @@ const OPS: [&str; 10] = [
     "git.push",
     "git.pr",
 ];
-const PR: &str = "https://example.com/pr/7";
 
 const BEFORE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n";
 const AFTER: &str = "one\nTWO\nnew\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\nELEVEN\ntwelve\n";
@@ -61,146 +61,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     run(dir, args, "").unwrap_or_else(|why| panic!("{args:?}: {why}"))
 }
 
-/// The reads of docs/33, off the node's own code where it has them.
-fn read(path: &str) -> Option<String> {
-    let id = path.rsplit('/').next()?;
-    let fields = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
-    let fields: Vec<&str> = fields.split('\u{1f}').collect();
-    let dir = Path::new(fields.get(1)?);
-    match fields[0] {
-        "repo" => summary(dir),
-        "commit" if fields.len() == 3 => kampr_node::git::commit_patch(dir, fields[2]).ok(),
-        "commit" => run(dir, &["show", "--patch", "--format=fuller", "-w", fields[2]], "").ok(),
-        "branch" => {
-            let whitespace = if fields.len() == 3 { "-w" } else { "--patch" };
-            run(dir, &["diff", whitespace, "main...HEAD"], "").ok()
-        }
-        "file" => std::fs::read_to_string(dir).ok(),
-        "show" => {
-            let shown = kampr_node::git::show_at(dir, fields[2]).ok()?;
-            String::from_utf8(shown).ok()
-        }
-        "diff" | "staged" | "unstaged" => {
-            let mut args = vec!["diff"];
-            match fields[0] {
-                "diff" => args.push("HEAD"),
-                "staged" => args.push("--cached"),
-                _ => {}
-            }
-            let context;
-            for how in fields.get(2).unwrap_or(&"").split(',') {
-                match how.strip_prefix('u') {
-                    Some(n) => {
-                        context = format!("-U{n}");
-                        args.push(&context);
-                        break;
-                    }
-                    None if how == "w" => args.push("-w"),
-                    None => {}
-                }
-            }
-            args.extend(["--", dir.to_str()?]);
-            run(dir.parent()?, &args, "")
-                .ok()
-                .filter(|patch| !patch.is_empty())
-        }
-        _ => None,
-    }
-}
-
-fn summary(dir: &Path) -> Option<String> {
-    let summary = kampr_node::git::summary(dir).ok()?;
-    let mut repo = serde_json::to_value(summary).ok()?;
-    let root = PathBuf::from(repo["root"].as_str()?);
-    let branches = run(
-        &root,
-        &["branch", "--format=%(refname:short) %(upstream:short) %(HEAD)"],
-        "",
-    )
-    .ok()?;
-    repo["branches"] = branches
-        .lines()
-        .map(|line| {
-            let name = line.split(' ').next().unwrap_or_default();
-            json!({ "name": name, "current": line.ends_with('*') })
-        })
-        .collect();
-    let ahead = run(&root, &["rev-list", "--count", "main..HEAD"], "").unwrap_or_default();
-    if ahead.trim().parse().is_ok_and(|n: u32| n > 0) {
-        repo["base"] = json!("main");
-    }
-    repo["remote"] = json!(run(&root, &["remote"], "").is_ok_and(|names| !names.is_empty()));
-    Some(repo.to_string())
-}
-
-fn write(op: &Value) -> Result<Value, (&'static str, String)> {
-    let root = PathBuf::from(op["root"].as_str().expect("a root"));
-    let said = |key: &str| op[key].as_str().unwrap_or_default().to_owned();
-    let is = |key: &str| op[key].as_bool().unwrap_or_default();
-    let paths: Vec<String> = serde_json::from_value(op["paths"].clone()).unwrap_or_default();
-    let with = |args: &[&str]| {
-        let args: Vec<&str> = args
-            .iter()
-            .copied()
-            .chain(paths.iter().map(String::as_str))
-            .collect();
-        run(&root, &args, "").map_err(|why| ("git", why))
-    };
-    let name = op["op"].as_str().unwrap_or_default();
-    match name {
-        "git.stage" => with(&["add", "-A", "--"])?,
-        "git.unstage" => with(&["reset", "-q", "HEAD", "--"])?,
-        "git.discard" => {
-            for path in &paths {
-                let known = run(&root, &["ls-files", "--error-unmatch", path], "").is_ok();
-                match known {
-                    true => with(&["checkout", "--"])?,
-                    false => with(&["clean", "-fq", "--"])?,
-                };
-            }
-            String::new()
-        }
-        "git.apply" => {
-            let mut args = vec!["apply", "--recount"];
-            if op["to"] == "index" {
-                args.push("--cached");
-            }
-            if is("reverse") {
-                args.push("--reverse");
-            }
-            run(&root, &args, &said("patch")).map_err(|why| ("git_conflict", why))?
-        }
-        "git.commit" => {
-            let message = said("message");
-            let mut args = vec!["commit", "-qm", &message];
-            if is("amend") {
-                args.push("--amend");
-            }
-            let hooked = root.join(".git/hooks/pre-commit").exists();
-            let code = if hooked { "git_hook" } else { "git_nothing_staged" };
-            run(&root, &args, "").map_err(|why| (code, why))?;
-            return Ok(json!({ "sha": git(&root, &["rev-parse", "HEAD"]).trim() }));
-        }
-        "git.switch" => {
-            let (branch, create) = (said("branch"), is("create"));
-            let args = if create {
-                vec!["switch", "-qc", &branch]
-            } else {
-                vec!["switch", "-q", &branch]
-            };
-            run(&root, &args, "").map_err(|why| ("git", why))?
-        }
-        "git.fetch" => with(&["fetch", "-q"])?,
-        "git.pull" => with(&["pull", "-q", "--ff-only"])?,
-        "git.push" => {
-            run(&root, &["push", "-q", "-u", "origin", "HEAD"], "").map_err(|why| ("git_rejected", why))?
-        }
-        "git.pr" => return Ok(json!({ "url": PR })),
-        other => return Err(("bad_request", format!("no {other}"))),
-    };
-    Ok(json!({}))
-}
-
 struct Desk {
     app: App,
     size: (u16, u16),
@@ -208,6 +68,44 @@ struct Desk {
     heard: Arc<Mutex<Vec<Value>>>,
     home: tempfile::TempDir,
     _fake: Fake,
+    _node: Shutdown,
+}
+
+struct Shutdown(Arc<Node>);
+
+impl Drop for Shutdown {
+    fn drop(&mut self) {
+        self.0.shutdown();
+    }
+}
+
+/// What the real node answers the same request with.
+fn passed_on(api: &Api, path: &str, node: &str) -> Option<String> {
+    let path = path.replace("01JNODE", node);
+    let asked = async {
+        let response = api.send(api.request(Method::GET, &path)).await.ok()?;
+        response.error_for_status().ok()?.text().await.ok()
+    };
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(asked))
+}
+
+async fn managed(real: &Client, node: &str, frame: &Value) -> Value {
+    let mut op = frame.clone();
+    op["node"] = json!(node);
+    let mut ack = json!({ "t": "managed", "rid": frame["rid"], "op": frame["op"], "ok": true });
+    match real.manage(op).await {
+        Ok(answer) => {
+            ack["sha"] = json!(answer.sha);
+            ack["url"] = json!(answer.url);
+        }
+        Err(ManageError::Refused { code, message, .. }) => {
+            ack["ok"] = json!(false);
+            ack["code"] = json!(code);
+            ack["message"] = json!(message);
+        }
+        Err(why) => panic!("{frame}: {why}"),
+    }
+    ack
 }
 
 /// A repository with an edited file, an untracked one and a remote, already in `home`.
@@ -240,7 +138,15 @@ impl Desk {
             true => home.path().canonicalize().expect("a path").join("work"),
             false => repository(home.path()),
         };
-        let mut fake = Fake::serving(read).await;
+        let Machine { node: real, session } =
+            Machine::start(&home.path().canonicalize().expect("a path")).await;
+        let api = Api::new(&session, Duration::from_secs(20)).expect("a client");
+        let real_client = Client::start(session);
+        let mut greeted = real_client.events();
+        until(&mut greeted, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+        let id = real_client.state().herd.nodes[0].id.clone();
+        let asked = id.clone();
+        let mut fake = Fake::serving(move |path| passed_on(&api, path, &asked)).await;
         let client: Arc<Client> = Arc::new(fake.client_waiting(Duration::from_secs(5)));
         let mut events = client.events();
         let mut conn = fake.accept().await;
@@ -254,22 +160,8 @@ impl Desk {
         let (hearing, answer) = (heard.clone(), conn.sender());
         tokio::spawn(async move {
             while let Some(frame) = conn.next().await {
-                let op = frame["op"].as_str().unwrap_or_default().to_owned();
-                if op.starts_with("git.") {
-                    let mut ack = json!({ "t": "managed", "rid": frame["rid"], "op": op, "ok": true });
-                    match write(&frame) {
-                        Ok(more) => more
-                            .as_object()
-                            .into_iter()
-                            .flatten()
-                            .for_each(|(key, value)| ack[key] = value.clone()),
-                        Err((code, message)) => {
-                            ack["ok"] = json!(false);
-                            ack["code"] = json!(code);
-                            ack["message"] = json!(message);
-                        }
-                    }
-                    answer(ack);
+                if frame["op"].as_str().is_some_and(|op| op.starts_with("git.")) {
+                    answer(managed(&real_client, &id, &frame).await);
                 }
                 hearing.lock().expect("heard").push(frame);
             }
@@ -283,6 +175,7 @@ impl Desk {
             heard,
             home,
             _fake: fake,
+            _node: Shutdown(real),
         };
         desk.changes().await;
         desk
@@ -614,6 +507,8 @@ async fn branches_are_switched_and_made_and_go_to_the_remote() {
     dump("pull request", &desk.shows("☑ a draft").await);
     desk.press(KeyCode::Enter);
     desk.shows("pull request opened").await;
+    desk.shows("#7 draft").await;
+    desk.shows("open #7").await;
     let sent = {
         let heard = desk.heard.lock().expect("heard");
         heard.iter().find(|f| f["op"] == "git.pr").cloned().expect("sent")
@@ -787,7 +682,7 @@ async fn what_is_committed_is_reviewed_as_what_is_not_and_goes_in_the_same_messa
     std::fs::write(root.join("other.txt"), "  a\nb\n").expect("write");
     git(&root, &["commit", "-qam", "Indent"]);
     let mut desk = Desk::on(WIDE, &OPS, "idle", home).await;
-    dump("a branch", &desk.shows("everything since main").await);
+    dump("a branch", &desk.shows("everything since origin/main").await);
     desk.click("Shout");
     let screen = desk.shows("@@").await;
     assert!(!screen.contains("six"), "{screen}");
@@ -803,7 +698,7 @@ async fn what_is_committed_is_reviewed_as_what_is_not_and_goes_in_the_same_messa
 
     desk.shows("1 to send").await;
     desk.keys("B");
-    let screen = desk.shows("all since main").await;
+    let screen = desk.shows("all since origin/main").await;
     let screen = if screen.contains("@@") {
         screen
     } else {

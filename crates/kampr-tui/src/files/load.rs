@@ -5,7 +5,7 @@ use super::zip::{self, Held};
 use crate::diff;
 use futures_util::StreamExt;
 use kampr_client::Api;
-use kampr_client::git::{Between, Reading, Repo, diff_id};
+use kampr_client::git::{Between, Reading, Repo, branch_id, commit_id, diff_id};
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -156,9 +156,9 @@ impl Loader {
         self.aside(|this| async move { Ok(Got::Known(this.json(&["repo", &root]).await?)) });
     }
 
-    pub fn last_message(&self, root: String) {
+    pub fn message_of(&self, root: String, sha: String) {
         self.aside(|this| async move {
-            let patch = this.text(&["commit", &root, "HEAD"]).await?;
+            let patch = this.fetch(&commit_id(&root, &sha, Reading::default())).await?;
             Ok(Got::LastMessage(written(diff::message(&patch))))
         });
     }
@@ -225,34 +225,15 @@ impl Loader {
         })
     }
 
-    /// The node has no more context for what is committed, so the rest of each file is read beside it.
     async fn made(&self, root: &str, sha: Option<&str>, reading: Reading) -> Answer<String> {
-        let mut fields = match sha {
-            Some(sha) => vec!["commit", root, sha],
-            None => vec!["branch", root],
+        let Some(sha) = sha else {
+            let all = self.fetch(&branch_id(root, reading)).await;
+            return all.map_err(|why| match why == MISSING {
+                true => "Nothing has been committed here since its base.".into(),
+                false => why,
+            });
         };
-        if reading.ignore_whitespace {
-            fields.push("w");
-        }
-        let patch = self.text(&fields).await?;
-        let Some(by) = reading.context else {
-            return Ok(patch);
-        };
-        let rev = sha.unwrap_or("HEAD");
-        let each = diff::by_file(&patch).into_iter().map(str::to_owned);
-        let files: Vec<(String, String)> = each
-            .zip(diff::parse(&patch).into_iter().map(|file| file.path))
-            .collect();
-        let files = futures_util::stream::iter(files)
-            .map(|(patch, path)| async move {
-                match self.text(&["show", &wire::join(root, &path), rev]).await {
-                    Ok(text) => diff::widen(&patch, &text, by as usize),
-                    Err(_) => patch,
-                }
-            })
-            .buffered(AT_ONCE);
-        let files: Vec<String> = files.collect().await;
-        Ok(format!("{}{}", diff::message(&patch), files.concat()))
+        self.fetch(&commit_id(root, sha, reading)).await
     }
 
     /// The node resolves a path before it diffs it, so a file that is gone is told from HEAD.

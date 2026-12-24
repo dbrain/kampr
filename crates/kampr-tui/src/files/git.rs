@@ -307,8 +307,11 @@ impl Files {
             Keyed::Amend => {
                 self.name_commit();
                 let empty = self.git.form.as_ref().is_some_and(|form| form.text(0).is_empty());
-                if let Some(root) = self.root().filter(|_| empty) {
-                    self.loader.last_message(root);
+                let last = self
+                    .known()
+                    .and_then(|repo| Some((repo.root.clone(), repo.head.clone()?)));
+                if let Some((root, sha)) = last.filter(|_| empty) {
+                    self.loader.message_of(root, sha);
                 }
             }
             Keyed::Shut => {
@@ -483,8 +486,10 @@ impl Files {
 
     /// Everything this branch has committed, which is what its pull request would be.
     pub(super) fn since_base(&mut self) {
-        let base = self.known().and_then(|repo| repo.base.as_ref());
-        match self.root().filter(|_| base.is_some()) {
+        let base = self
+            .known()
+            .is_some_and(|repo| super::repo::since(repo).is_some());
+        match self.root().filter(|_| base) {
             Some(root) => self.go(Ask::Made {
                 root,
                 sha: None,

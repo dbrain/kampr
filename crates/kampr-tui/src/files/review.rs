@@ -326,7 +326,7 @@ impl Files {
                 });
                 let reading = Reading::default();
                 // What is not among the changes any more has been committed since, or was when it was read.
-                let committed = repo.is_some_and(|r| r.base.is_some());
+                let committed = repo.is_some_and(|r| super::repo::since(r).is_some());
                 self.go(match (changed, committed) {
                     (true, _) => Ask::Changes {
                         root,

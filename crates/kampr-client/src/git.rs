@@ -187,8 +187,6 @@ pub struct Repo {
     /// this is.
     pub base: Option<String>,
     pub remote: bool,
-    /// What the branch was made from, where it has commits of its own since.
-    pub base: Option<String>,
     /// `merge`, `rebase`, `cherry-pick` or `revert`, while one is under way.
     pub doing: Option<String>,
     pub pr: Option<Pr>,

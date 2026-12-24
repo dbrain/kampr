@@ -62,6 +62,13 @@ impl Section {
     }
 }
 
+/// What the branch is measured from, where it may have commits of its own since: one level with the branch
+/// it is measured from has none.
+pub fn since(repo: &Repo) -> Option<&str> {
+    let level = repo.upstream == repo.base && repo.ahead == 0;
+    repo.base.as_deref().filter(|_| !level)
+}
+
 pub fn staged(repo: &Repo) -> usize {
     repo.changes.iter().filter(|c| Section::Staged.holds(c)).count()
 }
@@ -107,7 +114,7 @@ impl RepoView {
         }
         if !repo.log.is_empty() {
             rows.push(Row::Said("log".into()));
-            rows.extend(repo.base.iter().map(|base| Row::Branch(base.clone())));
+            rows.extend(since(&repo).map(|base| Row::Branch(base.to_owned())));
             rows.extend((0..repo.log.len()).map(Row::Commit));
         }
         let mut view = Self {

@@ -461,7 +461,7 @@ impl Files {
                         }
                     }
                 }
-                if view.repo.base.is_some() {
+                if super::repo::since(&view.repo).is_some() {
                     hints.push(hint("B", "whole branch", 'B'));
                 }
                 hints.extend([
