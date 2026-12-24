@@ -130,6 +130,9 @@ pub struct Managed {
     pub approval: Option<String>,
     /// `mcp.install`: false when Claude already had Kampr's server.
     pub installed: Option<bool>,
+    /// `away.digest` and `away.summary` (docs/34).
+    pub agents: Option<Vec<crate::AwayAgent>>,
+    pub summary: Option<crate::AwaySummary>,
     pub history: Option<Vec<crate::HistoryEntry>>,
     pub more: Option<bool>,
     /// `history.search`: what it found, how many in all, what it read, and why it stopped early.

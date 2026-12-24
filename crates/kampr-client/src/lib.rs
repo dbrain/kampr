@@ -16,6 +16,7 @@
 //! authoritative.
 
 pub mod admin;
+pub mod away;
 pub mod client;
 pub mod convo;
 pub mod dial;
@@ -32,6 +33,7 @@ mod pastes;
 pub mod profile;
 pub mod resolve;
 
+pub use away::{AwayAgent, AwaySummary};
 pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
 pub use dial::{DialError, ws_url};

@@ -1,6 +1,7 @@
 mod act;
 mod admin;
 mod approvals;
+mod away;
 mod board;
 mod chrome;
 mod copy;
@@ -193,6 +194,13 @@ pub(super) enum Asker {
     History {
         node: String,
     },
+    Away {
+        since: i64,
+        machine: String,
+    },
+    Summary {
+        pane: String,
+    },
 }
 
 pub(super) struct Acked {
@@ -294,6 +302,7 @@ pub struct App {
     /// attacker-influenceable, so nothing here is navigated on a click.
     offered: Option<Offered>,
     port: Option<ports::Opening>,
+    offer: Option<away::Offer>,
     opener: fn(&str) -> bool,
     /// This terminal is at the far end of an ssh, where a browser would open for nobody.
     remote: bool,
@@ -420,6 +429,7 @@ impl App {
             noted: std::time::Instant::now(),
             offered: None,
             port: None,
+            offer: None,
             opener: open_url,
             remote: crate::sound::over_ssh(),
             copying: None,
@@ -708,6 +718,10 @@ impl App {
         }
         drop(state);
         if asked.is_none() {
+            match self.switcher.query().is_empty() && self.away_offer().is_some() {
+                true => items.insert(usize::from(next.is_some()).min(items.len()), self.away_item()),
+                false => items.push(self.away_item()),
+            }
             items.extend(self.output_items());
         }
         items

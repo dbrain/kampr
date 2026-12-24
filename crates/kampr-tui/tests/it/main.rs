@@ -6,6 +6,7 @@ mod admin;
 mod alerts;
 mod approvals;
 mod arrange;
+mod away;
 mod copy;
 mod desk;
 mod docker;

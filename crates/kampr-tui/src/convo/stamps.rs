@@ -24,6 +24,14 @@ pub fn when(at: &str) -> Option<String> {
     })
 }
 
+/// The unix second of a stamp that names its zone.
+pub fn unix(at: &str) -> Option<i64> {
+    let ((year, month, day, hour, minute, second), zone) = split_zone(at)?;
+    let stamp =
+        days_from_civil(year, month, day) * 86_400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64;
+    Some(stamp - zone? as i64 * 60)
+}
+
 /// When something started and when it stopped: the second half is a bare clock where the day is the
 /// one already said, and is not drawn at all within the same minute.
 pub fn span(from: &str, until: Option<&str>) -> Option<String> {

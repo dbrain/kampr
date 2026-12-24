@@ -8,6 +8,7 @@
 pub mod admin;
 pub mod alert;
 pub mod app;
+pub mod away;
 
 pub mod convo;
 pub mod copy;
@@ -246,12 +247,16 @@ async fn drive(
         }
         tokio::select! {
             key = keys.next() => match key {
-                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => press(terminal, &mut app, key)?,
+                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => {
+                    app.present(app::unix_now());
+                    press(terminal, &mut app, key)?;
+                }
                 Some(Ok(Term::Paste(data))) => app.paste(&data),
                 Some(Ok(Term::Resize(_, _))) => app.rethink_fit(),
                 Some(Ok(Term::Mouse(event))) => {
                     let role = client.state().role;
                     let click = app.mouse.hit(event, &app.layout, role);
+                    app.present(app::unix_now());
                     app.clicked(click);
                 }
                 Some(Err(e)) => return Err(e.into()),
@@ -427,6 +432,10 @@ static SECTIONS: &[Section] = &[
             (
                 "{needs-you}",
                 "the next pane that needs you, then what finished unread · first in an empty go-to box too",
+            ),
+            (
+                "{away}",
+                "what every agent did while you were away: enter opens it, d its diff, l its link, s a summary by a small Claude model · in the go-to box too",
             ),
             (
                 "{previous-machine/next-machine}",
