@@ -68,6 +68,12 @@ pub struct ManageOp {
     /// and no single node can name it.
     #[serde(default)]
     pub cohort: Option<String>,
+    /// `pane.answer`: which of the question's answers, beside `at` and the question's `id`.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// `pane.answer`: the words, for an answer that takes them.
+    #[serde(default)]
+    pub text: Option<String>,
     /// The agent grant a `fleet.run` is started for (docs/28). Set by the node that authenticated
     /// the device, never taken from a client: see `Session::manage`.
     #[serde(default)]
@@ -277,6 +283,7 @@ pub fn offered(native: bool, search: bool) -> Vec<String> {
         .iter()
         .chain(&[
             "history.list",
+            crate::asking::OP,
             "pane.clear",
             "pane.tags",
             "worktree.list",

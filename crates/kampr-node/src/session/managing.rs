@@ -20,6 +20,22 @@ pub(super) async fn run(
     device: &str,
     op: &ManageOp,
 ) -> Result<Ran, ManageError> {
+    if op.op == crate::asking::OP {
+        let press = crate::asking::Press {
+            pane: op.at.as_deref().unwrap_or_default(),
+            id: op.id.as_deref().unwrap_or_default(),
+            key: op.key.as_deref().unwrap_or_default(),
+            text: op.text.as_deref(),
+        };
+        crate::asking::answer(node, &press)
+            .await
+            .map_err(|(_, why)| ManageError::BadRequest(why))?;
+        return Ok(Ran {
+            reply: Value::Null,
+            settle: None,
+            ack: json!({ "t": "managed", "op": op.op, "ok": true }),
+        });
+    }
     let primary = node.primary();
     let claude_settings = node.hooks.launch_settings();
     let journals = node.journals();

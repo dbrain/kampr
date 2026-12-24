@@ -1,7 +1,8 @@
-mod agents;
+pub(crate) mod agents;
 mod chunked_paste;
 mod lanes;
 pub(crate) mod managing;
+mod notices;
 mod parked;
 
 use crate::convo::{self, ConvoCtx};
@@ -331,6 +332,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         receiving: HashMap::new(),
         forwarding: HashMap::new(),
         docker_watches: HashMap::new(),
+        notices: None,
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
@@ -708,6 +710,7 @@ struct Session {
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
     forwarding: HashMap<u64, crate::forward::peer::Forwarding>,
     docker_watches: HashMap<u64, crate::mesh::AbortOnDrop>,
+    notices: Option<crate::mesh::AbortOnDrop>,
     pastes: chunked_paste::Pastes,
     lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
@@ -942,6 +945,8 @@ impl Session {
             }
             Some(t) if t.starts_with("fwd.") && self.caller == Caller::Hub => self.forward(&value),
             Some("docker.watch") => self.docker_watch(&value),
+            Some("notices.watch") if self.device.role != Role::Agent => self.watch_notices().await,
+            Some("notices.unwatch") => self.notices = None,
             Some("docker.unwatch") => {
                 if let Some(rid) = value["rid"].as_u64() {
                     self.docker_watches.remove(&rid);
@@ -2894,6 +2899,22 @@ impl Session {
             op.agent_label = op.grant.as_ref().and(self.label.clone());
             raw["agent_label"] = json!(op.agent_label);
         }
+        if self.device.role == Role::Agent && op.op == crate::asking::OP {
+            self.audit_refused(
+                "manage",
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                json!({ "op": op.op }),
+            );
+            self.refuse(
+                &op.op,
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                "a question put to the operator is not an agent's to answer",
+                rid.as_ref(),
+            );
+            return;
+        }
         if self.device.role == Role::Agent
             && let Some(write) = self.agent_op_write(&op)
             && let Err(refusal) = self.judge_agent(write).await
@@ -3391,7 +3412,9 @@ fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: 
 
 fn manage_detail(op: &ManageOp) -> Value {
     let mut detail = json!({ "op": op.op });
-    let fields: [(&str, Value); 22] = [
+    let fields: [(&str, Value); 24] = [
+        ("key", json!(op.key)),
+        ("text", json!(op.text)),
         ("node", json!(op.node)),
         ("nodes", json!(op.nodes)),
         ("id", json!(op.id)),
@@ -3491,6 +3514,9 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     // Answered whether or not this node has a Docker of its own: a hub relays it to the peer that
     // does. Without it a reader asks `docker.detail` every few seconds instead.
     value["caps"]["docker.watch"] = json!(true);
+    if caller == Caller::Client {
+        value["caps"]["notices"] = json!(true);
+    }
     // A hub reads this to decide whether it may keep an `att` on a block it relays. It is said
     // only to a hub because `att.fetch` is answered only for one: a browser has the HTTP route,
     // and the point of that route is that bytes never share a queue with terminal frames.

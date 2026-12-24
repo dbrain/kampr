@@ -284,6 +284,7 @@ mod tests {
         Notification::batch(
             Kind::Blocked,
             vec![Agent {
+                ask: None,
                 pane: "01J/w1:p1".into(),
                 node: "01J".into(),
                 agent: Some("claude".into()),

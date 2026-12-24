@@ -15,6 +15,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 mod adopt;
+mod answered;
 mod archive;
 mod arrange;
 mod claude;
