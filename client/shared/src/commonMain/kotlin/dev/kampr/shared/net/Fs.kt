@@ -84,10 +84,13 @@ data class RepoSummary(
     val changes: List<RepoChange> = emptyList(),
     val log: List<RepoCommit> = emptyList(),
     // docs/33. `doing` is the merge, rebase, cherry-pick or revert the repository is part way
-    // through, and all four are absent from a node that predates them.
+    // through, and all of these are absent from a node that predates them.
     val branches: List<RepoBranch> = emptyList(),
     val remote: Boolean = false,
     val doing: String? = null,
+    // The branch this one's own commits are counted from. Absent where there is nothing to count, and
+    // from a node that cannot answer the diff since it.
+    val base: String? = null,
     val pr: RepoPr? = null,
 )
 

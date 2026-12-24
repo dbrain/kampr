@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
@@ -47,11 +49,11 @@ fun standingWords(standing: Standing): String? = when (standing) {
 private val CARD = 640.dp
 
 @Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
+private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.md)
     Column(
-        Modifier.fillMaxWidth().background(rememberConversationPalette().codeBar).padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().background(rememberConversationPalette().codeBar).padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Column(
             Modifier.widthIn(max = CARD).fillMaxWidth().background(tokens.color.raise, shape).edge(tokens.card, shape).padding(12.dp),
@@ -91,11 +93,14 @@ internal fun CommentEditor(state: Reading, comment: ReviewComment) {
     val tokens = Kampr.tokens
     val writing = state.writing ?: return
     val focus = remember(writing) { FocusRequester() }
+    val whole = remember(writing) { BringIntoViewRequester() }
     LaunchedEffect(focus) {
         withFrameNanos { }
         val _ = runCatching { focus.requestFocus() }
+        // Focus brings the words into view and leaves the buttons under them out of it.
+        whole.bringIntoView()
     }
-    Card {
+    Card(Modifier.bringIntoViewRequester(whole)) {
         KText(linesOf(comment), tokens.type.captionSmall, tokens.color.dim)
         TextArea("What should change here?", writing.words, Modifier.focusRequester(focus), lines = 2..8, label = "Comment on ${comment.where}", onSubmit = state::keep)
         Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

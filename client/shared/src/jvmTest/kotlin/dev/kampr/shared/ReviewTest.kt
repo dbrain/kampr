@@ -69,11 +69,11 @@ class ReviewTest {
         val first = comment("a", ReviewSide.New, 1..1, "x", "y")
         Reviews(prefs).apply {
             write(MAIN, first)
-            write(MAIN, first.copy(said = "z"))
+            write(MAIN, first.copy(said = "z", of = "abc"))
             note(MAIN.copy(branch = "other"), "n")
         }
         val again = Reviews(prefs)
-        assertEquals(listOf("z"), again.of(MAIN).comments.map { it.said })
+        assertEquals(listOf("z" to "abc"), again.of(MAIN).comments.map { it.said to it.of })
         again.clear(MAIN)
         assertTrue(Reviews(prefs).of(MAIN).isEmpty)
         assertEquals("n", Reviews(prefs).of(MAIN.copy(branch = "other")).note)

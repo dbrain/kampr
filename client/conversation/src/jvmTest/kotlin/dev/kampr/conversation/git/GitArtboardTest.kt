@@ -67,6 +67,11 @@ class GitArtboardTest {
             board("phone", PORTRAIT, REPO, ground)
             board("phone-diff", PORTRAIT, diff, ground)
         }
+        val branch = FilesPlace.Branch(NODE, REPO.anchor, ROOT, "main")
+        for ((name, size) in listOf("desk" to DESKTOP, "phone" to PORTRAIT)) {
+            board("branch-$name", size, branch, Ground.Dark)
+            board("commit-$name", size, FilesPlace.Commit(NODE, REPO.anchor, ROOT, SHA), Ground.Light)
+        }
         board("narrow-desk", 900.dp to 800.dp, REPO, Ground.Dark)
     }
 

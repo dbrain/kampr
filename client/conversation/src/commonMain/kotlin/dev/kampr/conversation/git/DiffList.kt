@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -48,7 +49,10 @@ internal class Sheet(val entry: GitEntry, val patch: Patched?, val rows: List<Pa
     val size: Int get() = 1 + if (folded) 0 else pieces.size.coerceAtLeast(1)
 }
 
-// Which list item each file starts at.
+// What scrolls above the first file, and how many list items it is.
+internal class DiffHead(val size: Int, val content: LazyListScope.() -> Unit)
+
+// Which list item each file starts at, after whatever heads the list.
 internal fun startOf(sheets: List<Sheet>, entry: String): Int? {
     var at = 0
     for (sheet in sheets) {
@@ -63,7 +67,7 @@ internal fun rememberSheets(state: Reading, entries: List<GitEntry>, comments: L
     val look = rememberDiffLook(emptyList(), null)
     // A file staged and edited again is here twice, and a comment on it belongs to one of them: the
     // one that still has its lines.
-    val placed = comments.groupBy { comment ->
+    val placed = comments.filter { it.of == state.of }.groupBy { comment ->
         val homes = entries.filter { it.path == comment.path }
         (homes.firstOrNull { standing(comment, state.book.rows(it)) == Standing.InPlace } ?: homes.firstOrNull())?.id
     }
@@ -89,13 +93,14 @@ private const val EAGER = 60
 private const val NO_LINES = "No lines to show: the file is binary, empty, or only its mode or name changed."
 
 @Composable
-internal fun DiffList(state: Reading, sheets: List<Sheet>, list: LazyListState, split: Boolean, wide: Boolean, generation: Int, modifier: Modifier = Modifier) {
+internal fun DiffList(state: Reading, sheets: List<Sheet>, list: LazyListState, split: Boolean, wide: Boolean, generation: Any, modifier: Modifier = Modifier, head: DiffHead? = null) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val pad = if (wide) 12.dp else 0.dp
     val shown by rememberUpdatedState(sheets)
+    val lead = head?.size ?: 0
     val edge = pad + if (wide) 0.dp else safe.left
 
     LaunchedEffect(state, sheets.map { it.entry }, generation, state.ignoreSpace) {
@@ -107,7 +112,7 @@ internal fun DiffList(state: Reading, sheets: List<Sheet>, list: LazyListState, 
             val width = maxWidth - edge - pad - safe.right
             fun spot(at: Offset, near: Spot?): Spot? {
                 val index = list.itemAt(at.y) ?: return null
-                return with(density) { spotAt(shown, index, at.x.toDp() - edge, width, split, near) }
+                return with(density) { spotAt(shown, index - lead, at.x.toDp() - edge, width, split, near) }
             }
             LazyColumn(
                 Modifier.fillMaxSize().then(
@@ -116,6 +121,7 @@ internal fun DiffList(state: Reading, sheets: List<Sheet>, list: LazyListState, 
                 state = list,
                 contentPadding = PaddingValues(start = edge, end = pad + safe.right, bottom = 24.dp + safe.bottom),
             ) {
+                head?.content?.invoke(this)
                 for ((at, sheet) in sheets.withIndex()) {
                     val entry = sheet.entry
                     val ready = sheet.patch as? Patched.Ready

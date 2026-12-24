@@ -1,5 +1,7 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.net.branchAttachmentId
+import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.net.decodeRepo
 import dev.kampr.shared.net.stagedAttachmentId
 import dev.kampr.shared.net.unstagedAttachmentId
@@ -50,16 +52,17 @@ class GitWireTest {
     fun aSummarySaysItsBranchesAndWhatItIsPartWayThrough() {
         val repo = assertNotNull(
             decodeRepo(
-                """{"root":"/r","branch":"it","remote":true,"doing":"merge","branches":[{"name":"it","current":true},{"name":"main","upstream":"origin/main"}],
+                """{"root":"/r","branch":"it","remote":true,"doing":"merge","base":"main","branches":[{"name":"it","current":true},{"name":"main","upstream":"origin/main"}],
                 "pr":{"number":7,"url":"https://x.test/7","state":"OPEN","draft":true},"changes":[{"path":"a","abs":"/r/a","staged":"U","unstaged":"U","conflict":true}]}""".encodeToByteArray(),
             ),
         )
         assertEquals(listOf("it", "main"), repo.branches.map { it.name })
         assertEquals("merge", repo.doing)
+        assertEquals("main", repo.base)
         assertEquals(7, repo.pr?.number)
         assertTrue(repo.changes.single().conflict && repo.remote)
         val before = assertNotNull(decodeRepo("""{"root":"/r"}""".encodeToByteArray()))
-        assertNull(before.pr)
+        assertNull(before.pr ?: before.base)
         assertTrue(before.branches.isEmpty() && !before.remote)
     }
 
@@ -68,5 +71,9 @@ class GitWireTest {
         assertEquals(listOf("staged", "/r/a"), decoded(stagedAttachmentId("/r/a")))
         assertEquals(listOf("staged", "/r/a", "w"), decoded(stagedAttachmentId("/r/a", ignoreSpace = true)))
         assertEquals(listOf("unstaged", "/r/a", "w"), decoded(unstagedAttachmentId("/r/a", ignoreSpace = true)))
+        assertEquals(listOf("commit", "/r", "abc"), decoded(commitAttachmentId("/r", "abc")))
+        assertEquals(listOf("commit", "/r", "abc", "w"), decoded(commitAttachmentId("/r", "abc", ignoreSpace = true)))
+        assertEquals(listOf("branch", "/r"), decoded(branchAttachmentId("/r")))
+        assertEquals(listOf("branch", "/r", "w"), decoded(branchAttachmentId("/r", ignoreSpace = true)))
     }
 }

@@ -1,15 +1,18 @@
 package dev.kampr.conversation.git
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.kampr.conversation.diff.PatchRow
 import dev.kampr.shared.model.newSendId
 import dev.kampr.shared.review.ReviewComment
 import dev.kampr.shared.review.ReviewKey
+import dev.kampr.shared.ui.LocalPlaceMemory
 import dev.kampr.shared.ui.RepoDesk
 import dev.kampr.shared.wire.GitOp
 
@@ -17,16 +20,46 @@ class Writing(val entry: String, val comment: ReviewComment) {
     val words = TextFieldState(comment.said)
 }
 
-// What a reader of the diffs has in hand: what is folded, ticked, picked and being written.
+// What a reader of the diffs has in hand: what is folded, picked and being written. Kept with the
+// place, so opening a file and coming back loses none of it.
 @Stable
-class Reading(val key: ReviewKey, val book: PatchBook, val work: RepoWork, val desk: RepoDesk, val reviews: Boolean, private val onOpen: (GitEntry) -> Unit) {
+class Hand {
     val picking = Picking()
     var ignoreSpace by mutableStateOf(false)
     var writing by mutableStateOf<Writing?>(null)
-        private set
-    private val folds = mutableStateMapOf<String, Boolean>()
+    val folds = mutableStateMapOf<String, Boolean>()
+}
 
-    val picks: Boolean get() = reviews || work.can(GitOp.APPLY)
+@Composable
+fun rememberHand(): Hand = rememberInPlace("git-hand") { Hand() }
+
+@Composable
+fun <T : Any> rememberInPlace(key: String, make: () -> T): T {
+    val memory = LocalPlaceMemory.current
+    return remember { memory?.recall<T>(key) ?: make().also { memory?.keep(key, it) } }
+}
+
+// `of` is the diff being read, as a comment made on it says it, and `foldedFirst` whether its files
+// start put away.
+@Stable
+class Reading(
+    val key: ReviewKey,
+    val book: PatchBook,
+    private val hand: Hand,
+    val work: RepoWork,
+    val desk: RepoDesk,
+    val reviews: Boolean,
+    val of: String? = null,
+    private val foldedFirst: Boolean = false,
+    private val onOpen: (GitEntry) -> Unit,
+) {
+    val picking: Picking get() = hand.picking
+    var ignoreSpace: Boolean by hand::ignoreSpace
+    var writing: Writing? by hand::writing
+        private set
+    private val folds get() = hand.folds
+
+    val picks: Boolean get() = reviews || (of == null && work.can(GitOp.APPLY))
 
     private fun body(entry: GitEntry) = (book.of(entry) as? Patched.Ready)?.body
 
@@ -39,7 +72,7 @@ class Reading(val key: ReviewKey, val book: PatchBook, val work: RepoWork, val d
     }
 
     // A file that has been read is put away until somebody opens it again.
-    fun folded(entry: GitEntry): Boolean = folds[entry.id] ?: viewed(entry)
+    fun folded(entry: GitEntry): Boolean = folds[entry.id] ?: (foldedFirst || viewed(entry))
 
     fun fold(entry: GitEntry, on: Boolean) {
         folds[entry.id] = on
@@ -68,7 +101,7 @@ class Reading(val key: ReviewKey, val book: PatchBook, val work: RepoWork, val d
     }
 
     fun comment(entry: GitEntry, lines: List<PatchRow.Line>) {
-        val comment = commentOn(entry.path, lines, newSendId()) ?: return
+        val comment = commentOn(entry.path, lines, newSendId())?.copy(of = of) ?: return
         picking.picked = null
         writing = Writing(entry.id, comment)
     }

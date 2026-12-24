@@ -43,7 +43,7 @@ internal fun ReviewSheet(
     review: Review,
     branch: String,
     reviewers: List<Reviewer>,
-    standingOf: (ReviewComment) -> Standing?,
+    wordsOf: (ReviewComment) -> String?,
     breakpoint: Breakpoint,
     onNote: (String) -> Unit,
     onRemove: (ReviewComment) -> Unit,
@@ -59,7 +59,7 @@ internal fun ReviewSheet(
     BottomSheet(breakpoint, onDismiss, wideWidth = 600.dp) {
         SheetHeader("Finish the review", "${commentCount(review.comments.size)} on $branch", null, onDismiss, dismiss = "Close the review")
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (comment in review.ordered()) CommentLine(comment, standingOf(comment)) { onRemove(comment) }
+            for (comment in review.ordered()) CommentLine(comment, wordsOf(comment)) { onRemove(comment) }
             TextArea("An overall note, if there is one", note, lines = 2..6, label = "Overall note")
             LabelText("Send to", tokens.type.micro, tokens.color.mute)
             if (reviewers.isEmpty()) KText("No agent is running on a machine this device can reach.", tokens.type.captionSmall, tokens.color.dim, maxLines = 3)
@@ -78,12 +78,11 @@ internal fun ReviewSheet(
 }
 
 @Composable
-private fun CommentLine(comment: ReviewComment, standing: Standing?, onRemove: () -> Unit) {
+private fun CommentLine(comment: ReviewComment, words: String?, onRemove: () -> Unit) {
     val tokens = Kampr.tokens
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             KText(comment.where, tokens.type.captionSmall, tokens.color.accent)
-            val words = if (standing == null) "This file is no longer among the changes" else standingWords(standing)
             words?.let { KText(it, tokens.type.micro, tokens.color.working) }
             KText(comment.said, tokens.type.caption, tokens.color.text, maxLines = 4)
         }

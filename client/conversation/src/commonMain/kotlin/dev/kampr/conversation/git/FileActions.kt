@@ -29,7 +29,7 @@ import dev.kampr.shared.wire.GitOp
 @Composable
 internal fun StageGlyph(work: RepoWork, entry: GitEntry) {
     val staged = entry.area == Area.Staged
-    if (!work.can(if (staged) GitOp.UNSTAGE else GitOp.STAGE)) return
+    if (entry.area == Area.Committed || !work.can(if (staged) GitOp.UNSTAGE else GitOp.STAGE)) return
     val label = when (entry.area) {
         Area.Staged -> "Unstage ${entry.path}"
         Area.Conflicted -> "Mark ${entry.path} resolved"
@@ -48,7 +48,7 @@ internal fun StageGlyph(work: RepoWork, entry: GitEntry) {
 
 @Composable
 internal fun DiscardGlyph(work: RepoWork, entry: GitEntry) {
-    if (entry.area == Area.Staged || entry.area == Area.Conflicted || !work.can(GitOp.DISCARD)) return
+    if (entry.area == Area.Staged || entry.area == Area.Conflicted || entry.area == Area.Committed || !work.can(GitOp.DISCARD)) return
     val label = if (entry.area == Area.Untracked) "Delete ${entry.path}" else "Discard the changes to ${entry.path}"
     GlyphTarget(KamprIcons.restore, label, Kampr.tokens.color.dim, { work.discard(entry) }, target = LANDSCAPE_TOUCH, glyph = 15.dp, enabled = work.busy == null)
 }

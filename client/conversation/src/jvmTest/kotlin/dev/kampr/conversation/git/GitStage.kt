@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.kampr.conversation.files.text
 import dev.kampr.shared.net.AttachmentBytes
+import dev.kampr.shared.net.branchAttachmentId
 import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.net.fileAttachmentId
 import dev.kampr.shared.net.repoAttachmentId
@@ -78,6 +79,9 @@ private val DOC = patch("docs/33-git-and-review.md", "@@ -1,4 +1,4 @@\n # Git, a
 private val GONE = patch("client/old.kt", "@@ -1,2 +0,0 @@\n-package old\n-val x = 1")
 private val CONFLICT = "diff --cc crates/kampr-core/src/wire.rs\nindex 1,2..0\n--- a/crates/kampr-core/src/wire.rs\n+++ b/crates/kampr-core/src/wire.rs\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +let a = 1;\n++=======\n+ let a = 2;\n++>>>>>>> main\n"
 
+internal const val SHA = "8a50ea5aaaa"
+private val COMMITTED = patch("src/fold.rs", "@@ -40,4 +40,5 @@ fn fold() {\n let a = 1;\n-let b = 2;\n+let b = 3;\n+let c = 4;\n let d = 5;\n let e = 6;")
+
 internal fun answers(): MutableMap<String, AttachmentBytes> = mutableMapOf(
     repoAttachmentId(ROOT) to text(summary()),
     unstagedAttachmentId("$ROOT/$QUESTION") to text(EDITED),
@@ -88,9 +92,11 @@ internal fun answers(): MutableMap<String, AttachmentBytes> = mutableMapOf(
     fileAttachmentId("$ROOT/notes.txt") to text("First.\nSecond.\n"),
     fileAttachmentId("$ROOT/$QUESTION") to text((1..180).joinToString("\n") { "// line $it" }),
     showAttachmentId("$ROOT/$QUESTION", "HEAD") to text((1..179).joinToString("\n") { "// line $it" }),
-    commitAttachmentId(ROOT, "8a50ea5aaaa") to text(
-        "commit 8a50ea5aaaa\nAuthor:     Danny\nCommitDate: today\n\n    The question a shell never asked\n\n    Because du is not a dialog.\n---\n a | 1 +\n\ndiff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n",
+    commitAttachmentId(ROOT, SHA) to text(
+        "commit $SHA\nAuthor:     Danny\nCommitDate: today\n\n    The question a shell never asked\n\n    Because du is not a dialog.\n---\n a | 1 +\n\n$COMMITTED",
     ),
+    branchAttachmentId(ROOT) to text(COMMITTED + patch("src/more.rs", "@@ -1,2 +1,3 @@\n use a;\n+use b;\n use c;")),
+    showAttachmentId("$ROOT/src/fold.rs", SHA) to text((1..60).joinToString("\n") { "// fold $it" }),
 )
 
 internal class GitNode(val answers: MutableMap<String, AttachmentBytes> = answers(), override val readOnly: Boolean = false) : PaneIo {

@@ -25,6 +25,9 @@ data class ReviewComment(
     val last: Int,
     val lines: List<String>,
     val said: String,
+    // The diff it was made on: a commit's sha, `ON_BRANCH`, or null for what is not committed. The
+    // same number is another line in another of them.
+    val of: String? = null,
 ) {
     val where: String get() = "$path:$first" + if (last > first) "-$last" else ""
 }
@@ -34,6 +37,8 @@ data class ReviewComment(
 data class Review(val comments: List<ReviewComment> = emptyList(), val note: String = "") {
     val isEmpty: Boolean get() = comments.isEmpty() && note.isBlank()
 }
+
+const val ON_BRANCH = "branch"
 
 private val READING_ORDER = compareBy<ReviewComment>({ it.path }, { it.first }, { it.last })
 

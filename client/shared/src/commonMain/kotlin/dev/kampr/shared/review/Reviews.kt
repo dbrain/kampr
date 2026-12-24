@@ -17,6 +17,7 @@ private const val KEY_VIEWED = "git.viewed"
 // Ticks are only a convenience, so the oldest repositories go rather than the browser's storage
 // filling with them.
 private const val REPOS_TICKED = 40
+private const val FILES_TICKED = 1000
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -66,7 +67,8 @@ class Viewed(private val prefs: Prefs = MemoryPrefs()) {
     fun tick(node: String, root: String, file: String, patch: String, on: Boolean) {
         val repo = "$node\n$root"
         val files = held[repo].orEmpty()
-        val next = if (on) files + (file to printOf(patch)) else files - file
+        val kept = (files - file).entries.toList().takeLast(FILES_TICKED - 1).associate { it.toPair() }
+        val next = if (on) kept + (file to printOf(patch)) else kept
         val rest = held - repo
         held = if (next.isEmpty()) rest else (rest.entries.toList().takeLast(REPOS_TICKED - 1).associate { it.toPair() } + (repo to next))
         prefs.keep(KEY_VIEWED, ticks, held)

@@ -18,8 +18,10 @@ import dev.kampr.conversation.files.gitWord
 import dev.kampr.shared.net.RepoCommit
 import dev.kampr.shared.net.RepoSummary
 import dev.kampr.shared.net.wallClockMillis
+import dev.kampr.shared.review.ON_BRANCH
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.KText
+import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.util.relativeSeconds
 import dev.kampr.shared.wire.GitOp
@@ -32,6 +34,7 @@ internal fun ChangesList(
     comments: Map<String, Int>,
     onEntry: (GitEntry) -> Unit,
     onCommit: (RepoCommit) -> Unit,
+    onBranch: (base: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = Kampr.tokens
@@ -50,18 +53,31 @@ internal fun ChangesList(
             items(here, key = { it.id }) { entry -> ChangeRow(entry, work, comments[entry.id] ?: 0) { onEntry(entry) } }
         }
         if (repo.log.isNotEmpty()) item(key = "log") { SectionLabel("Recent commits") }
+        repo.base?.let { base ->
+            item(key = "branch") {
+                EntryRow(
+                    KamprIcons.branch,
+                    "Everything on this branch",
+                    withComments("Every commit since $base", comments[ON_BRANCH] ?: 0),
+                    null,
+                    "Everything on this branch, every commit since $base",
+                ) { onBranch(base) }
+            }
+        }
         items(repo.log, key = { "log-${it.sha}" }) { commit ->
             val ago = relativeSeconds(commit.`when`, now)
             EntryRow(
                 FilesIcons.commit,
                 commit.subject.ifEmpty { commit.short },
-                "${commit.short} · ${commit.author} · $ago",
+                withComments("${commit.short} · ${commit.author} · $ago", comments[commit.sha] ?: 0),
                 null,
                 "Commit ${commit.short}, ${commit.subject}, by ${commit.author}, $ago ago",
             ) { onCommit(commit) }
         }
     }
 }
+
+private fun withComments(facts: String, comments: Int) = if (comments == 0) facts else "$facts · ${counted(comments, "comment")}"
 
 @Composable
 private fun AreaHead(area: Area, here: List<GitEntry>, work: RepoWork) {
@@ -72,7 +88,7 @@ private fun AreaHead(area: Area, here: List<GitEntry>, work: RepoWork) {
         when (area) {
             Area.Staged -> if (work.can(GitOp.UNSTAGE)) HunkVerb("Unstage all", "Unstage all ${here.size}", accent) { work.unstage(here) }
             Area.Unstaged, Area.Untracked -> if (work.can(GitOp.STAGE)) HunkVerb("Stage all", "Stage all ${area.title.lowercase()}, ${here.size}", accent) { work.stage(here) }
-            Area.Conflicted -> Unit
+            Area.Conflicted, Area.Committed -> Unit
         }
     }
 }

@@ -15,6 +15,7 @@ private const val LS = "ls"
 private const val REPO = "repo"
 private const val SHOW = "show"
 private const val COMMIT = "commit"
+private const val BRANCH = "branch"
 private const val STAGED = "staged"
 private const val UNSTAGED = "unstaged"
 private const val IGNORE_SPACE = "w"
@@ -53,7 +54,10 @@ fun repoAttachmentId(path: String): String = mint(REPO, path)
 
 fun showAttachmentId(path: String, rev: String): String = mint(SHOW, path, rev)
 
-fun commitAttachmentId(repo: String, sha: String): String = mint(COMMIT, repo, sha)
+fun commitAttachmentId(repo: String, sha: String, ignoreSpace: Boolean = false): String = if (ignoreSpace) mint(COMMIT, repo, sha, IGNORE_SPACE) else mint(COMMIT, repo, sha)
+
+// Every commit since the summary's `base`, as one patch answered the way a commit's is.
+fun branchAttachmentId(root: String, ignoreSpace: Boolean = false): String = patchId(BRANCH, root, ignoreSpace)
 
 fun findAttachmentId(base: String, tail: String): String = mint(FIND, base, tail)
 
