@@ -47,6 +47,9 @@ pub struct Prefs {
     /// `output_search = false` keeps the goto box from asking nodes what their sessions printed.
     #[serde(skip)]
     pub output_search: Option<bool>,
+    /// `search_everywhere = true` opens the goto box searching conversations and files as well.
+    #[serde(skip)]
+    pub search_everywhere: Option<bool>,
     /// What in the file could not be read, each in a sentence.
     #[serde(skip)]
     pub problems: Vec<String>,
@@ -98,6 +101,7 @@ impl Prefs {
         prefs.files = prefs.field(&mut table, "files").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
+        prefs.search_everywhere = prefs.field(&mut table, "search_everywhere");
         prefs.keys = table.remove("keys");
         prefs.settled = toml::Table::try_from(&prefs).unwrap_or_default();
         prefs

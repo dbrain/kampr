@@ -44,6 +44,14 @@ impl App {
             Pick::Container { node, id } => self.detail = Some(Detail::new(&node, &id)),
             Pick::Run(bind) => self.run_bind(bind),
             Pick::Output { pane, query, ended } => self.open_found(pane, &query, ended),
+            Pick::Said {
+                pane,
+                query,
+                hit,
+                ended,
+            } => self.open_said(pane, &query, hit, ended),
+            Pick::File { node, path, line } => self.browse(&node, crate::files::Ask::File { path, line }),
+            Pick::Everywhere => self.toggle_everywhere(),
             filtering => self.go_filter(filtering),
         }
     }

@@ -123,7 +123,7 @@ impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
         self.settle_manage();
         self.settle_mosaic();
-        self.ask_outputs();
+        self.ask_searches();
         self.list_ended();
         self.settle_pairing();
         self.settle_port();
@@ -211,10 +211,11 @@ impl App {
         }
         if self.switcher.active() {
             let items = self.switch_items();
-            let note = self.outputs.note();
-            layout.switcher = self
-                .switcher
-                .render(frame.buffer_mut(), area, &items, note.as_deref(), &t);
+            let note = self.searches.note();
+            let everywhere = self.searches.everywhere();
+            layout.switcher =
+                self.switcher
+                    .render(frame.buffer_mut(), area, &items, note.as_deref(), everywhere, &t);
         }
         t.settle(frame.buffer_mut());
         if self.graphics.end() {

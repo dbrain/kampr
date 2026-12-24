@@ -36,6 +36,8 @@ struct Result {
     whole: bool,
     /// Nothing has come back yet, which is the one state silence cannot be told from.
     waiting: bool,
+    /// Opened on a turn found from outside the conversation, which no page of has arrived.
+    landing: bool,
 }
 
 pub enum Took {
@@ -82,18 +84,54 @@ impl Search {
             at: 0,
             whole: true,
             waiting: true,
+            landing: false,
         });
     }
 
+    /// Stands on a turn found from outside the conversation, before any of it is here.
+    pub fn stand(&mut self, pane: &str, query: &str, hit: ConvoMatch) {
+        self.result = Some(Result {
+            pane: pane.into(),
+            query: query.into(),
+            matches: vec![hit],
+            total: 1,
+            at: 0,
+            whole: true,
+            waiting: false,
+            landing: true,
+        });
+    }
+
+    /// The words of a turn stood on and not yet gone to, once.
+    pub fn landing(&mut self, pane: &str) -> Option<String> {
+        let result = self.result.as_mut().filter(|r| r.pane == pane && r.landing)?;
+        result.landing = false;
+        Some(result.query.clone())
+    }
+
     pub fn found(&mut self, pane: &str, query: &str, matches: Vec<ConvoMatch>, total: u32, whole: bool) {
+        let stood = self
+            .result
+            .as_ref()
+            .filter(|r| r.pane == pane && r.query == query && !r.waiting)
+            .and_then(|r| r.matches.get(r.at));
+        let at = match stood {
+            None => 0,
+            Some(stood) => match matches.iter().position(|hit| hit.turn == stood.turn) {
+                Some(at) => at,
+                // Words apart, or older than the ones listed: the turn that was opened stands.
+                None => return,
+            },
+        };
         self.result = Some(Result {
             pane: pane.into(),
             query: query.into(),
             total,
-            at: 0,
+            at,
             matches,
             whole,
             waiting: false,
+            landing: false,
         });
     }
 
