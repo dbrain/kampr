@@ -27,7 +27,7 @@ use kampr_mesh::{Incoming, Outgoing, Peers};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
@@ -99,7 +99,8 @@ const DEVICE_BACKSTOP: Duration = Duration::from_secs(30);
 const DEVICE_SETTLE: Duration = Duration::from_millis(20);
 
 /// How many consecutive re-reads of the session's own device row may fail before the socket is
-/// closed.
+/// closed, once they have gone on for [`DEVICE_READ_SPAN`]: one commit is looked at more than once, so
+/// three failures alone are a third of a second.
 ///
 /// A transient database error is not a revocation and one must stay survivable — but nothing here
 /// can tell transient from permanent, and *every* condition that keeps the store unreadable (a
@@ -109,6 +110,7 @@ const DEVICE_SETTLE: Duration = Duration::from_millis(20);
 /// plausible-looking success. A session that has gone this many checks without an answer closes
 /// instead, and a client that reconnects is refused at the door for the same reason.
 const DEVICE_READ_FAILURES: u32 = 3;
+const DEVICE_READ_SPAN: Duration = Duration::from_millis(1500);
 
 /// Keepalives a client may leave unanswered before the node stops serving it.
 ///
@@ -340,6 +342,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         lines: HashMap::new(),
         origin: ulid::Ulid::generate().to_string(),
         unreadable: 0,
+        unreadable_since: None,
     };
     // **Subscribed before the herd is read, and the read is the subscription's own.** `greet`
     // awaits a database round trip after it has sent the model, and a rebuild landing in that
@@ -726,6 +729,7 @@ struct Session {
     /// Names this socket's typing to a peer, when a pane it relays keeps a line per typist.
     origin: String,
     unreadable: u32,
+    unreadable_since: Option<Instant>,
 }
 
 /// One attachment this node is chunking towards a hub: the credits it is waiting for, and a task
@@ -862,11 +866,13 @@ impl Session {
         let device = match self.node.auth.store().device(&self.device.id).await {
             Ok(device) => {
                 self.unreadable = 0;
+                self.unreadable_since = None;
                 device
             }
             Err(e) => {
                 self.unreadable += 1;
-                if self.unreadable < DEVICE_READ_FAILURES {
+                let since = *self.unreadable_since.get_or_insert_with(Instant::now);
+                if self.unreadable < DEVICE_READ_FAILURES || since.elapsed() < DEVICE_READ_SPAN {
                     debug!(error = %e, "could not re-read the session device");
                     return true;
                 }

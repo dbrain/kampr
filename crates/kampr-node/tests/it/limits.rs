@@ -375,6 +375,8 @@ async fn a_session_whose_store_stays_unreadable_closes_instead_of_trusting_its_h
         .send(tungstenite::Message::Text(write.clone().into()))
         .await
         .expect("a write");
+    // Long enough for the store's own watch to have looked twice more.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     h.break_the_store(false).await;
     socket
         .send(tungstenite::Message::Text(write.clone().into()))
