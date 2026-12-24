@@ -1,9 +1,12 @@
 use crate::pair::PairError;
 use crate::resolve::Session;
 use kampr_mesh::dial::GATE_HEADER;
-use reqwest::{Client, Method, RequestBuilder, Response};
+use reqwest::{Client, ClientBuilder, Method, RequestBuilder, Response};
 use serde_json::Value;
 use std::time::Duration;
+
+const CONNECTED: Duration = Duration::from_secs(10);
+const KEPT_ALIVE: Duration = Duration::from_secs(20);
 
 /// A herd's address, and the secret of the gate in front of it when it has one. What every request
 /// starts from: a gate answers 404 to anything that lacks the secret, whatever else it carries.
@@ -60,9 +63,23 @@ impl Api {
         })
     }
 
+    /// For bodies that take as long as they take, whose caller watches that they move.
+    pub(crate) fn unhurried(session: &Session) -> Result<Self, PairError> {
+        let builder = Client::builder()
+            .connect_timeout(CONNECTED)
+            .tcp_keepalive(KEPT_ALIVE);
+        Ok(Self {
+            token: Some(session.token.clone()),
+            ..Self::over(session.address(), builder)?
+        })
+    }
+
     pub(crate) fn unpaired(address: Address, timeout: Duration) -> Result<Self, PairError> {
-        let client = Client::builder()
-            .timeout(timeout)
+        Self::over(address, Client::builder().timeout(timeout))
+    }
+
+    fn over(address: Address, builder: ClientBuilder) -> Result<Self, PairError> {
+        let client = builder
             .build()
             .map_err(|e| PairError::Unreachable(address.origin.clone(), e.to_string()))?;
         Ok(Self {

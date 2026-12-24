@@ -57,6 +57,8 @@ fn answer(request: &str) -> (u16, Value) {
         "GET /api/grants" => json!({ "grants": [{ "device": "D-CLAUDE", "mode": "ask_new", "rules": [
             { "id": "R1", "action": "start", "node": "01JPEER", "cwd": "/srv/app", "created_at": 0 },
             { "id": "R2", "action": "input", "expires_at": now() + 3 * hour, "created_at": 0 },
+            { "id": "R3", "action": "read", "node": "01JPEER", "cwd": "~/logs", "created_at": 0 },
+            { "id": "R4", "action": "write", "node": "01JNODE", "cwd": "~/site", "created_at": 0 },
         ] }] }),
         r if r.starts_with("GET /api/audit?device=D-CLAUDE") => {
             let entry = |action: &str, detail: Value| json!({ "at": "2026-12-01T10:00:00Z", "action": action, "detail": detail });
@@ -698,6 +700,23 @@ async fn every_section_fits_the_smallest_window() {
         let end = hub.painted_at((80, 24));
         assert!(!end.contains('▼'), "j reaches the end:\n{end}");
     }
+}
+
+#[tokio::test]
+async fn a_copy_and_the_rules_about_copies_name_what_they_cover() {
+    let mut hub = hub("full", None).await;
+    hub.prefixed('s');
+    hub.keys("3");
+    hub.shows("Read ~/logs on devbox").await;
+    hub.shows("Write ~/site on comingclean").await;
+    let copy = json!({ "id": "A2", "grant": "Claude on dev", "action": "write", "node": "01JNODE", "cwd": "~/site",
+        "also": { "action": "read", "node": "01JPEER", "cwd": "~/logs" }, "summary": "copy it",
+        "state": "pending", "at": now(), "expires_at": now() + 600 });
+    hub.say
+        .send(json!({ "t": "approvals", "items": [copy] }))
+        .unwrap();
+    hub.shows("comingclean · ~/site").await;
+    hub.shows("and read devbox · ~/logs").await;
 }
 
 #[tokio::test]

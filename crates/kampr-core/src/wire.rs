@@ -1278,11 +1278,15 @@ pub struct Approval {
     /// grant alone does not say. `kampr mcp` names it by the directory the agent runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// `start`, `input` or `manage`.
+    /// `start`, `input`, `manage`, `read` or `write`.
     pub action: String,
     pub node: String,
+    /// The directory a start runs in, or the path a copy reads or writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// The other end of a copy between two nodes, allowed or not by the same answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also: Option<ApprovalPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
     /// What a person reads: the command, or the text to be typed and where.
@@ -1290,6 +1294,14 @@ pub struct Approval {
     pub state: ApprovalState,
     pub at: i64,
     pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalPlace {
+    pub action: String,
+    pub node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 impl Approval {

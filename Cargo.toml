@@ -137,6 +137,10 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# Every byte of a copy between machines is hashed at both ends (kampr-copy).
+[profile.dev.package.sha2]
+opt-level = 3
+
 # kampr-native's emulator and the parsers on either side of it, fed every byte a native session
 # writes; the round-trip suites feed them in single bytes, and unoptimised they took 35 s of CPU
 # beside the live herdr suites, long enough to push those past their own deadlines.

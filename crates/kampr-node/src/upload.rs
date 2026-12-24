@@ -8,6 +8,7 @@
 //! other. **Remembered in the state directory while it is open**, because a node that is killed
 //! runs no drop: the next start removes every temp file the last run left in [`sweep`].
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -139,7 +140,7 @@ pub fn idle(node: &Node) -> Duration {
     Duration::from_secs(node.config.limits.upload_idle_secs.max(1))
 }
 
-fn ledger(state_dir: &Path) -> PathBuf {
+pub(crate) fn ledger(state_dir: &Path) -> PathBuf {
     state_dir.join("uploads")
 }
 
@@ -150,7 +151,11 @@ async fn remember(entry: &Path, temp: &Path) -> io::Result<()> {
     tokio::fs::write(entry, temp.as_os_str().as_encoded_bytes()).await
 }
 
-/// Removes what a node killed mid-upload left behind. Only a name this module makes is ever
+fn is_temp(name: &OsStr) -> bool {
+    name.to_string_lossy().starts_with(TEMP_PREFIX)
+}
+
+/// Removes what a node killed mid-upload or mid-copy left behind. Only a name those make is ever
 /// removed, so an entry that names anything else is dropped without touching what it names.
 pub fn sweep(state_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(ledger(state_dir)) else {
@@ -160,10 +165,12 @@ pub fn sweep(state_dir: &Path) {
         let path = entry.path();
         if let Ok(temp) = std::fs::read_to_string(&path) {
             let temp = PathBuf::from(temp);
-            let ours = temp
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with(TEMP_PREFIX));
-            if ours && std::fs::remove_file(&temp).is_ok() {
+            let named = |is: fn(&OsStr) -> bool| temp.file_name().is_some_and(is);
+            let removed = match named(kampr_copy::is_stage) {
+                true => std::fs::remove_dir_all(&temp).is_ok(),
+                false => named(is_temp) && std::fs::remove_file(&temp).is_ok(),
+            };
+            if removed {
                 tracing::info!(path = %temp.display(), "removed an upload a stopped node left unfinished");
             }
         }

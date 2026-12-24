@@ -2,6 +2,7 @@
 //! the node it names, labelled with this agent's grant, so it survives the agent, shows up in the
 //! herd and can be taken over from the phone.
 
+mod copy;
 mod gate;
 mod grant;
 mod link;

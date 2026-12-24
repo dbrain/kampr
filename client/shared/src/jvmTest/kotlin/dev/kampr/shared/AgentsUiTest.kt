@@ -31,6 +31,7 @@ import dev.kampr.shared.ui.AgentsScreen
 import dev.kampr.shared.ui.AppManage
 import dev.kampr.shared.ui.AppScaffold
 import dev.kampr.shared.ui.AppState
+import dev.kampr.shared.ui.ApprovalNotice
 import dev.kampr.shared.ui.Asks
 import dev.kampr.shared.ui.AuthSurface
 import dev.kampr.shared.ui.Breakpoint
@@ -71,6 +72,8 @@ private val GRANT = AgentGrant(
     rules = listOf(
         GrantRule("r1", "start", NODE, "~/dev/kampr"),
         GrantRule("r2", "input", NODE),
+        GrantRule("r3", "read", NODE, "~/logs"),
+        GrantRule("r4", "write", NODE, "~/site"),
     ),
 )
 
@@ -118,6 +121,21 @@ class AgentsUiTest {
                 assertEquals(listOf("01A" to Decision.Allow, "01A" to Decision.Always, "01A" to Decision.Deny), said, layout)
             }
         }
+    }
+
+    @Test
+    fun aCopyBetweenTwoMachinesNamesBothPlacesAndAlwaysCoversBoth() = runComposeUiTest {
+        val summary = "copy ~/logs (4.2 MB) from comingclean to ~/site on pleader"
+        val copy = """{"id":"01C","grant":"Claude on dev","action":"write","node":"01JPEER","cwd":"~/site","summary":"$summary",""" +
+            """"state":"pending","at":1,"expires_at":2,"also":{"action":"read","node":"$NODE","cwd":"~/logs"}}"""
+        val ask = (Wire.decode(approvalsFrame(copy)) as ServerMsg.Approvals).items.single()
+        val nodes = HERD.nodes + HERD.nodes.single().copy(id = "01JPEER", name = "pleader")
+        setContent {
+            CompositionLocalProvider(LocalTokens provides phoneTokens()) { ApprovalNotice(ask, nodes, compact = false) {} }
+        }
+        assertTrue(shows(summary))
+        assertTrue(shows("Write files · pleader · ~/site, and read comingclean · ~/logs"))
+        onNodeWithContentDescription("Always allow Claude on dev to write pleader · ~/site and read comingclean · ~/logs").assertExists()
     }
 
     // Through the app's own scaffold, so a list that is decoded and never handed to the herd fails.
@@ -176,6 +194,8 @@ class AgentsUiTest {
         onNodeWithContentDescription("Allow everything", substring = true).assertIsNotSelected()
         assertTrue(shows("Run in ~/dev/kampr on comingclean"))
         assertTrue(shows("Type into panes on comingclean"))
+        assertTrue(shows("Read ~/logs on comingclean"))
+        assertTrue(shows("Write ~/site on comingclean"))
         assertTrue(shows("fleet.run cargo test"))
         assertTrue(shows("cargo test"), "the grant's own waiting ask is not on its card")
         onNodeWithContentDescription("Look only", substring = true).performClick()

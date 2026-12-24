@@ -9,6 +9,7 @@ license.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true
 kampr-client = { path = "../kampr-client" }
+kampr-copy = { path = "../kampr-copy" }
 kampr-core = { path = "../kampr-core" }
 kampr-term = { path = "../kampr-term" }
 rmcp.workspace = true

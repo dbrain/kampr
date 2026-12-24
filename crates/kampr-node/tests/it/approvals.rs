@@ -7,7 +7,13 @@ use crate::paste_mesh::{Fixture, connect, connect_at};
 use kampr_auth::Role;
 use serde_json::{Value, json};
 
-async fn api(f: &Fixture, token: &str, method: &str, path: &str, body: Option<Value>) -> (String, Value) {
+pub(crate) async fn api(
+    f: &Fixture,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (String, Value) {
     let auth = format!("Bearer {token}");
     let body = body.map(|b| b.to_string());
     request(

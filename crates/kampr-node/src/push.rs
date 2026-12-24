@@ -602,6 +602,7 @@ mod tests {
             action: "start".into(),
             node: "01NODE".into(),
             cwd: None,
+            also: None,
             pane: None,
             summary: format!("run {id}"),
             state: kampr_core::wire::ApprovalState::Pending,

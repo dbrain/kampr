@@ -17,7 +17,7 @@ pub const MODES: [(&str, &str, &str); 4] = [
     ("read_only", "Look only", "Sees the herd and changes nothing"),
 ];
 
-pub const REACH: &str = "It will run commands, read their output and type into terminals on every machine in \
+pub const REACH: &str = "It will run commands, read their output, copy files and type into terminals on every machine in \
                          the herd, as anyone with this machine's Kampr can. Revoke it from Devices at any time.";
 
 fn named(s: Option<&str>) -> Option<&str> {

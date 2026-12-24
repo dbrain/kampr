@@ -122,6 +122,9 @@ pub enum FetchError {
     TooLarge(u64),
     #[error("that node refused the attachment: {0}")]
     Refused(String),
+    /// Why a copy (docs/28) stopped, in the peer's own words.
+    #[error("{0}")]
+    Said(String),
     #[error("that node stopped sending the attachment")]
     Truncated,
     #[error("the range asked for starts past the end of a {0}-byte file")]
@@ -158,6 +161,7 @@ enum AttEvent {
     Chunk(Vec<u8>),
     End,
     Refused(String),
+    Said(String),
     Unsatisfiable(u64),
 }
 
@@ -1198,6 +1202,7 @@ impl PeerLink {
                 Ok(transfer)
             }
             Ok(Some(AttEvent::Refused(code))) => Err(FetchError::Refused(code)),
+            Ok(Some(AttEvent::Said(why))) => Err(FetchError::Said(why)),
             Ok(Some(AttEvent::Unsatisfiable(total))) => Err(FetchError::Unsatisfiable(total)),
             Ok(Some(_)) => Err(FetchError::Refused("out of order".into())),
             Ok(None) => Err(RelayError::Offline("that node left the herd".into()).into()),
@@ -1229,6 +1234,9 @@ impl PeerLink {
             "att.end" => AttEvent::End,
             _ if message["code"] == "unsatisfiable" => {
                 AttEvent::Unsatisfiable(message["total"].as_u64().unwrap_or_default())
+            }
+            _ if message["message"].is_string() => {
+                AttEvent::Said(message["message"].as_str().unwrap_or_default().to_string())
             }
             _ => AttEvent::Refused(message["code"].as_str().unwrap_or("refused").to_string()),
         };
@@ -1596,6 +1604,7 @@ impl Transfer {
                 }
             }
             AttEvent::Refused(code) => Some(self.fail(FetchError::Refused(code))),
+            AttEvent::Said(why) => Some(self.fail(FetchError::Said(why))),
             AttEvent::Unsatisfiable(_) => Some(self.fail(FetchError::Refused("out of order".into()))),
             AttEvent::Open(_) => Some(self.fail(FetchError::Refused("out of order".into()))),
         }

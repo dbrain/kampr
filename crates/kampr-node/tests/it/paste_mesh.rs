@@ -51,7 +51,7 @@ impl Fixture {
         Self::start_over(role, bytes_per_second, idle_secs, |_| {}).await
     }
 
-    async fn start_over(
+    pub(crate) async fn start_over(
         role: Role,
         bytes_per_second: usize,
         idle_secs: u64,

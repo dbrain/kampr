@@ -1199,6 +1199,45 @@ hub  → peer  { "t":"up.stop",  "rid":9 }               // the client went: dis
 - **`caps.upload`** on a peer's `hello` says the build answers `up.open`. A hub never asks one that
   does not; the upload is then `404`.
 
+`up.error` and `att.error` may carry a `message`, in words. A copy sends one; `up.more` with `n: 0`
+from a peer says only that a slow disk is still working.
+
+### Copies: `file.copy` and `/api/copy/{ticket}`
+
+What `kampr_copy` uses (docs/28 §"Copying files"). A node that offers `file.copy` in its `ops` can
+be either end.
+
+```jsonc
+{ "t":"manage", "op":"file.copy", "rid":7, "copy": {
+    "from": { "node":"01JNODE", "path":"~/logs" },   // no node: the client's machine, with `found`
+    "to":   { "node":"01JPEER", "path":"~/in/" },
+    "overwrite": false } }
+// → { "t":"managed", "op":"file.copy", "rid":7, "ok":true, "copy":{ "ticket":"…", "source":{
+//     "path":"/home/u/logs", "name":"logs", "dir":true, "bytes":4200000, "files":12,
+//     "left_out":["out (a link out of the directory)"], "left_out_more":0 } } }
+```
+
+- An end with no `node` is the client's own; as `from` it carries `found`, a `source` as above. At
+  least one end names a node. A full device is not asked; an agent's grant is judged for each node.
+- **The ticket is good once, for 60 s, and only for the device it was given to.**
+- **`GET /api/copy/{ticket}`** is a copy to the client: the body is the archive, or `409` with why
+  not. On a ticket whose copy has broken off it answers `409` with the reason, which a body cut
+  short cannot carry.
+- **`POST /api/copy/{ticket}`** is a copy onto a node. The body is the archive, or empty for a copy
+  between two nodes. The answer is `200` with `{"copied":{"path":…,"files":…,"bytes":…}}` or
+  `{"error":"…"}`, after any number of spaces sent to keep a proxy from giving up.
+- **The archive** is a tar whose one root entry is called `root`, followed by the 32 bytes of the
+  SHA-256 of all of it. It is made and checked at the two ends; nothing between them reads it. A
+  receiver writes nothing into place until the hash agrees.
+- Over the mesh a peer is read with `att.fetch` and an id whose form is `copy`, and written with
+  `up.open` carrying `copy` (the target) in place of `dir` and `name`. Its `up.ok` adds `files`. The
+  `copy` form is refused on `/api/attachment`: only a hub, which has judged it, may ask for one.
+- `file.stat`, asked by a hub of a peer and refused to a client, resolves one end:
+  `{"from":{"path"}}` or `{"to":{"path","name","dir","overwrite"}}` in `copy`, answered with `found` and
+  the path as `shown` from `~`.
+- Audited as `file.copy` on the hub, with both ends, the files and bytes or why it `failed`, and on
+  the peer that wrote or served it.
+
 ### Forwarded ports: `POST /api/forward`, forward hosts and `fwd.*`
 
 [docs/31](./31-forwarded-ports.md). A client asks the node it is connected to for a forward, and the
@@ -2021,7 +2060,7 @@ the same path but is **not** an error and does not close anything — it arrives
 ```jsonc
 { "t": "approvals", "items": [
   { "id": "01K…", "grant": "Claude on dev", "session": "~/dev/kob", // session: optional
-    "action": "start",                                           // start · input · manage
+    "action": "start",                                           // start · input · manage · read · write
     "node": "01J…", "cwd": "~/dev/kob", "pane": null, "summary": "cargo test",
     "state": "pending",                                          // pending · allowed · denied · lapsed
     "at": 1800000000, "expires_at": 1800000600 } ] }
@@ -2030,6 +2069,8 @@ Sent by the node an agent dialled (the hub), at greeting after `fleet.book` and 
 A person's device is sent every approval; an agent device only its own. A pending item lapses at
 `expires_at` with no frame to say so, so a client hides it then. Answered and lapsed items stay
 listed about two minutes. Never sent to a hub's own link. docs/28 §"Approvals come to the phone".
+`also` (`{"action":"read","node":"01J…","cwd":"~/logs"}`), on a copy between two nodes, is the
+other end, which the one answer covers. For `read` and `write`, `cwd` is the path itself.
 `session` is the label the asking socket gave in `/ws?session=` (see Auth); one grant serves every
 agent on its machine, so it is what tells two of them apart. Absent when the socket gave none.
 

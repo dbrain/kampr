@@ -4,8 +4,8 @@
 
 The goal: Claude runs on one machine and the code lives on another. Builds and tests run on the
 remote machine through `kampr_run`. Claude's own Read, Edit and Grep work on a local folder that is
-the remote tree. No file ops on the wire for agents: the terminal already covers what a file tool
-would, and a mount is what makes the local editing tools work.
+the remote tree. `kampr_copy` (docs/28) moves files between machines, but
+a mount is what makes the local editing tools work.
 
 ## Mounting with what the OS already has
 

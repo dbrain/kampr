@@ -2836,6 +2836,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kampr-copy"
+version = "0.1.196"
+dependencies = [
+ "rustix",
+ "serde",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "tokio",
+ "ulid",
+]
+
+[[package]]
 name = "kampr-core"
 version = "0.1.196"
 dependencies = [
@@ -2954,6 +2967,7 @@ dependencies = [
  "anyhow",
  "futures-util",
  "kampr-client",
+ "kampr-copy",
  "kampr-core",
  "kampr-term",
  "rmcp",
@@ -3058,6 +3072,7 @@ dependencies = [
  "kampr-auth",
  "kampr-claude",
  "kampr-client",
+ "kampr-copy",
  "kampr-core",
  "kampr-docker",
  "kampr-fleet",

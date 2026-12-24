@@ -6,8 +6,10 @@ use super::Session;
 use crate::approvals::{Standing, Write};
 use crate::manage::ManageOp;
 use crate::state::Node;
-use kampr_auth::Role;
-use kampr_auth::grants::{Action, Asked, Mode, Rule, Verdict};
+use crate::wire::Wire;
+use kampr_auth::grants::{Action, Asked, Mode, Policy, Rule, Verdict};
+use kampr_auth::store::Store;
+use kampr_auth::{Device, Role};
 use kampr_core::wire::{Approval, ClientMsg, Decision, ErrorCode, ServerMsg};
 use serde_json::{Value, json};
 use tracing::warn;
@@ -15,27 +17,57 @@ use tracing::warn;
 pub(super) enum AgentWrite {
     /// A run this grant started, which is the agent's to do with as it likes.
     Own,
-    Judged {
-        asked: Asked,
-        pane: Option<String>,
-        summary: String,
-    },
+    Judged(Judged),
 }
 
-pub(super) struct Refusal {
+pub(crate) struct Judged {
+    pub asked: Asked,
+    pub also: Option<Asked>,
+    pub pane: Option<String>,
+    pub summary: String,
+    /// What makes a retry the same write, when that is not the summary.
+    pub key: Option<String>,
+}
+
+impl AgentWrite {
+    fn judged(asked: Asked, pane: Option<String>, summary: String) -> Self {
+        Self::Judged(Judged {
+            asked,
+            also: None,
+            pane,
+            summary,
+            key: None,
+        })
+    }
+}
+
+pub(crate) struct Refusal {
     code: ErrorCode,
     message: String,
     approval: Option<String>,
 }
 
 impl Refusal {
-    fn no(message: impl Into<String>) -> Self {
+    pub fn of(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
-            code: ErrorCode::NotWriter,
+            code,
             message: message.into(),
             approval: None,
         }
     }
+
+    fn no(message: impl Into<String>) -> Self {
+        Self::of(ErrorCode::NotWriter, message)
+    }
+}
+
+/// Who is asking, for a write judged off the loop that reads its socket.
+#[derive(Clone)]
+pub(crate) struct Asker {
+    pub device: Device,
+    /// Which of the grant's agents it is.
+    pub session: Option<String>,
+    pub peer: String,
 }
 
 /// The verb and pane of a frame that writes to a pane, and what it writes.
@@ -107,37 +139,37 @@ impl Session {
             {
                 None
             }
-            "fleet.run" => Some(AgentWrite::Judged {
-                asked: Asked {
+            "fleet.run" => Some(AgentWrite::judged(
+                Asked {
                     action: Action::Start,
                     node: op.node.clone().unwrap_or_else(here),
                     cwd: op.cwd.clone(),
                 },
-                pane: None,
-                summary: crate::manage::fleet_job(op)
+                None,
+                crate::manage::fleet_job(op)
                     .map(|job| job.words().join(" "))
                     .unwrap_or_default(),
-            }),
-            name if crate::git::is_git_op(name) => Some(AgentWrite::Judged {
-                asked: Asked {
+            )),
+            name if crate::git::is_git_op(name) => Some(AgentWrite::judged(
+                Asked {
                     action: Action::Manage,
                     node: op.node.clone().unwrap_or_else(here),
                     cwd: op.root.clone(),
                 },
-                pane: None,
-                summary: crate::git::said(op),
-            }),
+                None,
+                crate::git::said(op),
+            )),
             name => Some(match op.at.as_deref() {
                 Some(at) => self.on_pane(at, Action::Manage, name),
-                None => AgentWrite::Judged {
-                    asked: Asked {
+                None => AgentWrite::judged(
+                    Asked {
                         action: Action::Manage,
                         node: op.node.clone().unwrap_or_else(here),
                         cwd: op.cwd.clone(),
                     },
-                    pane: None,
-                    summary: name.to_string(),
-                },
+                    None,
+                    name.to_string(),
+                ),
             }),
         }
     }
@@ -152,63 +184,36 @@ impl Session {
         let place = entry
             .and_then(|p| p.label.clone().or_else(|| p.cwd.clone()))
             .unwrap_or_else(|| key.to_string());
-        AgentWrite::Judged {
-            asked: Asked {
+        AgentWrite::judged(
+            Asked {
                 action,
                 node: entry.map_or_else(|| self.node.node_id().to_string(), |p| p.node_id.clone()),
                 cwd: None,
             },
-            pane: Some(key.to_string()),
-            summary: format!("{said} · in {place}"),
+            Some(key.to_string()),
+            format!("{said} · in {place}"),
+        )
+    }
+
+    pub(super) fn asker(&self) -> Asker {
+        Asker {
+            device: self.device.clone(),
+            session: self.label.clone(),
+            peer: self.peer.clone(),
         }
     }
 
-    /// The policy is read for every write rather than once per socket, so a mode changed from the
-    /// phone holds from the agent's next request.
     pub(super) async fn judge_agent(&self, write: AgentWrite) -> Result<(), Refusal> {
-        let now = kampr_auth::now();
-        let policy = self
-            .node
-            .auth
-            .store()
-            .grant_policy(&self.device.id)
-            .await
-            .map_err(|e| Refusal::no(format!("this grant's policy could not be read: {e}")))?;
-        let read_only = || Refusal::no("this grant is read-only: it may look, and change nothing (docs/28)");
-        if policy.mode == Mode::ReadOnly {
-            return Err(read_only());
-        }
-        let AgentWrite::Judged { asked, pane, summary } = write else {
+        let policy = changing(&self.node, &self.device).await?;
+        let AgentWrite::Judged(judged) = write else {
             return Ok(());
         };
         // Only a person may type a password, whatever the mode; `may_write` says so, and an
         // approval asked for here would be a question whose yes changes nothing.
-        if pane.as_deref().is_some_and(|p| self.asks_for_a_secret(p)) {
+        if judged.pane.as_deref().is_some_and(|p| self.asks_for_a_secret(p)) {
             return Ok(());
         }
-        match policy.judge(&asked, now) {
-            Verdict::Allow => Ok(()),
-            Verdict::Refuse => Err(read_only()),
-            Verdict::Ask => {
-                let write = Write {
-                    device: &self.device.id,
-                    grant: &self.device.name,
-                    session: self.label.as_deref(),
-                    asked: &asked,
-                    pane: pane.as_deref(),
-                    summary: &summary,
-                };
-                match self.node.approvals.stand(&write, now) {
-                    Standing::Permitted => Ok(()),
-                    Standing::Denied => Err(Refusal::no("the operator said no to this")),
-                    Standing::Waiting { id, .. } => Err(Refusal {
-                        code: ErrorCode::ApprovalRequired,
-                        message: format!("waiting for the operator to allow this (approval {id})"),
-                        approval: Some(id),
-                    }),
-                }
-            }
-        }
+        stands(&self.node, &self.asker(), &policy, &judged)
     }
 
     pub(super) fn refused_frame(&self, verb: &str, pane: &str, refusal: Refusal) {
@@ -227,31 +232,8 @@ impl Session {
         });
     }
 
-    /// The ack as well as the `error`, as every refused op has (see `refuse_on`).
     pub(super) fn refused_op(&self, op: &ManageOp, rid: Option<&Value>, refusal: Refusal) {
-        let at = op.at.as_deref();
-        self.audit_refused(
-            "manage",
-            at,
-            refusal.code,
-            json!({ "op": op.op, "approval": refusal.approval, "session": self.label }),
-        );
-        let mut ack = json!({ "t": "managed", "op": op.op, "ok": false,
-                              "code": refusal.code, "message": refusal.message });
-        if let Some(id) = &refusal.approval {
-            ack["approval"] = json!(id);
-        }
-        if let Some(rid) = rid {
-            ack["rid"] = rid.clone();
-        }
-        self.wire.send_json(&ack);
-        self.wire.send(&ServerMsg::Error {
-            code: refusal.code,
-            message: refusal.message,
-            pane: at.map(str::to_string),
-            node: None,
-            approval: refusal.approval,
-        });
+        refuse_op(&self.node, &self.asker(), &self.wire, op, rid, refusal);
     }
 
     pub(super) async fn approve(&self, id: &str, decision: Decision) {
@@ -280,6 +262,98 @@ impl Session {
     }
 }
 
+/// The policy an agent's change is held against, read for every one of them rather than once per
+/// socket, so a mode changed from the phone holds from its next request.
+pub(crate) async fn changing(node: &Node, device: &Device) -> Result<Policy, Refusal> {
+    let policy = node
+        .auth
+        .store()
+        .grant_policy(&device.id)
+        .await
+        .map_err(|e| Refusal::no(format!("this grant's policy could not be read: {e}")))?;
+    match policy.mode {
+        Mode::ReadOnly => Err(read_only()),
+        _ => Ok(policy),
+    }
+}
+
+fn read_only() -> Refusal {
+    Refusal::no("this grant is read-only: it may look, and change nothing (docs/28)")
+}
+
+/// Whether `judged` may go ahead under `policy`, or what it has to wait for. Both ends of a copy are
+/// one question, about whichever of them no rule covers.
+pub(crate) fn stands(node: &Node, asker: &Asker, policy: &Policy, judged: &Judged) -> Result<(), Refusal> {
+    let now = kampr_auth::now();
+    let mut asking = Vec::new();
+    for asked in std::iter::once(&judged.asked).chain(&judged.also) {
+        match policy.judge(asked, now) {
+            Verdict::Allow => {}
+            Verdict::Refuse => return Err(read_only()),
+            Verdict::Ask => asking.push(asked),
+        }
+    }
+    let Some(asked) = asking.first() else {
+        return Ok(());
+    };
+    let write = Write {
+        device: &asker.device.id,
+        grant: &asker.device.name,
+        session: asker.session.as_deref(),
+        asked,
+        also: asking.get(1).copied(),
+        pane: judged.pane.as_deref(),
+        summary: &judged.summary,
+        key: judged.key.as_deref(),
+    };
+    match node.approvals.stand(&write, now) {
+        Standing::Permitted => Ok(()),
+        Standing::Denied => Err(Refusal::no("the operator said no to this")),
+        Standing::Waiting { id, .. } => Err(Refusal {
+            code: ErrorCode::ApprovalRequired,
+            message: format!("waiting for the operator to allow this (approval {id})"),
+            approval: Some(id),
+        }),
+    }
+}
+
+/// The ack as well as the `error`, as every refused op has (see `refuse_on`).
+pub(super) fn refuse_op(
+    node: &Node,
+    asker: &Asker,
+    wire: &Wire,
+    op: &ManageOp,
+    rid: Option<&Value>,
+    refusal: Refusal,
+) {
+    let at = op.at.as_deref();
+    super::audit_refused(
+        node,
+        &asker.device,
+        &asker.peer,
+        "manage",
+        at,
+        refusal.code,
+        json!({ "op": op.op, "approval": refusal.approval, "session": asker.session }),
+    );
+    let mut ack = json!({ "t": "managed", "op": op.op, "ok": false,
+                          "code": refusal.code, "message": refusal.message });
+    if let Some(id) = &refusal.approval {
+        ack["approval"] = json!(id);
+    }
+    if let Some(rid) = rid {
+        ack["rid"] = rid.clone();
+    }
+    wire.send_json(&ack);
+    wire.send(&ServerMsg::Error {
+        code: refusal.code,
+        message: refusal.message,
+        pane: at.map(str::to_string),
+        node: None,
+        approval: refusal.approval,
+    });
+}
+
 /// The operator's answer to an agent, and what the audit log says of it. The caller has checked that
 /// the device is a person's own.
 pub(crate) async fn decide(
@@ -303,11 +377,7 @@ pub(crate) async fn decide(
             .map(|p| p.mode)
             .unwrap_or_default();
         if decision == Decision::Always || mode == Mode::AskNew {
-            let rule = rule_for(&approval, now);
-            match store.add_grant_rule(&device, &rule).await {
-                Ok(()) => remembered = Some(rule.id),
-                Err(e) => warn!(error = %e, "could not remember an allowed approval"),
-            }
+            remembered = remember(store, &device, &approval, now).await;
         }
     }
     if node
@@ -328,18 +398,38 @@ pub(crate) async fn decide(
     Ok((approval, detail))
 }
 
-/// A start is remembered for its directory on its node; typing and other changes for the node,
-/// because the panes they name do not outlive the run that made them.
-fn rule_for(approval: &Approval, now: i64) -> Rule {
-    let action = Action::parse(&approval.action).unwrap_or(Action::Manage);
-    Rule {
-        id: ulid::Ulid::generate().to_string(),
-        action,
-        node: Some(approval.node.clone()),
-        cwd: (action == Action::Start).then(|| approval.cwd.clone().unwrap_or_else(|| "~".into())),
-        expires_at: None,
-        created_at: now,
+/// The ids of the rules an allowed approval became, or `None` if not all of them could be written,
+/// when the allow is worth one write and no more.
+async fn remember(store: &Store, device: &str, approval: &Approval, now: i64) -> Option<String> {
+    let mut ids = Vec::new();
+    for rule in rules_for(approval, now) {
+        if let Err(e) = store.add_grant_rule(device, &rule).await {
+            warn!(error = %e, "could not remember an allowed approval");
+            return None;
+        }
+        ids.push(rule.id);
     }
+    Some(ids.join(" "))
+}
+
+/// A start is remembered for its directory on its node and a copy for its path; typing and other
+/// changes for the node, because the panes they name do not outlive the run that made them.
+fn rules_for(approval: &Approval, now: i64) -> Vec<Rule> {
+    let rule = |action: &str, node: &str, cwd: Option<&str>| {
+        let action = Action::parse(action).unwrap_or(Action::Manage);
+        Rule {
+            id: ulid::Ulid::generate().to_string(),
+            action,
+            node: Some(node.to_string()),
+            cwd: action.in_a_place().then(|| cwd.unwrap_or("~").to_string()),
+            expires_at: None,
+            created_at: now,
+        }
+    };
+    let also = approval.also.as_ref();
+    std::iter::once(rule(&approval.action, &approval.node, approval.cwd.as_deref()))
+        .chain(also.map(|also| rule(&also.action, &also.node, also.cwd.as_deref())))
+        .collect()
 }
 
 fn typed(text: Option<&str>, keys: Option<&[String]>, bytes: bool) -> String {

@@ -119,6 +119,7 @@ pub fn open_path_form(
             Served::file(&path, opened, len, span)
         }
         Source::Zip(dir) => crate::zipped::serve(&dir.absolute(home)?),
+        Source::Copy(path) => crate::copy::packed(&path.path),
         _ => Ok(Served::whole(composed(tools, source, home)?)),
     }
 }
@@ -173,6 +174,7 @@ fn composed(tools: &Arc<Tools>, source: &Source, home: &Path) -> Result<Fetched,
         }
         Source::File(_)
         | Source::Zip(_)
+        | Source::Copy(_)
         | Source::Record(_)
         | Source::Paste(_)
         | Source::Graphic(_)

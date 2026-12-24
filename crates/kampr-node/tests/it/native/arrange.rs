@@ -235,6 +235,7 @@ async fn a_node_says_which_of_these_it_takes() {
         json!(ops),
         json!([
             "away.digest",
+            "file.copy",
             "history.list",
             "history.search",
             "native.move",

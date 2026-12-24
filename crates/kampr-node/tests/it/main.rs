@@ -7,6 +7,7 @@ mod attachment;
 mod attachment_mesh;
 mod backpressure;
 mod compression;
+mod copies;
 mod device_store;
 mod discovery;
 mod docker_mesh;

@@ -21,9 +21,15 @@ data class Approval(
     @SerialName("expires_at") val expiresAt: Long = 0,
     // Which of the grant's agents asked: one grant serves every agent on its machine.
     val session: String? = null,
+    // The other end of a copy between two machines, which one answer covers as well.
+    val also: ApprovalPlace? = null,
 ) {
     val asker: String get() = session?.let { "$grant · $it" } ?: grant
 }
+
+@Immutable
+@Serializable
+data class ApprovalPlace(val action: String = "", val node: String = "", val cwd: String? = null)
 
 enum class Decision(val wire: String) {
     Allow("allow"),

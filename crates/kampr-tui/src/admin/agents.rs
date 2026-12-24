@@ -79,6 +79,14 @@ fn asking(approval: &Approval, seen: &Seen<'_>) -> Row {
         ]),
     );
     lines.extend(wrapped(&place, seen.theme.dim, seen));
+    if let Some(also) = &approval.also {
+        let place = facts([Some(seen.machine(&also.node)), also.cwd.clone()]);
+        lines.extend(wrapped(
+            &format!("and {} {place}", also.action),
+            seen.theme.dim,
+            seen,
+        ));
+    }
     let answer = |key, word, decision| Pick::new(key, word, Act::Approve(approval.id.clone(), decision));
     Row::text(lines).picks(vec![
         answer('a', "allow", Decision::Allow),
@@ -167,6 +175,8 @@ fn ruled(device: &str, rule: &GrantRule, seen: &Seen<'_>) -> Row {
         "start" => format!("Run in {} on {node}", rule.cwd.as_deref().unwrap_or("~")),
         "input" => format!("Type into panes on {node}"),
         "manage" => format!("Change things on {node}"),
+        "read" => format!("Read {} on {node}", rule.cwd.as_deref().unwrap_or("files")),
+        "write" => format!("Write {} on {node}", rule.cwd.as_deref().unwrap_or("files")),
         other => format!("{other} on {node}"),
     };
     let lasts = rule

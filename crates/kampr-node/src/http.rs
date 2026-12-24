@@ -129,6 +129,10 @@ pub fn router(node: Arc<Node>) -> Router {
         // A raw `Body` is never held to axum's 2 MB `DefaultBodyLimit` — that limit lives in the
         // buffering extractors — so an upload streams to disk at whatever size it is.
         .route("/api/upload/{*locator}", post(crate::upload_route::upload))
+        .route(
+            "/api/copy/{ticket}",
+            get(crate::copy::give).post(crate::copy::take),
+        )
         .route("/api/answer", post(crate::answer_api::answer))
         .route("/api/approve", post(crate::answer_api::approve))
         .route("/api/push", get(push_state))
@@ -169,7 +173,7 @@ pub fn router(node: Arc<Node>) -> Router {
         .with_state(node)
 }
 
-/// A file that answers ranges, a zip and media go out as the bytes they are. Compressing any of
+/// A file that answers ranges, a zip, a copy and media go out as the bytes they are. Compressing any of
 /// them would make a `Content-Range` count bytes of a body the client never sees, drop the
 /// `Content-Length` a download's progress and a player's duration and seeking are drawn from, and
 /// spend the node's CPU deflating what is usually already compressed.
@@ -183,6 +187,7 @@ fn not_a_download(
         && !headers.contains_key(axum::http::header::CONTENT_RANGE)
         && headers.get(CONTENT_TYPE).is_none_or(|t| {
             t != crate::zipped::ZIP
+                && t != crate::zipped::TAR
                 && !t.as_bytes().starts_with(b"audio/")
                 && !t.as_bytes().starts_with(b"video/")
         })
@@ -781,11 +786,15 @@ fn parse_locator(locator: &str) -> Option<ParsedLocator<'_>> {
     if node_id.is_empty() || local.is_empty() || id.is_empty() {
         return None;
     }
+    let source = kampr_journal::Source::decode(id).ok();
+    if matches!(source, Some(kampr_journal::Source::Copy(_))) {
+        return None;
+    }
     Some(ParsedLocator {
         node_id,
         pane: format!("{node_id}/{local}"),
         id,
-        source: kampr_journal::Source::decode(id).ok(),
+        source,
     })
 }
 

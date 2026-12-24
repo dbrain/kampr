@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// thing it wants belongs lower down.
 const ALLOWED: &[(&str, &[&str])] = &[
     ("kampr-auth", &[]),
+    ("kampr-copy", &[]),
     ("kampr-herdr", &[]),
     ("kampr-proc", &[]),
     ("kampr-journal", &["kampr-proc"]),
@@ -52,6 +53,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &[
             "kampr-auth",
             "kampr-claude",
+            "kampr-copy",
             "kampr-core",
             "kampr-docker",
             "kampr-fleet",
@@ -78,7 +80,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("kampr-tui", &["kampr-client", "kampr-core", "kampr-term"]),
-    ("kampr-mcp", &["kampr-client", "kampr-core", "kampr-term"]),
+    (
+        "kampr-mcp",
+        &["kampr-client", "kampr-copy", "kampr-core", "kampr-term"],
+    ),
     (
         "kampr-cli",
         &[

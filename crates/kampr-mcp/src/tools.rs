@@ -31,7 +31,8 @@ each. When later commands need what earlier ones left behind (a directory, an ac
 exported variables), start a shell with shell: true and pass its session as in on the calls after; \
 otherwise run one-off commands. A finished session leaves the herd for its machine's history a \
 couple of minutes after it ends, and its output stays there for kampr_output and kampr_grep. Stop \
-one you no longer need, a shell included, with kampr_stop.";
+one you no longer need, a shell included, with kampr_stop. To move a file or a directory between \
+machines use kampr_copy, not base64 through a terminal.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RunArgs {
@@ -88,6 +89,20 @@ pub struct SendArgs {
     pub text: String,
     /// Press Enter after it (default true).
     pub enter: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CopyArgs {
+    /// What to copy: machine:path for a file or directory on a machine in the herd (see
+    /// kampr_nodes), or a plain path for one on the machine you run on. ~ is that machine's home. A
+    /// relative path is from the home of the machine it names, or from your own working directory.
+    pub from: String,
+    /// Where it goes, written the same way. This is the full path it will have; end it with / to
+    /// put it in that directory under its own name. Missing directories are made.
+    pub to: String,
+    /// Replace what is already there (default false, which refuses and says what is in the way). A
+    /// directory is merged into the one there: files in both are replaced, the others are left.
+    pub overwrite: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -349,6 +364,27 @@ impl Kampr {
                 .collect::<Vec<_>>()
                 .join("\n"),
         ))
+    }
+
+    #[tool(
+        description = "Copy a file or a whole directory between machines: from the one you run on \
+        to one in the herd, back, or from one in the herd to another. Any size and any bytes. It \
+        lands complete or not at all, with its hash checked, and keeps the executable bit. Returns \
+        the final path and how many files and bytes were copied. Links that point out of a copied \
+        directory, and sockets, pipes and devices in it, are left out and named."
+    )]
+    async fn kampr_copy(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        InputResponses(said): InputResponses,
+        Parameters(args): Parameters<CopyArgs>,
+    ) -> Result<CallToolResponse, String> {
+        let link = granted!(self, ctx, said);
+        let copying = crate::copy::copy(&link, &args.from, &args.to, args.overwrite.unwrap_or(false));
+        tokio::select! {
+            copied = copying => copied.map(done).map_err(text),
+            () = ctx.ct.cancelled() => Err("the copy was called off".into()),
+        }
     }
 
     #[tool(
