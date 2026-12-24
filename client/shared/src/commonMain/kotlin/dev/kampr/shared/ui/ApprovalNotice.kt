@@ -21,13 +21,34 @@ fun approvalWhat(approval: Approval): String = when (approval.action) {
     "start" -> "Run"
     "input" -> "Type into a pane"
     "manage" -> "Change the herd"
+    "read" -> "Read files"
+    "write" -> "Write files"
     else -> approval.action.replaceFirstChar(Char::uppercase)
 }
 
-fun approvalWhere(approval: Approval, nodes: List<NodeInfo>): String = listOfNotNull(
-    nodes.firstOrNull { it.id == approval.node }?.name ?: approval.node,
-    approval.cwd,
-).joinToString(" · ")
+private fun place(node: String, cwd: String?, nodes: List<NodeInfo>) = listOfNotNull(nodes.firstOrNull { it.id == node }?.name ?: node, cwd).joinToString(" · ")
+
+fun approvalWhere(approval: Approval, nodes: List<NodeInfo>): String = place(approval.node, approval.cwd, nodes)
+
+private fun approvalLine(approval: Approval, nodes: List<NodeInfo>): String {
+    val also = approval.also?.let { ", and ${it.action} ${place(it.node, it.cwd, nodes)}" }.orEmpty()
+    return "${approvalWhat(approval)} · ${approvalWhere(approval, nodes)}$also"
+}
+
+private fun always(approval: Approval, nodes: List<NodeInfo>): String {
+    val where = approvalWhere(approval, nodes)
+    val what = when (approval.action) {
+        "start" -> "to run in $where"
+
+        "read", "write" -> listOfNotNull(
+            "to ${approval.action} $where",
+            approval.also?.let { "${it.action} ${place(it.node, it.cwd, nodes)}" },
+        ).joinToString(" and ")
+
+        else -> "this on ${where.substringBefore(" · ")}"
+    }
+    return "Always allow ${approval.grant} $what"
+}
 
 // An agent's ask, beside the blocked panes but not one of them: there is no pane to open, only an
 // answer to give, so the answer is the card.
@@ -35,7 +56,6 @@ fun approvalWhere(approval: Approval, nodes: List<NodeInfo>): String = listOfNot
 fun ApprovalNotice(approval: Approval, nodes: List<NodeInfo>, compact: Boolean, onDecide: (Decision) -> Unit) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(if (compact) tokens.radii.md else tokens.radii.lg)
-    val where = approvalWhere(approval, nodes)
     Column(
         Modifier
             .fillMaxWidth()
@@ -53,13 +73,13 @@ fun ApprovalNotice(approval: Approval, nodes: List<NodeInfo>, compact: Boolean, 
             )
         }
         KText(approval.summary.ifBlank { approvalWhat(approval) }, if (compact) tokens.type.bodyStrong else tokens.type.paneTitle, tokens.color.text, maxLines = 3, overflow = ELIDE_MIDDLE)
-        KText("${approvalWhat(approval)} · $where", if (compact) tokens.type.captionSmall else tokens.type.caption, tokens.color.dim, maxLines = 2)
-        DecisionRow(approval, where, onDecide)
+        KText(approvalLine(approval, nodes), if (compact) tokens.type.captionSmall else tokens.type.caption, tokens.color.dim, maxLines = 3)
+        DecisionRow(approval, nodes, onDecide)
     }
 }
 
 @Composable
-fun DecisionRow(approval: Approval, where: String, onDecide: (Decision) -> Unit) {
+fun DecisionRow(approval: Approval, nodes: List<NodeInfo>, onDecide: (Decision) -> Unit) {
     val tokens = Kampr.tokens
     val ask = "${approval.asker}: ${approval.summary}"
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -68,7 +88,7 @@ fun DecisionRow(approval: Approval, where: String, onDecide: (Decision) -> Unit)
             "Always",
             { onDecide(Decision.Always) },
             Modifier.weight(1f),
-            label = if (approval.action == "start") "Always allow ${approval.grant} to run in $where" else "Always allow ${approval.grant} this on ${where.substringBefore(" · ")}",
+            label = always(approval, nodes),
         )
         QuietAction("Deny", { onDecide(Decision.Deny) }, Modifier.weight(1f), label = "Deny $ask")
     }
