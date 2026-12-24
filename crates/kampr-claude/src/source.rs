@@ -12,7 +12,7 @@ use crate::binary;
 use crate::claim::{Claim, Claims};
 use crate::config::Config;
 use crate::conversation::ClaudeConversation;
-use crate::conversation::activity::Activity;
+use crate::conversation::activity::{Activity, Asked};
 use crate::kept::Kept;
 use crate::launch::{self, Plan};
 use crate::provider::{self, Herd};
@@ -75,6 +75,7 @@ pub struct ClaudeSource {
     login: LoginEnv,
     binary: tokio::sync::Mutex<Option<String>>,
     claims: Claims,
+    answering: std::sync::Mutex<()>,
 }
 
 impl ClaudeSource {
@@ -91,6 +92,7 @@ impl ClaudeSource {
             login: LoginEnv::new(shell),
             binary: tokio::sync::Mutex::new(None),
             claims: Claims::default(),
+            answering: std::sync::Mutex::default(),
         }
     }
 
@@ -265,6 +267,23 @@ impl ClaudeSource {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Ok(())
+    }
+
+    pub fn asked(&self, pane: &str) -> Option<Asked> {
+        self.herd.asked(provider::session_of(pane)?)
+    }
+
+    /// Answers the ask a press names, with no conversation open to say it through. The log is
+    /// read as it stands now and one answer is given at a time, so a press for a question that
+    /// has gone writes nothing.
+    pub fn answer(&self, pane: &str, ask: &str, key: &str, text: Option<&str>) -> Result<(), Refusal> {
+        let _one = self.answering.lock().unwrap();
+        let path = self.root.join(self.running(pane)?);
+        let line = Activity::read(&path)
+            .answer(ask, key, text)
+            .map_err(Refusal::new)?;
+        kampr_keep::write(&SessionDir::at(&path), &line)
+            .map_err(|e| Refusal::new(format!("the session did not take that: {e}")))
     }
 
     /// The pid of the pane of this node that already runs a Claude session.

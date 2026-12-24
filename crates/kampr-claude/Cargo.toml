@@ -13,6 +13,7 @@ kampr-core = { path = "../kampr-core" }
 kampr-keep = { path = "../kampr-keep" }
 kampr-journal = { path = "../kampr-journal" }
 kampr-proc = { path = "../kampr-proc" }
+tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
