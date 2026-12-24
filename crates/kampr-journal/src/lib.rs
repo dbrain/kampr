@@ -4,6 +4,7 @@ pub mod attach;
 pub mod claude;
 pub mod codex;
 pub mod composer;
+pub mod digest;
 pub(crate) mod discover;
 pub mod envelope;
 pub mod error;
