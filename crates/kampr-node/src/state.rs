@@ -53,6 +53,7 @@ pub struct Node {
     /// What each pane's conversation last cost to open, kept for the next watcher of it. Empty on
     /// a node nobody has opened a conversation on. See [`crate::warm`].
     pub convo_warmth: Arc<crate::warm::ConvoWarmth>,
+    pub(crate) away: Arc<crate::away::Memory>,
     /// Controllers held open on the operator's behalf by `pane.size`. Empty on every node that has
     /// never been asked to reshape a pane, which is nearly all of them.
     pub holds: Arc<crate::holds::PaneHolds>,
@@ -175,6 +176,7 @@ impl Node {
             sessions,
             peers,
             convo_warmth: Arc::new(crate::warm::ConvoWarmth::default()),
+            away: Arc::default(),
             holds: Arc::new(crate::holds::PaneHolds::default()),
             hooks,
             auth,
@@ -207,6 +209,10 @@ impl Node {
             ))));
         if let Some(task) = crate::adopt::follow(&node) {
             node.tasks.lock().unwrap().push(task);
+        }
+        if let Some(claude) = node.primary().claude.clone() {
+            let looking = tokio::spawn(async move { claude.look().await });
+            node.tasks.lock().unwrap().push(looking);
         }
         let machines = crate::ssh::follow(&node);
         node.tasks.lock().unwrap().push(machines);
@@ -951,7 +957,11 @@ async fn build_model(
             via: None,
             order: None,
             tags: Vec::new(),
-            ops: crate::manage::offered(session.native.is_some(), sessions.config().search.output),
+            ops: crate::manage::offered(
+                session.native.is_some(),
+                sessions.config().search.output,
+                session.claude.as_ref().is_some_and(|c| c.found()),
+            ),
             addrs: scan.map(|s| s.addrs.clone()),
             ports: scan.map(|s| s.ports.clone()),
         });

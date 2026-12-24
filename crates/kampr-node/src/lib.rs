@@ -11,6 +11,7 @@ mod arrange;
 pub mod assetlinks;
 pub mod assets;
 pub mod attach;
+pub mod away;
 pub mod book;
 pub mod caps;
 pub mod child;

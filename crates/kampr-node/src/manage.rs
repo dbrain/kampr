@@ -52,6 +52,7 @@ pub struct ManageOp {
     #[serde(default)]
     pub branch: Option<String>,
     /// `docker.detail`: the cursor of the last answer, so this one carries only what moved.
+    /// `away.*`: the unix second the window opens at.
     #[serde(default)]
     pub since: Option<String>,
     #[serde(default)]
@@ -267,7 +268,7 @@ fn fleet_geometry(op: &ManageOp) -> Result<kampr_fleet::Geometry, ManageError> {
 }
 
 /// [`kampr_core::wire::NodeEntry::ops`], sorted.
-pub fn offered(native: bool, search: bool) -> Vec<String> {
+pub fn offered(native: bool, search: bool, claude: bool) -> Vec<String> {
     let kampr: &[&str] = if native {
         &["native.move", "native.swap"]
     } else {
@@ -276,6 +277,7 @@ pub fn offered(native: bool, search: bool) -> Vec<String> {
     let mut ops: Vec<String> = kampr
         .iter()
         .chain(&[
+            "away.digest",
             "history.list",
             "pane.clear",
             "pane.tags",
@@ -286,6 +288,9 @@ pub fn offered(native: bool, search: bool) -> Vec<String> {
         .collect();
     if search {
         ops.push("history.search".into());
+    }
+    if claude {
+        ops.push(crate::away::SUMMARY.into());
     }
     ops.sort();
     ops
@@ -1784,6 +1789,8 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         "pane.size" => SIZE,
         "native.resumable" | "claude.resumable" => &["resumable"],
         "worktree.list" => &["worktrees"],
+        "away.digest" => &["agents"],
+        crate::away::SUMMARY => &["summary"],
         "history.list" => &["history", "more"],
         "history.search" => &["hits", "total", "scanned_bytes", "stopped"],
         _ => &[],

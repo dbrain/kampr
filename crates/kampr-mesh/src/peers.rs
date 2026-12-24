@@ -1927,6 +1927,8 @@ mod tests {
             ("docker.shell", deadline::SLOW),
             ("docker.adopt", deadline::SLOW),
             ("docker.release", deadline::SLOW),
+            ("away.digest", deadline::SLOW),
+            ("away.summary", deadline::SLOW),
         ] {
             let (requests, _rx) = mpsc::channel(1);
             let link = link(requests);

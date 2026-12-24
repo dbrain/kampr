@@ -391,6 +391,37 @@ pub fn summary(dir: &Path) -> Result<RepoSummary, GitError> {
     })
 }
 
+/// What a repository came to since a moment, whoever did it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Since {
+    pub root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The newest first, and only the first few.
+    pub commits: Vec<String>,
+    pub committed: usize,
+    /// Changes in the working tree that are in no commit.
+    pub uncommitted: usize,
+}
+
+const SUBJECTS: usize = 5;
+
+pub fn since(dir: &Path, since: i64) -> Result<Since, GitError> {
+    let status = status(dir, true)?;
+    let log = run_text(
+        dir,
+        ["log", "--no-merges", &format!("--since=@{since}"), "--format=%s"],
+    );
+    let log = log.unwrap_or_default();
+    Ok(Since {
+        root: status.head.root,
+        branch: status.head.branch,
+        commits: log.lines().take(SUBJECTS).map(str::to_string).collect(),
+        committed: log.lines().count(),
+        uncommitted: status.changes.len(),
+    })
+}
+
 /// Every file below `dir` that the project holds — tracked, or untracked and not ignored — as
 /// paths relative to `dir`.
 pub fn files_below(dir: &Path) -> Result<Vec<String>, GitError> {

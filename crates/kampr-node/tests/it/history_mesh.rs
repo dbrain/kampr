@@ -53,4 +53,12 @@ async fn a_hub_relays_history_list_and_search_to_the_node_they_name() {
     assert_eq!(found["hits"][0]["pane"], id, "{found}");
     assert!(found["total"].as_u64() >= Some(1), "{found}");
     assert!(found["scanned_bytes"].as_u64() > Some(0), "{found}");
+
+    let away = asked(
+        &mut reader,
+        json!({ "op": "away.digest", "node": peer, "since": "0" }),
+    )
+    .await;
+    assert_eq!(away["ok"], json!(true), "{away}");
+    assert_eq!(away["agents"], json!([]), "{away}");
 }
