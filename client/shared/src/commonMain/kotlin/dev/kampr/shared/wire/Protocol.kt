@@ -1009,6 +1009,9 @@ sealed interface ServerMsg {
         val hits: List<OutputHit>? = null,
         val total: Int? = null,
         val stopped: String? = null,
+        // `away.digest`'s and `away.summary`'s (docs/34).
+        val agents: List<AwayAgent>? = null,
+        val summary: AwaySummary? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).

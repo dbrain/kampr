@@ -51,6 +51,7 @@ import dev.kampr.shared.theme.ThemeId
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.groundOf
 import dev.kampr.shared.theme.modeOf
+import dev.kampr.shared.wire.AwayAgent
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.ManageOp
@@ -130,7 +131,9 @@ fun KamprApp(
     )
 
     val deck = remember(state) { CommandDeck(state, mosaic.available) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val looking by state.store.looking.collectAsState()
+    LaunchedEffect(state, looking) { if (looking.shown) state.away.look(now()) }
+    BoxWithConstraints(Modifier.fillMaxSize().noticed(remember(state) { { state.away.look(now()) } })) {
         val breakpoint = breakpointOf(maxWidth, maxHeight)
         val scale = if (breakpoint == Breakpoint.Desktop) TypeScale.Desk else TypeScale.Phone
         KamprTheme(state.theme, scale, groundOf(state.themeMode), state.terminalFont, state.codeFont) {
@@ -154,6 +157,7 @@ fun KamprApp(
                 LocalKeystrokeMs provides state.store.keystrokeMs.collectAsState().value,
                 LocalCovered provides (state.sheet != null || state.files.isNotEmpty() || state.map.open),
                 LocalHerdFilters provides state.filtering,
+                LocalAwayOffer provides remember(state) { AwayOffer(state.away) { state.openAway(now()) } },
             ) {
                 PaletteHost(
                     items = {
@@ -168,7 +172,7 @@ fun KamprApp(
                     onPick = { target ->
                         when (target) {
                             is PaletteTarget.OpenPane -> state.openPane(target.paneId)
-                            is PaletteTarget.Go -> state.go(target.screen)
+                            is PaletteTarget.Go -> if (target.screen == Screen.Away) state.openAway(now()) else state.go(target.screen)
                             is PaletteTarget.NewOn -> state.openSheet(Sheet.New(target.nodeId, null))
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
@@ -428,6 +432,18 @@ private fun ScaffoldBody(
                     onForget = { state.manage(ManageOp.FleetForget(it)) },
                 )
 
+                Screen.Away -> AwayScreen(
+                    state.away,
+                    herd,
+                    now(),
+                    AwayActions(
+                        onBack = { state.go(Screen.Herd) },
+                        onOpen = { state.openPane(it.pane) },
+                        onDiff = { agent: AwayAgent, root: String -> state.open(FilesPlace.Repo(nodeOfPane(agent.pane), agent.pane, root)) }.takeIf { !readOnly },
+                        onSummarise = state.away::summarise.takeIf { !readOnly },
+                    ),
+                )
+
                 Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
 
                 Screen.Herd, Screen.Mosaic -> home()
@@ -449,7 +465,11 @@ private fun ScaffoldBody(
                     landscape = landscape,
                     readOnly = readOnly,
                     onBack = state::back,
-                    backLabel = if (screen.from == Screen.Fleet) "Back to Fleet" else "Back to the herd",
+                    backLabel = when (screen.from) {
+                        Screen.Fleet -> "Back to Fleet"
+                        Screen.Away -> "Back to what happened"
+                        else -> "Back to the herd"
+                    },
                     onView = state::setPaneView,
                     tab = herd.tabOf(screen.paneId),
                     onTab = state::openPane,

@@ -75,6 +75,7 @@ fun HerdPortrait(
             }
             PaletteBar(hint = false, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
             FilterLine(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+            AwayNotice(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 11.dp))
             }
@@ -177,6 +178,7 @@ fun HerdLandscape(
                     ) {
                         for (column in columns) {
                             Column(Modifier.width(plan.width)) {
+                                if (column === columns.first()) AwayNotice(Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                                 if (column === columns.first() && (triage.isNotEmpty() || asks.waiting.isNotEmpty())) {
                                     Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
                                         TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss, asks = asks)
@@ -308,6 +310,7 @@ fun HerdSidebar(
             }
             PaletteBar(hint = true, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
+            AwayNotice(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
             if (herd.stale && groups.isNotEmpty()) {
                 StaleHerdNote(connection, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
             }

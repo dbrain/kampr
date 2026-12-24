@@ -16,6 +16,7 @@ private val EVERY_SCREEN = listOf(
     Screen.Herd,
     Screen.Mosaic,
     Screen.Fleet,
+    Screen.Away,
     PANE,
     Screen.Setup,
     Screen.Devices,
@@ -88,7 +89,7 @@ class SystemBackTest {
     // Neither of the herd's other two places is a rung under it, and both were reached from it.
     @Test
     fun theMosaicAndAFleetRunLeadBackToTheHerd() {
-        for (screen in listOf(Screen.Mosaic, Screen.Fleet)) {
+        for (screen in listOf(Screen.Mosaic, Screen.Fleet, Screen.Away)) {
             assertEquals(Screen.Herd, backTarget(screen, Breakpoint.Portrait, paired = true), "$screen")
         }
     }

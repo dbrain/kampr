@@ -18,7 +18,7 @@ internal fun backTarget(screen: Screen, breakpoint: Breakpoint, paired: Boolean)
     // anything to get back to.
     is Screen.Pane -> screen.from.takeIf { breakpoint != Breakpoint.Desktop }
 
-    Screen.Mosaic, Screen.Fleet -> Screen.Herd
+    Screen.Mosaic, Screen.Fleet, Screen.Away -> Screen.Herd
 
     Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Screen.Setup
 
