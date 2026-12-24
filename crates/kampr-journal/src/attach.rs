@@ -126,6 +126,7 @@ const PASTE_TAG: &str = "paste";
 const STAGED_TAG: &str = "staged";
 const UNSTAGED_TAG: &str = "unstaged";
 const ZIP_TAG: &str = "zip";
+const COPY_TAG: &str = "copy";
 const LS_TAG: &str = "ls";
 const REPO_TAG: &str = "repo";
 const SHOW_TAG: &str = "show";
@@ -368,6 +369,9 @@ pub enum Source {
     },
     /// A directory, archived as it is read.
     Zip(FileRef),
+    /// A file or directory as a copy between machines carries it (docs/28), for a hub alone: the
+    /// hub judges a copy before it asks for one, and the HTTP route has judged nothing.
+    Copy(FileRef),
     /// One of this node's own pastes, and nothing else — see [`PASTE_TAG`].
     Paste(FileRef),
     Ls(FileRef),
@@ -424,6 +428,7 @@ impl Source {
                 file.path.display()
             )),
             Self::Zip(dir) => dir.encode_as(ZIP_TAG),
+            Self::Copy(path) => path.encode_as(COPY_TAG),
             Self::Paste(file) => file.encode_as(PASTE_TAG),
             Self::Ls(dir) => dir.encode_as(LS_TAG),
             Self::Repo(path) => path.encode_as(REPO_TAG),
@@ -459,6 +464,7 @@ impl Source {
             | Self::Unstaged(_)
             | Self::Read { .. }
             | Self::Zip(_)
+            | Self::Copy(_)
             | Self::Ls(_)
             | Self::Repo(_)
             | Self::Show { .. }
@@ -492,6 +498,7 @@ impl Source {
                 Ok(Self::Unstaged(FileRef::new(*path)))
             }
             [tag, path] if *tag == ZIP_TAG && !path.is_empty() => Ok(Self::Zip(FileRef::new(*path))),
+            [tag, path] if *tag == COPY_TAG && !path.is_empty() => Ok(Self::Copy(FileRef::new(*path))),
             [tag, path] if *tag == PASTE_TAG && !path.is_empty() => Ok(Self::Paste(FileRef::new(*path))),
             [tag, path] if *tag == LS_TAG && !path.is_empty() => Ok(Self::Ls(FileRef::new(*path))),
             [tag, path] if *tag == REPO_TAG && !path.is_empty() => Ok(Self::Repo(FileRef::new(*path))),

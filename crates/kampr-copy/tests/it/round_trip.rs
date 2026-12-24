@@ -176,8 +176,8 @@ async fn a_copy_cut_off_leaves_nothing_and_a_tree_copied_into_itself_ends() {
     );
 }
 
-#[test]
-fn a_special_file_is_refused_at_once() {
+#[tokio::test]
+async fn a_special_file_is_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let pipe = dir.path().join("pipe");
     rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::from_raw_mode(0o600)).unwrap();
@@ -185,6 +185,10 @@ fn a_special_file_is_refused_at_once() {
         let said = found(&path).unwrap_err();
         assert!(said.0.contains(what), "{said}");
     }
+    // One put there after it was looked at must not hold the read until somebody writes to it.
+    let mut chunks = kampr_copy::pack(&pipe, false);
+    let first = tokio::time::timeout(std::time::Duration::from_secs(60), chunks.recv()).await;
+    assert!(first.expect("an answer").unwrap().is_err());
 }
 
 #[test]

@@ -17,7 +17,7 @@ use tracing::debug;
 pub(super) enum UpEvent {
     More(u32),
     Ok(Value),
-    Refused(String),
+    Refused(FetchError),
 }
 
 /// One upload in flight towards a peer. Dropping it before [`Self::finish`] is the cancellation:
@@ -36,6 +36,17 @@ impl Peers {
     /// The peer decides everything — the gate against the hub's own role, the name, the directory
     /// — and a refusal comes back as its code.
     pub async fn upload(&self, node: &str, dir: &str, name: &str) -> Result<Upload, FetchError> {
+        self.open_upload(node, json!({ "dir": dir, "name": name })).await
+    }
+
+    /// Opens the writing half of a copy (docs/28) onto the node `node` names. `copy` is where it
+    /// lands, as that node resolved it. The caller has checked the node takes copies: an older one
+    /// reads an upload with no directory.
+    pub async fn land(&self, node: &str, copy: &Value) -> Result<Upload, FetchError> {
+        self.open_upload(node, json!({ "copy": copy })).await
+    }
+
+    async fn open_upload(&self, node: &str, mut open: Value) -> Result<Upload, FetchError> {
         let link = self.resolve(node)?;
         if !link.state.lock().unwrap().uploads {
             return Err(FetchError::Refused("that node takes no uploads".into()));
@@ -51,17 +62,18 @@ impl Peers {
             seq: 0,
             done: false,
         };
-        link.request(
-            json!({ "t": "up.open", "rid": rid, "node": Self::node_of(node), "dir": dir, "name": name }),
-        )?;
+        open["t"] = json!("up.open");
+        open["rid"] = json!(rid);
+        open["node"] = json!(Self::node_of(node));
+        link.request(open)?;
         match upload.event().await? {
             UpEvent::More(n) => {
                 upload.credit = n;
                 Ok(upload)
             }
-            UpEvent::Refused(code) => {
+            UpEvent::Refused(why) => {
                 upload.done = true;
-                Err(FetchError::Refused(code))
+                Err(why)
             }
             UpEvent::Ok(_) => Err(FetchError::Refused("out of order".into())),
         }
@@ -84,9 +96,9 @@ impl Upload {
             while self.credit == 0 {
                 match self.event().await? {
                     UpEvent::More(n) => self.credit += n,
-                    UpEvent::Refused(code) => {
+                    UpEvent::Refused(why) => {
                         self.done = true;
-                        return Err(FetchError::Refused(code));
+                        return Err(why);
                     }
                     UpEvent::Ok(_) => return Err(FetchError::Refused("out of order".into())),
                 }
@@ -111,9 +123,9 @@ impl Upload {
                     self.done = true;
                     return Ok(written);
                 }
-                UpEvent::Refused(code) => {
+                UpEvent::Refused(why) => {
                     self.done = true;
-                    return Err(FetchError::Refused(code));
+                    return Err(why);
                 }
             }
         }
@@ -137,7 +149,10 @@ impl PeerLink {
         let event = match message["t"].as_str().unwrap_or_default() {
             "up.more" => UpEvent::More(message["n"].as_u64().unwrap_or(1).min(u64::from(ATT_WINDOW)) as u32),
             "up.ok" => UpEvent::Ok(message.clone()),
-            _ => UpEvent::Refused(message["code"].as_str().unwrap_or("refused").to_string()),
+            _ => UpEvent::Refused(match message["message"].as_str() {
+                Some(why) => FetchError::Said(why.to_string()),
+                None => FetchError::Refused(message["code"].as_str().unwrap_or("refused").to_string()),
+            }),
         };
         let sink = self.uploads.lock().unwrap().get(&rid).cloned();
         let Some(sink) = sink else { return };

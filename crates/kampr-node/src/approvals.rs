@@ -5,7 +5,7 @@
 //! waiting on it, and a restart drops the agent's socket too.
 
 use kampr_auth::grants::Asked;
-use kampr_core::wire::{Approval, ApprovalState};
+use kampr_core::wire::{Approval, ApprovalPlace, ApprovalState};
 use std::sync::Mutex;
 use tokio::sync::watch;
 
@@ -23,6 +23,7 @@ pub struct Approvals {
 
 struct Item {
     approval: Approval,
+    key: String,
     device: String,
     /// An allowed approval permits the write it was for, once.
     used: bool,
@@ -46,8 +47,26 @@ pub struct Write<'a> {
     pub grant: &'a str,
     pub session: Option<&'a str>,
     pub asked: &'a Asked,
+    /// The other end of a copy, when that is asked about too.
+    pub also: Option<&'a Asked>,
     pub pane: Option<&'a str>,
     pub summary: &'a str,
+    /// What makes another write the same one, when it is not the summary.
+    pub key: Option<&'a str>,
+}
+
+impl Write<'_> {
+    fn key(&self) -> &str {
+        self.key.unwrap_or(self.summary)
+    }
+
+    fn other(&self) -> Option<ApprovalPlace> {
+        self.also.map(|also| ApprovalPlace {
+            action: also.action.as_str().to_string(),
+            node: also.node.clone(),
+            cwd: also.cwd.clone(),
+        })
+    }
 }
 
 impl Default for Approvals {
@@ -68,7 +87,7 @@ impl Approvals {
         let same = items.iter_mut().rev().find(|i| {
             !i.used
                 && i.device == write.device
-                && same_write(&i.approval, write)
+                && same_write(i, write)
                 && i.approval.state != ApprovalState::Lapsed
         });
         let standing = match same {
@@ -98,12 +117,14 @@ impl Approvals {
                         action: write.asked.action.as_str().to_string(),
                         node: write.asked.node.clone(),
                         cwd: write.asked.cwd.clone(),
+                        also: write.other(),
                         pane: write.pane.map(str::to_string),
                         summary: write.summary.to_string(),
                         state: ApprovalState::Pending,
                         at: now,
                         expires_at: now + PATIENCE,
                     },
+                    key: write.key().to_string(),
                     device: write.device.to_string(),
                     used: false,
                     gone_at: now + PATIENCE + KEPT,
@@ -175,13 +196,15 @@ impl Approvals {
     }
 }
 
-fn same_write(approval: &Approval, write: &Write) -> bool {
+fn same_write(item: &Item, write: &Write) -> bool {
+    let approval = &item.approval;
     approval.session.as_deref() == write.session
         && approval.action == write.asked.action.as_str()
         && approval.node == write.asked.node
         && approval.cwd == write.asked.cwd
         && approval.pane.as_deref() == write.pane
-        && approval.summary == write.summary
+        && approval.also == write.other()
+        && item.key == write.key()
 }
 
 /// Lapses what nobody answered and drops what has been listed long enough. True when anything
@@ -220,8 +243,10 @@ mod tests {
             grant: "Claude on dev",
             session: None,
             asked,
+            also: None,
             pane: None,
             summary,
+            key: None,
         }
     }
 

@@ -104,7 +104,7 @@ async fn accept(
 /// reset that follows can reach the client before the answer does: a browser shows a network error
 /// rather than the reason. Bounded, so a huge upload to a bad target is cut off rather than taken
 /// in whole just to be refused.
-async fn drain(node: &Node, body: &mut BodyDataStream) {
+pub(crate) async fn drain(node: &Node, body: &mut BodyDataStream) {
     let mut left = DRAINED;
     while left > 0
         && let Ok(Some(chunk)) = next(node, body).await
@@ -125,7 +125,10 @@ async fn local(node: &Node, dir: &str, name: &str, body: &mut BodyDataStream) ->
     staged.commit().await.map_err(|e| failed(&e))
 }
 
-async fn next(node: &Node, body: &mut BodyDataStream) -> Result<Option<axum::body::Bytes>, String> {
+pub(crate) async fn next(
+    node: &Node,
+    body: &mut BodyDataStream,
+) -> Result<Option<axum::body::Bytes>, String> {
     match tokio::time::timeout(idle(node), body.next()).await {
         Ok(Some(Ok(chunk))) => Ok(Some(chunk)),
         Ok(Some(Err(_))) => Err(UNFINISHED.to_string()),

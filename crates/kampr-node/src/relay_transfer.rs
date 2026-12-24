@@ -44,7 +44,7 @@ pub async fn fetch(ctx: Fetch) {
                 FetchError::Unsatisfiable(total) => {
                     json!({ "t": "att.error", "rid": rid, "code": "unsatisfiable", "total": total })
                 }
-                _ => json!({ "t": "att.error", "rid": rid, "code": "not_found" }),
+                e => crate::copy::stopped(rid, said(e)),
             });
             return;
         }
@@ -73,7 +73,7 @@ pub async fn fetch(ctx: Fetch) {
             None => json!({ "t": "att.end", "rid": rid }),
             Some(Err(e)) => {
                 debug!(rid, error = %e, "a relayed attachment stopped part way further down");
-                json!({ "t": "att.error", "rid": rid, "code": "not_found" })
+                crate::copy::stopped(rid, said(e))
             }
             Some(Ok(chunk)) => {
                 credit -= 1;
@@ -91,6 +91,14 @@ pub async fn fetch(ctx: Fetch) {
     }
 }
 
+/// A copy's own words for why it stopped, which are for whoever asked for it rather than this hub.
+fn said(e: FetchError) -> Option<String> {
+    match e {
+        FetchError::Said(why) => Some(why),
+        _ => None,
+    }
+}
+
 pub struct Push {
     pub peers: Arc<Peers>,
     pub outbox: Arc<Outbox>,
@@ -98,6 +106,8 @@ pub struct Push {
     pub node: String,
     pub dir: String,
     pub name: String,
+    /// Where a copy lands, or null for an upload.
+    pub copy: Value,
     pub chunks: mpsc::Receiver<Up>,
 }
 
@@ -109,10 +119,14 @@ pub async fn push(ctx: Push) {
         node,
         dir,
         name,
+        copy,
         mut chunks,
     } = ctx;
     let say = |frame: Value| outbox.push(Frame::plain(frame.to_string()));
     let refused = |e: FetchError| {
+        if let FetchError::Said(why) = e {
+            return json!({ "t": "up.error", "rid": rid, "code": "failed", "message": why });
+        }
         let code = match e {
             FetchError::Refused(code) => code,
             e => {
@@ -122,7 +136,11 @@ pub async fn push(ctx: Push) {
         };
         json!({ "t": "up.error", "rid": rid, "code": code })
     };
-    let mut upload = match peers.upload(&node, &dir, &name).await {
+    let opened = match copy.is_null() {
+        true => peers.upload(&node, &dir, &name).await,
+        false => peers.land(&node, &copy).await,
+    };
+    let mut upload = match opened {
         Ok(upload) => upload,
         Err(e) => {
             say(refused(e));

@@ -22,6 +22,7 @@ const AHEAD: usize = 2;
 const LARGE: u64 = 0xF000_0000;
 
 pub const ZIP: &str = "application/zip";
+pub const TAR: &str = "application/x-tar";
 
 /// The kind a zip is served under: a download, never a document.
 pub const ARCHIVE: &str = "archive";

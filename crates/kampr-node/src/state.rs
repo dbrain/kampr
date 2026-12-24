@@ -72,6 +72,7 @@ pub struct Node {
     /// permit before it starts serving, or a handful of peers would close the door behind them.
     pub handshakes: Arc<Semaphore>,
     pub stream_tickets: crate::stream_tickets::StreamTickets,
+    pub(crate) copies: crate::copy::Copies,
     pub(crate) searches: crate::search::Searches,
     pub forwards: crate::forward::Forwards,
     /// Held by every session for as long as it is served: the port scan runs only while one is.
@@ -188,6 +189,7 @@ impl Node {
             approvals,
             toaster: crate::toast::Toaster::default(),
             stream_tickets: crate::stream_tickets::StreamTickets::default(),
+            copies: crate::copy::Copies::default(),
             searches: crate::search::Searches::new(state_dir),
             children: crate::adopt::Children::default(),
             ssh: crate::ssh::Machines::default(),

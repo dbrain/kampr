@@ -184,6 +184,9 @@ pub struct ManageOp {
     pub body: Option<String>,
     #[serde(default)]
     pub draft: Option<bool>,
+    /// `file.copy`'s two ends, or the one a hub asks `file.stat` about (docs/28).
+    #[serde(default)]
+    pub copy: Option<serde_json::Value>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
@@ -319,6 +322,7 @@ pub fn offered(
         .iter()
         .chain(&[
             "away.digest",
+            crate::copy::OP,
             "history.list",
             crate::asking::OP,
             "pane.clear",

@@ -1940,6 +1940,9 @@ impl Session {
                 .send_json(&json!({ "t": "att.error", "rid": rid, "code": "not_found" }));
             return;
         }
+        if let Some(kampr_journal::Source::Copy(path)) = &path_form {
+            self.audit(crate::copy::OP, None, Some(json!({ "from": path.path })));
+        }
         self.sending.retain(|_, sending| !sending.credit.is_closed());
         if self.sending.len() >= kampr_mesh::ATT_TRANSFERS {
             debug!(
@@ -2134,6 +2137,7 @@ impl Session {
         let (sink, chunks) = mpsc::channel(kampr_mesh::ATT_WINDOW as usize + 1);
         let dir = message["dir"].as_str().unwrap_or_default().to_string();
         let name = message["name"].as_str().unwrap_or_default().to_string();
+        let copy = message["copy"].clone();
         match message["node"].as_str().filter(|node| self.further_down(node)) {
             Some(node) => {
                 tokio::spawn(crate::relay_transfer::push(crate::relay_transfer::Push {
@@ -2143,6 +2147,17 @@ impl Session {
                     node: node.to_string(),
                     dir,
                     name,
+                    copy,
+                    chunks,
+                }));
+            }
+            None if !copy.is_null() => {
+                tokio::spawn(crate::copy::receive(crate::copy::Receiving {
+                    node: self.node.clone(),
+                    asker: self.asker(),
+                    outbox: self.wire.outbox().clone(),
+                    rid,
+                    target: copy,
                     chunks,
                 }));
             }
@@ -2973,6 +2988,10 @@ impl Session {
             );
             return;
         }
+        if op.op == crate::copy::LOOK || op.op == crate::copy::OP {
+            self.copy(op, raw, rid);
+            return;
+        }
         if self.device.role == Role::Agent
             && let Some(write) = self.agent_op_write(&op)
             && let Err(refusal) = self.judge_agent(write).await
@@ -3184,6 +3203,37 @@ impl Session {
             }
             Err(e) => self.refuse(&op.op, op.at.as_deref(), e.code(), &e.to_string(), rid.as_ref()),
         }
+    }
+
+    /// Beside the loop: both look at paths, on this node or another, before anything is judged.
+    fn copy(&self, op: ManageOp, raw: Value, rid: Option<Value>) {
+        let (node, asker, wire) = (self.node.clone(), self.asker(), self.wire.clone());
+        if op.op == crate::copy::OP {
+            tokio::spawn(async move {
+                match crate::copy::ask(&node, &asker, &op).await {
+                    Ok(mut ack) => {
+                        if let Some(rid) = rid {
+                            ack["rid"] = rid;
+                        }
+                        wire.send_json(&ack);
+                    }
+                    Err(refusal) => agents::refuse_op(&node, &asker, &wire, &op, rid.as_ref(), refusal),
+                }
+            });
+            return;
+        }
+        // It says what is at any path, which only a hub that has judged its own client may ask.
+        if self.caller != Caller::Hub {
+            let message = "file.stat is for a hub to ask a node";
+            self.refuse(&op.op, None, ErrorCode::Unsupported, message, rid.as_ref());
+            return;
+        }
+        let asked = op.clone();
+        self.answer_later(
+            op,
+            rid,
+            async move { crate::copy::looked(&node, &asked, raw).await },
+        );
     }
 
     fn claude_hooks(
@@ -3831,7 +3881,7 @@ async fn pump_attachment(ctx: AttachmentCtx) {
             None => json!({ "t": "att.end", "rid": rid }),
             Some(Err(e)) => {
                 debug!(rid, error = %e, "a relayed attachment stopped part way");
-                json!({ "t": "att.error", "rid": rid, "code": "not_found" })
+                crate::copy::stopped(rid, crate::copy::fault_in(&e))
             }
             Some(Ok(chunk)) => {
                 credit -= 1;

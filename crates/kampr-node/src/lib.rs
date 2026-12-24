@@ -22,6 +22,7 @@ pub mod clipboard;
 pub mod config;
 pub mod conversations;
 pub mod convo;
+pub mod copy;
 pub mod desk;
 pub mod device_watch;
 pub mod docker;

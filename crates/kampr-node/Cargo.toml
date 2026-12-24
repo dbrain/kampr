@@ -16,6 +16,7 @@ hyper-util = { workspace = true, features = ["server-auto", "http1", "http2", "s
 image.workspace = true
 kampr-auth = { path = "../kampr-auth" }
 kampr-claude = { path = "../kampr-claude" }
+kampr-copy = { path = "../kampr-copy" }
 kampr-core = { path = "../kampr-core" }
 kampr-docker = { path = "../kampr-docker" }
 kampr-fleet = { path = "../kampr-fleet" }

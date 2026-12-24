@@ -46,6 +46,20 @@ pub enum Action {
     Input,
     /// Any other change to the herd: closing, splitting, creating what is not a run.
     Manage,
+    /// A file or directory copied off a node. Reading one is judged where watching a pane is not:
+    /// what a pane shows was put there to be seen.
+    Read,
+    /// A file or directory copied onto a node.
+    Write,
+}
+
+impl Action {
+    const ALL: [Self; 5] = [Self::Start, Self::Input, Self::Manage, Self::Read, Self::Write];
+
+    /// Whether a rule for it is about a path rather than the whole of its node.
+    pub fn in_a_place(self) -> bool {
+        matches!(self, Self::Start | Self::Read | Self::Write)
+    }
 }
 
 impl Action {
@@ -54,13 +68,13 @@ impl Action {
             Self::Start => "start",
             Self::Input => "input",
             Self::Manage => "manage",
+            Self::Read => "read",
+            Self::Write => "write",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::Start, Self::Input, Self::Manage]
-            .into_iter()
-            .find(|a| a.as_str() == s)
+        Self::ALL.into_iter().find(|a| a.as_str() == s)
     }
 }
 
@@ -70,8 +84,8 @@ pub struct Rule {
     pub action: Action,
     /// A node id; `None` is every node.
     pub node: Option<String>,
-    /// A directory a start may be under; `None` is anywhere. `~` is the node's home, which is
-    /// where a start that names no directory runs.
+    /// A directory a start may be under, or the path a copy may be at or under; `None` is
+    /// anywhere. `~` is the node's home, which is where a start that names no directory runs.
     pub cwd: Option<String>,
     pub expires_at: Option<i64>,
     pub created_at: i64,

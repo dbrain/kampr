@@ -665,6 +665,11 @@ fn server() -> Vec<ServerMsg> {
                 action: "start".into(),
                 node: "n".into(),
                 cwd: Some("~/dev".into()),
+                also: Some(kampr_core::wire::ApprovalPlace {
+                    action: "read".into(),
+                    node: "m".into(),
+                    cwd: Some("~/dist".into()),
+                }),
                 pane: Some(pane()),
                 summary: "cargo test".into(),
                 state: ApprovalState::Pending,
