@@ -160,7 +160,8 @@ What is judged (`kampr-node/src/session/agents.rs`) is one of three actions:
 
 - **start:** `fleet.run`, on a node in a directory.
 - **input:** typing, pasting, answering or steering a pane the agent didn't start.
-- **manage:** any other change: closing, splitting or creating something that is not a run.
+- **manage:** any other change: closing, splitting or creating something that is not a run, or writing to a
+  repository (docs/33). The approval for a `git.*` op names the repository and what it would do there.
 
 Reads are never judged. An agent's own runs (`fleet.grant` is its name) are never judged either,
 short of read only. A `secret` question is refused in every mode, before the policy is read.
@@ -168,7 +169,7 @@ short of read only. A `secret` question is refused in every mode, before the pol
 A rule allows one action on one node, optionally under a directory root (`~` stands for the
 node's home, where a start that names no directory runs), optionally until an expiry. A start's
 rule covers its directory by whole path components, so `~/dev/kob` does not cover
-`~/dev/kobweb`. Input and manage rules cover their node, because the panes they name do not outlive
+`~/dev/kobweb`, and a `git.*` op's covers its repository. Other input and manage rules cover their node, because the panes they name do not outlive
 the run that made them. Rules are coarse on purpose. A command-pattern allowlist looks precise and
 holds nothing: `bash -c`, a script file or `make` gets around it.
 

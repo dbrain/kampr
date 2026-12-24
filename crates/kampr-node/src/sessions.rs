@@ -471,6 +471,7 @@ pub struct Sessions {
     config: Config,
     state_dir: PathBuf,
     tags: Arc<crate::tags::Tags>,
+    git: Arc<crate::git::Tools>,
     primary: Arc<SessionNode>,
     all: RwLock<Vec<Arc<SessionNode>>>,
     changed: watch::Sender<u64>,
@@ -511,6 +512,7 @@ impl Sessions {
             config: config.clone(),
             state_dir: state_dir.to_path_buf(),
             tags,
+            git: Arc::new(crate::git::Tools::new(config.git.clone())),
             all: RwLock::new(vec![primary.clone()]),
             primary,
             changed: watch::Sender::new(0),
@@ -523,6 +525,10 @@ impl Sessions {
 
     pub fn tags(&self) -> &Arc<crate::tags::Tags> {
         &self.tags
+    }
+
+    pub fn git(&self) -> &Arc<crate::git::Tools> {
+        &self.git
     }
 
     pub fn config(&self) -> &Config {

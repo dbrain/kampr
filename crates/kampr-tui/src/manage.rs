@@ -1371,9 +1371,9 @@ impl Manage {
             && at.elapsed() < waited(op, NOTICE)
         {
             let name = op["op"].as_str().unwrap_or_default();
-            parts.push(match deadline::slow(name) {
-                true => format!("{name} · still going"),
-                false => format!("{name} sent"),
+            parts.push(match deadline::of(name) {
+                Some(_) => format!("{name} · still going"),
+                None => format!("{name} sent"),
             });
         }
         match parts.is_empty() {
@@ -1633,10 +1633,7 @@ fn tag_row(herd: &Herd, entry: &PaneEntry) -> Option<Row> {
 /// How long an unanswered op is treated as under way: git works on a checkout far longer than
 /// `usual`.
 fn waited(op: &Value, usual: Duration) -> Duration {
-    match deadline::slow(op["op"].as_str().unwrap_or_default()) {
-        true => deadline::SLOW + usual,
-        false => usual,
-    }
+    deadline::of(op["op"].as_str().unwrap_or_default()).unwrap_or_default() + usual
 }
 
 /// Whether a node takes an op that older ones have never heard of.

@@ -452,11 +452,8 @@ impl Client {
             self.inner.waiting.lock().expect("waiting").remove(&rid);
             return Err(ManageError::Offline);
         }
-        // A hub in between waits `SLOW` for its peer, and its answer still has to get here.
-        let patience = match deadline::slow(&name) {
-            true => deadline::SLOW + self.inner.config.manage_timeout,
-            false => self.inner.config.manage_timeout,
-        };
+        // A hub in between waits as long for its peer, and its answer still has to get here.
+        let patience = deadline::of(&name).unwrap_or_default() + self.inner.config.manage_timeout;
         let ack = match tokio::time::timeout(patience, rx).await {
             Ok(Ok(ack)) => ack,
             _ => {

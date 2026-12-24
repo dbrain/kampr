@@ -112,6 +112,15 @@ impl Session {
                     .map(|job| job.words().join(" "))
                     .unwrap_or_default(),
             }),
+            name if crate::git::is_git_op(name) => Some(AgentWrite::Judged {
+                asked: Asked {
+                    action: Action::Manage,
+                    node: op.node.clone().unwrap_or_else(here),
+                    cwd: op.root.clone(),
+                },
+                pane: None,
+                summary: crate::git::said(op),
+            }),
             name => Some(match op.at.as_deref() {
                 Some(at) => self.on_pane(at, Action::Manage, name),
                 None => AgentWrite::Judged {

@@ -818,7 +818,7 @@ async fn serve_attachment(
         if node.route(node_id).is_none() {
             return attach::relay(&node.peers, &pane, &id, span).await;
         }
-        return attach::serve_path(source, &node.config.journal_home(), span).await;
+        return attach::serve_path(node.sessions.git(), source, &node.config.journal_home(), span).await;
     }
     if let Some(kampr_journal::Source::Graphic(image) | kampr_journal::Source::Original(image)) = source {
         if node.resolve(&pane).is_none() {

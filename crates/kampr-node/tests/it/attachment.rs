@@ -478,6 +478,14 @@ fn a_file(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
+/// The operator's own is never run for a test.
+fn no_gh() -> Arc<kampr_node::git::Tools> {
+    Arc::new(kampr_node::git::Tools::new(kampr_node::config::git::Git {
+        gh: "off".into(),
+        env: None,
+    }))
+}
+
 /// A home no test here has anything under, so nothing resolves a `~` by accident.
 const NO_HOME: &str = "/kampr-no-such-home";
 
@@ -492,6 +500,7 @@ fn png_bytes() -> Vec<u8> {
 async fn a_png_on_disk_is_served_inline_under_the_name_it_has_there() {
     let (_dir, path) = a_file("plot.png", &png_bytes());
     let response = node_attach::serve_path(
+        &no_gh(),
         &attach::Source::File(FileRef::new(&path)),
         Path::new(NO_HOME),
         None,
@@ -513,6 +522,7 @@ async fn a_document_on_disk_is_a_download_whatever_its_extension_says() {
     for name in ["page.html", "vector.svg", "notes.txt"] {
         let (_dir, path) = a_file(name, b"<svg onload=\"alert(1)\"><script>x</script></svg>");
         let response = node_attach::serve_path(
+            &no_gh(),
             &attach::Source::File(FileRef::new(&path)),
             Path::new(NO_HOME),
             None,
@@ -538,6 +548,7 @@ async fn a_document_on_disk_is_a_download_whatever_its_extension_says() {
 async fn a_file_with_no_extension_is_answered_from_its_own_bytes() {
     let (_dir, path) = a_file("screenshot", &png_bytes());
     let response = node_attach::serve_path(
+        &no_gh(),
         &attach::Source::File(FileRef::new(&path)),
         Path::new(NO_HOME),
         None,
@@ -558,6 +569,7 @@ async fn a_path_this_node_cannot_serve_is_the_same_404_every_other_refusal_is() 
         PathBuf::from("relative.png"),
     ] {
         let response = node_attach::serve_path(
+            &no_gh(),
             &attach::Source::File(FileRef::new(&path)),
             Path::new(NO_HOME),
             None,
@@ -583,6 +595,7 @@ async fn a_file_past_the_ceiling_is_refused_with_a_status_that_says_so() {
 
     assert_eq!(
         node_attach::serve_path(
+            &no_gh(),
             &attach::Source::File(FileRef::new(&path)),
             Path::new(NO_HOME),
             None

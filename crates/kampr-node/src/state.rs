@@ -951,7 +951,11 @@ async fn build_model(
             via: None,
             order: None,
             tags: Vec::new(),
-            ops: crate::manage::offered(session.native.is_some(), sessions.config().search.output),
+            ops: crate::manage::offered(
+                session.native.is_some(),
+                sessions.config().search.output,
+                &sessions.git().ops(),
+            ),
             addrs: scan.map(|s| s.addrs.clone()),
             ports: scan.map(|s| s.ports.clone()),
         });

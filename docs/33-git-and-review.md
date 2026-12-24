@@ -1,6 +1,6 @@
 # Git, and reviewing an agent's work
 
-**Status: being built.** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
+**Status: being built; the node's half is.** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
 from any client. The reads are the ones there were (`crates/kampr-node/src/git.rs`: the repository summary, a
 diff, a commit, a file at a revision); this adds the writes and the review.
 
@@ -48,6 +48,14 @@ that reach a remote or run hooks take as long as they take, off the lane other o
   third field in the `diff`, `staged` and `unstaged` ids (docs/04), `w`, `u<lines>` or `w,u<lines>`. `u25` is 25 lines of
   context, up to 100000. A node that names no `git.*` op refuses such an id. With `w`, a file whose only changes are
   whitespace is an empty answer rather than a `404`.
+- A commit's id takes that third field after its sha (`commit␟<root>␟<sha>␟w`).
+- `branch␟<root>`, with the same optional field (`branch␟<root>␟w`), is everything committed on the branch since it left
+  its base, as one patch answered as a commit's is: agents commit as they go, so the uncommitted changes are often not
+  the work. It is measured from the merge-base, so what the base gained since is not in it, and nor is what is not
+  committed. Nothing committed since, or no base, is a `404`.
+- The summary's `base` names what the branch is measured from (`origin/main`): the default branch of the remote it
+  follows, or of `origin`, or of the only remote; `main` or `master` where the clone was not told which that is; the local
+  one where there is no remote. It is absent where there is none, and on that branch itself with no remote.
 - All of it is additive: an older client reads what it always did.
 
 ## Review

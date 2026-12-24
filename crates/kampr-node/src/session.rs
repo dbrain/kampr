@@ -3389,9 +3389,12 @@ fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: 
     wire.error(code, message, at);
 }
 
+const AUDITED_PATHS: usize = 50;
+
 fn manage_detail(op: &ManageOp) -> Value {
     let mut detail = json!({ "op": op.op });
-    let fields: [(&str, Value); 22] = [
+    let some = |paths: &[String]| json!(paths.iter().take(AUDITED_PATHS).collect::<Vec<_>>());
+    let fields: [(&str, Value); 32] = [
         ("node", json!(op.node)),
         ("nodes", json!(op.nodes)),
         ("id", json!(op.id)),
@@ -3417,6 +3420,22 @@ fn manage_detail(op: &ManageOp) -> Value {
         ("with", json!(op.with)),
         ("force", json!(op.force)),
         ("shell", json!(op.shell)),
+        ("root", json!(op.root)),
+        ("paths", op.paths.as_deref().map_or(Value::Null, some)),
+        // Which files a patch was for; what it says is the repository's own.
+        (
+            "patched",
+            op.patch
+                .as_deref()
+                .map_or(Value::Null, |p| some(&crate::git::patched(p))),
+        ),
+        ("to", json!(op.to)),
+        ("reverse", json!(op.reverse)),
+        ("message", json!(op.message)),
+        ("amend", json!(op.amend)),
+        ("create", json!(op.create)),
+        ("title", json!(op.title)),
+        ("draft", json!(op.draft)),
     ];
     for (key, value) in fields {
         if !value.is_null() {
@@ -3641,7 +3660,12 @@ async fn pump_attachment(ctx: AttachmentCtx) {
             // A path has no transcript behind it, so the lookup that resolves one is skipped
             // rather than made and ignored — a pane with no agent on it can still serve a file.
             if let Some(source) = path_form {
-                return crate::attach::open_path_form(&source, &node.config.journal_home(), span);
+                return crate::attach::open_path_form(
+                    node.sessions.git(),
+                    &source,
+                    &node.config.journal_home(),
+                    span,
+                );
             }
             match kampr_journal::Source::decode(&id) {
                 Ok(kampr_journal::Source::Graphic(image)) => {
