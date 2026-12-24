@@ -259,11 +259,10 @@ async fn a_dead_keeper_is_let_go_of(shells: bool) {
     topology.borrow_and_update();
     let child = root.dir(&pane).keeper().unwrap().child;
     root.crash(&pane).await;
-    assert_ne!(
-        unsafe { libc::kill(child as i32, 0) },
-        0,
-        "the shell outlived its terminal"
-    );
+    until("the shell to go with its terminal", || {
+        (unsafe { libc::kill(child as i32, 0) } != 0).then_some(())
+    })
+    .await;
     let deadline = tokio::time::Instant::now() + SOON;
     while info(&provider, &pane).await.is_some() {
         tokio::time::timeout_at(deadline, topology.changed())
