@@ -90,8 +90,12 @@ impl Draft {
     }
 }
 
-/// Files ticked as read, by the patch each was read as: one that has changed since is not.
-type Ticks = BTreeMap<String, String>;
+/// Files ticked as read, by the patches each was read as: one that has changed since is not. A file is read
+/// staged, not staged, in a commit and over the branch, and a tick on one of those is not one on another.
+type Ticks = BTreeMap<String, Vec<String>>;
+
+/// How many patches of one file are remembered as read.
+const READINGS: usize = 12;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -169,25 +173,32 @@ impl Reviews {
 
     pub fn is_read(&self, of: &Of, path: &str, patch: &str) -> bool {
         let ticks = self.held.read.get(&of.key());
-        ticks.and_then(|ticks| ticks.get(path)) == Some(&print(patch))
+        let prints = ticks.and_then(|ticks| ticks.get(path));
+        prints.is_some_and(|prints| prints.contains(&print(patch)))
     }
 
     pub fn tick(&mut self, of: &Of, path: &str, patch: &str, read: bool) -> std::io::Result<()> {
         self.change(|held| {
             let ticks = held.read.entry(of.key()).or_default();
-            match read {
-                true => ticks.insert(path.into(), print(patch)),
-                false => ticks.remove(path),
-            };
+            let (prints, this) = (ticks.entry(path.into()).or_default(), print(patch));
+            prints.retain(|print| *print != this);
+            if read {
+                prints.push(this);
+            }
+            prints.drain(..prints.len().saturating_sub(READINGS));
+            ticks.retain(|_, prints| !prints.is_empty());
         })
     }
 }
 
-/// FNV-1a, which reads the same in the next build as in this one.
+/// FNV-1a of the lines changed, which is the same in the next build and with more around them.
 fn print(patch: &str) -> String {
-    let hash = patch.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, b| {
-        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
+    let changed = patch.lines().filter(|l| l.starts_with(['+', '-']));
+    let hash = changed
+        .flat_map(|line| line.bytes().chain(*b"\n"))
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| {
+            (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
     format!("{hash:016x}")
 }
 
@@ -269,7 +280,10 @@ mod tests {
         let mut reviews = Reviews::default();
         reviews.tick(&of, "a", "+x", true).expect("kept");
         assert!(reviews.is_read(&of, "a", "+x") && !reviews.is_read(&of, "a", "+y"));
+        // The same change over the whole branch is another reading, and more around one is not.
+        reviews.tick(&of, "a", "+x\n+z", true).expect("kept");
+        assert!(reviews.is_read(&of, "a", " more\n+x"));
         reviews.tick(&of, "a", "+x", false).expect("kept");
-        assert!(!reviews.is_read(&of, "a", "+x"));
+        assert!(!reviews.is_read(&of, "a", "+x") && reviews.is_read(&of, "a", "+x\n+z"));
     }
 }

@@ -160,7 +160,7 @@ impl Form {
             };
             for line in text.split('\n') {
                 let run = Span::styled(line.to_owned(), Style::default().fg(t.text));
-                for row in flow(&[run], width.saturating_sub(2), Fold::Wrap) {
+                for row in flow(&[run], width.saturating_sub(2), Fold::Words) {
                     let row = Line::from([vec![Span::raw(" ")], row].concat());
                     if on && row.to_string().contains('▏') {
                         caret = lines.len();

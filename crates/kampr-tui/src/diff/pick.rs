@@ -63,6 +63,9 @@ pub(super) struct Was {
     /// How far down the screen that was.
     down: usize,
     pointed: bool,
+    marked: bool,
+    /// At the heading of the file, which is about all of it.
+    headed: bool,
 }
 
 pub(super) fn is_of(file: &FileDiff, comment: &Comment) -> bool {
@@ -325,6 +328,8 @@ impl DiffView {
             down: line.map_or(at, |(row, _)| row).saturating_sub(self.top),
             line: line.map(|(_, line)| line),
             pointed: self.cursor.is_some(),
+            marked: self.mark.is_some(),
+            headed: self.laid.get(at).is_some_and(|p| p.head),
         }
     }
 
@@ -349,6 +354,9 @@ impl DiffView {
         self.to(row.saturating_sub(was.down));
         if was.pointed {
             self.point_at(row);
+        } else if was.marked {
+            let head = self.laid[..row].iter().rposition(|p| p.head);
+            self.mark = Some(head.filter(|_| was.headed).unwrap_or(row));
         }
     }
 
@@ -430,7 +438,7 @@ fn written(comment: &Comment, standing: &str, width: usize, t: &Theme) -> impl I
     let room = width.saturating_sub(4).max(1);
     let rows: Vec<Row> = runs
         .into_iter()
-        .flat_map(|run| flow(&[run], room, Fold::Wrap))
+        .flat_map(|run| flow(&[run], room, Fold::Words))
         .map(|text| {
             let mut spans = vec![Run::styled("  ▌ ", ground.fg(t.accent))];
             spans.extend(text);
@@ -456,5 +464,85 @@ impl FileDiff {
     pub fn changes_lines(&self) -> bool {
         let mut lines = self.hunks.iter().flat_map(|h| &h.lines);
         lines.any(|l| matches!(l.kind, Kind::Added | Kind::Removed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::Mode;
+    use crate::theme::PHOSPHOR;
+
+    const PATCH: &str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n+a line that is far too long for half of the page it is on\n c\n@@ -20 +21 @@\n-d\n+D\n";
+
+    fn view(patch: &str, mode: Mode) -> DiffView {
+        let mut view = DiffView::new(patch, mode);
+        draw(&mut view);
+        view
+    }
+
+    fn draw(view: &mut DiffView) {
+        let area = Rect::new(0, 0, 90, 12);
+        view.render(area, &mut Buffer::empty(area), &PHOSPHOR);
+    }
+
+    fn press(view: &mut DiffView, keys: &str) {
+        for c in keys.chars() {
+            view.key(KeyCode::Char(c).into());
+            draw(view);
+        }
+    }
+
+    #[test]
+    fn a_key_is_for_the_file_the_hunk_or_the_lines_picked() {
+        let lines = |hunk, lines: &[usize]| Target::Lines(0, hunk, lines.iter().copied().collect());
+        for (mode, keys, want) in [
+            (Mode::Unified, "", Target::File(0)),
+            (Mode::Unified, "n", Target::Hunk(0, 0)),
+            (Mode::Unified, "nn", Target::Hunk(0, 1)),
+            (Mode::Unified, "nv", lines(0, &[0])),
+            (Mode::Unified, "nvjvjj", lines(0, &[1, 2, 3])),
+            (Mode::Unified, "nvjjvk", lines(0, &[1, 2])),
+            // A range stops at the end of its hunk.
+            (Mode::Unified, "nvjjjvjjjj", lines(0, &[3, 4])),
+            (Mode::Split, "nvj", lines(0, &[1, 2])),
+            (Mode::Split, "nvjh", lines(0, &[1])),
+            (Mode::Split, "nvjl", lines(0, &[2])),
+            (Mode::Split, "nvjlh", lines(0, &[1, 2])),
+            (Mode::Split, "nvjvjl", lines(0, &[2, 3])),
+            (Mode::Split, "nvn", lines(1, &[0, 1])),
+        ] {
+            let mut view = view(PATCH, mode);
+            press(&mut view, keys);
+            assert_eq!(view.target(), Some(want), "{mode:?} {keys}");
+        }
+    }
+
+    #[test]
+    fn a_page_read_again_is_where_it_was() {
+        let mut view = view(PATCH, Mode::Unified);
+        press(&mut view, "nn");
+        view.again(PATCH);
+        draw(&mut view);
+        assert_eq!(view.target(), Some(Target::Hunk(0, 1)));
+        press(&mut view, "[");
+        view.again(PATCH);
+        assert_eq!(view.target(), Some(Target::File(0)));
+        press(&mut view, "nnv");
+        let more = PATCH
+            .replace(" a\n-b", " z\n a\n-b")
+            .replace("-1,3 +1,4", "-1,4 +1,5");
+        view.again(&more.replace("-20 +21", "-21 +22"));
+        draw(&mut view);
+        assert!(view.pointing());
+        assert_eq!(view.hunk_here(), Some((0, 1)));
+        assert!(view.step_out() && !view.pointing());
+    }
+
+    #[test]
+    fn a_wrapped_line_is_chosen_whole() {
+        let mut view = view(PATCH, Mode::Split);
+        press(&mut view, "nvjj");
+        assert_eq!(view.chosen_rows().len(), 2);
     }
 }

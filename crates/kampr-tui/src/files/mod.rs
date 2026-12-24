@@ -95,6 +95,8 @@ struct Place {
     seen: Seen,
     /// The repository was written to since this was read.
     stale: bool,
+    /// It is being read again, so what is on screen may not be what is there.
+    reading: bool,
     /// The comment this was opened to read, until it is found.
     goal: Option<Comment>,
 }
@@ -214,6 +216,7 @@ impl Files {
             ask,
             seen,
             stale: false,
+            reading: false,
             goal: None,
         });
     }
@@ -250,8 +253,18 @@ impl Files {
 
     fn refresh(&mut self) {
         let Some(place) = self.places.last() else { return };
-        let (ticket, ask) = (place.ticket, place.ask.clone());
+        let (mut ticket, ask) = (place.ticket, place.ask.clone());
+        // An answer to what this place asked before would be taken for the answer to what it asks now. A
+        // folder asks for other things under the same ticket, and its listing is the same either way.
+        if !matches!(ask, Ask::Dir(_)) {
+            self.tickets += 1;
+            ticket = self.tickets;
+        }
         let seen = self.load(ticket, &ask);
+        if let Some(place) = self.places.last_mut() {
+            place.ticket = ticket;
+            place.reading = matches!(seen, Seen::Waiting);
+        }
         // What is on screen stays, with the place held in it, until the new one is here.
         if let Some(place) = self.places.last_mut()
             && !matches!(
@@ -324,6 +337,7 @@ impl Files {
         match landed.got {
             Got::Known(repo) => {
                 self.git.repos.insert(repo.root.clone(), repo);
+                self.name_commit();
                 return self.tell_patches();
             }
             Got::LastMessage(said) => return self.last_message(&said),
@@ -360,7 +374,7 @@ impl Files {
             }
             return;
         }
-        place.stale = false;
+        (place.stale, place.reading) = (false, false);
         let seen = std::mem::replace(&mut place.seen, Seen::Waiting);
         place.seen = match (landed.got, seen) {
             (Got::Dir(listing), Seen::Dir(mut view)) => {
@@ -425,6 +439,7 @@ impl Files {
         };
         if matches!(place.seen, Seen::Patch(_) | Seen::Repo(_)) {
             self.tell_patches();
+            self.name_commit();
             if self.of().is_none()
                 && let Some(root) = self.root()
             {
@@ -450,7 +465,7 @@ impl Files {
                 [path] => path.clone(),
                 _ => root.clone(),
             },
-            Ask::Commit { root, .. } | Ask::Review(root) => root.clone(),
+            Ask::Made { root, .. } | Ask::Review(root) => root.clone(),
         })
     }
 
@@ -597,7 +612,7 @@ impl Files {
             }
             Did::Open(path, line) => {
                 let path = match self.here().map(|place| &place.ask) {
-                    Some(Ask::Changes { root, .. } | Ask::Commit { root, .. }) => join(root, &path),
+                    Some(Ask::Changes { root, .. } | Ask::Made { root, .. }) => join(root, &path),
                     _ => return,
                 };
                 self.go(Ask::File { path, line });
@@ -625,7 +640,12 @@ impl Files {
                 reading: Reading::default(),
             }),
             Some(repo::Pick::File(path)) => self.go(Ask::File { path, line: None }),
-            Some(repo::Pick::Commit(sha)) => self.go(Ask::Commit { root, sha }),
+            Some(repo::Pick::Commit(sha)) => self.go(Ask::Made {
+                root,
+                sha: Some(sha),
+                reading: Reading::default(),
+            }),
+            Some(repo::Pick::Branch) => self.since_base(),
             Some(repo::Pick::Every(which)) => self.every(which),
             None => {}
         }
@@ -695,7 +715,7 @@ impl Files {
     fn folder(&mut self) {
         if let Some(path) = self.path() {
             let dir = match self.here().map(|place| &place.ask) {
-                Some(Ask::Repo(_) | Ask::Commit { .. } | Ask::Review(_)) => path,
+                Some(Ask::Repo(_) | Ask::Made { .. } | Ask::Review(_)) => path,
                 _ => parent(&path).to_owned(),
             };
             self.go(Ask::Dir(dir));

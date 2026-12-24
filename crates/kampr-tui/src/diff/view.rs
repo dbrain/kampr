@@ -55,7 +55,7 @@ pub struct DiffView {
     skip: usize,
     pub(super) top: usize,
     /// The row last jumped to, which near the end of the page is not at its top.
-    mark: Option<usize>,
+    pub(super) mark: Option<usize>,
     find: String,
     pub(super) laid: Vec<Placed>,
     /// What `laid` was laid for.

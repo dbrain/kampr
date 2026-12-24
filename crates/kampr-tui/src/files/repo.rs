@@ -16,6 +16,8 @@ pub enum Pick {
     /// Git has nothing to compare a file it does not know with.
     File(String),
     Commit(String),
+    /// Every commit since the branch was made.
+    Branch,
     Every(Which),
 }
 
@@ -68,6 +70,7 @@ enum Row {
     Said(String),
     Head(Section, usize),
     Change(usize, Section),
+    Branch(String),
     Commit(usize),
     Blank,
 }
@@ -104,6 +107,7 @@ impl RepoView {
         }
         if !repo.log.is_empty() {
             rows.push(Row::Said("log".into()));
+            rows.extend(repo.base.iter().map(|base| Row::Branch(base.clone())));
             rows.extend((0..repo.log.len()).map(Row::Commit));
         }
         let mut view = Self {
@@ -181,6 +185,7 @@ impl RepoView {
                 }
             }
             Row::Commit(i) => Pick::Commit(self.repo.log[*i].sha.clone()),
+            Row::Branch(_) => Pick::Branch,
             Row::Head(section, _) => Pick::Every(section.which()?),
             Row::Said(_) | Row::Blank => return None,
         })
@@ -252,6 +257,11 @@ impl RepoView {
                     };
                     changed(caret, change, letter, width, ground, t)
                 }
+                Row::Branch(base) => Line::from(vec![
+                    caret,
+                    Span::styled(format!(" everything since {base}"), ground.fg(t.accent_hi)),
+                    Span::styled("  as one diff", ground.fg(t.mute)),
+                ]),
                 Row::Commit(at) => {
                     let commit = &self.repo.log[*at];
                     let tail = match width >= 70 {

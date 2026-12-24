@@ -71,7 +71,7 @@ impl Files {
         let draft = self.git.reviews.of(&of);
         for place in &mut self.places {
             let root = match &place.ask {
-                Ask::Changes { root, .. } | Ask::Commit { root, .. } => root,
+                Ask::Changes { root, .. } | Ask::Made { root, .. } => root,
                 _ => continue,
             };
             let Seen::Patch(view) = &mut place.seen else {
@@ -324,18 +324,26 @@ impl Files {
                     };
                     r.changes.iter().find(of).is_some_and(|c| c.staged != "?")
                 });
-                match changed {
-                    true => self.go(Ask::Changes {
+                let reading = Reading::default();
+                // What is not among the changes any more has been committed since, or was when it was read.
+                let committed = repo.is_some_and(|r| r.base.is_some());
+                self.go(match (changed, committed) {
+                    (true, _) => Ask::Changes {
                         root,
                         paths: vec![path],
                         which: Which::All,
-                        reading: Reading::default(),
-                    }),
-                    false => self.go(Ask::File {
+                        reading,
+                    },
+                    (false, true) => Ask::Made {
+                        root,
+                        sha: None,
+                        reading,
+                    },
+                    (false, false) => Ask::File {
                         path,
                         line: Some(comment.first),
-                    }),
-                }
+                    },
+                });
                 if let Some(place) = self.places.last_mut() {
                     place.goal = Some(comment);
                 }
@@ -386,7 +394,7 @@ impl Files {
                 .map(|line| (line, t.dim, Fold::From(0)));
             let more = comment.text.lines().count() > QUOTED;
             let more = more.then_some(("…", t.mute, Fold::From(0)));
-            let said = comment.said.lines().map(|line| (line, t.text, Fold::Wrap));
+            let said = comment.said.lines().map(|line| (line, t.text, Fold::Words));
             for (line, hue, fold) in quoted.chain(more).chain(said) {
                 let run = Span::styled(line, ink(hue));
                 let flowed = flow(&[run], width.saturating_sub(4), fold);
@@ -406,7 +414,7 @@ impl Files {
                 Span::styled(format!("{label}  "), ink(t.accent)),
                 Span::styled(said, ink(hue)),
             ];
-            flow(&run, width.saturating_sub(4), Fold::Wrap)
+            flow(&run, width.saturating_sub(4), Fold::Words)
         };
         let count = draft.comments.len();
         let note = match draft.note.lines().next() {

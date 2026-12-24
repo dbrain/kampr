@@ -73,9 +73,11 @@ pub enum Ask {
         which: Which,
         reading: Reading,
     },
-    Commit {
+    /// One commit, or with no sha every one the branch has since its base.
+    Made {
         root: String,
-        sha: String,
+        sha: Option<String>,
+        reading: Reading,
     },
     /// The comments kept here for the repository at this root.
     Review(String),
@@ -176,7 +178,7 @@ impl Loader {
             Ask::File { path, .. } => self.file(&path).await?,
             Ask::Look { path, near, line } => self.look(path, &near, line).await?,
             Ask::Repo(path) => Got::Repo(self.json(&["repo", &path]).await?),
-            Ask::Commit { root, sha } => Got::Patch(self.text(&["commit", &root, &sha]).await?),
+            Ask::Made { root, sha, reading } => Got::Patch(self.made(&root, sha.as_deref(), reading).await?),
             Ask::Review(root) => Got::Known(self.json(&["repo", &root]).await?),
             Ask::Changes {
                 root,
@@ -223,6 +225,36 @@ impl Loader {
         })
     }
 
+    /// The node has no more context for what is committed, so the rest of each file is read beside it.
+    async fn made(&self, root: &str, sha: Option<&str>, reading: Reading) -> Answer<String> {
+        let mut fields = match sha {
+            Some(sha) => vec!["commit", root, sha],
+            None => vec!["branch", root],
+        };
+        if reading.ignore_whitespace {
+            fields.push("w");
+        }
+        let patch = self.text(&fields).await?;
+        let Some(by) = reading.context else {
+            return Ok(patch);
+        };
+        let rev = sha.unwrap_or("HEAD");
+        let each = diff::by_file(&patch).into_iter().map(str::to_owned);
+        let files: Vec<(String, String)> = each
+            .zip(diff::parse(&patch).into_iter().map(|file| file.path))
+            .collect();
+        let files = futures_util::stream::iter(files)
+            .map(|(patch, path)| async move {
+                match self.text(&["show", &wire::join(root, &path), rev]).await {
+                    Ok(text) => diff::widen(&patch, &text, by as usize),
+                    Err(_) => patch,
+                }
+            })
+            .buffered(AT_ONCE);
+        let files: Vec<String> = files.collect().await;
+        Ok(format!("{}{}", diff::message(&patch), files.concat()))
+    }
+
     /// The node resolves a path before it diffs it, so a file that is gone is told from HEAD.
     async fn patch(&self, which: Which, reading: Reading, root: &str, path: &str) -> Answer<String> {
         let why = match self.fetch(&diff_id(which.between(), path, reading)).await {
@@ -230,6 +262,17 @@ impl Loader {
             Err(why) => why,
         };
         if self.span(path, 0, 1).await.is_ok() {
+            return Err(why);
+        }
+        // Gone, and which of the two diffs has it going is what the repository says.
+        let repo = self.json::<Repo>(&["repo", root]).await.unwrap_or_default();
+        let change = repo.changes.iter().find(|change| change.abs == path);
+        let going = change.is_none_or(|change| match which {
+            Which::All => true,
+            Which::Staged => change.staged == "D",
+            Which::Unstaged => change.unstaged == "D",
+        });
+        if !going {
             return Err(why);
         }
         let was = self.text(&["show", path, "HEAD"]).await?;

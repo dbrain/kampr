@@ -146,7 +146,7 @@ impl Files {
         let place = self.here()?;
         let root = match (&place.ask, &place.seen) {
             (_, Seen::Repo(view)) => &view.repo.root,
-            (Ask::Changes { root, .. } | Ask::Commit { root, .. } | Ask::Review(root), _) => root,
+            (Ask::Changes { root, .. } | Ask::Made { root, .. } | Ask::Review(root), _) => root,
             _ => return None,
         };
         (!root.is_empty()).then(|| root.clone())
@@ -250,7 +250,7 @@ impl Files {
         for place in &mut self.places {
             place.stale = !matches!(
                 place.ask,
-                Ask::File { .. } | Ask::Commit { .. } | Ask::Look { .. }
+                Ask::File { .. } | Ask::Made { sha: Some(_), .. } | Ask::Look { .. }
             );
         }
         if self.root().as_deref() == Some(root) {
@@ -305,6 +305,7 @@ impl Files {
         match keyed {
             Keyed::Written => {}
             Keyed::Amend => {
+                self.name_commit();
                 let empty = self.git.form.as_ref().is_some_and(|form| form.text(0).is_empty());
                 if let Some(root) = self.root().filter(|_| empty) {
                     self.loader.last_message(root);
@@ -369,9 +370,18 @@ impl Files {
     }
 
     fn commit(&mut self) {
-        let Some(repo) = self.known() else {
+        if self.known().is_none() {
             return self.note("still reading the repository");
-        };
+        }
+        let kept = self.unfinished(|about| matches!(about, About::Commit { .. }));
+        let blank = || Form::new(About::Commit { amend: false }, "", vec![("", String::new())]);
+        self.git.form = Some(kept.unwrap_or_else(blank));
+        self.name_commit();
+    }
+
+    /// Says over the box what a commit would take, which may change while it is written.
+    pub(super) fn name_commit(&mut self) {
+        let Some(repo) = self.known() else { return };
         let branch = repo.branch.clone().unwrap_or_else(|| "no branch".into());
         let staged = super::repo::staged(repo);
         let title = match staged {
@@ -379,11 +389,14 @@ impl Files {
             1 => format!("commit 1 file to {branch}"),
             n => format!("commit {n} files to {branch}"),
         };
-        let kept = self.unfinished(|about| matches!(about, About::Commit { .. }));
-        let mut form =
-            kept.unwrap_or_else(|| Form::new(About::Commit { amend: false }, "", vec![("", String::new())]));
-        form.title = title;
-        self.git.form = Some(form);
+        if let Some(form) = self.git.form.as_mut()
+            && matches!(form.about, About::Commit { .. })
+        {
+            form.title = match form.about {
+                About::Commit { amend: true } => format!("amend the last commit on {branch}"),
+                _ => title,
+            };
+        }
     }
 
     fn pull_request(&mut self) {
@@ -429,9 +442,16 @@ impl Files {
             matches!(here, Some(Seen::Repo(_))),
             matches!(here, Some(Seen::Patch(_))),
         );
-        if (repo || patch) && c == 'M' {
-            self.open_review();
-            return true;
+        match c {
+            'M' if repo || patch => {
+                self.open_review();
+                return true;
+            }
+            'B' if repo => {
+                self.since_base();
+                return true;
+            }
+            _ => {}
         }
         if !git || !(repo || patch) {
             return false;
@@ -461,10 +481,23 @@ impl Files {
         true
     }
 
+    /// Everything this branch has committed, which is what its pull request would be.
+    pub(super) fn since_base(&mut self) {
+        let base = self.known().and_then(|repo| repo.base.as_ref());
+        match self.root().filter(|_| base.is_some()) {
+            Some(root) => self.go(Ask::Made {
+                root,
+                sha: None,
+                reading: Reading::default(),
+            }),
+            None => self.note("this branch has nothing of its own yet"),
+        }
+    }
+
     fn reread(&mut self, with: impl FnOnce(&mut Reading)) {
         match self.places.last_mut().map(|place| &mut place.ask) {
-            Some(Ask::Changes { reading, .. }) => with(reading),
-            _ => return self.note("a commit is read as it is"),
+            Some(Ask::Changes { reading, .. } | Ask::Made { reading, .. }) => with(reading),
+            _ => return,
         }
         self.refresh();
     }
@@ -503,7 +536,8 @@ impl Files {
             },
             _ => String::new(),
         };
-        let question = format!("{asks} {what}? There is no way back.");
+        let what = if what.is_empty() { what } else { format!(" {what}") };
+        let question = format!("{asks}{what}? There is no way back.");
         self.git.sure = Some(Sure { op, question });
     }
 
@@ -515,8 +549,11 @@ impl Files {
             ..
         }) = self.here()
         else {
-            return self.note("that is for changes, and this is a commit");
+            return self.note("that is committed, and this is for what is not");
         };
+        if self.here().is_some_and(|place| place.reading) {
+            return self.note("still being read again");
+        }
         let Some(target) = view.target() else { return };
         let which = *which;
         match (how, which) {

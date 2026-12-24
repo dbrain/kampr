@@ -64,13 +64,13 @@ client:
 Review of <branch>, <n> comments:
 
 1. src/main.rs:42-44
-```rust
+```rs
 the lines
 ```
 What the comment says.
 
 2. src/lib.rs:7 (removed line)
-```rust
+```rs
 the line
 ```
 What the comment says.

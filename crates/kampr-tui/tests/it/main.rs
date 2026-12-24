@@ -13,6 +13,7 @@ mod docker_rows;
 mod files;
 mod filters;
 mod fleet;
+mod git;
 mod graphics;
 mod history;
 mod images;

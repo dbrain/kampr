@@ -142,6 +142,29 @@ type, as the web has it. It stands where the panes do; `diff/` and `syntax/` are
 
 The node refuses a diff of a file that is gone, so the TUI draws one from `show` at `HEAD`.
 
+### Git writes and reviews (docs/33)
+
+Each is offered only where the node's `ops` names it, and only one runs at a time: its answer is waited for, then the
+place on screen and the ones under it are read again. `files/git.rs` sends them, `diff/partial.rs` makes the patch of a
+part, `review.rs` holds the comments and writes the message.
+
+| On | Keys |
+|---|---|
+| what has changed | `s` stage, `u` unstage, `x` discard, for a file or all under a heading; `c` commit, `b` branches, `P` push, `p` pull, `F` fetch, `O` a pull request or the one that is open |
+| a diff | `S`, `U`, `X` the same for the hunk the page is at, the file from its heading, or the lines picked; the footer says which. `e` more lines around each change, then whole files; `W` ignores whitespace, and no part of a file can be staged while it does; `t` ticks a file as read until it changes |
+| what is committed | a commit, or `B` everything the branch has since its base as one diff, where the summary names a `base`. Read, ticked and commented on as the changes are, into the same review; nothing in it is staged |
+| lines | a click or `v` picks one, a drag or `v` again a range, within one hunk; `h`/`l` one side of a page side by side; `esc` lets go |
+| a review | `m` on lines writes a comment, drawn under them; `M` lists them: `s` sends, `a` picks the agent, `m` a note on it all, `enter` goes to the lines, `e` and `x` edit and delete |
+| a box | `enter` is done, `alt+enter` (or `ctrl+j`) a new line, `alt+a` amends, `alt+d` a draft |
+
+- A discard asks first. From "all changes" only staging is offered for part of a file: `a` goes to what is staged or
+  not, where the patch is against the side it is applied to.
+- A file that is not all UTF-8 goes whole, since its bytes did not survive being read as text.
+- The node gives no more context for what is committed, so `diff/widen.rs` takes it from each file as `show` has it.
+- Comments, the note and ticks are in `reviews.json` beside `tui.toml`, by node, root and branch. A comment follows its
+  lines by what they say, and is marked as moved.
+- An agent that is asking something is sent nothing, because the first line of the review would answer it.
+
 ## Asks and the node
 
 `pending.kind` says what answering means (`permission`, `question`, `plan`, `form`) and a form

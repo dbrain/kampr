@@ -8,6 +8,8 @@ const TAB: usize = 4;
 pub enum Fold {
     /// Every row is as wide as there is room for, and a long line takes several.
     Wrap,
+    /// The same, broken between words where there is a gap to break at.
+    Words,
     /// One row, beginning this many columns in.
     From(usize),
 }
@@ -16,7 +18,7 @@ pub enum Fold {
 pub fn flow(runs: &[Span<'_>], width: usize, fold: Fold) -> Vec<Vec<Span<'static>>> {
     let width = width.max(1);
     let (skip, wrap) = match fold {
-        Fold::Wrap => (0, true),
+        Fold::Wrap | Fold::Words => (0, true),
         Fold::From(at) => (at, false),
     };
     let mut rows = vec![Vec::new()];
@@ -37,8 +39,18 @@ pub fn flow(runs: &[Span<'_>], width: usize, fold: Fold) -> Vec<Vec<Span<'static
                 if !wrap {
                     return rows;
                 }
-                rows.push(Vec::new());
-                used = 0;
+                let begun = match fold {
+                    // A gap at the end of a row is what the break stands for.
+                    Fold::Words if c == ' ' => {
+                        rows.push(Vec::new());
+                        used = 0;
+                        continue;
+                    }
+                    Fold::Words => rows.last_mut().map(last_word).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                used = begun.iter().map(Span::width).sum();
+                rows.push(begun);
             }
             used += size;
             let row = rows.last_mut().expect("there is always a row");
@@ -49,6 +61,22 @@ pub fn flow(runs: &[Span<'_>], width: usize, fold: Fold) -> Vec<Vec<Span<'static
         }
     }
     rows
+}
+
+/// Takes what follows the last gap off a row that is full.
+fn last_word(row: &mut Vec<Span<'static>>) -> Vec<Span<'static>> {
+    let gap = row
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, s)| Some((i, s.content.rfind(' ')?)));
+    let Some((i, at)) = gap else { return Vec::new() };
+    let mut rest = row.split_off(i);
+    let whole = rest.remove(0);
+    let (kept, word) = whole.content.split_at(at + 1);
+    row.push(Span::styled(kept.to_owned(), whole.style));
+    rest.insert(0, Span::styled(word.to_owned(), whole.style));
+    rest
 }
 
 /// `runs` with `style` laid over the bytes in `ranges`, which are in order and do not overlap.
@@ -151,6 +179,9 @@ mod tests {
             ("abcdef", 4, Fold::From(3), &["def"]),
             ("a\tb", 8, Fold::Wrap, &["a   b"]),
             ("日本語", 4, Fold::Wrap, &["日本", "語"]),
+            ("one two three", 8, Fold::Words, &["one two ", "three"]),
+            ("one twos three", 7, Fold::Words, &["one ", "twos ", "three"]),
+            ("abcdefgh ij", 4, Fold::Words, &["abcd", "efgh", "ij"]),
             ("a\u{1b}[31mb\r", 9, Fold::Wrap, &["a[31mb"]),
             ("e\u{301}x", 1, Fold::Wrap, &["e\u{301}", "x"]),
         ];

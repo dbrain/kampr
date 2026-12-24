@@ -562,6 +562,26 @@ static SECTIONS: &[Section] = &[
                 "in a diff",
                 "s unified or side by side · n/p hunk · ]/[ file · z/Z fold · a staged or not · enter open the file · / find, then . and ,",
             ),
+            (
+                "",
+                "e more around each change, then whole files · W whitespace ignored · t read, until it changes",
+            ),
+            (
+                "in what has changed",
+                "B all the branch has committed, as one diff · s stage · u unstage · x discard, a heading for all under it · c commit · b branches · P push · p pull · F fetch · O pull request",
+            ),
+            (
+                "parts of a diff",
+                "S stage · U unstage · X discard the hunk, or the lines picked: v or a click picks one, v again or a drag picks more · h/l one side",
+            ),
+            (
+                "review",
+                "m a comment on the lines picked · M all of them: s sends them to the agent, a picks which, m a note on it all",
+            ),
+            (
+                "in a box",
+                "enter is done · alt+enter a new line · alt+a amend · alt+d draft · esc closes, and a commit's words are kept",
+            ),
             ("esc, q", "back a step, close"),
         ],
     },

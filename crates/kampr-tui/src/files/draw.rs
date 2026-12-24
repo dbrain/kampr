@@ -105,7 +105,7 @@ impl Files {
             let (width, room) = crate::popup::inside(body);
             let run = |line: &str| {
                 let run = [Span::styled(format!(" {line}"), Style::default().fg(t.text))];
-                crate::syntax::flow(&run, width, crate::syntax::Fold::Wrap)
+                crate::syntax::flow(&run, width, crate::syntax::Fold::Words)
             };
             let mut lines: Vec<Line> = report.text.lines().flat_map(run).map(Line::from).collect();
             report.top = report.top.min(lines.len().saturating_sub(room));
@@ -150,7 +150,11 @@ impl Files {
         let Some(place) = self.places.last() else { return };
         let path = self.path().unwrap_or_default();
         let what = match &place.ask {
-            Ask::Commit { sha, .. } => format!("commit {}", sha.chars().take(9).collect::<String>()),
+            Ask::Made { sha: Some(sha), .. } => format!("commit {}", sha.chars().take(9).collect::<String>()),
+            Ask::Made { .. } => match self.known().and_then(|repo| repo.base.as_deref()) {
+                Some(base) => format!("all since {base}"),
+                None => "all commits".into(),
+            },
             Ask::Changes { which, .. } => which.word().to_owned(),
             Ask::Repo(_) => "changes".into(),
             Ask::Review(_) => "review".into(),
@@ -269,23 +273,25 @@ impl Files {
                     crate::diff::Mode::Split => " · side by side",
                 };
                 spans.push(Span::styled(mode, ground.fg(t.dim)));
-                if let Ask::Changes { reading, .. } = ask {
-                    let context = match reading.context {
-                        None => "",
-                        Some(n) if n < 1000 => " · more around it",
-                        Some(_) => " · whole files",
-                    };
-                    spans.push(Span::styled(context, ground.fg(t.dim)));
+                if let Ask::Changes { reading, .. } | Ask::Made { reading, .. } = ask {
                     if reading.ignore_whitespace {
                         spans.push(Span::styled(" · whitespace ignored", ground.fg(t.accent)));
                     }
+                    let context = match reading.context {
+                        None => "",
+                        Some(n) if n < 1000 => " · wider",
+                        Some(_) => " · whole",
+                    };
+                    spans.push(Span::styled(context, ground.fg(t.dim)));
                 }
             }
             _ => {}
         }
         buf.set_line(area.x, area.y, &Line::from(spans), area.width);
         let writing = self.git.writing.map(|word| format!("{word}…"));
-        if let Some(said) = writing.or_else(|| self.transfers.last().map(|t| t.said())) {
+        let reading = self.places.last().is_some_and(|place| place.reading);
+        let moving = writing.or_else(|| self.transfers.last().map(|t| t.said()));
+        if let Some(said) = moving.or_else(|| reading.then(|| "reading…".to_owned())) {
             let said = format!(" {said} ");
             let width = (Span::raw(said.as_str()).width() as u16).min(area.width);
             let line = Line::styled(said, Style::default().bg(t.accent_soft).fg(t.accent));
@@ -455,6 +461,9 @@ impl Files {
                         }
                     }
                 }
+                if view.repo.base.is_some() {
+                    hints.push(hint("B", "whole branch", 'B'));
+                }
                 hints.extend([
                     hint("a", "all changes", 'a'),
                     self.review_hint(),
@@ -521,6 +530,7 @@ impl Files {
         if which.is_some() {
             hints.push(hint("c", "commit", 'c'));
         }
+        hints.push(self.review_hint());
         if matches!(ask, Ask::Changes { .. }) {
             hints.push(hint("a", "staged or not", 'a'));
         }
@@ -530,11 +540,10 @@ impl Files {
             hint("t", "read", 't'),
             hint("s", "side by side", 's'),
         ]);
-        if which.is_some() {
+        if self.takes("git.stage") {
             hints.extend([hint("e", "more around", 'e'), hint("W", "whitespace", 'W')]);
         }
         hints.extend([
-            self.review_hint(),
             hint("z/Z", "fold", 'z'),
             hint("w", "wrap", 'w'),
             open(),

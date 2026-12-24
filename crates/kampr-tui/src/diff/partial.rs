@@ -68,9 +68,9 @@ pub fn partial(patch: &str, parts: &[Part], holds: Holds) -> Option<String> {
     }
 }
 
-struct Range<'a> {
-    old: (i64, i64),
-    new: (i64, i64),
+pub(super) struct Range<'a> {
+    pub old: (i64, i64),
+    pub new: (i64, i64),
     context: &'a str,
 }
 
@@ -103,21 +103,21 @@ fn owe(owed: &mut (i64, i64), line: &str) {
 }
 
 #[derive(Clone, Copy)]
-struct Line<'a> {
-    at: usize,
-    sign: char,
+pub(super) struct Line<'a> {
+    pub at: usize,
+    pub sign: char,
     /// With its line end, so a carriage return in the file stays one.
-    text: &'a str,
+    pub text: &'a str,
     /// The file ends in this line, and not with a newline.
-    last: bool,
+    pub last: bool,
 }
 
-struct Hunk<'a> {
-    range: Range<'a>,
-    lines: Vec<Line<'a>>,
+pub(super) struct Hunk<'a> {
+    pub range: Range<'a>,
+    pub lines: Vec<Line<'a>>,
 }
 
-fn read(patch: &str) -> (Vec<&str>, Vec<Hunk<'_>>) {
+pub(super) fn read(patch: &str) -> (Vec<&str>, Vec<Hunk<'_>>) {
     let (mut heading, mut hunks) = (Vec::new(), Vec::<Hunk>::new());
     let mut owed = (0, 0);
     let mut at = 0;
@@ -195,7 +195,7 @@ fn narrowed<'a>(hunk: &Hunk<'a>, wanted: &BTreeSet<usize>, holds: Holds) -> Vec<
 }
 
 impl Hunk<'_> {
-    fn written(&self, lines: &[Line<'_>], holds: Holds, shift: &mut i64) -> String {
+    pub(super) fn written(&self, lines: &[Line<'_>], holds: Holds, shift: &mut i64) -> String {
         let count = |without: char| lines.iter().filter(|l| l.sign != without).count() as i64;
         let (old, new) = (count('+'), count('-'));
         // A side with nothing in it is written as the line before where it would be.
