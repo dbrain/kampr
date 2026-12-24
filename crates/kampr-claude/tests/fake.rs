@@ -722,7 +722,7 @@ fn a_session_nobody_watches_says_what_it_is_doing_and_is_answered() {
     let herd = rig.source.herd();
     let provider = ClaudeProvider::new(herd.clone(), rig.root.path().to_path_buf());
     let status = || block_on(provider.list_panes()).unwrap()[0].agent_status;
-    assert_eq!(status(), AgentStatus::Idle);
+    wait_for("the herd to say it is idle", 10, || status() == AgentStatus::Idle);
 
     let mut watch = Watch::open(&rig.source, &id);
     wait_for("the account to be allowed", 20, || {

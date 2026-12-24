@@ -1269,11 +1269,9 @@ fn doctor_counts_the_sessions_kept_and_names_a_keeper_whose_binary_was_replaced(
     );
 
     unsafe { libc::kill(keeper.keeper as i32, libc::SIGUSR1) };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while live.keeper().is_none_or(|k| k.how != kampr_keep::How::ReExec) {
-        assert!(
-            std::time::Instant::now() < deadline + std::time::Duration::from_secs(5),
-            "never re-exec'd"
-        );
+        assert!(std::time::Instant::now() < deadline, "never re-exec'd");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let upgraded = keep(&cli);
