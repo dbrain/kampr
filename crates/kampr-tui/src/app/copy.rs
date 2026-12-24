@@ -19,6 +19,31 @@ impl App {
         self.clipboard = Some(text.to_string());
     }
 
+    /// A program in a pane copied, on a machine whose clipboard is not the one at hand.
+    pub(super) fn program_copied(&mut self, copied: &kampr_client::Clipboard) {
+        if self.prefs.clipboard == Some(false) {
+            return;
+        }
+        let machine = {
+            let state = self.client.state();
+            let node = state
+                .herd
+                .pane(&copied.pane)
+                .and_then(|p| state.herd.node(&p.node_id));
+            node.map_or_else(|| "another machine".into(), |n| n.name.clone())
+        };
+        match &copied.text {
+            Some(text) => {
+                self.clip(text);
+                self.note(format!("copied from {machine}"));
+            }
+            None => {
+                let size = crate::files::wire::size(copied.bytes as u64);
+                self.note(format!("not copied from {machine} · {size} is too much to send"));
+            }
+        }
+    }
+
     /// Opens or closes the cursor with the mode, however the mode was left.
     pub(super) fn copy_follows(&mut self, before: Mode) {
         match (before == Mode::Copy, self.router.mode() == Mode::Copy) {

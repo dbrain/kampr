@@ -13,7 +13,7 @@ import dev.kampr.terminal.render.Placeholders
 import dev.kampr.terminal.render.Selection
 import dev.kampr.terminal.render.SurfaceRows
 import dev.kampr.terminal.render.detectTarget
-import dev.kampr.terminal.view.wordAt
+import dev.kampr.terminal.render.selectionsAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -110,7 +110,7 @@ class PlaceholderTextTest {
 
     @Test
     fun aDoubleClickOnAPictureSelectsOnlyThatCell() {
-        assertEquals(3 to 3, wordAt(rows, GridPoint(live, 3)))
-        assertEquals(0 to 1, wordAt(rows, GridPoint(live, 1)))
+        assertEquals(Selection(GridPoint(live, 3), GridPoint(live, 3)), selectionsAt(logical, GridPoint(live, 3), false).here)
+        assertEquals(Selection(GridPoint(live, 0), GridPoint(live, 1)), selectionsAt(logical, GridPoint(live, 1), false).here)
     }
 }

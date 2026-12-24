@@ -49,6 +49,7 @@ fun AppearanceScreen(
     modifier: Modifier = Modifier,
     search: SearchPrefs = SearchPrefs(),
     onSearch: (SearchPrefs) -> Unit = {},
+    copies: RemoteCopies? = null,
 ) {
     val tokens = Kampr.tokens
     BoxWithConstraints(modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -99,6 +100,7 @@ fun AppearanceScreen(
                 TerminalFontPicker(onTerminalFont, Modifier.width(grid))
                 CodeFontPicker(onCodeFont, Modifier.width(grid))
                 SearchSettings(search, onSearch, Modifier.width(grid))
+                copies?.let { ClipboardSettings(it, Modifier.width(grid)) }
                 AllThemes.chunked(columns).forEach { row ->
                     Row(Modifier.width(grid), horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                         for (spec in row) {

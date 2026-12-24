@@ -1756,3 +1756,29 @@ async fn an_armed_pane_hears_a_click_only_where_its_modes_ask_for_one() {
         assert_eq!(!inputs(&frames).is_empty(), heard, "modes {modes:?}: {frames:?}");
     }
 }
+
+/// `docker ps` in a window too narrow for it: the address runs over the edge of the grid.
+#[test]
+fn a_double_click_takes_what_is_under_it_and_each_click_after_takes_more() {
+    let rows = [
+        padded("$ curl 192.168", 14),
+        padded(".1.6:8080/up now", 16)[..14].to_vec(),
+    ];
+    let layout = one_pane(Rect::new(0, 0, 16, 4));
+    let mut mouse = Mouse::new();
+    let click = |mouse: &mut Mouse, x: u16, y: u16| {
+        mouse.hit(down(x + 1, y + 1), &layout, Role::Full);
+        mouse.hit(up(x + 1, y + 1), &layout, Role::Full);
+        mouse.take_word(&rows, 14);
+        mouse.copy(&rows, 14)
+    };
+    assert_eq!(click(&mut mouse, 9, 0), None, "one click selects nothing");
+    assert_eq!(click(&mut mouse, 9, 0).as_deref(), Some("192.168.1.6:8080/up"));
+    assert_eq!(
+        click(&mut mouse, 9, 0).as_deref(),
+        Some("curl 192.168.1.6:8080/up n")
+    );
+    assert_eq!(click(&mut mouse, 3, 0), None, "another cell starts again");
+    assert_eq!(click(&mut mouse, 3, 0).as_deref(), Some("curl"));
+    assert!(mouse.selection().is_some());
+}

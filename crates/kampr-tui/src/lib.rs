@@ -47,6 +47,7 @@ pub mod switcher;
 pub mod syntax;
 pub mod theme;
 pub mod theme_picker;
+pub mod token;
 
 use app::{App, Options};
 use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEvent, KeyEventKind};

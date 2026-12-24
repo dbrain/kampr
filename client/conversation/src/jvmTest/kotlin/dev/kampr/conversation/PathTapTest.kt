@@ -3,6 +3,7 @@ package dev.kampr.conversation
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
@@ -24,6 +25,7 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.LocalSay
 import dev.kampr.shared.ui.locate
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.Turn
@@ -49,7 +51,7 @@ internal fun aLink() = SemanticsMatcher("a link inside prose") { node ->
 class PathTapTest {
     private fun pressed(markdown: String, cwd: String?): Pair<List<FilesPlace>, List<String>> = pressed(listOf(Block.Md(markdown)), cwd, 0)
 
-    private fun pressed(blocks: List<Block>, cwd: String?, nth: Int): Pair<List<FilesPlace>, List<String>> {
+    private fun pressed(blocks: List<Block>, cwd: String?, nth: Int, board: HeldClipboard = HeldClipboard(), said: MutableList<String> = mutableListOf()): Pair<List<FilesPlace>, List<String>> {
         val places = mutableListOf<FilesPlace>()
         val uris = mutableListOf<String>()
         val browser = object : UriHandler {
@@ -64,6 +66,8 @@ class PathTapTest {
                     LocalPaneIo provides RecordingIo,
                     LocalUriHandler provides browser,
                     LocalOpenPlace provides { places += it },
+                    LocalClipboard provides board,
+                    LocalSay provides { said += it },
                 ) {
                     PathLinks(PANE, cwd) {
                         TurnView(Turn("a-1", "assistant", null, blocks), "", emptyList(), {}, Modifier.fillMaxWidth())
@@ -96,6 +100,23 @@ class PathTapTest {
         val (places, uris) = pressed("see https://kampr.dev/docs", "/home/u")
         assertEquals(emptyList(), places)
         assertEquals(listOf("https://kampr.dev/docs"), uris)
+    }
+
+    // A name in backticks, and an address or an id in a sentence, are there to be used somewhere else.
+    @Test
+    fun aNameAndAnAddressAreCopiedByATap() {
+        for ((markdown, want) in listOf(
+            "Run `cargo test -p kampr-node` again." to "cargo test -p kampr-node",
+            "The hub is on 192.168.1.6:7890, so" to "192.168.1.6:7890",
+            "see (550e8400-e29b-41d4-a716-446655440000)." to "550e8400-e29b-41d4-a716-446655440000",
+        )) {
+            val board = HeldClipboard()
+            val said = mutableListOf<String>()
+            val (places, uris) = pressed(listOf(Block.Md(markdown)), "/home/u", 0, board, said)
+            assertEquals(want, board.held)
+            assertEquals(listOf("Copied $want"), said)
+            assertEquals(emptyList<Any>(), places + uris)
+        }
     }
 
     private fun resolved(place: FilesPlace, node: FileNode): String? {

@@ -1630,6 +1630,16 @@ Through a hub, the `paste` is relayed with `typed` and `id`, and the peer's `pas
 clients **watching** that pane, as a `convo.find` answer does; `id` is how the asker tells its own
 from another client's. A relay failure (a peer that left) is still a pane `error` with no `id`.
 
+### `clipboard`
+```jsonc
+node -> client  { "t": "clipboard", "pane": "01J/w1:p1", "text": "the whole answer\n", "bytes": 17 }
+```
+
+A program in the pane copied something. It is sent to one client, the one last used on the pane of
+those watching it, and through a hub by the same rule at each hop. `text` is absent when `bytes` is
+over 1 MiB. There is no frame the other way: a program asking what is on a clipboard gets no answer.
+See [`docs/34`](./34-clipboard.md).
+
 ### `convo.facets`
 ```jsonc
 node -> client  { "t": "convo.facets", "pane": "01J/w1:p1", "facets": {

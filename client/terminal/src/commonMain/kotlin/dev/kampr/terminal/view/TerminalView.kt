@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -118,11 +119,12 @@ import dev.kampr.terminal.render.ModeSelector
 import dev.kampr.terminal.render.ResolvedStyles
 import dev.kampr.terminal.render.SelectedText
 import dev.kampr.terminal.render.Selection
+import dev.kampr.terminal.render.Steps
 import dev.kampr.terminal.render.SurfaceRows
 import dev.kampr.terminal.render.Target
 import dev.kampr.terminal.render.TargetKind
 import dev.kampr.terminal.render.TextCache
-import dev.kampr.terminal.render.detectTarget
+import dev.kampr.terminal.render.offersAt
 import dev.kampr.terminal.review.ReviewSurface
 import dev.kampr.terminal.review.historyEdgeLabel
 import dev.kampr.terminal.review.historyEdgeSpoken
@@ -895,7 +897,7 @@ fun TerminalView(
             }
         }
 
-        fun tapped(position: Offset) {
+        fun tapped(position: Offset, by: PointerType) {
             view.menuAt = null
             if (view.selection != null) {
                 view.selection = null
@@ -912,21 +914,20 @@ fun TerminalView(
             }
             val declared = pane.links.getOrNull(logical.linkAt(cell.row, cell.col))
             if (declared != null) {
-                view.aim(Target(declared, TargetKind.Link), logical.linkSpan(cell.row, cell.col), position)
+                val link = TerminalViewState.Aimed(Target(declared, TargetKind.Link), logical.linkSpan(cell.row, cell.col))
+                view.aim(Steps(listOf(link), 0), position)
                 return
             }
             val (line, offset) = logical.lineAt(cell.row, cell.col)
-            val found = detectTarget(line, offset, io.info(pane.id)?.cwd)
             // The route is gated on a device that may send input, and the whole argument for a
             // client-minted file id is that such a device can already `cat` the file. A device
-            // that may not type is offered the string instead of the bytes.
-            val offered = if (found?.kind == TargetKind.File && io.readOnly) {
-                found.copy(kind = TargetKind.Path)
-            } else {
-                found
-            }
-            view.aim(offered, offered?.let { logical.spanOf(cell.row, it.range) }, position)
-            if (found == null) {
+            // that may not type is offered the string instead of the bytes. A mouse has the double
+            // click for what only copies.
+            val offers = offersAt(line, offset, io.info(pane.id)?.cwd, opens = !io.readOnly, copies = by != PointerType.Mouse)
+            val aimed = offers?.let { Steps(it.all.map { target -> TerminalViewState.Aimed(target, logical.spanOf(cell.row, target.range)) }, it.at) }
+            view.aim(aimed, position)
+            // Text that can only be copied is an offer beside the tap, never instead of it.
+            if (offers == null || offers.here.kind == TargetKind.Text) {
                 clickedInto(cell)
                 session.openKeyboard()
             }
@@ -1001,7 +1002,7 @@ fun TerminalView(
         // to a local function equals the one before it, so the state never took the new one.
         val presetsNow by rememberUpdatedState(presets)
         val stageNow by rememberUpdatedState(stage)
-        val onTap by rememberUpdatedState { at: Offset -> tapped(at) }
+        val onTap by rememberUpdatedState { at: Offset, by: PointerType -> tapped(at, by) }
 
         Box(
             Modifier
@@ -1068,7 +1069,7 @@ fun TerminalView(
                         Modifier
                     } else {
                         Modifier.pointerInput(pane.id) {
-                            terminalGestures(session, { presetsNow }, { stageNow }, probe, rows, { toPane }) { onTap(it) }
+                            terminalGestures(session, { presetsNow }, { stageNow }, probe, logical, { toPane }) { at, by -> onTap(at, by) }
                         }
                     },
                 ),
@@ -1279,8 +1280,8 @@ fun TerminalView(
                 cellWidth = metrics.width,
                 cellHeight = metrics.height,
                 accent = tokens.color.accent,
-                onAnchor = { view.selection = selection.copy(anchor = probe.cellAt(it)) },
-                onHead = { view.selection = selection.copy(head = probe.cellAt(it)) },
+                view = view,
+                probe = probe,
                 onCopy = { copySelection() },
                 onPaste = pasteIntoPane,
                 onBlock = {
@@ -1346,6 +1347,8 @@ fun TerminalView(
                     onAct = act,
                     onDismiss = { view.aimOff() },
                     onCopy = copy,
+                    onStep = { view.aim(it, anchor) },
+                    steps = view.aimed,
                 )
             } else {
                 TargetStrip(
@@ -1353,6 +1356,8 @@ fun TerminalView(
                     onAct = act,
                     onDismiss = { view.aimOff() },
                     onCopy = copy,
+                    onStep = { view.aim(it, anchor) },
+                    steps = view.aimed,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(bottom = with(density) { (chromeBottom + session.indicatorHeight).toDp() }),

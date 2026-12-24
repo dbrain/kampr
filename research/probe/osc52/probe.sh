@@ -42,6 +42,9 @@ for _ in $(seq 60); do [ -S "$SOCK" ] && break; sleep 0.2; done
 [ -S "$SOCK" ] || { echo "no socket"; exit 1; }
 sleep 1
 
+# 0.9.x starts a named session with nothing in it.
+python3 research/probe/rpc.py workspace.create "{\"cwd\": \"$ROOT\"}" >/dev/null 2>&1
+sleep 1
 PANE=$(python3 research/probe/rpc.py pane.list '{}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][0]["pane_id"])')
 echo "pane: $PANE"
 

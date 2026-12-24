@@ -891,6 +891,15 @@ pub enum ServerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refused: Option<String>,
     },
+    /// A program in the pane copied something, sent to the device last used on the pane and to no
+    /// other. `text` is left out when `bytes` is more than the wire carries.
+    #[serde(rename = "clipboard")]
+    Clipboard {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        bytes: usize,
+    },
     /// How many more chunks of a `paste.open` the node will take.
     #[serde(rename = "paste.more")]
     PasteMore { rid: u64, n: u32 },

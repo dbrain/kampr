@@ -5,6 +5,7 @@ use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::{Params, Perform};
+use kampr_core::clipboard::Clip;
 use kampr_core::program::{self, Event};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +44,7 @@ pub(crate) struct Found {
     pub program: Vec<Event>,
     /// Every `OSC 7577` body, which only whoever holds the session's token can read (docs/25).
     pub resume: Vec<Vec<u8>>,
+    pub copied: Vec<Clip>,
 }
 
 /// A second `vte` parser over the same bytes, stopping right after each sequence the screen must
@@ -122,6 +124,7 @@ impl Perform for Scan {
                     }
                 }
             }
+            [b"52", selection, data] => self.found.copied.extend(Clip::from_osc52(selection, data)),
             [b"7501", b"?"] => self.ask(Ask::Program),
             [b"7501", report] => self.found.program.extend(program::parse(report)),
             [b"133", b"A", ..] => self.found.program.push(Event::Prompt),

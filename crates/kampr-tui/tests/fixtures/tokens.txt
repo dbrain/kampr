@@ -1,0 +1,82 @@
+# What a press takes, for both clients. A line of output after `> `, then one press per row:
+# the text whose first character is pressed (its first time on the line), what a press takes
+# (`-` before it when a tap should offer nothing), and the steps either side of it, narrowest first.
+
+> total 48
+total	total	total | total 48
+> -rw-r--r-- 1 danny staff  1024 Dec  3 10:11 main.rs
+main.rs	main.rs	main | main.rs | -rw-r--r-- 1 danny staff  1024 Dec  3 10:11 main.rs
+rs	main.rs
+> Cargo.toml  README.md  src  target  .gitignore
+README	README.md
+src	src
+.gitignore	.gitignore
+> On branch feature/tap-copy
+feature	feature/tap-copy	feature | feature/tap-copy | On branch feature/tap-copy
+tap	feature/tap-copy	tap | tap-copy | feature/tap-copy | On branch feature/tap-copy
+> * main                 f4463ea9 [origin/main: ahead 2] The git writes
+main	main
+f4463	f4463ea9
+origin	origin/main
+> commit 5dc640c1a2b3c4d5e6f708192a3b4c5d6e7f8091 (HEAD -> main, origin/main)
+5dc	5dc640c1a2b3c4d5e6f708192a3b4c5d6e7f8091
+main	main
+origin	origin/main
+>  M crates/kampr-tui/src/app/copy.rs
+kampr	crates/kampr-tui/src/app/copy.rs	kampr | kampr-tui | crates/kampr-tui/src/app/copy.rs | M crates/kampr-tui/src/app/copy.rs
+>     inet 192.168.1.6/24 brd 192.168.1.255 scope global dynamic eno1
+168	192.168.1.6/24	168 | 192.168.1.6 | 192.168.1.6/24 | inet 192.168.1.6/24 brd 192.168.1.255 scope global dynamic eno1
+eno1	eno1
+>     inet6 fe80::1a2b:3cff:fe4d:5e6f/64 scope link
+1a2b	fe80::1a2b:3cff:fe4d:5e6f/64
+>     link/ether 0a:1b:2c:3d:4e:5f brd ff:ff:ff:ff:ff:ff
+2c	0a:1b:2c:3d:4e:5f
+> tcp LISTEN 0 4096 [::1]:5432 [::]:*
+1	::1
+> 3f2a9c81b7de   ghcr.io/kampr/node:0.1.195   "/entrypoint.sh kampr"   Up 3 hours   0.0.0.0:7890->7890/tcp   kampr-node-1
+3f2	3f2a9c81b7de
+kampr	ghcr.io/kampr/node:0.1.195
+entry	/entrypoint.sh	entrypoint | entrypoint.sh | /entrypoint.sh | /entrypoint.sh kampr | 3f2a9c81b7de   ghcr.io/kampr/node:0.1.195   "/entrypoint.sh kampr"   Up 3 hours   0.0.0.0:7890->7890/tcp   kampr-node-1
+0.0	0.0.0.0:7890
+kampr-node	kampr-node-1
+> error[E0425]: cannot find value `clip` in this scope
+clip	clip
+find	-find
+E0425	E0425
+>   --> crates/kampr-tui/src/app/copy.rs:41:9
+copy	crates/kampr-tui/src/app/copy.rs:41:9	copy | copy.rs | crates/kampr-tui/src/app/copy.rs | crates/kampr-tui/src/app/copy.rs:41:9 | --> crates/kampr-tui/src/app/copy.rs:41:9
+> src/App.tsx(12,5): error TS2304: Cannot find name 'foo'.
+App	src/App.tsx
+foo	foo
+> src/app/[slug]/page.tsx
+slug	src/app/[slug]/page.tsx
+> danny@comingclean:~/dev/kampr$ git push origin main
+push	-push	push | git push origin main | danny@comingclean:~/dev/kampr$ git push origin main
+> ❯ cargo test -p kampr-node --lib
+--lib	--lib
+test	test	test | cargo test -p kampr-node --lib | ❯ cargo test -p kampr-node --lib
+> DATABASE_URL=postgres://u:p@db.internal:5432/app
+db	postgres://u:p@db.internal:5432/app
+> KAMPR_TOKEN=abc123 --port=8080
+abc	abc123	abc123 | KAMPR_TOKEN=abc123 | KAMPR_TOKEN=abc123 --port=8080
+KAMPR	KAMPR_TOKEN
+8080	8080
+> see https://example.com/a/b?q=1&r=2#frag, or http://localhost:5173.
+q=	https://example.com/a/b?q=1&r=2#frag
+localhost	http://localhost:5173
+> (https://en.wikipedia.org/wiki/Rust)
+Rust	https://en.wikipedia.org/wiki/Rust
+> request 550e8400-e29b-41d4-a716-446655440000 failed.
+e29b	550e8400-e29b-41d4-a716-446655440000
+failed	failed
+> The quick brown fox jumps, and it doesn't stop.
+brown	-brown
+jumps	-jumps
+> git commit -m "Where a copy goes"
+copy	-copy	copy | Where a copy goes | git commit -m "Where a copy goes"
+> │ config.toml   │ 12 KB │
+config	config.toml	config | config.toml
+12	-12	12 | 12 KB
+> café.txt naïve-file.md
+caf	café.txt
+naïve	naïve-file.md

@@ -310,6 +310,7 @@ class AppState(
     val reading = ReadingWidth(prefs)
 
     val diffs = DiffLayout(prefs)
+    val copies = RemoteCopies(prefs)
 
     val reviews = Reviews(prefs)
 
@@ -1144,6 +1145,14 @@ class AppState(
         // A claim is believed when the node answers it and not before — see `MatchHolds`.
         scope.launch { store.acks.collect(matches::acked) }
         scope.launch { store.holdsLost.collect(matches::lost) }
+        scope.launch {
+            store.copied.collect {
+                val herd = store.herd.value
+                val node = herd.panes.firstOrNull { p -> p.id == it.pane }?.nodeId
+                val machine = herd.nodes.firstOrNull { n -> n.id == node }?.name ?: "Another machine"
+                copies.arrived(machine, it.text, it.bytes, store.looking.value.shown)
+            }
+        }
         scope.launch { store.looking.collect { if (!it.shown) matches.hidden() } }
         scope.launch { store.prefs.collect { adoptRememberedView() } }
         scope.launch {

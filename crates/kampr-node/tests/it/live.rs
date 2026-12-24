@@ -4149,6 +4149,76 @@ fn stamp_of(body: &str, uuid: &str) -> String {
         .to_string()
 }
 
+/// herdr keeps a pane's `OSC 52` for its own client (#730), so Claude's `/copy` is read out of the
+/// file it names in its transcript (#731).
+#[tokio::test(flavor = "multi_thread")]
+async fn claudes_copy_in_a_herdr_pane_reaches_the_device_looking_at_it() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join(".claude/projects/-tmp");
+    std::fs::create_dir_all(&project).unwrap();
+    let transcript = project.join("9f1c0b2e-0000-4000-8000-000000000052.jsonl");
+    let home_path = home.path().display().to_string();
+    let h = harness!("copy", |c: &mut Config| c.journals.home = home_path);
+    let token = h.token(Role::Full).await;
+    let mut socket = h.connect(&token).await;
+    let pane = h.pane_id();
+    let local = pane.split_once('/').unwrap().1.to_string();
+    become_harness(&h._session, &local, home.path(), "claude").await;
+    herdr_has_scraped(&h._session, &local).await;
+    h._session
+        .call(
+            "pane.report_agent",
+            json!({ "pane_id": local, "agent": "claude", "source": "kampr-test", "state": "idle" }),
+        )
+        .await;
+    let (body, _) = claude_transcript("/tmp", 2);
+    std::fs::write(&transcript, &body).unwrap();
+    assert!(
+        h.claims_a_conversation(&pane).await,
+        "the pane never claimed a conversation"
+    );
+    send(
+        &mut socket,
+        json!({ "t": "watch", "pane": pane, "scrollback": false }),
+    )
+    .await;
+
+    let left = home.path().join("response.md");
+    std::fs::write(&left, "the whole answer\n").unwrap();
+    let said = [
+        "<command-name>/copy</command-name>".to_string(),
+        format!(
+            "<local-command-stdout>Sent to your terminal's clipboard (17 characters, 1 lines)\nIf paste fails, use {}</local-command-stdout>",
+            left.display()
+        ),
+    ];
+    // Until the node follows the transcript, a copy is one made before anybody looked.
+    for _ in 0..15 {
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        for content in &said {
+            let record = json!({ "type": "user", "message": { "role": "user", "content": content } });
+            std::io::Write::write_all(&mut log, format!("{record}\n").as_bytes()).unwrap();
+        }
+        let wait = tokio::time::Instant::now() + Duration::from_secs(2);
+        while let Some(left) = wait.checked_duration_since(tokio::time::Instant::now()) {
+            let Some(frame) = recv(&mut socket, left).await else {
+                break;
+            };
+            if frame["t"] == "clipboard" {
+                assert_eq!(
+                    frame,
+                    json!({ "t": "clipboard", "pane": pane, "text": "the whole answer\n", "bytes": 17 })
+                );
+                return;
+            }
+        }
+    }
+    panic!("the copy never arrived");
+}
+
 /// The conversation path end to end: a real node, a real WebSocket, and the bytes checked against
 /// what `client/shared/.../Codec.kt` reads — `pane` / `cursor` / `more` / `turns`, each turn
 /// `id` / `role` / `at` / `blocks`, each block tagged `b`.

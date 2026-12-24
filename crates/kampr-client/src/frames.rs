@@ -333,6 +333,15 @@ pub struct Pasted {
     pub refused: Option<String>,
 }
 
+/// What a program in a pane copied. `text` is absent when it was more than the wire carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Clipboard {
+    pub pane: String,
+    pub text: Option<String>,
+    pub bytes: usize,
+}
+
 /// The commands this node remembers: the last few run, and the ones somebody kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -457,6 +466,8 @@ pub enum Event {
     },
     /// Where a file handed over with an `id` landed, or why it did not.
     Pasted(Pasted),
+    /// A program copied, and this is the device last used on its pane.
+    Copied(Clipboard),
     /// The node's fleet book moved; it is on the state.
     Book,
     /// The agent approvals moved; they are on the state.

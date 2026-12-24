@@ -23,6 +23,7 @@ import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.touchable
+import dev.kampr.terminal.render.Steps
 import dev.kampr.terminal.render.Target
 import dev.kampr.terminal.render.TargetKind
 
@@ -47,6 +48,8 @@ fun TargetStrip(
     onDismiss: () -> Unit,
     modifier: Modifier,
     onCopy: (() -> Unit)? = null,
+    steps: Steps<TerminalViewState.Aimed>? = null,
+    onStep: (Steps<TerminalViewState.Aimed>) -> Unit = {},
 ) {
     Row(
         modifier
@@ -57,6 +60,7 @@ fun TargetStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Words(target, onDismiss, Modifier.weight(1f))
+        StepButtons(steps, onStep)
         onCopy?.let { QuietButton("Copy", "Copy ${target.text}", it) }
         ActButton(target, onAct)
     }
@@ -73,6 +77,8 @@ internal fun TargetCard(
     onAct: () -> Unit,
     onDismiss: () -> Unit,
     onCopy: (() -> Unit)? = null,
+    steps: Steps<TerminalViewState.Aimed>? = null,
+    onStep: (Steps<TerminalViewState.Aimed>) -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.md)
@@ -90,6 +96,7 @@ internal fun TargetCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActButton(target, onAct)
             onCopy?.let { QuietButton("Copy", "Copy ${target.text}", it) }
+            StepButtons(steps, onStep)
             QuietButton("Dismiss", "Dismiss ${kind(target)} ${target.text}", onDismiss)
         }
     }
@@ -122,6 +129,13 @@ private fun Words(target: Target, onDismiss: (() -> Unit)?, modifier: Modifier) 
             KText(target.text, tokens.type.caption, tokens.color.text, maxLines = WRAPPED_LINES)
         }
     }
+}
+
+// A press is a guess at what was meant; these are the other guesses, without a drag.
+@Composable
+private fun StepButtons(steps: Steps<TerminalViewState.Aimed>?, onStep: (Steps<TerminalViewState.Aimed>) -> Unit) {
+    steps?.narrower?.let { QuietButton("−", "Less: ${it.here.target.text}") { onStep(it) } }
+    steps?.wider?.let { QuietButton("+", "More: ${it.here.target.text}") { onStep(it) } }
 }
 
 // Everything beside the act: it never opens anything, so it is the surface colour rather than the
@@ -164,6 +178,7 @@ private fun kind(target: Target): String = when (target.kind) {
     TargetKind.Url -> "Detected address"
     TargetKind.Path -> "File path"
     TargetKind.File -> "File on this machine"
+    TargetKind.Text -> "Text"
 }
 
 private fun word(kind: TargetKind): String = when (kind) {
@@ -171,6 +186,7 @@ private fun word(kind: TargetKind): String = when (kind) {
     TargetKind.Url -> "detected"
     TargetKind.Path -> "path"
     TargetKind.File -> "file"
+    TargetKind.Text -> "text"
 }
 
 private fun spoken(target: Target): String = "${kind(target)}: ${target.text}"

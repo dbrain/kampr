@@ -2,6 +2,7 @@ package dev.kampr.shared.platform
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 
 sealed interface Clipping {
     data class Words(val text: String) : Clipping
@@ -24,6 +25,12 @@ expect suspend fun readClipboard(): Clipping?
 // A local rather than a direct call, because no test can rely on a system clipboard: the desktop's
 // is AWT's and absent on a headless runner, and the browser's is behind a permission prompt.
 val LocalClipboardRead = staticCompositionLocalOf<suspend () -> Clipping?> { { readClipboard() } }
+
+// False is a browser that would not take it: no gesture behind it, or a page not served securely.
+expect suspend fun writeClipboard(clipboard: Clipboard, text: String): Boolean
+
+// A local for the same reason as the read: a test has to be able to refuse.
+val LocalClipboardWrite = staticCompositionLocalOf<suspend (Clipboard, String) -> Boolean> { ::writeClipboard }
 
 // `Clipboard.setClipEntry` takes only a platform-native entry, and a string is one on none of them.
 expect fun plainTextClip(text: String): ClipEntry

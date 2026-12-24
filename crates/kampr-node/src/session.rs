@@ -334,6 +334,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
+        looking: HashMap::new(),
         lines: HashMap::new(),
         origin: ulid::Ulid::generate().to_string(),
         unreadable: 0,
@@ -357,6 +358,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     approvals_rx.borrow_and_update();
 
     let mut lost = crate::lost::LostFeed::subscribe(&node);
+    let mut copied = crate::clipboard::CopiedFeed::subscribe(&node);
     let mut links = node.subscribe_herd();
     links.borrow_and_update();
     let mut changes = node.auth.device_changes();
@@ -420,6 +422,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                 session.publish_approvals();
             }
             lost = lost.recv() => session.lost(&lost),
+            (pane, clip) = copied.recv() => session.copied(pane, &clip),
             changed = links.changed() => {
                 if changed.is_err() {
                     break;
@@ -713,6 +716,8 @@ struct Session {
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
     /// them. Dropped with the session, which is what aborts the task.
     boot_holds: HashMap<String, BootHoldEntry>,
+    /// The panes this socket watches, which is what puts it in line for what they copy.
+    looking: HashMap<String, crate::clipboard::Looking>,
     /// What this socket has typed into each conversation pane since its last carriage return.
     lines: HashMap<(String, Option<String>), kampr_core::conversation::composer::Line>,
     /// Names this socket's typing to a peer, when a pane it relays keeps a line per typist.
@@ -969,6 +974,38 @@ impl Session {
         true
     }
 
+    fn looks(&mut self, msg: &ClientMsg) {
+        match msg {
+            // An agent has no clipboard, and must not stand between a copy and the person who has one.
+            _ if self.device.role == Role::Agent => {}
+            ClientMsg::Watch { pane, .. } => {
+                let looking = crate::clipboard::Looking::at(&self.node, pane, &self.origin);
+                self.looking.insert(pane.clone(), looking);
+            }
+            ClientMsg::Unwatch { pane } => {
+                self.looking.remove(pane);
+            }
+            ClientMsg::Input { pane, .. }
+            | ClientMsg::Paste { pane, .. }
+            | ClientMsg::PasteOpen { pane, .. }
+            | ClientMsg::Answer { pane, .. }
+            | ClientMsg::AnswerSubmit { pane, .. }
+            | ClientMsg::ConvoSay { pane, .. }
+            | ClientMsg::ConvoAct { pane, .. } => self.node.clipboards.used(pane, &self.origin),
+            _ => {}
+        }
+    }
+
+    fn copied(&self, pane: String, clip: &kampr_core::clipboard::Clip) {
+        if self.node.clipboards.takes(&pane, &self.origin) {
+            self.wire.send(&ServerMsg::Clipboard {
+                pane,
+                text: clip.text.clone(),
+                bytes: clip.bytes,
+            });
+        }
+    }
+
     async fn run_msg(&mut self, msg: ClientMsg) {
         if self.device.role == Role::Agent
             && let Some(frame) = self.agent_frame_write(&msg)
@@ -977,6 +1014,7 @@ impl Session {
             self.refused_frame(frame.verb, &frame.pane, refusal);
             return;
         }
+        self.looks(&msg);
         match msg {
             ClientMsg::Watch {
                 pane,
@@ -1402,6 +1440,8 @@ impl Session {
                 upstream: upstream.to_string(),
                 conversation,
                 reflow,
+                clipboards: self.node.clipboards.clone(),
+                session: self.origin.clone(),
             },
         ))];
         self.panes.insert(

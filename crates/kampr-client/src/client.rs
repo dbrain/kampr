@@ -1,6 +1,7 @@
 use crate::dial::{self, Socket};
 use crate::frames::{
-    ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending, Role,
+    ClaudeHooks, Clipboard, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending,
+    Role,
 };
 use crate::herd::Herd;
 use crate::pane::PaneState;
@@ -605,6 +606,11 @@ impl Inner {
                         self.pastes.lock().expect("the pastes lock").answered(id);
                     }
                     self.emit(Event::Pasted(pasted));
+                }
+            }
+            "clipboard" => {
+                if let Ok(copied) = serde_json::from_value::<Clipboard>(message) {
+                    self.emit(Event::Copied(copied));
                 }
             }
             "paste.more" | "paste.stop" => {

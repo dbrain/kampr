@@ -3,6 +3,7 @@ package dev.kampr.conversation
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import dev.kampr.conversation.md.markUrls
+import dev.kampr.conversation.md.textToCopy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -45,9 +46,9 @@ class LinkifyTest {
     }
 
     @Test
-    fun aUrlInsideACodeSpanIsTextTheReaderWasShownAndNotALink() {
+    fun aUrlInsideACodeSpanIsTextToCopyAndNotAPlaceToGo() {
         val text = inlineText("run `curl https://example.com/a` first", styles)
-        assertEquals(emptyList(), linkUrls(text))
+        assertEquals(listOf<String?>("curl https://example.com/a"), linkUrls(text).map(::textToCopy))
         assertEquals("run curl https://example.com/a first", text.text)
     }
 

@@ -13,7 +13,7 @@ struct Kept {
     dir: SessionDir,
     child: u32,
     /// Moves when the herd has something to look at again.
-    told: watch::Sender<u64>,
+    told: Told,
     _keepers: kampr_testkit::Keepers,
     _root: tempfile::TempDir,
 }
@@ -27,7 +27,10 @@ impl Kept {
         Self {
             child: dir.keeper().unwrap().child,
             dir,
-            told: watch::channel(0).0,
+            told: Told {
+                topology: watch::channel(0).0,
+                copied: broadcast::channel(1).0,
+            },
             _keepers: keepers,
             _root: root,
         }
@@ -95,7 +98,7 @@ fn ends_once_unlisted(kept: &Kept, listed: &AtomicBool, typed: bool) {
         !typed,
         "let go of while it may have been coming back"
     );
-    let mut told = kept.told.subscribe();
+    let mut told = kept.told.topology.subscribe();
     told.mark_unchanged();
     listed.store(false, Ordering::SeqCst);
     until("the terminal to hang up", || kept.hung_up());
@@ -255,7 +258,7 @@ fn a_keeper_unlisted_between_two_looks_is_let_go_of() {
         kept.kill_keeper();
         std::thread::sleep(WORKING + PATIENCE);
         assert!(kept.hung_up());
-        let mut told = kept.told.subscribe();
+        let mut told = kept.told.topology.subscribe();
         told.mark_unchanged();
         armed.store(true, Ordering::SeqCst);
         let end = Instant::now() + SOON;

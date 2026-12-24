@@ -838,6 +838,7 @@ impl App {
                 }
             }
             Event::Pasted(answer) => self.picture_answered(answer),
+            Event::Copied(copied) => self.program_copied(copied),
             Event::Grid {
                 pane,
                 update: PaneUpdate::Reset { .. },

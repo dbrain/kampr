@@ -7,12 +7,14 @@
 use crate::app::{Layout, Placed};
 use crate::mosaic::{Axis, Divider};
 use crate::render::grid;
+use crate::token;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use kampr_client::Role;
 use kampr_core::{MouseTracking, PaneModes};
 use kampr_term::Cell;
 use ratatui::layout::Rect;
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 /// The right half of a double-width glyph (#210). Hit testing and selection ends resolve to the
 /// lead or they are a glyph out.
@@ -177,6 +179,21 @@ pub struct Mouse {
     at: Option<(String, u16, u16)>,
     reported: Option<(u16, u16)>,
     grip: Option<Grip>,
+    /// The last press on a pane's surface, and how many have landed there in a row.
+    clicks: Option<Clicks>,
+    /// A double click waiting for the surface it was made on, to say what is under it.
+    word: Option<Clicks>,
+}
+
+/// Presses closer together than this on one cell are one gesture.
+const AGAIN: Duration = Duration::from_millis(400);
+
+#[derive(Debug, Clone)]
+struct Clicks {
+    pane: String,
+    cell: (u16, u16),
+    count: usize,
+    last: Instant,
 }
 
 impl Mouse {
@@ -322,6 +339,9 @@ impl Mouse {
             let Some(cell) = surface_cell(placed, at) else {
                 return focus(arriving, pane);
             };
+            if self.again(&pane, cell) {
+                return focus(arriving, pane);
+            }
             self.at = Some((pane.clone(), cell.0, cell.1));
             self.drag = Some(Selection {
                 pane: pane.clone(),
@@ -356,6 +376,55 @@ impl Mouse {
             true => Click::OpenHerd,
             false => Click::None,
         }
+    }
+
+    /// Counts a press, and holds a second or later one on the same cell for [`Self::take_word`].
+    fn again(&mut self, pane: &str, cell: (u16, u16)) -> bool {
+        let now = Instant::now();
+        let before = self
+            .clicks
+            .take()
+            .filter(|c| c.pane == pane && c.cell == cell && now - c.last < AGAIN);
+        let clicks = Clicks {
+            pane: pane.to_string(),
+            cell,
+            count: before.map_or(1, |c| c.count + 1),
+            last: now,
+        };
+        self.word = (clicks.count > 1).then(|| clicks.clone());
+        self.clicks = Some(clicks);
+        self.word.is_some()
+    }
+
+    /// Selects what a double click landed on, and one step wider for each click after it. The
+    /// selection is then a finished drag's: [`Self::copy`] takes its text.
+    pub fn take_word<R: AsRef<[Cell]>>(&mut self, rows: &[R], cols: u16) {
+        let Some(clicks) = self.word.take() else { return };
+        let (col, row) = (lead(rows, clicks.cell.1, clicks.cell.0), clicks.cell.1);
+        let (line, cells) = line_through(rows, cols, row);
+        let Some(tokens) = cells
+            .iter()
+            .position(|cell| *cell == (col, row))
+            .and_then(|offset| token::at(&line, offset))
+        else {
+            return;
+        };
+        let step = &tokens.steps[(tokens.best + clicks.count - 2).min(tokens.steps.len() - 1)];
+        let (from, mut to) = (cells[step.start], cells[step.end - 1]);
+        let row = rows.get(to.1 as usize).map(AsRef::as_ref);
+        if row
+            .and_then(|r| r.get(to.0 as usize + 1))
+            .is_some_and(|c| c.ch == TAIL)
+        {
+            to.0 += 1;
+        }
+        self.copied = false;
+        self.done = Some(Selection {
+            pane: clicks.pane,
+            from,
+            to,
+            block: false,
+        });
     }
 
     fn extend(&mut self, at: (u16, u16), layout: &Layout, role: Role) -> Click {
@@ -555,6 +624,7 @@ impl Mouse {
     pub fn wants(&self, pane: &str) -> bool {
         (!self.copied && self.done.as_ref().is_some_and(|s| s.pane == pane))
             || self.at.as_ref().is_some_and(|(held, _, _)| held == pane)
+            || self.word.as_ref().is_some_and(|word| word.pane == pane)
     }
 
     /// The text of whatever is selected right now, without taking it — what `prefix [ y` copies.
@@ -836,36 +906,32 @@ fn wrapped<R: AsRef<[Cell]>>(rows: &[R], y: u16, cols: u16) -> bool {
         })
 }
 
-fn width<R: AsRef<[Cell]>>(rows: &[R], y: u16, until: usize) -> usize {
-    rows.get(y as usize)
-        .map(|row| {
-            row.as_ref()
-                .iter()
-                .take(until)
-                .filter(|c| c.ch != TAIL)
-                .map(|c| grid::text(c, &mut [0u8; 4]).chars().count())
-                .sum()
-        })
-        .unwrap_or(0)
-}
-
-fn detected<R: AsRef<[Cell]>>(rows: &[R], cols: u16, col: u16, row: u16) -> Option<String> {
+/// The logical line through a row, a character at a time, and the cell each one is drawn in.
+fn line_through<R: AsRef<[Cell]>>(rows: &[R], cols: u16, row: u16) -> (Vec<char>, Vec<(u16, u16)>) {
     let mut start = row;
     while start > 0 && wrapped(rows, start - 1, cols) {
         start -= 1;
     }
-    let mut end = row;
-    while wrapped(rows, end, cols) && (end as usize) + 1 < rows.len() {
-        end += 1;
+    let mut line = Vec::new();
+    let mut cells = Vec::new();
+    for y in start.. {
+        let Some(row) = rows.get(y as usize) else { break };
+        for (x, cell) in row.as_ref().iter().enumerate().filter(|(_, c)| c.ch != TAIL) {
+            for c in grid::text(cell, &mut [0u8; 4]).chars() {
+                line.push(c);
+                cells.push((x as u16, y));
+            }
+        }
+        if !wrapped(rows, y, cols) {
+            break;
+        }
     }
-    let line: Vec<char> = grid::logical(rows, (0, start), (cols.saturating_sub(1), end), cols)
-        .chars()
-        .collect();
-    let mut offset = 0;
-    for y in start..row {
-        offset += width(rows, y, usize::MAX);
-    }
-    offset += width(rows, row, col as usize);
+    (line, cells)
+}
+
+fn detected<R: AsRef<[Cell]>>(rows: &[R], cols: u16, col: u16, row: u16) -> Option<String> {
+    let (line, cells) = line_through(rows, cols, row);
+    let offset = cells.iter().position(|cell| *cell == (col, row))?;
     url_at(&line, offset)
 }
 

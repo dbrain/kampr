@@ -150,6 +150,11 @@ server claude.hooks .scope: string
 server claude.hooks .state: string
 server claude.hooks .t: string
 server claude.hooks : object
+server clipboard .bytes: integer
+server clipboard .pane: string
+server clipboard .t: string
+server clipboard .text: string
+server clipboard : object
 server convo .cursor: string
 server convo .fresh: bool
 server convo .more: bool

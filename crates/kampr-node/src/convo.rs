@@ -22,7 +22,7 @@ use wake::{Dirs, Paced, Tail};
 
 mod hooked;
 mod shells;
-mod wake;
+pub(crate) mod wake;
 
 /// Turns in a page, as a floor rather than a ceiling. A client pages backwards from the cursor
 /// with `convo.load { before }`, and a page runs back past this to the question that opens the

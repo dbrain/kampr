@@ -105,6 +105,9 @@ class KamprStore {
     private val _holdsLost = MutableSharedFlow<String>(extraBufferCapacity = ACK_BACKLOG)
     val holdsLost: SharedFlow<String> = _holdsLost.asSharedFlow()
 
+    private val _copied = MutableSharedFlow<ServerMsg.Copied>(extraBufferCapacity = ACK_BACKLOG)
+    val copied: SharedFlow<ServerMsg.Copied> = _copied.asSharedFlow()
+
     private val _looking = MutableStateFlow(Looking())
     val looking: StateFlow<Looking> = _looking.asStateFlow()
 
@@ -448,6 +451,8 @@ class KamprStore {
             }
 
             is ServerMsg.HoldLost -> _holdsLost.tryEmit(msg.pane)
+
+            is ServerMsg.Copied -> _copied.tryEmit(msg)
 
             is ServerMsg.DockerDetail, is ServerMsg.DockerError -> _docker.tryEmit(msg)
 

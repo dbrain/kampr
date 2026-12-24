@@ -12,7 +12,7 @@ mod repo;
 mod review;
 mod text;
 mod transfer;
-mod wire;
+pub(crate) mod wire;
 mod zip;
 
 use crate::diff::{self, Did, DiffView, Mode};

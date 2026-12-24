@@ -639,6 +639,11 @@ fn server() -> Vec<ServerMsg> {
             text: Some("/p ".into()),
             refused: Some("r".into()),
         },
+        ServerMsg::Clipboard {
+            pane: pane(),
+            text: Some("t".into()),
+            bytes: 1,
+        },
         ServerMsg::PasteMore { rid: 1, n: 1 },
         ServerMsg::PasteStop { rid: 1 },
         ServerMsg::Pong { n: 1 },

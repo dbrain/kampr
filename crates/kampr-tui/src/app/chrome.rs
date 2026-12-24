@@ -627,6 +627,7 @@ impl App {
                     .map(Vec::as_slice)
                     .chain(held.rows().iter().map(Vec::as_slice))
                     .collect();
+                self.mouse.take_word(&surface, need.cols);
                 (
                     self.mouse.copy(&surface, need.cols),
                     self.mouse.link(&surface, held.links(), need.cols),

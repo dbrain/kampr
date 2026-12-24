@@ -1,8 +1,10 @@
 use crate::alarm::Alarm;
 use crate::procs;
+use crate::provider::PREFIX;
 use crate::replay::{self, Origin};
 use crate::resume::{Intake, Resume};
 use crate::screen::{Feed, Screen};
+use kampr_core::clipboard::Clip;
 use kampr_core::program::{ProgramRecords, ProgramState};
 use kampr_core::provider::{AgentStatus, PaneEvent};
 use kampr_core::push::{PaneChanges, Pulse};
@@ -42,6 +44,13 @@ const READ: &str = "read";
 /// the program redrawing for the new size; neither is the program working.
 const ECHO: Duration = Duration::from_millis(300);
 
+/// What every session of a provider tells it: that the herd moved, and what a program copied.
+#[derive(Clone)]
+pub(crate) struct Told {
+    pub topology: watch::Sender<u64>,
+    pub copied: broadcast::Sender<(String, Arc<Clip>)>,
+}
+
 pub(crate) struct Live {
     pub dir: SessionDir,
     /// Where this session's pictures are kept (docs/32), outside the RAM its directory may be.
@@ -51,7 +60,7 @@ pub(crate) struct Live {
     events: broadcast::Sender<PaneEvent>,
     master: Mutex<Option<OwnedFd>>,
     activity: Mutex<Activity>,
-    topology: watch::Sender<u64>,
+    told: Told,
     pulses: Pulses,
     alarm: Alarm,
     jobs: AtomicU64,
@@ -146,7 +155,7 @@ impl Live {
     pub fn start(
         dir: SessionDir,
         pictures: PathBuf,
-        topology: watch::Sender<u64>,
+        told: Told,
         resume: Option<Resume>,
         token: Option<kampr_core::resume::Token>,
         closing: Arc<AtomicBool>,
@@ -154,7 +163,7 @@ impl Live {
         Self::start_watching(
             dir,
             pictures,
-            topology,
+            told,
             resume,
             token,
             closing,
@@ -165,7 +174,7 @@ impl Live {
     fn start_watching(
         dir: SessionDir,
         pictures: PathBuf,
-        topology: watch::Sender<u64>,
+        told: Told,
         resume: Option<Resume>,
         token: Option<kampr_core::resume::Token>,
         closing: Arc<AtomicBool>,
@@ -197,7 +206,7 @@ impl Live {
                 typed_at_report,
                 ..Activity::default()
             }),
-            topology,
+            told,
             pulses: Pulses::default(),
             alarm: Alarm::new().expect("an alarm"),
             jobs: AtomicU64::new(0),
@@ -465,7 +474,7 @@ impl Live {
     }
 
     fn bump(&self) {
-        self.topology.send_modify(|n| *n += 1);
+        self.told.topology.send_modify(|n| *n += 1);
     }
 
     /// What the herd was last told the job is, so that [`Live::follow_job`] corrects the herd
@@ -901,6 +910,12 @@ impl Live {
             activity.settle = Some(now + WORKING);
         }
         self.resumed(at, &fed, false);
+        for clip in &fed.copied {
+            let _ = self
+                .told
+                .copied
+                .send((format!("{PREFIX}{}", self.dir.id()), Arc::new(clip.clone())));
+        }
         self.spend(at, &fed);
         let replies = self.ours(at, &fed);
         if !replies.is_empty()

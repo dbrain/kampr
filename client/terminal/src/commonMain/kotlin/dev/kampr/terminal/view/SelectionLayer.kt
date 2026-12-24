@@ -1,20 +1,24 @@
 package dev.kampr.terminal.view
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
@@ -28,16 +32,17 @@ import dev.kampr.terminal.render.Selection
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val HANDLE = 22.dp
-private val DOT = 10.dp
+// A fingertip's worth, all of it outside the selection: the text being chosen stays in view beside
+// the finger that is choosing it.
+private val HANDLE = 44.dp
+private val DOT = 12.dp
 
 private const val MARGIN = 4f
 
 // Placed at a cell's own pixel, and then held inside the box it is drawn in. A selection near the
 // right-hand edge puts its start column most of a screen across, and the pill is as wide as three
 // buttons: unclamped it hung 182 dp of itself past a 411 dp phone, so the one affordance a long
-// press exists to offer was off the screen exactly where a right thumb lands. The handles are held
-// by the same arithmetic — one that cannot be touched cannot be dragged.
+// press exists to offer was off the screen exactly where a right thumb lands.
 //
 // The box runs under the header and the key row, so a caller that knows where the visible band is
 // hands it over, and a placement with no room below it goes to `above` instead: a long press on
@@ -71,8 +76,8 @@ fun SelectionLayer(
     cellWidth: Float,
     cellHeight: Float,
     accent: Color,
-    onAnchor: (Offset) -> Unit,
-    onHead: (Offset) -> Unit,
+    view: TerminalViewState,
+    probe: GridProbe,
     onCopy: () -> Unit,
     onPaste: (() -> Unit)?,
     onBlock: () -> Unit,
@@ -88,10 +93,8 @@ fun SelectionLayer(
     val endX = originX + (end.col + 1) * cellWidth
     val endY = originY + (end.row + 1) * cellHeight
 
-    // The handles flank the selection: the dot's near edge is on the cell's edge, so the glyphs
-    // they mark stay readable. The box around the dot is the drag target and keeps its 22 dp.
-    Handle(startX - 5f, startY + cellHeight / 2f, accent, tokens.color.onAccent, "Selection start handle", onAnchor)
-    Handle(endX + 5f, endY - cellHeight / 2f, accent, tokens.color.onAccent, "Selection end handle", onHead)
+    Handle(Offset(startX, startY + cellHeight / 2f), true, accent, tokens.color.onAccent, view, probe)
+    Handle(Offset(endX, endY - cellHeight / 2f), false, accent, tokens.color.onAccent, view, probe)
 
     // The pill sits below the selection, not above it: above is where the text the operator is
     // reading lives, and a three-button pill over it is the selection covering itself. Below is
@@ -128,6 +131,10 @@ fun SelectionLayer(
                 KText("Paste", tokens.type.buttonSmall, tokens.color.text)
             }
         }
+        view.words?.takeIf { it.here == selection }?.let { words ->
+            words.narrower?.let { Step("−", "Select less") { view.select(it) } }
+            words.wider?.let { Step("+", "Select more") { view.select(it) } }
+        }
         Box(
             Modifier
                 .touchable()
@@ -144,48 +151,51 @@ fun SelectionLayer(
 }
 
 @Composable
-private fun Handle(
-    cx: Float,
-    cy: Float,
-    accent: Color,
-    outline: Color,
-    label: String,
-    onDrag: (Offset) -> Unit,
-) {
-    // The key must not be the handle's position: a drag moves the selection, the selection moves
-    // the handle, and a changed key tears the pointer input down mid-gesture — on a phone, where
-    // the recomposition lands between the finger's events, the drag dies after one cell.
-    val centre = rememberUpdatedState(Offset(cx, cy))
+private fun Step(glyph: String, spoken: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .atPixels(cx - 11f, cy - 11f)
-            .named(label)
-            .size(HANDLE)
-            .pointerInput(Unit) {
-                var at: Offset? = null
-                detectDragGestures(
-                    onDragStart = {},
-                ) { change, delta ->
-                    // The first event starts at the finger's own position, read back into the
-                    // grid's space through the box's placement; the rest accumulate.
-                    val from = at
-                    val now = if (from == null) {
-                        change.position + (centre.value - Offset(11f, 11f))
-                    } else {
-                        from + delta
-                    }
-                    at = now
-                    onDrag(now)
-                    change.consume()
-                }
-            },
+            .touchable()
+            .action(spoken, onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = androidx.compose.ui.Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(DOT)
-                .background(accent, CircleShape)
-                .border(1.5.dp, outline, CircleShape),
-        )
+        KText(glyph, Kampr.tokens.type.buttonSmall, Kampr.tokens.color.text)
     }
+}
+
+// The dot flanks the selection with its near edge on the cell's, so the glyphs it marks stay
+// readable. At the edge of the surface the box is held inside it and the dot stays where it belongs.
+@Composable
+private fun Handle(tip: Offset, start: Boolean, accent: Color, outline: Color, view: TerminalViewState, probe: GridProbe) {
+    // Nothing the drag changes may key the pointer input: a drag moves the selection, the selection
+    // moves the handle, and a changed key tears the gesture down after one cell.
+    var corner by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val x = if (start) tip.x - placeable.width else tip.x
+                val y = tip.y - placeable.height / 2f
+                val held = if (constraints.hasBoundedWidth) x.coerceIn(0f, (constraints.maxWidth - placeable.width).coerceAtLeast(0).toFloat()) else x
+                corner = Offset(held, y)
+                layout(placeable.width, placeable.height) { placeable.place(held.roundToInt(), y.roundToInt()) }
+            }
+            .named(if (start) "Selection start handle" else "Selection end handle")
+            .size(HANDLE)
+            .pointerInput(start) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    val from = view.selection ?: return@awaitEachGesture
+                    val fixed = if (start) from.end else from.start
+                    val moving = probe.centreOf(if (start) from.start else from.end)
+                    followPointer(view, probe, moving, relative = true) { view.selection = from.copy(anchor = fixed, head = it) }
+                }
+            }
+            .drawBehind {
+                val radius = DOT.toPx() / 2f
+                val centre = Offset(tip.x + if (start) -radius else radius, tip.y) - corner
+                drawCircle(accent, radius, centre)
+                drawCircle(outline, radius, centre, style = Stroke(1.5.dp.toPx()))
+            },
+    )
 }

@@ -780,7 +780,7 @@ impl Peers {
             "grid.patch" => link.grid_patch(&message),
             "scrollback" => link.scrollback(&message),
             "pending" | "convo" | "claude.hooks" | "find" | "pasted" => link.passthrough(&message),
-            "convo.input" => link.every_view(&message),
+            "convo.input" | "clipboard" => link.every_view(&message),
             // By prefix, so a frame a peer newer than this hub adds still reaches its pane's readers.
             t if t.starts_with("convo.") => link.passthrough(&message),
             "error" => link.error(&message),
