@@ -710,7 +710,7 @@ async fn a_node_shutting_down_puts_the_desk_back() {
 struct Tree(std::process::Child);
 
 impl Tree {
-    fn spawn(script: &str) -> Self {
+    fn spawn(script: &str, job: &str, jobs: usize) -> Self {
         let child = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("{script} exec sleep 900"))
@@ -719,7 +719,7 @@ impl Tree {
             .spawn()
             .expect("this machine can run sh");
         let tree = Self(child);
-        tree.settle();
+        tree.settle_on(job, jobs);
         tree
     }
 
@@ -727,30 +727,26 @@ impl Tree {
         self.0.id()
     }
 
-    /// Waits for the script's own children to exist, because a walk run before `sh` has forked
-    /// would measure nothing and pass for the wrong reason.
-    fn settle(&self) {
-        for _ in 0..200 {
-            if !children_of(self.shell()).is_empty() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    /// A forked job is still `sh` until it has exec'd, and an exec sets the name before the command
+    /// line, whose absence the walk takes for a process that has exited. A wrapper's job is the
+    /// wrapper's child and not the shell's.
+    fn settle_on(&self, comm: &str, jobs: usize) {
+        fn under(pid: u32) -> Vec<u32> {
+            let children = children_of(pid);
+            let deeper = children.iter().flat_map(|c| under(*c)).collect::<Vec<_>>();
+            children.into_iter().chain(deeper).collect()
         }
-        panic!("the tree never started");
-    }
-
-    /// A forked job is still `sh` until it has exec'd, and a loaded runner walked it in that gap.
-    fn settle_on(&self, comm: &str) {
         for _ in 0..200 {
-            let named = |pid: &u32| {
+            let named = |pid: &&u32| {
                 std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim_end() == comm)
+                    && std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| !line.is_empty())
             };
-            if self.children().iter().any(named) {
+            if under(self.shell()).iter().filter(named).count() >= jobs {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("the tree's job never became {comm}");
+        panic!("the tree never had {jobs} of {comm}");
     }
 
     fn children(&self) -> Vec<u32> {
@@ -833,7 +829,7 @@ async fn a_job_ble_sh_hides_from_herdr_is_still_what_the_sidebar_says_the_pane_i
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 &");
+    let tree = Tree::spawn("sleep 300 &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -860,7 +856,7 @@ async fn a_job_that_has_already_exited_is_not_named_as_though_it_were_still_runn
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 &");
+    let tree = Tree::spawn("sleep 300 &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -938,7 +934,7 @@ async fn herdrs_own_answer_wins_over_the_walk_wherever_herdr_has_one() {
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 &");
+    let tree = Tree::spawn("sleep 300 &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(json!({
         "pane_id": "w1:p1",
@@ -962,7 +958,7 @@ async fn a_job_run_through_a_wrapper_shell_is_named_after_the_job_and_not_the_wr
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sh -c 'sleep 300; true' &");
+    let tree = Tree::spawn("sh -c 'sleep 300; true' &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -978,7 +974,7 @@ async fn a_pipeline_hidden_by_ble_sh_is_named_the_way_the_shell_wrote_it() {
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 & sleep 301 &");
+    let tree = Tree::spawn("sleep 300 & sleep 301 &", "sleep", 2);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -999,8 +995,7 @@ async fn a_harness_ble_sh_hides_from_herdr_is_still_the_process_the_pane_is_havi
     let dir = tempfile::tempdir().expect("tempdir");
     let harness = dir.path().join("claude");
     kampr_testkit::named_sleeper(&harness);
-    let tree = Tree::spawn(&format!("{} &", harness.display()));
-    tree.settle_on("claude");
+    let tree = Tree::spawn(&format!("{} &", harness.display()), "claude", 1);
     let fake = FakeHerdr::start();
     fake.scraped("claude");
     fake.running(tree.as_ble_sh_reports_it());
@@ -1025,7 +1020,7 @@ async fn every_pid_in_a_pane_is_offered_up_even_where_herdr_has_not_called_it_an
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 &");
+    let tree = Tree::spawn("sleep 300 &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -1055,7 +1050,7 @@ async fn a_pid_that_has_gone_stops_being_offered_on_the_very_next_sweep() {
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn("sleep 300 &");
+    let tree = Tree::spawn("sleep 300 &", "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
@@ -1101,7 +1096,7 @@ async fn a_command_line_long_enough_to_be_a_document_does_not_become_the_panes_n
     if !procfs_readable() {
         return;
     }
-    let tree = Tree::spawn(&format!("sleep{} &", " 300".repeat(80)));
+    let tree = Tree::spawn(&format!("sleep{} &", " 300".repeat(80)), "sleep", 1);
     let fake = FakeHerdr::start();
     fake.running(tree.as_ble_sh_reports_it());
     let provider = HerdrProvider::spawn(fake.herdr(), walking_config());
