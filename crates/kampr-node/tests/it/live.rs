@@ -5088,6 +5088,29 @@ async fn every_client_op_lands_on_a_real_herd() {
     )
     .await;
 
+    std::fs::write(repo.path().join("found.txt"), "a needle in herdr's own pane\n").unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["add", "found.txt"])
+            .current_dir(repo.path())
+            .status()
+            .expect("git")
+            .success()
+    );
+    let found = ok(
+        &mut socket,
+        json!({ "t": "manage", "op": "search.files", "node": node,
+                "query": "a needle in herdr's own pane" }),
+        20,
+    )
+    .await;
+    assert!(
+        found["hits"][0]["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("found.txt")),
+        "{found}"
+    );
+
     // Closing the workspace takes its panes with it, and the client hears about it as a patch.
     let doomed: Vec<String> = h
         .node
@@ -5201,6 +5224,9 @@ async fn every_client_op_lands_on_a_real_herd() {
         // Read the node's own history, never herdr's; driven in `native::archive`.
         "history.list",
         "history.search",
+        "search.files",
+        // Read the node's own index; driven in `native::searched`.
+        "search.convos",
         // Driven against a native Claude in `native::hooks`.
         "claude.hooks.install",
         "claude.hooks.decline",
