@@ -3,6 +3,7 @@ package dev.kampr.conversation.diff
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -47,6 +48,7 @@ fun DiffHeader(
     onFold: (() -> Unit)? = null,
     from: String? = null,
     onOpen: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     val palette = rememberConversationPalette()
@@ -78,6 +80,7 @@ fun DiffHeader(
                 Modifier.weight(1f).then(press).padding(vertical = 9.dp).onSizeChanged { room = it.width },
             )
             CountWords(counts)
+            actions()
         }
     }
 }

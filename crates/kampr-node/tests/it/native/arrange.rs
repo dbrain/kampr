@@ -222,15 +222,28 @@ async fn a_node_says_which_of_these_it_takes() {
     let h = Harness::start().await;
     let mut client = h.client().await;
     let node = client.until("the node", |c| c.nodes.get(NODE).cloned()).await;
+    let ops = node["ops"].as_array().expect("ops").iter();
+    // Which git ops there are, and whether a summary can be written, is this machine's:
+    // git_writes.rs and away.rs say what they are.
+    let ops: Vec<&Value> = ops
+        .filter(|op| {
+            !op.as_str()
+                .is_some_and(|op| op.starts_with("git.") || op == "away.summary")
+        })
+        .collect();
     assert_eq!(
-        node["ops"],
+        json!(ops),
         json!([
+            "away.digest",
             "history.list",
             "history.search",
             "native.move",
             "native.swap",
+            "pane.answer",
             "pane.clear",
             "pane.tags",
+            "search.convos",
+            "search.files",
             "worktree.list",
             "worktree.remove"
         ]),

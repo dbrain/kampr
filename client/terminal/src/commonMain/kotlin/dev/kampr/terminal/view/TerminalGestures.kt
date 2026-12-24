@@ -18,8 +18,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import dev.kampr.terminal.PaneSession
 import dev.kampr.terminal.input.PaneScroll
 import dev.kampr.terminal.render.GridPoint
+import dev.kampr.terminal.render.LogicalText
 import dev.kampr.terminal.render.Selection
-import dev.kampr.terminal.render.SurfaceRows
+import dev.kampr.terminal.render.selectionsAt
 import kotlin.math.abs
 
 // One finger pans and flings straight into the committed origin, because pan needs no re-shaping.
@@ -31,9 +32,9 @@ internal suspend fun PointerInputScope.terminalGestures(
     presets: () -> ZoomPresets,
     paint: () -> PaintRect,
     probe: GridProbe,
-    rows: SurfaceRows,
+    text: LogicalText,
     toPane: () -> PaneScroll?,
-    onTap: (Offset) -> Unit,
+    onTap: (Offset, PointerType) -> Unit,
 ) {
     val view = session.view
     awaitEachGesture {
@@ -47,27 +48,25 @@ internal suspend fun PointerInputScope.terminalGestures(
         view.velocityY = 0f
 
         if (down.type == PointerType.Mouse) {
-            mouseGesture(down, session, probe, rows, braking, onTap)
+            mouseGesture(down, session, probe, text, braking, onTap)
             return@awaitEachGesture
         }
 
         val press = awaitStillPress(down)
         val held = press.held
         if (held != null) {
-            // A long press selects the word under the finger, not the single cell it landed on:
-            // the cell is a drag's unit and the word is what a press means to take.
-            val anchor = probe.cellAt(held.position)
-            val (start, end) = wordAt(rows, anchor)
-            view.selection = Selection(GridPoint(anchor.row, start), GridPoint(anchor.row, end), view.blockSelect)
+            // A long press selects the token under the finger, not the single cell it landed on:
+            // the cell is a drag's unit and the token is what a press means to take.
+            view.select(selectionsAt(text, probe.cellAt(held.position), view.blockSelect))
             view.aimOff()
-            extendSelection(view, probe, held.position)
+            extendSelection(view, probe, held.position, view.selection)
             return@awaitEachGesture
         }
 
         // awaitStillPress consumes the release, so a quick tap ends the gesture here and never
         // reaches the pan loop below — waiting for another event would hang it.
         if (currentEvent.changes.none { it.pressed }) {
-            if (press.travel <= viewConfiguration.touchSlop && !braking) onTap(down.position)
+            if (press.travel <= viewConfiguration.touchSlop && !braking) onTap(down.position, down.type)
             session.reclaimKeyboard()
             return@awaitEachGesture
         }
@@ -116,7 +115,7 @@ internal suspend fun PointerInputScope.terminalGestures(
         view.settle(presets(), paint().contentBottom)
         val dragged = travel > viewConfiguration.touchSlop
         when {
-            !dragged && !multi -> if (!braking) onTap(down.position)
+            !dragged && !multi -> if (!braking) onTap(down.position, down.type)
 
             !multi -> {
                 val velocity = tracker.calculateVelocity()
@@ -173,9 +172,9 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
     down: PointerInputChange,
     session: PaneSession,
     probe: GridProbe,
-    rows: SurfaceRows,
+    text: LogicalText,
     braking: Boolean,
-    onTap: (Offset) -> Unit,
+    onTap: (Offset, PointerType) -> Unit,
 ) {
     val view = session.view
     var travel = 0f
@@ -191,14 +190,14 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
             view.selection = Selection(anchor, probe.cellAt(moving.position), view.blockSelect)
             view.aimOff()
             selecting = true
-            view.lastClickUptime = 0L
+            view.clicks = 0
             event.changes.forEach { if (it.positionChanged()) it.consume() }
-            extendSelection(view, probe, moving.position)
+            extendSelection(view, probe, moving.position, null)
             break
         }
     }
     if (selecting) view.mouseSelections++
-    if (!selecting && !braking) click(view, probe, rows, down.position, down.uptimeMillis, onTap)
+    if (!selecting && !braking) click(view, probe, text, down.position, down.uptimeMillis, onTap)
     session.reclaimKeyboard()
 }
 
@@ -210,31 +209,25 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
 private fun AwaitPointerEventScope.click(
     view: TerminalViewState,
     probe: GridProbe,
-    rows: SurfaceRows,
+    text: LogicalText,
     position: Offset,
     now: Long,
-    onTap: (Offset) -> Unit,
+    onTap: (Offset, PointerType) -> Unit,
 ) {
     val last = view.lastClickPos
-    val withinSlop = last != null && {
-        val dx = last.x - position.x
-        val dy = last.y - position.y
-        dx * dx + dy * dy < CLICK_SLOP_SQ
-    }()
-    val isDouble = view.lastClickUptime != 0L &&
-        now - view.lastClickUptime < DOUBLE_CLICK_MS &&
-        withinSlop
-    if (isDouble) {
-        val cell = probe.cellAt(position)
-        val (start, end) = wordAt(rows, cell)
-        view.selection = Selection(GridPoint(cell.row, start), GridPoint(cell.row, end), view.blockSelect)
+    val withinSlop = last != null && (last - position).getDistanceSquared() < CLICK_SLOP_SQ
+    val again = view.clicks > 0 && now - view.lastClickUptime < DOUBLE_CLICK_MS && withinSlop
+    view.clicks = if (again) view.clicks + 1 else 1
+    view.lastClickUptime = now
+    view.lastClickPos = position
+    when (view.clicks) {
+        1 -> onTap(position, PointerType.Mouse)
+        2 -> view.select(selectionsAt(text, probe.cellAt(position), view.blockSelect))
+        else -> view.words?.wider?.let(view::select)
+    }
+    if (view.clicks > 1) {
         view.aimOff()
-        view.lastClickUptime = 0L
         view.mouseSelections++
-    } else {
-        view.lastClickUptime = now
-        view.lastClickPos = position
-        onTap(position)
     }
 }
 
@@ -242,7 +235,29 @@ private fun AwaitPointerEventScope.click(
 // surface scrolling under it: the frame clock gives no event while a hand waits there, so the wait
 // is timed here. The cell is read again on each tick because the scroll moved the grid under a
 // pointer that did not move.
-private suspend fun AwaitPointerEventScope.extendSelection(view: TerminalViewState, probe: GridProbe, from: Offset) {
+//
+// `held` is what a long press selected, and stays selected whole: a finger is never quite still, and
+// a selection that followed it from the first pixel lost the word it had just taken.
+private suspend fun AwaitPointerEventScope.extendSelection(view: TerminalViewState, probe: GridProbe, from: Offset, held: Selection?) {
+    followPointer(view, probe, from, relative = false) { cell ->
+        view.selection = when {
+            held == null -> view.selection?.copy(head = cell)
+            cell < held.start -> held.copy(anchor = held.end, head = cell)
+            cell > held.end -> held.copy(anchor = held.start, head = cell)
+            else -> held
+        }
+    }
+}
+
+// Reports the cell under a pressed pointer until it lifts. `relative` is a pointer whose own node
+// moves with what it drags, so only its travel means anything.
+internal suspend fun AwaitPointerEventScope.followPointer(
+    view: TerminalViewState,
+    probe: GridProbe,
+    from: Offset,
+    relative: Boolean,
+    onCell: (GridPoint) -> Unit,
+) {
     var at = from
     while (true) {
         val past = probe.pastEdge(at.y)
@@ -252,10 +267,10 @@ private suspend fun AwaitPointerEventScope.extendSelection(view: TerminalViewSta
             view.scrollBy(0f, if (past > 0f) step else -step)
         } else {
             val moving = event.changes.firstOrNull { it.pressed } ?: return
-            at = moving.position
+            at = if (relative) at + moving.positionChange() else moving.position
             event.changes.forEach { if (it.positionChanged()) it.consume() }
         }
-        view.selection = view.selection?.copy(head = probe.cellAt(at))
+        onCell(probe.cellAt(at))
     }
 }
 

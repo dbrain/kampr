@@ -41,6 +41,8 @@ import dev.kampr.shared.net.GATE_HEADER
 import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.UploadResult
 import dev.kampr.shared.net.UploadSource
+import dev.kampr.shared.net.decodeListing
+import dev.kampr.shared.net.lsAttachmentId
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.platform.hardKeyboardAttached
@@ -51,6 +53,7 @@ import dev.kampr.shared.theme.ThemeId
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.groundOf
 import dev.kampr.shared.theme.modeOf
+import dev.kampr.shared.wire.AwayAgent
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.ManageOp
@@ -130,7 +133,9 @@ fun KamprApp(
     )
 
     val deck = remember(state) { CommandDeck(state, mosaic.available) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val looking by state.store.looking.collectAsState()
+    LaunchedEffect(state, looking) { if (looking.shown) state.away.look(now()) }
+    BoxWithConstraints(Modifier.fillMaxSize().noticed(remember(state) { { state.away.look(now()) } })) {
         val breakpoint = breakpointOf(maxWidth, maxHeight)
         val scale = if (breakpoint == Breakpoint.Desktop) TypeScale.Desk else TypeScale.Phone
         KamprTheme(state.theme, scale, groundOf(state.themeMode), state.terminalFont, state.codeFont) {
@@ -154,6 +159,7 @@ fun KamprApp(
                 LocalKeystrokeMs provides state.store.keystrokeMs.collectAsState().value,
                 LocalCovered provides (state.sheet != null || state.files.isNotEmpty() || state.map.open),
                 LocalHerdFilters provides state.filtering,
+                LocalAwayOffer provides remember(state) { AwayOffer(state.away) { state.openAway(now()) } },
             ) {
                 PaletteHost(
                     items = {
@@ -168,7 +174,7 @@ fun KamprApp(
                     onPick = { target ->
                         when (target) {
                             is PaletteTarget.OpenPane -> state.openPane(target.paneId)
-                            is PaletteTarget.Go -> state.go(target.screen)
+                            is PaletteTarget.Go -> if (target.screen == Screen.Away) state.openAway(now()) else state.go(target.screen)
                             is PaletteTarget.NewOn -> state.openSheet(Sheet.New(target.nodeId, null))
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
@@ -220,6 +226,9 @@ internal class AppPaneIo(private val state: AppState) : PaneIo {
     override fun holdsLost() = state.holdsLost
     override fun reflow(paneId: String, cols: Int?) = state.connection.reflow(paneId, cols)
     override suspend fun attachment(paneId: String, id: String) = state.attachments(AttachmentBytes.Failed(UNCONNECTED)) { fetch(paneId, id) }
+
+    // Asked with the folder's listing, which has always carried it.
+    override suspend fun repoOf(paneId: String, dir: String) = (attachment(paneId, lsAttachmentId(dir)) as? AttachmentBytes.Ok)?.let { decodeListing(it.bytes)?.repo }
 
     override suspend fun range(paneId: String, id: String, start: Long, endInclusive: Long) = state.attachments(AttachmentSlice.Failed(UNCONNECTED)) { range(paneId, id, start, endInclusive) }
 
@@ -411,6 +420,7 @@ private fun ScaffoldBody(
                     onBack = { state.go(Screen.Setup) },
                     search = state.filtering.search,
                     onSearch = state.filtering::useSearch,
+                    copies = state.copies,
                 )
 
                 Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
@@ -426,6 +436,18 @@ private fun ScaffoldBody(
                     book = book,
                     onBook = state::manage,
                     onForget = { state.manage(ManageOp.FleetForget(it)) },
+                )
+
+                Screen.Away -> AwayScreen(
+                    state.away,
+                    herd,
+                    now(),
+                    AwayActions(
+                        onBack = { state.go(Screen.Herd) },
+                        onOpen = { state.openPane(it.pane) },
+                        onDiff = { agent: AwayAgent, root: String -> state.open(FilesPlace.Repo(nodeOfPane(agent.pane), agent.pane, root)) }.takeIf { !readOnly },
+                        onSummarise = state.away::summarise.takeIf { !readOnly },
+                    ),
                 )
 
                 Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
@@ -449,7 +471,11 @@ private fun ScaffoldBody(
                     landscape = landscape,
                     readOnly = readOnly,
                     onBack = state::back,
-                    backLabel = if (screen.from == Screen.Fleet) "Back to Fleet" else "Back to the herd",
+                    backLabel = when (screen.from) {
+                        Screen.Fleet -> "Back to Fleet"
+                        Screen.Away -> "Back to what happened"
+                        else -> "Back to the herd"
+                    },
                     onView = state::setPaneView,
                     tab = herd.tabOf(screen.paneId),
                     onTab = state::openPane,
@@ -505,6 +531,8 @@ private fun ScaffoldBody(
         LocalOpenPlace provides remember(state) { state::open },
         LocalReadingWidth provides state.reading,
         LocalDiffLayout provides state.diffs,
+        LocalRepoDesk provides remember(state) { AppRepoDesk(state) },
+        LocalSay provides remember(state) { state.copies::say },
     ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
             // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,
@@ -516,6 +544,7 @@ private fun ScaffoldBody(
                 refused?.let { RefusedNotice(it.reason) { state.go(Screen.Setup) } }
                 state.note?.takeIf { it.refused }?.let { ErrorStrip(it.message, it.code, state::dismissNote) }
                 state.store.roleNote?.let { RoleNotice(it, state.store::dismissRoleNote) }
+                CopiedNotice(state.copies)
                 ManageLayer(state, herd, breakpoint, surfaces)
                 FilesLayer(state, surfaces, filesNav)
                 return@KeyboardFloor
@@ -615,6 +644,7 @@ private fun ScaffoldBody(
             // A demotion or a promotion that landed on this socket. Nothing the operator did caused
             // it, so it is said here rather than discovered by pressing a control that has gone.
             state.store.roleNote?.let { RoleNotice(it, state.store::dismissRoleNote) }
+            CopiedNotice(state.copies)
             ManageLayer(state, herd, breakpoint, surfaces)
             FilesLayer(state, surfaces, filesNav)
         }

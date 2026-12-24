@@ -2,7 +2,6 @@ package dev.kampr.conversation.files
 
 import dev.kampr.shared.net.FsEntry
 import dev.kampr.shared.net.FsKind
-import dev.kampr.shared.net.RepoChange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -36,8 +35,6 @@ deleted file mode 100644
 """
 
 private fun entry(name: String, kind: FsKind = FsKind.File, target: FsKind? = null) = FsEntry(name, kind, target)
-
-private fun change(path: String, x: String, y: String) = RepoChange(path, "/r/$path", x, y)
 
 class BrowseTest {
     @Test
@@ -79,16 +76,6 @@ class BrowseTest {
         assertEquals("1023 B", formatBytes(1023))
         assertEquals("4.0 KB", formatBytes(4123))
         assertEquals("12 MB", formatBytes(12L * 1024 * 1024 + 5))
-    }
-
-    @Test
-    fun changesGroupByWhereGitHoldsThem() {
-        val groups = groupChanges(
-            listOf(change("a", "M", " "), change("b", "M", "M"), change("c", " ", "D"), change("d", "?", "?"), change("e", "U", "U")),
-        )
-        assertEquals(listOf("a" to "M", "b" to "M", "e" to "U"), groups.staged.map { it.change.path to it.letter })
-        assertEquals(listOf("b" to "M", "c" to "D", "e" to "U"), groups.unstaged.map { it.change.path to it.letter })
-        assertEquals(listOf("d" to "?"), groups.untracked.map { it.change.path to it.letter })
     }
 
     @Test

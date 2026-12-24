@@ -6,15 +6,19 @@
 //! connection, because the protocol only promises id stability for the life of a socket.
 
 pub mod adopt;
+mod answer_api;
 pub mod approvals;
 mod arrange;
+pub mod asking;
 pub mod assetlinks;
 pub mod assets;
 pub mod attach;
+pub mod away;
 pub mod book;
 pub mod caps;
 pub mod child;
 mod claude_mode;
+pub mod clipboard;
 pub mod config;
 pub mod conversations;
 pub mod convo;

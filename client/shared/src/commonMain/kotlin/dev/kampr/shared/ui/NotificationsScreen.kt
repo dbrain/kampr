@@ -88,7 +88,29 @@ fun NotificationsScreen(
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
             val blocker = blocker(capability, server)
-            if (blocker != null) {
+            val notices = state.notices
+            if (notices != null) {
+                Surface(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Toggle(
+                            notices.on,
+                            "Notify on this computer",
+                            "An agent that needs you, one that finished, and one asking your approval, while Kampr runs.",
+                            notices::turn,
+                        )
+                        notices.shade.trouble?.let { KText(it, tokens.type.meta, tokens.color.blocked, Modifier.announce(it)) }
+                        if (notices.shade.trays) {
+                            Toggle(
+                                notices.trays,
+                                "Keep running when the window is closed",
+                                "Kampr stays behind an icon in the tray, so it can still notify you.",
+                                notices::tray,
+                            )
+                        }
+                    }
+                }
+                Rules(server, panes, nodeClock, ::act)
+            } else if (blocker != null) {
                 Surface(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.padding(15.dp),
@@ -146,37 +168,42 @@ fun NotificationsScreen(
                     }
                 }
 
-                RuleRow(
-                    title = "Every agent",
-                    subtitle = "Mute or snooze the whole herd on this device — questions and finishes alike",
-                    rule = server?.rules?.firstOrNull { it.paneId == ALL_PANES },
-                    now = nodeClock,
-                    onMute = { muted -> act { it.rule(PushRule(ALL_PANES, muted = muted)) } },
-                    onSnooze = { act { it.rule(PushRule(ALL_PANES, snoozeUntil = snoozeUntil(nodeClock))) } },
-                )
-
-                val agents = panes.filter { it.agent != null }
-                if (agents.isNotEmpty()) {
-                    LabelText(
-                        "Per agent",
-                        tokens.type.sectionLabel,
-                        tokens.color.dim,
-                        Modifier.padding(top = 6.dp),
-                    )
-                }
-                for (pane in agents) {
-                    RuleRow(
-                        title = paneTitle(pane),
-                        subtitle = pane.cwd ?: pane.id,
-                        rule = server?.rules?.firstOrNull { it.paneId == pane.id },
-                        now = nodeClock,
-                        onMute = { muted -> act { it.rule(PushRule(pane.id, muted = muted)) } },
-                        onSnooze = { act { it.rule(PushRule(pane.id, snoozeUntil = snoozeUntil(nodeClock))) } },
-                    )
-                }
+                Rules(server, panes, nodeClock, ::act)
             }
             Box(Modifier.padding(bottom = 18.dp))
         }
+    }
+}
+
+@Composable
+private fun Rules(server: PushState?, panes: List<PaneInfo>, nodeClock: Double, act: (suspend (PushApi) -> Unit) -> Unit) {
+    val tokens = Kampr.tokens
+    RuleRow(
+        title = "Every agent",
+        subtitle = "Mute or snooze the whole herd on this device — questions and finishes alike",
+        rule = server?.rules?.firstOrNull { it.paneId == ALL_PANES },
+        now = nodeClock,
+        onMute = { muted -> act { it.rule(PushRule(ALL_PANES, muted = muted)) } },
+        onSnooze = { act { it.rule(PushRule(ALL_PANES, snoozeUntil = snoozeUntil(nodeClock))) } },
+    )
+    val agents = panes.filter { it.agent != null }
+    if (agents.isNotEmpty()) {
+        LabelText(
+            "Per agent",
+            tokens.type.sectionLabel,
+            tokens.color.dim,
+            Modifier.padding(top = 6.dp),
+        )
+    }
+    for (pane in agents) {
+        RuleRow(
+            title = paneTitle(pane),
+            subtitle = pane.cwd ?: pane.id,
+            rule = server?.rules?.firstOrNull { it.paneId == pane.id },
+            now = nodeClock,
+            onMute = { muted -> act { it.rule(PushRule(pane.id, muted = muted)) } },
+            onSnooze = { act { it.rule(PushRule(pane.id, snoozeUntil = snoozeUntil(nodeClock))) } },
+        )
     }
 }
 
@@ -257,8 +284,8 @@ private fun blocker(capability: PushCapability, server: PushState?): Pair<String
 
     capability is PushCapability.Unsupported -> Pair(
         "This build has no notification channel",
-        "The desktop app is always on screen, and the Android app uses UnifiedPush rather than the " +
-            "browser's push service.",
+        "This computer has no notification service or tray that Kampr can reach, and this browser has " +
+            "no push service.",
     )
 
     server == null -> Pair("Asking the node…", "Waiting for this node to say what it can do.")

@@ -13,6 +13,7 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::Parser;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, Processor, Timeout};
 use checkpoint::Ground;
+use kampr_core::clipboard::Clip;
 use kampr_core::program::{Event as Program, ProgramRecords};
 use kampr_core::provider::{Found, RawScrollback};
 use kampr_term::Cell;
@@ -59,6 +60,7 @@ pub struct Feed {
     pub(crate) spent: Vec<(usize, std::path::PathBuf)>,
     pub(crate) asked: Vec<Asked>,
     pub(crate) resume: Vec<Resumed>,
+    pub(crate) copied: Vec<Clip>,
 }
 
 /// An `OSC 7577` body and where in the bytes fed it ended; a piece ends at each, so the offset is exact.
@@ -158,6 +160,7 @@ impl Screen {
         let mut replies = String::new();
         let mut asked = Vec::new();
         let mut resume = Vec::new();
+        let mut copied = Vec::new();
         let mut drawn = Vec::new();
         let mut spent = Vec::new();
         self.ground.advance(bytes);
@@ -195,6 +198,7 @@ impl Screen {
                 });
             }
             resume.extend(found.resume.into_iter().map(|body| Resumed { body, end }));
+            copied.extend(found.copied);
             for event in found.program {
                 let report = matches!(event, Program::Set(_) | Program::Clear(_));
                 if self.program.apply(event) || report {
@@ -212,6 +216,7 @@ impl Screen {
             spent,
             asked,
             resume,
+            copied,
         }
     }
 

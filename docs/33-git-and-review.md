@@ -1,6 +1,6 @@
 # Git, and reviewing an agent's work
 
-**Status: being built.** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
+**Status: built on the node, in the app and in the terminal client (docs/27).** A job an agent did can be read, corrected, committed, pushed and opened as a pull request
 from any client. The reads are the ones there were (`crates/kampr-node/src/git.rs`: the repository summary, a
 diff, a commit, a file at a revision); this adds the writes and the review.
 
@@ -25,7 +25,14 @@ offers nothing it does not name. `git.pr` is named only where `gh` is installed.
 A refusal is `ok: false` with git's own words in `message`. Codes a client acts on: `git_nothing_staged`,
 `git_conflict` (the patch no longer applies: read it again), `git_identity` (no name or email set),
 `git_auth` (the remote wants a login only a terminal can give), `git_rejected` (the remote has moved on),
-`git_hook` (a hook refused; `message` is what it said) and `git` for the rest.
+`git_hook` (a hook refused; `message` is what it said) and `git` for the rest. A path that is absolute, has a `..` or is
+empty, and a `root` that is not a repository's top, are `bad_request`.
+
+Paths are names, never patterns. A renamed file is unstaged and discarded with the name it had. One op at a time runs
+in a repository, and one client's run in the order it sent them, except that `git.fetch`, `git.pull`, `git.push` and
+`git.pr` have a lane of their own: wait for the answer to a commit before pushing it. A patch is as `git diff` writes
+it; the counts in its `@@` lines are worked out again, so a client that drops lines need not. One read ignoring
+whitespace does not apply.
 
 Nothing git runs may wait on a terminal: `GIT_TERMINAL_PROMPT=0`, ssh in batch mode, no editor, no pager. The ops
 that reach a remote or run hooks take as long as they take, off the lane other ops wait on.
@@ -33,10 +40,22 @@ that reach a remote or run hooks take as long as they take, off the lane other o
 ## Reads, added to
 
 - The summary gains `branches` (local, newest first: `name`, `upstream`, `current`), `remote` (whether there is
-  one), `doing` (`merge`, `rebase`, `cherry-pick`, `revert` or absent) and `pr` (`number, url, state, draft`)
-  where `gh` is installed and quick to say.
+  one), `doing` (`merge`, `rebase`, `cherry-pick`, `revert` or absent) and `pr` (`number, url, state, draft`,
+  the state `open`, `closed` or `merged`) where `gh` is installed and quick to say. `remote` is a boolean. A slow `gh` is
+  left out and is there on the next read.
 - A change in conflict has `conflict: true`.
-- A diff may be asked for ignoring whitespace, and with more context, so a client can open the lines between hunks.
+- A diff may be asked for ignoring whitespace, and with more context, so a client can open the lines between hunks: a
+  third field in the `diff`, `staged` and `unstaged` ids (docs/04), `w`, `u<lines>` or `w,u<lines>`. `u25` is 25 lines of
+  context, up to 100000. A node that names no `git.*` op refuses such an id. With `w`, a file whose only changes are
+  whitespace is an empty answer rather than a `404`.
+- A commit's id takes that third field after its sha (`commit␟<root>␟<sha>␟w`).
+- `branch␟<root>`, with the same optional field (`branch␟<root>␟w`), is everything committed on the branch since it left
+  its base, as one patch answered as a commit's is: agents commit as they go, so the uncommitted changes are often not
+  the work. It is measured from the merge-base, so what the base gained since is not in it, and nor is what is not
+  committed. Nothing committed since, or no base, is a `404`.
+- The summary's `base` names what the branch is measured from (`origin/main`): the default branch of the remote it
+  follows, or of `origin`, or of the only remote; `main` or `master` where the clone was not told which that is; the local
+  one where there is no remote. It is absent where there is none, and on that branch itself with no remote.
 - All of it is additive: an older client reads what it always did.
 
 ## Review
@@ -53,13 +72,13 @@ client:
 Review of <branch>, <n> comments:
 
 1. src/main.rs:42-44
-```rust
+```rs
 the lines
 ```
 What the comment says.
 
 2. src/lib.rs:7 (removed line)
-```rust
+```rs
 the line
 ```
 What the comment says.
@@ -69,3 +88,28 @@ An overall note, where one was written.
 
 One comment is `1 comment`. The fence's tag is the file's extension, and the fence is longer than any run of
 backticks inside it.
+
+## In the app
+
+The phone, the web and the desktop app draw one screen (`client/conversation/.../git/`), reached from a folder's
+branch strip. With room for both, the files stand beside their diffs; without, a file opens the diffs as a place of
+their own.
+
+- **Whitespace** is a third field on the `staged` and `unstaged` ids, `w`. A node that predates it refuses the id,
+  and the app asks for the plain one and says whitespace is shown. Nothing is staged in part from a diff that left
+  some of it out.
+- **The lines between hunks** come from the file itself: the worktree's for what is unstaged, `HEAD`'s for what is
+  staged. No node has to be asked for more context.
+- **A file in conflict** is shown against this branch's side, and staging it is marking it resolved.
+- **Lines are picked** by their numbers: a press picks one, a press on another reaches to it, and a drag picks what
+  it crosses, at once for a pointer and after a hold for a finger, whose drag is otherwise the scroll.
+- **Committed work is reviewed the same way**: a commit from the log, or everything on the branch since the summary's
+  `base`, which is offered only where a summary has one. A comment is drawn on the diff it was made on and nowhere
+  else, since the same number is another line in another diff. All of a branch's comments are one review and one
+  message, and the message does not say which diff each came from.
+- **Quick ways in**: "Review changes" in a pane's actions where its folder is in a repository, and over the reply box
+  once the agent there has stopped, where files have changed or commits are not pushed. The herd does not say which
+  panes are in one, so the node is asked with the folder's listing.
+- **A comment on both sides of a change** is about the new lines. One on removed lines says so.
+- **A review with no connection is kept** rather than left in the pane as an unsent reply, and one cannot be sent to
+  an agent that is waiting on an answer, which would take it as the answer.

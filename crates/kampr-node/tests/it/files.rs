@@ -329,6 +329,7 @@ async fn a_commit_comes_back_as_its_full_header_stat_and_patch() {
         .fetch(&Source::Commit {
             repo: FileRef::new(&repo.root),
             sha: repo.first[..8].to_string(),
+            reading: Default::default(),
         })
         .await
         .text();
@@ -347,6 +348,7 @@ async fn a_commit_comes_back_as_its_full_header_stat_and_patch() {
         b.fetch(&Source::Commit {
             repo: FileRef::new(&repo.root),
             sha: tree,
+            reading: Default::default(),
         })
         .await
         .status,
@@ -390,6 +392,7 @@ async fn a_read_only_device_is_refused_every_browsing_form() {
         Source::Commit {
             repo: FileRef::new(&repo.root),
             sha: repo.first.clone(),
+            reading: Default::default(),
         },
         find(&repo.root, "lib.rs"),
     ] {

@@ -639,6 +639,7 @@ fn browsing_forms(root: &std::path::Path) -> Vec<kampr_journal::Source> {
         Source::Commit {
             repo: FileRef::new(root),
             sha: "0000".into(),
+            reading: Default::default(),
         },
     ]
 }

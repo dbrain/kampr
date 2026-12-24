@@ -22,6 +22,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers
 | `convo.heard` | ack a send | decoded, unused | drops this client's matching queued send |
 | `pending` (every field, `kind`, `fields`) | card; a form's `1` opens its fields | strip; a form's `1` fills its fields in the box one at a time | both send `reply.form.values`; a form's fields are its context line. See [asks](#asks-and-the-node) |
 | `pasted` | yes | no | a picture in a conversation is handed over with `typed: false` and stands in the reply box as a label until the reply goes; a refusal takes the label out and says why. The terminal view still sends typed pastes |
+| `clipboard` (docs/34) | written to the device, or offered as one tap | no | `OSC 52` to the terminal it runs in, "copied from devbox"; `clipboard = false` in `tui.toml` turns it off |
 | `fleet.book` | Saved and recent commands | no | listed under the runs on the fleet board |
 | `convo.abilities` | gates pieces | no | gates every piece below |
 | `convo.live` | live turn | no | the last turn of the transcript, `still writing`; empty withdraws it |
@@ -70,6 +71,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers
 | `pane.tags` | pane actions | no | pane menu `#` (right-click a pane) where the node's `ops` names it: the prompt names its tags, words split by spaces replace them, nothing typed takes them off; `#tag` beside the pane in the sidebar |
 | `search.convos`, `search.files` (docs/30 §5) | Ctrl+K → Everywhere | no | `ctrl+f` in the go-to box, or `search_everywhere = true` in `tui.toml`: conversations, files and output on every node naming the op, counted by kind under the list. A turn opens its conversation with the transcript search standing on it, paging back to it; a past one is read-only; a file opens at its line |
 | `history.list`, `history.search` (docs/30 §1, §3) | `is:ended`, In output | no | `is:ended` in force asks `history.list` of each node naming it and lists what the filter admits under the live list, newest first. The go-to box asks `history.search` of each node naming it once a query of 3 or more characters has held still for 300 ms, lists the lines under the name matches, drops answers to a query since replaced and says when a node stopped early; `output_search = false` in `tui.toml` turns it off. A hit opens its pane with the in-pane find started; an ended hit or entry opens read-only, and typing into it is refused here |
+| `away.digest`, `away.summary` ([docs/35](./35-while-away.md)) | While you were away | no | `prefix shift+b` (`away`), or "While you were away" in the go-to box: every agent that moved since this device was last touched, with `enter` to open one and a summary only when asked for. Offered on the bottom strip after half an hour away; `o` turns that off |
 | `mcp.install` | Agents screen | no | host menu `i` "Install Kampr MCP into Claude", full devices only; says installed, already installed or the refusal |
 | `fleet.stop/forget/save/drop` | board and run sheet | no | fleet board: `x` stops a live run (after asking), forgets a finished one or drops a remembered command; `s` keeps one, by `entry` where the book has it; `enter` or a click runs one again on every reachable node, after asking; `n` runs a new one |
 | `herd.tags` | a machine's menu | no | host menu `t`, or `t` on a machine in settings, under the hub's `herd.tags`: words split by spaces replace them, nothing typed clears them |
@@ -142,6 +144,28 @@ type, as the web has it. It stands where the panes do; `diff/` and `syntax/` are
 | video and audio played, picture zoom | no: `d` saves the file |
 
 The node refuses a diff of a file that is gone, so the TUI draws one from `show` at `HEAD`.
+
+### Git writes and reviews (docs/33)
+
+Each is offered only where the node's `ops` names it, and only one runs at a time: its answer is waited for, then the
+place on screen and the ones under it are read again. `files/git.rs` sends them, `diff/partial.rs` makes the patch of a
+part, `review.rs` holds the comments and writes the message.
+
+| On | Keys |
+|---|---|
+| what has changed | `s` stage, `u` unstage, `x` discard, for a file or all under a heading; `c` commit, `b` branches, `P` push, `p` pull, `F` fetch, `O` a pull request or the one that is open |
+| a diff | `S`, `U`, `X` the same for the hunk the page is at, the file from its heading, or the lines picked; the footer says which. `e` more lines around each change, then whole files; `W` ignores whitespace, and no part of a file can be staged while it does; `t` ticks a file as read until it changes |
+| what is committed | a commit, or `B` everything the branch has since its base as one diff, where the summary names a `base`. Read, ticked and commented on as the changes are, into the same review; nothing in it is staged |
+| lines | a click or `v` picks one, a drag or `v` again a range, within one hunk; `h`/`l` one side of a page side by side; `esc` lets go |
+| a review | `m` on lines writes a comment, drawn under them; `M` lists them: `s` sends, `a` picks the agent, `m` a note on it all, `enter` goes to the lines, `e` and `x` edit and delete |
+| a box | `enter` is done, `alt+enter` (or `ctrl+j`) a new line, `alt+a` amends, `alt+d` a draft |
+
+- A discard asks first. From "all changes" only staging is offered for part of a file: `a` goes to what is staged or
+  not, where the patch is against the side it is applied to.
+- A file that is not all UTF-8 goes whole, since its bytes did not survive being read as text.
+- Comments, the note and ticks are in `reviews.json` beside `tui.toml`, by node, root and branch. A comment follows its
+  lines by what they say, and is marked as moved.
+- An agent that is asking something is sent nothing, because the first line of the review would answer it.
 
 ## Asks and the node
 

@@ -2,6 +2,8 @@ package dev.kampr.shared.platform
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import kotlinx.coroutines.CancellationException
 import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -20,3 +22,12 @@ actual suspend fun readClipboard(): Clipping? {
 
 @OptIn(ExperimentalComposeUiApi::class)
 actual fun plainTextClip(text: String): ClipEntry = ClipEntry(StringSelection(text))
+
+actual suspend fun writeClipboard(clipboard: Clipboard, text: String): Boolean = try {
+    clipboard.setClipEntry(plainTextClip(text))
+    true
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    false
+}

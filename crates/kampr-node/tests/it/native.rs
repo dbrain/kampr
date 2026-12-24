@@ -15,10 +15,13 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 mod adopt;
+mod answered;
 mod archive;
 mod arrange;
+mod away;
 mod claude;
 mod clear;
+mod clipboard;
 mod convo;
 mod docker;
 mod grant;
@@ -223,7 +226,7 @@ impl Harness {
 pub(crate) struct Client {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     token: String,
-    nodes: HashMap<String, Value>,
+    pub(crate) nodes: HashMap<String, Value>,
     panes: HashMap<String, Value>,
     grids: HashMap<String, (Value, BTreeMap<u64, Value>)>,
     pub(crate) resets: HashMap<String, Value>,

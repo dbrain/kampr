@@ -150,6 +150,8 @@ pub enum Action {
     StepMachine(i8),
     Themes,
     Layouts,
+    /// What every agent did since this desk was last looked at (docs/35).
+    Away,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

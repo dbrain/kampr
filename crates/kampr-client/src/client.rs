@@ -1,6 +1,7 @@
 use crate::dial::{self, Socket};
 use crate::frames::{
-    ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending, Role,
+    ClaudeHooks, Clipboard, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending,
+    Role,
 };
 use crate::herd::Herd;
 use crate::pane::PaneState;
@@ -452,11 +453,8 @@ impl Client {
             self.inner.waiting.lock().expect("waiting").remove(&rid);
             return Err(ManageError::Offline);
         }
-        // A hub in between waits `SLOW` for its peer, and its answer still has to get here.
-        let patience = match deadline::slow(&name) {
-            true => deadline::SLOW + self.inner.config.manage_timeout,
-            false => self.inner.config.manage_timeout,
-        };
+        // A hub in between waits as long for its peer, and its answer still has to get here.
+        let patience = deadline::of(&name).unwrap_or_default() + self.inner.config.manage_timeout;
         let ack = match tokio::time::timeout(patience, rx).await {
             Ok(Ok(ack)) => ack,
             _ => {
@@ -608,6 +606,11 @@ impl Inner {
                         self.pastes.lock().expect("the pastes lock").answered(id);
                     }
                     self.emit(Event::Pasted(pasted));
+                }
+            }
+            "clipboard" => {
+                if let Ok(copied) = serde_json::from_value::<Clipboard>(message) {
+                    self.emit(Event::Copied(copied));
                 }
             }
             "paste.more" | "paste.stop" => {
@@ -945,7 +948,7 @@ impl Inner {
             let _ = waiter.send(ack);
             return;
         }
-        self.emit(Event::Managed(ack));
+        self.emit(Event::Managed(Box::new(ack)));
     }
 
     /// An unrecognised code renders its `message`. The vocabulary is open — a hub forwards a

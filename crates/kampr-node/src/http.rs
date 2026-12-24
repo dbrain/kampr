@@ -129,6 +129,8 @@ pub fn router(node: Arc<Node>) -> Router {
         // A raw `Body` is never held to axum's 2 MB `DefaultBodyLimit` — that limit lives in the
         // buffering extractors — so an upload streams to disk at whatever size it is.
         .route("/api/upload/{*locator}", post(crate::upload_route::upload))
+        .route("/api/answer", post(crate::answer_api::answer))
+        .route("/api/approve", post(crate::answer_api::approve))
         .route("/api/push", get(push_state))
         .route("/api/push/subscribe", post(push_subscribe))
         .route("/api/push/unsubscribe", post(push_unsubscribe))
@@ -818,7 +820,7 @@ async fn serve_attachment(
         if node.route(node_id).is_none() {
             return attach::relay(&node.peers, &pane, &id, span).await;
         }
-        return attach::serve_path(source, &node.config.journal_home(), span).await;
+        return attach::serve_path(node.sessions.git(), source, &node.config.journal_home(), span).await;
     }
     if let Some(kampr_journal::Source::Graphic(image) | kampr_journal::Source::Original(image)) = source {
         if node.resolve(&pane).is_none() {

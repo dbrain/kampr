@@ -57,7 +57,7 @@ impl Paced {
 /// path is a new one: a watch is on an inode, so a transcript replaced by a rename is no longer
 /// the file it watches.
 #[derive(Default)]
-pub(super) struct Tail {
+pub(crate) struct Tail {
     on: Option<(PathBuf, Option<(u64, u64)>)>,
     watch: Option<FileWatch>,
     rx: Option<PulseRx>,
@@ -65,7 +65,7 @@ pub(super) struct Tail {
 
 impl Tail {
     /// True when a watch was put on a new file, whose writes since it was last read nothing saw.
-    pub(super) fn follow(&mut self, path: Option<&Path>) -> bool {
+    pub(crate) fn follow(&mut self, path: Option<&Path>) -> bool {
         let on = path.map(|p| (p.to_path_buf(), inode(p)));
         if on == self.on {
             return false;
@@ -80,15 +80,15 @@ impl Tail {
         path.is_some()
     }
 
-    pub(super) fn path(&self) -> Option<&Path> {
+    pub(crate) fn path(&self) -> Option<&Path> {
         self.on.as_ref().map(|(p, _)| p.as_path())
     }
 
-    pub(super) fn watching(&self) -> bool {
+    pub(crate) fn watching(&self) -> bool {
         self.rx.is_some()
     }
 
-    pub(super) async fn changed(&mut self) {
+    pub(crate) async fn changed(&mut self) {
         match &mut self.rx {
             Some(rx) => rx.changed().await,
             None => std::future::pending().await,

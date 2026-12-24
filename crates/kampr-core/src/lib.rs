@@ -9,6 +9,7 @@
 pub mod agent_view;
 pub mod backoff;
 pub mod child_env;
+pub mod clipboard;
 pub mod conversation;
 pub mod deadline;
 pub mod desk;

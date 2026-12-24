@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import dev.kampr.shared.net.AnswerApi
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.PushApi
 import dev.kampr.shared.net.createHttpClient
@@ -30,6 +31,9 @@ private const val KEY_ENDPOINT = "push.endpoint"
 private const val KEY_P256DH = "push.p256dh"
 private const val KEY_AUTH = "push.auth"
 private const val ENDPOINT_TIMEOUT_MS = 30_000L
+
+// Under the ten seconds a broadcast receiver may take.
+private const val ANSWER_TIMEOUT_MS = 8_000L
 
 // The same keys `AppState` writes through `Prefs`, read here because this runs when no page
 // does and there is no `AppState` to ask.
@@ -59,18 +63,37 @@ object UnifiedPushEndpoints {
         report(context, enrolment)
     }
 
+    // Why a notification's answer was not taken, or null once it was.
+    suspend fun answer(context: Context, notice: Notice, key: String, words: String?): String? {
+        val node = node(context) ?: return "This phone is not signed in to a node."
+        val client = createHttpClient()
+        return try {
+            var why: String? = "The node did not answer in time. Open Kampr to see whether it was taken."
+            withTimeoutOrNull(ANSWER_TIMEOUT_MS) { why = AnswerApi(client, node).answer(notice, key, words) }
+            why
+        } finally {
+            client.close()
+        }
+    }
+
     private fun report(context: Context, enrolment: PushEnrolment) {
-        val prefs = store(context)
-        val base = prefs.getString(KEY_NODE, null) ?: return
-        val token = prefs.getString(KEY_TOKEN, null) ?: return
+        val node = node(context) ?: return
         reporting.launch {
             val client = createHttpClient()
             try {
-                PushApi(client, Endpoint(base, token, prefs.getString(KEY_GATE, null))).subscribe(enrolment)
+                PushApi(client, node).subscribe(enrolment)
             } finally {
                 client.close()
             }
         }
+    }
+
+    // The node this phone is signed in to, for what runs with no page to ask.
+    fun node(context: Context): Endpoint? {
+        val prefs = store(context)
+        val base = prefs.getString(KEY_NODE, null) ?: return null
+        val token = prefs.getString(KEY_TOKEN, null) ?: return null
+        return Endpoint(base, token, prefs.getString(KEY_GATE, null))
     }
 
     fun forget(context: Context) {

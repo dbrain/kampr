@@ -228,6 +228,8 @@ impl App {
             .add_modifier(Modifier::BOLD);
         let fresh = Style::default().fg(t.accent_hi).bg(t.bar);
         let mut parts: Vec<(String, Style)> = Vec::new();
+        // Reads the state for itself, which the guard below would hold it out of.
+        let offer = self.away_offer();
         let state = self.client.state();
         if !state.connected {
             parts.push(("disconnected".into(), alarm));
@@ -286,6 +288,9 @@ impl App {
         }
         if let Some(managed) = managed {
             parts.push((managed, fresh));
+        }
+        if let Some(offer) = offer {
+            parts.push((offer, fresh));
         }
         let mut spans = Vec::new();
         for (i, (text, style)) in parts.into_iter().enumerate() {

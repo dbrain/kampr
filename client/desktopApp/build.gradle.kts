@@ -23,6 +23,10 @@ dependencies {
     testImplementation(libs.compose.ui.test)
 }
 
+tasks.processResources {
+    from(rootProject.file("webApp/src/wasmJsMain/resources/icons/kampr-32.png")) { rename { "kampr-tray.png" } }
+}
+
 // jpackage wants a bare MAJOR.MINOR.PATCH, so the +<sha> suffix goes.
 val packageVersionName: String =
     rootProject.file("version.properties").readLines()

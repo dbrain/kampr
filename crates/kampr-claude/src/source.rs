@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -12,12 +13,13 @@ use crate::binary;
 use crate::claim::{Claim, Claims};
 use crate::config::Config;
 use crate::conversation::ClaudeConversation;
-use crate::conversation::activity::Activity;
+use crate::conversation::activity::{Activity, Asked};
 use crate::kept::Kept;
 use crate::launch::{self, Plan};
 use crate::provider::{self, Herd};
 use crate::request;
 use crate::stored::{Store, claude_id};
+use crate::summary::{self, Summary};
 
 /// How long a headless child has to exit before a terminal may open its transcript.
 const LET_GO: Duration = Duration::from_secs(10);
@@ -75,6 +77,8 @@ pub struct ClaudeSource {
     login: LoginEnv,
     binary: tokio::sync::Mutex<Option<String>>,
     claims: Claims,
+    found: AtomicBool,
+    answering: std::sync::Mutex<()>,
 }
 
 impl ClaudeSource {
@@ -91,6 +95,8 @@ impl ClaudeSource {
             login: LoginEnv::new(shell),
             binary: tokio::sync::Mutex::new(None),
             claims: Claims::default(),
+            found: AtomicBool::new(false),
+            answering: std::sync::Mutex::default(),
         }
     }
 
@@ -103,11 +109,41 @@ impl ClaudeSource {
         }
         let found = binary::resolve(self.config.binary(), &self.login.get().await)?;
         *kept = Some(found.clone());
+        self.found.store(true, Ordering::Relaxed);
         Ok(found)
     }
 
     pub fn herd(&self) -> Arc<Herd> {
         self.herd.clone()
+    }
+
+    /// Whether the binary has been found, which [`Self::look`] asks once as the node starts.
+    pub fn found(&self) -> bool {
+        self.found.load(Ordering::Relaxed)
+    }
+
+    /// Looks for the binary and has the herd told, so an op that needs it is offered only where it
+    /// is there.
+    pub async fn look(&self) {
+        // The node's own PATH first: asking the login shell for its own runs one.
+        if binary::resolve(self.config.binary(), &[]).is_ok() || self.binary().await.is_ok() {
+            self.found.store(true, Ordering::Relaxed);
+            self.herd.changed();
+        }
+    }
+
+    /// The transcript a headless pane's conversation is written to.
+    pub fn transcript(&self, pane: &str) -> Option<PathBuf> {
+        let spec = SessionDir::at(self.root.join(provider::session_of(pane)?))
+            .spec()
+            .ok()?;
+        self.store.find(claude_id(&spec.argv)?)
+    }
+
+    /// One answer to `prompt` from a cheap model, in no session.
+    pub async fn summarise(&self, system: &str, prompt: &str) -> Result<Summary, Refusal> {
+        let plan = self.plan(self.binary().await?, None, None);
+        summary::run(&self.config, &plan, self.login.get().await, system, prompt).await
     }
 
     fn plan(&self, binary: String, cwd: Option<&Path>, resume: Option<String>) -> Plan {
@@ -265,6 +301,23 @@ impl ClaudeSource {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Ok(())
+    }
+
+    pub fn asked(&self, pane: &str) -> Option<Asked> {
+        self.herd.asked(provider::session_of(pane)?)
+    }
+
+    /// Answers the ask a press names, with no conversation open to say it through. The log is
+    /// read as it stands now and one answer is given at a time, so a press for a question that
+    /// has gone writes nothing.
+    pub fn answer(&self, pane: &str, ask: &str, key: &str, text: Option<&str>) -> Result<(), Refusal> {
+        let _one = self.answering.lock().unwrap();
+        let path = self.root.join(self.running(pane)?);
+        let line = Activity::read(&path)
+            .answer(ask, key, text)
+            .map_err(Refusal::new)?;
+        kampr_keep::write(&SessionDir::at(&path), &line)
+            .map_err(|e| Refusal::new(format!("the session did not take that: {e}")))
     }
 
     /// The pid of the pane of this node that already runs a Claude session.

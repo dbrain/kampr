@@ -162,6 +162,16 @@ fn pane(question: Question) -> PaneEntry {
         }),
         tags: vec!["deploy".into()],
         ports: Some(vec![5173]),
+        ask: Some(kampr_core::wire::PaneAsk {
+            id: "toolu_1".into(),
+            kind: kampr_core::wire::PendingKind::Permission,
+            text: "Bash: ls".into(),
+            options: vec![kampr_core::wire::AskChoice {
+                key: "1".into(),
+                label: "Allow".into(),
+                text: true,
+            }],
+        }),
     }
 }
 
@@ -638,6 +648,11 @@ fn server() -> Vec<ServerMsg> {
             path: Some("/p".into()),
             text: Some("/p ".into()),
             refused: Some("r".into()),
+        },
+        ServerMsg::Clipboard {
+            pane: pane(),
+            text: Some("t".into()),
+            bytes: 1,
         },
         ServerMsg::PasteMore { rid: 1, n: 1 },
         ServerMsg::PasteStop { rid: 1 },

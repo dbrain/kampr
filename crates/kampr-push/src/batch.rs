@@ -31,6 +31,9 @@ pub struct Change {
     /// is — and their ids are enough, because what they are for is finding the devices that were
     /// told about them.
     pub cleared: HashSet<String>,
+    /// Panes still in the set whose question this node has only now been told, or no longer has:
+    /// what the device shows is out of date, and it is not news.
+    pub updated: HashSet<String>,
 }
 
 impl Change {
@@ -41,6 +44,7 @@ impl Change {
             fresh: outstanding.iter().map(|p| p.pane.clone()).collect(),
             outstanding,
             cleared: HashSet::new(),
+            updated: HashSet::new(),
         }
     }
 
@@ -50,25 +54,41 @@ impl Change {
             outstanding,
             fresh: HashSet::new(),
             cleared: cleared.into_iter().collect(),
+            updated: HashSet::new(),
         }
     }
 
+    /// Every pane a device may have to hear about.
+    pub fn panes(&self) -> impl Iterator<Item = &str> {
+        self.outstanding
+            .iter()
+            .map(|p| p.pane.as_str())
+            .chain(self.cleared.iter().map(String::as_str))
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.fresh.is_empty() && self.cleared.is_empty()
+        self.fresh.is_empty() && self.cleared.is_empty() && self.updated.is_empty()
     }
 
     /// Folds a later change into this one. The later `outstanding` is simply the truth; what has
     /// to be carried is *who has to hear about it*, which the later change alone does not know.
     ///
     /// A pane that blocked and unblocked inside one window is dropped from both sets: nothing was
-    /// ever shown for it, so there is nothing to alert about and nothing to take down.
+    /// ever shown for it, so there is nothing to alert about and nothing to take down. One that
+    /// left and came back is news only where its question is known, since only then is it another one.
     fn absorb(&mut self, next: Change) {
         let ids: HashSet<String> = next.outstanding.iter().map(|p| p.pane.clone()).collect();
         self.fresh.extend(next.fresh);
         self.cleared.extend(next.cleared);
+        self.updated.extend(next.updated);
         let transient: HashSet<String> = self.fresh.intersection(&self.cleared).cloned().collect();
+        for id in transient.iter().filter(|id| ids.contains(*id)) {
+            self.updated.insert(id.clone());
+        }
+        let named = |id: &str| next.outstanding.iter().any(|a| a.pane == id && a.ask.is_some());
         self.fresh
-            .retain(|id| ids.contains(id) && !transient.contains(id));
+            .retain(|id| ids.contains(id) && (!transient.contains(id) || named(id)));
+        self.updated.retain(|id| ids.contains(id));
         self.cleared
             .retain(|id| !ids.contains(id) && !transient.contains(id));
         self.outstanding = next.outstanding;
@@ -121,7 +141,7 @@ pub fn per_target<T: PartialEq + Clone>(
             let at = slot(&mut owed, target);
             owed[at].mine.push(pane.clone());
             owed[at].alert |= change.fresh.contains(&pane.pane);
-            owed[at].affected |= change.fresh.contains(&pane.pane);
+            owed[at].affected |= change.fresh.contains(&pane.pane) || change.updated.contains(&pane.pane);
         }
     }
     // A device eligible for a pane that just cleared is exactly a device that was told about it,
@@ -173,6 +193,17 @@ mod tests {
             label: None,
             title: None,
             detail: detail.map(str::to_string),
+            ask: None,
+        }
+    }
+
+    fn asking(pane: &str, id: &str) -> Agent {
+        Agent {
+            ask: Some(crate::note::Ask {
+                id: id.into(),
+                options: Vec::new(),
+            }),
+            ..blocked(pane, Some(id))
         }
     }
 
@@ -269,6 +300,33 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_answered_question_and_the_next_one_in_one_window_is_news() {
+        for (next, alerts) in [
+            (asking("01J/w1:p1", "b"), true),
+            (blocked("01J/w1:p1", None), false),
+        ] {
+            let (tx, mut rx) = mpsc::channel(8);
+            tx.send(cleared(Vec::new(), ["01J/w1:p1".to_string()]))
+                .await
+                .unwrap();
+            tx.send(fresh(vec![next])).await.unwrap();
+            let change = collect(&mut rx, WINDOW).await.unwrap();
+            let eligible = HashMap::from([("01J/w1:p1".to_string(), vec!["phone"])]);
+            let notes = per_target(&change, &eligible);
+            assert_eq!((notes[0].1.count, notes[0].1.alert), (1, alerts));
+        }
+    }
+
+    #[test]
+    fn a_question_learnt_late_reaches_the_device_quietly() {
+        let mut change = cleared(vec![asking("01J/w1:p1", "a")], []);
+        change.updated.insert("01J/w1:p1".into());
+        let eligible = HashMap::from([("01J/w1:p1".to_string(), vec!["phone"])]);
+        let notes = per_target(&change, &eligible);
+        assert_eq!((notes[0].1.count, notes[0].1.alert), (1, false));
+    }
+
     /// Muting one agent must not silence the herd, and it must not silence the batch either.
     #[test]
     fn a_muted_pane_is_dropped_from_that_devices_notification_and_no_ones_else() {
@@ -315,6 +373,7 @@ mod tests {
             outstanding: vec![blocked("01J/w1:p1", None), blocked("01J/w2:p1", None)],
             fresh: HashSet::from(["01J/w2:p1".to_string()]),
             cleared: HashSet::new(),
+            updated: HashSet::new(),
         };
         let eligible = HashMap::from([
             ("01J/w1:p1".to_string(), vec!["phone"]),

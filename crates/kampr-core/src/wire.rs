@@ -477,6 +477,8 @@ pub struct PaneEntry {
     /// when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<PaneAsk>,
 }
 
 /// One record of a pane's `OSC 7501` set; the root record's `id` is empty and `app` is the one it
@@ -677,6 +679,7 @@ impl PaneEntry {
             modes: p.modes,
             tags: Vec::new(),
             ports: None,
+            ask: None,
         }
     }
 
@@ -806,6 +809,30 @@ impl PendingKind {
     }
 }
 
+/// The question a pane is waiting on, where its harness told the node what it was (a hook, muffit,
+/// a headless Claude). Never one read off a screen or a transcript, which may be the wrong words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneAsk {
+    /// What `pane.answer` names, so an answer to a question that has gone decides nothing.
+    pub id: String,
+    pub kind: PendingKind,
+    /// The question in words, with what it is about. Cut with `…` when long.
+    pub text: String,
+    /// What it can be answered with in one press by somebody who has read only `text`. Empty when
+    /// it has to be seen whole first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<AskChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskChoice {
+    pub key: String,
+    pub label: String,
+    /// Takes the operator's own words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PendingSource {
@@ -890,6 +917,15 @@ pub enum ServerMsg {
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refused: Option<String>,
+    },
+    /// A program in the pane copied something, sent to the device last used on the pane and to no
+    /// other. `text` is left out when `bytes` is more than the wire carries.
+    #[serde(rename = "clipboard")]
+    Clipboard {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        bytes: usize,
     },
     /// How many more chunks of a `paste.open` the node will take.
     #[serde(rename = "paste.more")]
@@ -1347,6 +1383,14 @@ pub enum ErrorCode {
     /// A `worktree.remove` that would lose changed files. The message counts them; the same op with
     /// `force` removes the worktree.
     WorktreeDirty,
+    /// The `git.*` refusals a client acts on (docs/33); `message` is git's own words.
+    GitNothingStaged,
+    GitConflict,
+    GitIdentity,
+    GitAuth,
+    GitRejected,
+    GitHook,
+    Git,
     /// An agent's write that its grant's mode sends to the operator. The `error` names the
     /// approval; the same write sent again once it is allowed goes through (docs/28).
     ApprovalRequired,

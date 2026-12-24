@@ -248,6 +248,53 @@ async fn a_headless_panes_composer_send_and_answer_reach_the_child() {
     s.end().await;
 }
 
+/// Nobody has the pane open: the herd says what it waits for, and a press outside the app answers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_headless_pane_nobody_watches_is_blocked_told_of_and_answered() {
+    let question = json!({"question": "Which fruit?", "header": "Fruit", "multiSelect": false,
+        "options": [{"label": "Apple"}, {"label": "Pear"}]});
+    let turn = json!([
+        init(),
+        {"type":"control_request","request_id":"ask1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions": [question]}}},
+        {"wait": "answer"},
+        done(),
+    ]);
+    let mut s = Headless::start(turn).await;
+    s.open().await;
+    s.say("go").await;
+    s.send(json!({ "t": "unwatch" })).await;
+    s.client.send(json!({ "t": "notices.watch" })).await;
+    let note = s
+        .client
+        .until("the question to be told", |c| {
+            let told = c.others.iter().find(|m| m["note"]["answer"]["id"] == "ask1#0")?;
+            Some(told["note"].clone())
+        })
+        .await;
+    assert_eq!(note["body"], "Fruit: Which fruit?", "{note}");
+    let pane = s.pane.clone();
+    s.client.pane(&pane, |p| p["agent_status"] == "blocked").await;
+
+    let press = json!({ "op": "pane.answer", "at": pane, "id": "ask1#0", "key": "3" });
+    let ack = s.client.manage(press.clone()).await;
+    assert_eq!(
+        ack["ok"], false,
+        "an answer that needs words was taken without any: {ack}"
+    );
+    let mut press = press;
+    press["text"] = json!("a fig");
+    let ack = s.client.manage(press).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    let chosen = s.responded("ask1").await;
+    assert_eq!(
+        chosen["updatedInput"]["answers"],
+        json!({ "Which fruit?": "a fig" }),
+        "{chosen}"
+    );
+    s.client.pane(&pane, |p| p["agent_status"] == "done").await;
+    s.end().await;
+}
+
 /// The client may hold a task, a trouble or a question from before it was away, and a source with
 /// none of them has nothing to say of them.
 #[tokio::test(flavor = "multi_thread")]

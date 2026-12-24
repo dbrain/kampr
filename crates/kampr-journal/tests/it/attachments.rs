@@ -797,6 +797,7 @@ fn the_browsing_forms_round_trip_through_the_shared_decoder() {
         attach::Source::Commit {
             repo: dir.clone(),
             sha: "8a50ea5".into(),
+            reading: Default::default(),
         },
         attach::Source::Find {
             base: dir.clone(),
@@ -835,6 +836,77 @@ fn the_browsing_forms_round_trip_through_the_shared_decoder() {
             attach::Source::decode(&raw_id(&[tag, "/x/y.md"])).expect("a client-built id"),
             want
         );
+    }
+}
+
+#[test]
+fn a_diff_id_says_how_it_is_read_and_anything_else_there_is_refused() {
+    use attach::{Between, Reading, Source};
+    for (tag, between) in [
+        ("diff", Between::Head),
+        ("staged", Between::Staged),
+        ("unstaged", Between::Unstaged),
+    ] {
+        for (how, ignore_whitespace, context) in [
+            ("w", true, None),
+            ("u25", false, Some(25)),
+            ("w,u0", true, Some(0)),
+            ("u100000", false, Some(100_000)),
+        ] {
+            let id = raw_id(&[tag, "/x/y.md", how]);
+            let source = Source::Read {
+                file: attach::FileRef::new("/x/y.md"),
+                between,
+                reading: Reading {
+                    ignore_whitespace,
+                    context,
+                },
+            };
+            assert_eq!(source.encode(), id);
+            assert_eq!(Source::decode(&id).expect("a client-built id"), source);
+        }
+        for how in ["", "u", "w,", "wu3", "u-1", "u+1", "u100001", "-O/x", "w,u3,w"] {
+            assert!(
+                Source::decode(&raw_id(&[tag, "/x/y.md", how])).is_err(),
+                "{how:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_commit_and_a_branch_are_read_without_whitespace_by_one_more_field() {
+    use attach::{FileRef, Reading, Source};
+    let without = Reading {
+        ignore_whitespace: true,
+        context: None,
+    };
+    for (reading, more) in [(Reading::default(), None), (without, Some("w"))] {
+        let commit = Source::Commit {
+            repo: FileRef::new("/r"),
+            sha: "8a50ea5".into(),
+            reading,
+        };
+        let branch = Source::Branch {
+            root: FileRef::new("/r"),
+            reading,
+        };
+        for (source, fields) in [
+            (commit, vec!["commit", "/r", "8a50ea5"]),
+            (branch, vec!["branch", "/r"]),
+        ] {
+            let id = raw_id(&[fields, more.into_iter().collect()].concat());
+            assert_eq!(source.encode(), id);
+            assert!(source.is_path_form());
+            assert_eq!(Source::decode(&id).expect("a client-built id"), source);
+        }
+    }
+    for bad in [
+        &["commit", "/r", "8a50ea5", "x"][..],
+        &["branch", "/r", ""],
+        &["branch", ""],
+    ] {
+        assert!(Source::decode(&raw_id(bad)).is_err(), "{bad:?}");
     }
 }
 
@@ -962,6 +1034,14 @@ fn every_form_that_names_a_path_is_a_path_form_and_nothing_else_is() {
         attach::Source::Diff(path.clone()),
         attach::Source::Staged(path.clone()),
         attach::Source::Unstaged(path.clone()),
+        attach::Source::Read {
+            file: path.clone(),
+            between: attach::Between::Head,
+            reading: attach::Reading {
+                ignore_whitespace: true,
+                context: None,
+            },
+        },
         attach::Source::Zip(path.clone()),
         attach::Source::Ls(path.clone()),
         attach::Source::Repo(path.clone()),
@@ -972,6 +1052,7 @@ fn every_form_that_names_a_path_is_a_path_form_and_nothing_else_is() {
         attach::Source::Commit {
             repo: path.clone(),
             sha: "abcd".into(),
+            reading: Default::default(),
         },
         attach::Source::Find {
             base: path.clone(),

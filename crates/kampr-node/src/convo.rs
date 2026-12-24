@@ -6,7 +6,7 @@ use hooked::HookedLive;
 use kampr_core::PaneRegistry;
 use kampr_core::provider::{AgentStatus, Input};
 use kampr_core::registry::{Source, Written};
-use kampr_core::wire::ServerMsg;
+use kampr_core::wire::{PaneEntry, ServerMsg};
 use kampr_journal::{
     Change, Composed, ComposerFeed, ComposerReader, FacetFeed, Facets, Harness, Journal, JournalError,
     PaneProcess, Registry as Journals, Role, SessionKind, SessionMarker, SessionRef, TroubleNews, Turn,
@@ -22,7 +22,7 @@ use wake::{Dirs, Paced, Tail};
 
 mod hooked;
 mod shells;
-mod wake;
+pub(crate) mod wake;
 
 /// Turns in a page, as a floor rather than a ceiling. A client pages backwards from the cursor
 /// with `convo.load { before }`, and a page runs back past this to the question that opens the
@@ -324,6 +324,17 @@ pub struct Handle {
     /// The pane this handle is for: the key of the node's own record of what it was last seen on.
     pane: String,
     identity: Identity,
+}
+
+impl Handle {
+    pub fn of(pane: &PaneEntry, identity: Identity) -> Self {
+        Self {
+            agent: pane.agent.clone(),
+            cwd: pane.cwd.clone(),
+            pane: pane.id.clone(),
+            identity,
+        }
+    }
 }
 
 type Look = Box<dyn Fn(&str) -> Identity + Send>;
@@ -1620,7 +1631,7 @@ fn pane_of(herd: &watch::Receiver<Arc<HerdModel>>, global: &str, look: &Look, lo
 /// The same ladder [`resolve`] walks and none of the work: a marker read or a directory listing,
 /// no parse and no fold. That is what makes it cheap enough to ask before trusting an inherited
 /// one.
-fn located(journals: &Journals, handle: &Handle) -> Option<PathBuf> {
+pub(crate) fn located(journals: &Journals, handle: &Handle) -> Option<PathBuf> {
     journals
         .locate(
             &handle.pane,
@@ -1633,7 +1644,7 @@ fn located(journals: &Journals, handle: &Handle) -> Option<PathBuf> {
         .flatten()
 }
 
-fn resolve(journals: &Journals, state_dir: &Path, handle: &Handle) -> Option<Box<dyn Journal>> {
+pub(crate) fn resolve(journals: &Journals, state_dir: &Path, handle: &Handle) -> Option<Box<dyn Journal>> {
     let opened = journals
         .open(
             &handle.pane,
@@ -1873,7 +1884,7 @@ async fn drain(journal: &Open) -> Result<(Vec<Turn>, Vec<TroubleNews>), JournalE
 }
 
 /// Files a read's trouble news onto what the transcript last said is going wrong.
-fn apply_news(state: &mut Option<kampr_journal::Trouble>, news: Vec<TroubleNews>) {
+pub(crate) fn apply_news(state: &mut Option<kampr_journal::Trouble>, news: Vec<TroubleNews>) {
     for item in news {
         match item {
             TroubleNews::Trouble(trouble) => *state = Some(trouble),

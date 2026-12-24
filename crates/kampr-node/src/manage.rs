@@ -52,6 +52,7 @@ pub struct ManageOp {
     #[serde(default)]
     pub branch: Option<String>,
     /// `docker.detail`: the cursor of the last answer, so this one carries only what moved.
+    /// `away.*`: the unix second the window opens at.
     #[serde(default)]
     pub since: Option<String>,
     #[serde(default)]
@@ -68,6 +69,12 @@ pub struct ManageOp {
     /// and no single node can name it.
     #[serde(default)]
     pub cohort: Option<String>,
+    /// `pane.answer`: which of the question's answers, beside `at` and the question's `id`.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// `pane.answer`: the words, for an answer that takes them.
+    #[serde(default)]
+    pub text: Option<String>,
     /// The agent grant a `fleet.run` is started for (docs/28). Set by the node that authenticated
     /// the device, never taken from a client: see `Session::manage`.
     #[serde(default)]
@@ -151,6 +158,32 @@ pub struct ManageOp {
     /// `pane.tags`, which replaces a pane's, and `fleet.run`'s.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    /// The top of the repository a `git.*` op is about, as its summary gave it (docs/33).
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Relative to `root`: names, never patterns.
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub patch: Option<String>,
+    /// `git.apply`: `index` or `worktree`.
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub reverse: Option<bool>,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub amend: Option<bool>,
+    /// `git.switch` to a branch it makes.
+    #[serde(default)]
+    pub create: Option<bool>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub draft: Option<bool>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
@@ -270,7 +303,13 @@ fn fleet_geometry(op: &ManageOp) -> Result<kampr_fleet::Geometry, ManageError> {
 }
 
 /// [`kampr_core::wire::NodeEntry::ops`], sorted.
-pub fn offered(native: bool, primary: bool, search: &crate::config::history::Search) -> Vec<String> {
+pub fn offered(
+    native: bool,
+    primary: bool,
+    search: &crate::config::history::Search,
+    claude: bool,
+    git: &[&str],
+) -> Vec<String> {
     let kampr: &[&str] = if native {
         &["native.move", "native.swap"]
     } else {
@@ -279,12 +318,15 @@ pub fn offered(native: bool, primary: bool, search: &crate::config::history::Sea
     let mut ops: Vec<String> = kampr
         .iter()
         .chain(&[
+            "away.digest",
             "history.list",
+            crate::asking::OP,
             "pane.clear",
             "pane.tags",
             "worktree.list",
             "worktree.remove",
         ])
+        .chain(git)
         .map(|op| op.to_string())
         .collect();
     // Conversations and files are the machine's, so one of its sessions answers for them.
@@ -296,6 +338,9 @@ pub fn offered(native: bool, primary: bool, search: &crate::config::history::Sea
         if on {
             ops.push(op.into());
         }
+    }
+    if claude {
+        ops.push(crate::away::SUMMARY.into());
     }
     ops.sort();
     ops
@@ -363,6 +408,8 @@ pub enum ManageError {
     Busy(String),
     #[error("{0}")]
     WorktreeDirty(String),
+    #[error("{1}")]
+    Git(ErrorCode, String),
 }
 
 impl ManageError {
@@ -375,6 +422,7 @@ impl ManageError {
             Self::GroupCloseRequired(_) => ErrorCode::WorkspaceGroupCloseRequired,
             Self::Busy(_) => ErrorCode::Busy,
             Self::WorktreeDirty(_) => ErrorCode::WorktreeDirty,
+            Self::Git(code, _) => *code,
         }
     }
 }
@@ -1525,7 +1573,7 @@ impl Manager<'_> {
     }
 
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value, ManageError> {
-        let slow = deadline::slow(method).then(|| self.herdr.clone().with_timeout(deadline::SLOW));
+        let slow = deadline::of(method).map(|limit| self.herdr.clone().with_timeout(limit));
         slow.as_ref()
             .unwrap_or(self.herdr)
             .call::<Value>(method, params)
@@ -1794,6 +1842,10 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         "pane.size" => SIZE,
         "native.resumable" | "claude.resumable" => &["resumable"],
         "worktree.list" => &["worktrees"],
+        "git.commit" => &["sha"],
+        "git.pr" => &["url"],
+        "away.digest" => &["agents"],
+        crate::away::SUMMARY => &["summary"],
         "history.list" => &["history", "more"],
         "history.search" => &["hits", "total", "scanned_bytes", "stopped"],
         _ => &[],

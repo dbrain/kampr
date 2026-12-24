@@ -38,6 +38,8 @@ pub struct Prefs {
     pub mosaic: BTreeMap<String, Layout>,
     #[serde(skip_serializing_if = "is_default")]
     pub files: crate::files::Ways,
+    #[serde(skip_serializing_if = "is_default")]
+    pub away: crate::away::Seen,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
     #[serde(skip)]
@@ -50,6 +52,9 @@ pub struct Prefs {
     /// `search_everywhere = true` opens the goto box searching conversations and files as well.
     #[serde(skip)]
     pub search_everywhere: Option<bool>,
+    /// `clipboard = false` leaves this terminal's clipboard alone when a program in a pane copies.
+    #[serde(skip)]
+    pub clipboard: Option<bool>,
     /// What in the file could not be read, each in a sentence.
     #[serde(skip)]
     pub problems: Vec<String>,
@@ -62,8 +67,9 @@ pub struct Prefs {
     settled: toml::Table,
 }
 
-const OWN: [&str; 11] = [
+const OWN: [&str; 12] = [
     "order", "sidebar", "recent", "hosts", "filters", "focus", "theme", "skin", "layouts", "mosaic", "files",
+    "away",
 ];
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -99,9 +105,11 @@ impl Prefs {
         prefs.layouts = prefs.field(&mut table, "layouts").unwrap_or_default();
         prefs.mosaic = prefs.field(&mut table, "mosaic").unwrap_or_default();
         prefs.files = prefs.field(&mut table, "files").unwrap_or_default();
+        prefs.away = prefs.field(&mut table, "away").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.search_everywhere = prefs.field(&mut table, "search_everywhere");
+        prefs.clipboard = prefs.field(&mut table, "clipboard");
         prefs.keys = table.remove("keys");
         prefs.settled = toml::Table::try_from(&prefs).unwrap_or_default();
         prefs

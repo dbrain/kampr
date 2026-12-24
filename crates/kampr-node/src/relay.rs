@@ -32,6 +32,9 @@ pub struct PeerPaneCtx {
     pub conversation: bool,
     /// The width a reflowed view was asked for, which the peer re-lays and this hub relays.
     pub reflow: Option<u16>,
+    pub clipboards: Arc<crate::clipboard::Clipboards>,
+    /// The client this is relayed to, as [`crate::clipboard`] knows it.
+    pub session: String,
 }
 
 pub async fn pump_peer_pane(ctx: PeerPaneCtx) {
@@ -42,6 +45,8 @@ pub async fn pump_peer_pane(ctx: PeerPaneCtx) {
         upstream,
         conversation,
         reflow,
+        clipboards,
+        session,
     } = ctx;
     // Whether this client has been handed a page for this pane yet. See [`first_page`].
     let mut paged = false;
@@ -92,6 +97,12 @@ pub async fn pump_peer_pane(ctx: PeerPaneCtx) {
             }
             continue;
         };
+        if let RemoteEvent::Passthrough(value) = &event
+            && value["t"] == "clipboard"
+            && !clipboards.takes(&global, &session)
+        {
+            continue;
+        }
         if matches!(event, RemoteEvent::Update(_)) && wire.outbox().congested() {
             let dropped = wire.outbox().purge_pane(&global);
             debug!(pane = %global, dropped, "client is behind on a relayed pane; resetting instead of buffering");

@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.push.Notice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -96,6 +97,12 @@ object Wire {
                 path = obj.str("path"),
                 text = obj.str("text"),
                 refused = obj.str("refused"),
+            )
+
+            "clipboard" -> ServerMsg.Copied(
+                pane = obj.str("pane") ?: return null,
+                text = obj.str("text"),
+                bytes = obj.long("bytes") ?: 0,
             )
 
             "scrollback" -> ServerMsg.Scrollback(
@@ -199,6 +206,10 @@ object Wire {
                 total = obj.int("total"),
                 stopped = obj.str("stopped"),
                 unread = obj.int("unread"),
+                sha = obj.str("sha"),
+                url = obj.str("url"),
+                agents = obj["agents"]?.let { obj.decodeList<AwayAgent>("agents") },
+                summary = obj.decode<AwaySummary>("summary"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)
@@ -233,6 +244,8 @@ object Wire {
             )
 
             "approvals" -> ServerMsg.Approvals(obj.decodeList<Approval>("items"))
+
+            "notice" -> ServerMsg.Noticed(obj.decode<Notice>("note") ?: return null)
 
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 
@@ -353,6 +366,10 @@ object Wire {
             put("t", "unwatch")
             put("pane", msg.pane)
         }
+
+        ClientMsg.NoticesWatch -> buildJsonObject { put("t", "notices.watch") }
+
+        ClientMsg.NoticesUnwatch -> buildJsonObject { put("t", "notices.unwatch") }
 
         is ClientMsg.DockerWatch -> buildJsonObject {
             put("t", "docker.watch")

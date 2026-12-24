@@ -16,12 +16,14 @@
 //! authoritative.
 
 pub mod admin;
+pub mod away;
 pub mod client;
 pub mod convo;
 pub mod dial;
 pub mod fleet;
 pub mod forward;
 pub mod frames;
+pub mod git;
 pub mod herd;
 pub mod history;
 pub mod hooks;
@@ -32,12 +34,13 @@ mod pastes;
 pub mod profile;
 pub mod resolve;
 
+pub use away::{AwayAgent, AwaySummary};
 pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
 pub use dial::{DialError, ws_url};
 pub use frames::{
-    BookEntry, Caps, ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted,
-    Pending, PendingField, PendingOption, Role, Security, SessionCaps,
+    BookEntry, Caps, ClaudeHooks, Clipboard, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps,
+    Pasted, Pending, PendingField, PendingOption, Role, Security, SessionCaps,
 };
 pub use herd::{Gone, Herd, NodeGroup};
 pub use history::{HistoryEntry, SearchHit};

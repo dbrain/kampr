@@ -81,6 +81,29 @@ pub struct Agent {
     /// working directory is already in the herd model, tells three simultaneous agents apart, and
     /// is not a guess.
     pub detail: Option<String>,
+    /// The question it is blocked on, where the agent said what it was rather than a screen being
+    /// read for it.
+    #[serde(skip)]
+    pub ask: Option<Ask>,
+}
+
+/// A question an agent put to this node through its own API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ask {
+    /// Which question. An answer names it, so one given late decides nothing.
+    pub id: String,
+    /// What it may be answered with from the notification itself; empty where it has to be seen in
+    /// the app first.
+    pub options: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
+    /// Takes the operator's own words.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
 }
 
 impl Agent {
@@ -96,6 +119,16 @@ impl Agent {
             (Some(agent), None) => agent.clone(),
             (None, Some(label)) => label.clone(),
             (None, None) => self.pane.clone(),
+        }
+    }
+}
+
+impl Agent {
+    /// A question the agent put itself is said as it was given; one read off a screen is one line.
+    fn asked(&self, unknown: &str) -> String {
+        match (&self.ask, &self.detail) {
+            (Some(_), Some(question)) => question.clone(),
+            (_, detail) => trim(detail.as_deref().unwrap_or(unknown)),
         }
     }
 }
@@ -124,18 +157,24 @@ pub struct Notification {
     /// Absent for a batch, which opens the list instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
+    /// The one question a `blocked` or `approval` notification can be answered from. Its body is then the whole
+    /// question, never a cut one. Absent for a batch, for a question read off a screen, and for one
+    /// that needs more than a press; those open the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Ask>,
 }
 
 /// v2 added [`Notification::alert`] and `count: 0`. v3 added [`Kind`] and the second tag. v4
 /// added [`Kind::Adoption`] and its tag. v5 added [`Kind::Approval`], its tag and
-/// [`Notification::approval`].
+/// [`Notification::approval`]. v6 added [`Notification::answer`]; an older client ignores it and
+/// opens the app, so no kind asks for 6.
 ///
 /// **v3 is why a subscription records the payload version it can read.** A client older than it
 /// posts every payload into its one blocked slot whatever the tag says, so a `done` sent to one
 /// would overwrite a live question — the one degradation this feature may not cause. The gate is
 /// in [`crate::Store::push_targets`](../../kampr_auth/struct.Store.html), not here: an old client
 /// is never sent a `done` at all, rather than sent one it renders wrongly.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// A body is a notification's whole content on a locked phone, and a question cut mid-word is
 /// worse than a short one. Push services also cap the encrypted payload at 4096 bytes, which this
@@ -183,6 +222,7 @@ impl Notification {
             panes: Vec::new(),
             alert: false,
             approval: None,
+            answer: None,
         }
     }
 
@@ -191,7 +231,7 @@ impl Notification {
         let (title, body) = match (kind, panes.len()) {
             (Kind::Blocked, 1) => (
                 format!("{} needs you", first.who()),
-                trim(first.detail.as_deref().unwrap_or("Waiting for an answer")),
+                first.asked("Waiting for an answer"),
             ),
             (Kind::Blocked, n) => (format!("{} need you", newest_and_count(&panes, n)), lines(&panes)),
             (Kind::Done, 1) => (
@@ -214,9 +254,18 @@ impl Notification {
             ),
             (Kind::Approval, 1) => (
                 format!("{} asks", first.who()),
-                trim(first.detail.as_deref().unwrap_or("An agent is waiting on you")),
+                first.asked("An agent is waiting on you"),
             ),
             (Kind::Approval, n) => (format!("{} ask", newest_and_count(&panes, n)), lines(&panes)),
+        };
+        let answer = match panes.len() {
+            1 => first.ask.clone().filter(|ask| !ask.options.is_empty()),
+            _ => None,
+        };
+        let (pane, approval) = match (panes.len(), kind) {
+            (1, Kind::Approval) => (None, Some(first.pane.clone())),
+            (1, Kind::Blocked | Kind::Done) => (Some(first.pane.clone()), None),
+            _ => (None, None),
         };
         Some(Self {
             v: VERSION,
@@ -225,10 +274,17 @@ impl Notification {
             body,
             tag: kind.tag().to_string(),
             count: panes.len(),
-            pane: (!matches!(kind, Kind::Adoption | Kind::Approval) && panes.len() == 1)
-                .then(|| first.pane.clone()),
-            approval: (kind == Kind::Approval && panes.len() == 1).then(|| first.pane.clone()),
-            panes,
+            pane,
+            approval,
+            answer,
+            // The payload is capped at 4096 bytes and the body already carries the question.
+            panes: panes
+                .into_iter()
+                .map(|agent| Agent {
+                    detail: agent.detail.as_deref().map(trim),
+                    ..agent
+                })
+                .collect(),
             alert,
         })
     }
@@ -308,7 +364,67 @@ mod tests {
             label: Some("kampr".into()),
             title: None,
             detail: detail.map(str::to_string),
+            ask: None,
         }
+    }
+
+    fn asked(pane: &str, question: &str, options: &[(&str, &str, bool)]) -> Agent {
+        Agent {
+            ask: Some(Ask {
+                id: format!("ask-{pane}"),
+                options: options
+                    .iter()
+                    .map(|(key, label, text)| Choice {
+                        key: key.to_string(),
+                        label: label.to_string(),
+                        text: *text,
+                    })
+                    .collect(),
+            }),
+            ..agent(pane, "claude", Some(question))
+        }
+    }
+
+    #[test]
+    fn a_question_answered_in_place_is_said_whole_and_named() {
+        let question = format!("Bash: {}", "cargo test ".repeat(40));
+        let note = Notification::batch(
+            Kind::Blocked,
+            vec![asked(
+                "w1:p1",
+                &question,
+                &[("1", "Allow", false), ("3", "Deny", false)],
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            note.body, question,
+            "what Allow would allow is all on the notification"
+        );
+        let sent = serde_json::to_value(&note).unwrap();
+        assert_eq!(
+            sent["answer"],
+            serde_json::json!({
+                "id": "ask-w1:p1",
+                "options": [{ "key": "1", "label": "Allow" }, { "key": "3", "label": "Deny" }],
+            })
+        );
+        assert!(sent["panes"][0].get("ask").is_none());
+        assert!(sent["panes"][0]["detail"].as_str().unwrap().ends_with('…'));
+    }
+
+    #[test]
+    fn only_a_lone_question_with_something_to_press_is_answered_in_place() {
+        let allow = [("1", "Allow", false)];
+        let two = vec![asked("w1:p1", "a?", &allow), asked("w2:p1", "b?", &allow)];
+        for panes in [
+            two,
+            vec![asked("w1:p1", "a?", &[])],
+            vec![agent("w1:p1", "claude", Some("a?"))],
+        ] {
+            assert_eq!(Notification::batch(Kind::Blocked, panes).unwrap().answer, None);
+        }
+        assert_eq!(Notification::resync(Kind::Blocked, Vec::new()).answer, None);
     }
 
     fn titled(pane: &str, title: &str, cwd: &str) -> Agent {
@@ -496,6 +612,7 @@ mod tests {
     #[test]
     fn a_failing_adoption_names_the_container_says_why_and_opens_no_pane() {
         let failing = |name: &str, why: &str| Agent {
+            ask: None,
             pane: format!("01J/docker:{name}"),
             node: "01J".into(),
             agent: None,
@@ -532,8 +649,9 @@ mod tests {
 
     #[test]
     fn an_approval_names_itself_for_the_buttons_that_answer_it_and_only_v5_is_sent_one() {
-        assert_eq!((Kind::Approval.min_payload_version(), VERSION), (5, 5));
+        assert_eq!(Kind::Approval.min_payload_version(), 5);
         let asking = |id: &str, said: &str| Agent {
+            ask: None,
             pane: id.into(),
             node: "pleader".into(),
             agent: Some("Claude on dev".into()),
@@ -644,6 +762,7 @@ mod tests {
         let note = Notification::batch(
             Kind::Blocked,
             vec![Agent {
+                ask: None,
                 pane: "01J/w1:p1".into(),
                 node: "01J".into(),
                 agent: None,
@@ -664,7 +783,7 @@ mod tests {
         let note = Notification::batch(Kind::Done, vec![agent("w1:p1", "claude", None)]).unwrap();
         let json = serde_json::to_value(&note).unwrap();
         assert_eq!(json["kind"], "done");
-        assert_eq!(json["v"], 5);
+        assert_eq!(json["v"], 6);
         assert_eq!(json["tag"], TAG_DONE);
     }
 }

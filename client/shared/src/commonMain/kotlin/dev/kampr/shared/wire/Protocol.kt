@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.push.Notice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -104,6 +105,8 @@ data class Caps(
     val forward: Boolean = false,
     // docs/19: a container's detail is pushed after one `docker.watch`; absent, it is asked for.
     @SerialName("docker.watch") val dockerWatch: Boolean = false,
+    // docs/16: `notices.watch` is answered.
+    val notices: Boolean = false,
 )
 
 // What the client may offer is decided here, never by inspecting the URL: an affordance that
@@ -864,6 +867,10 @@ sealed interface ServerMsg {
         val refused: String? = null,
     ) : ServerMsg
 
+    // A program in the pane copied, sent to the device last used on it. No `text` is more than the
+    // wire carries.
+    data class Copied(val pane: String, val text: String?, val bytes: Long) : ServerMsg
+
     data class Scrollback(
         val pane: String,
         val fromTop: Int,
@@ -1016,6 +1023,12 @@ sealed interface ServerMsg {
         val total: Int? = null,
         val stopped: String? = null,
         val unread: Int? = null,
+        // `git.commit`'s answer, and `git.pr`'s (docs/33).
+        val sha: String? = null,
+        val url: String? = null,
+        // `away.digest`'s and `away.summary`'s (docs/35).
+        val agents: List<AwayAgent>? = null,
+        val summary: AwaySummary? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).
@@ -1054,6 +1067,8 @@ sealed interface ServerMsg {
 
     // Every approval for a full device, an agent's own for an agent, replaced whole on each frame.
     data class Approvals(val items: List<Approval>) : ServerMsg
+
+    data class Noticed(val notice: Notice) : ServerMsg
 
     data class Pong(val n: Int) : ServerMsg
 
@@ -1166,6 +1181,11 @@ sealed interface ClientMsg {
     ) : ClientMsg
 
     data class Unwatch(val pane: String) : ClientMsg
+
+    // docs/16: the push payloads down this socket, for a client that raises its own.
+    data object NoticesWatch : ClientMsg
+
+    data object NoticesUnwatch : ClientMsg
 
     data class DockerWatch(val rid: Int, val node: String, val id: String) : ClientMsg
 

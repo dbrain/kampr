@@ -130,6 +130,9 @@ pub struct Managed {
     pub approval: Option<String>,
     /// `mcp.install`: false when Claude already had Kampr's server.
     pub installed: Option<bool>,
+    /// `away.digest` and `away.summary` (docs/35).
+    pub agents: Option<Vec<crate::AwayAgent>>,
+    pub summary: Option<crate::AwaySummary>,
     pub history: Option<Vec<crate::HistoryEntry>>,
     pub more: Option<bool>,
     /// `history.search`: what it found, how many in all, what it read, and why it stopped early.
@@ -139,6 +142,10 @@ pub struct Managed {
     pub stopped: Option<String>,
     /// `search.convos`: conversations it answered without, which it is reading now.
     pub unread: Option<u32>,
+    /// `git.commit`: the commit made.
+    pub sha: Option<String>,
+    /// `git.pr`: the pull request opened.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -331,6 +338,15 @@ pub struct Pasted {
     pub refused: Option<String>,
 }
 
+/// What a program in a pane copied. `text` is absent when it was more than the wire carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Clipboard {
+    pub pane: String,
+    pub text: Option<String>,
+    pub bytes: usize,
+}
+
 /// The commands this node remembers: the last few run, and the ones somebody kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -448,13 +464,15 @@ pub enum Event {
     Caps(NodeCaps),
     /// A `managed` ack nothing was waiting on — one sent without an `rid`, or one whose caller
     /// stopped waiting.
-    Managed(Managed),
+    Managed(Box<Managed>),
     Error(Failure),
     Pong {
         n: u64,
     },
     /// Where a file handed over with an `id` landed, or why it did not.
     Pasted(Pasted),
+    /// A program copied, and this is the device last used on its pane.
+    Copied(Clipboard),
     /// The node's fleet book moved; it is on the state.
     Book,
     /// The agent approvals moved; they are on the state.

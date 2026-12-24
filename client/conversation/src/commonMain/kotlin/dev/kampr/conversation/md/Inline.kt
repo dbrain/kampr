@@ -19,7 +19,7 @@ data class InlineStyles(val code: SpanStyle, val link: SpanStyle)
 // `near` is the directories named earlier in the same reply, nearest first.
 fun inlineMarkdown(source: String, styles: InlineStyles, near: List<String> = emptyList()): AnnotatedString = buildAnnotatedString {
     Inline(source, styles, this, near = near).run()
-}
+}.markCopies()
 
 private class Inline(
     private val src: String,
@@ -117,8 +117,10 @@ private class Inline(
         val start = out.length
         out.withStyle(styles.code) { append(body) }
         if (linkify) {
-            asPath(body, bare = false)?.let { path ->
-                out.addLink(LinkAnnotation.Url(pathTarget(path), TextLinkStyles(styles.link)), start, out.length)
+            val path = asPath(body, bare = false)
+            when {
+                path != null -> out.addLink(LinkAnnotation.Url(pathTarget(path), TextLinkStyles(styles.link)), start, out.length)
+                body.isNotEmpty() -> out.addLink(copyLink(body), start, out.length)
             }
         }
         at = close + ticks

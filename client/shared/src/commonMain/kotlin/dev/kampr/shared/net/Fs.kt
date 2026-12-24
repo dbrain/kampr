@@ -61,6 +61,7 @@ data class RepoChange(
     val staged: String = " ",
     val unstaged: String = " ",
     val orig: String? = null,
+    val conflict: Boolean = false,
 )
 
 @Serializable
@@ -82,7 +83,22 @@ data class RepoSummary(
     val behind: Int = 0,
     val changes: List<RepoChange> = emptyList(),
     val log: List<RepoCommit> = emptyList(),
+    // docs/33. `doing` is the merge, rebase, cherry-pick or revert the repository is part way
+    // through, and all of these are absent from a node that predates them.
+    val branches: List<RepoBranch> = emptyList(),
+    val remote: Boolean = false,
+    val doing: String? = null,
+    // The branch this one's own commits are counted from. Absent where there is nothing to count, and
+    // from a node that cannot answer the diff since it.
+    val base: String? = null,
+    val pr: RepoPr? = null,
 )
+
+@Serializable
+data class RepoBranch(val name: String, val upstream: String? = null, val current: Boolean = false)
+
+@Serializable
+data class RepoPr(val number: Int, val url: String, val state: String = "", val draft: Boolean = false)
 
 // A kind a newer node invents reads as `other` rather than failing the whole listing.
 private val json = Json {

@@ -17,6 +17,25 @@ pub struct Row {
     pub hunk: Option<usize>,
     /// The line of the file as it now is, for a caller that opens it there.
     pub at: Option<u32>,
+    /// The lines of the patch this row is one of.
+    pub cells: Option<Cells>,
+}
+
+/// Where a row came from, by index into [`Hunk::lines`]. Context is on both sides at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cells {
+    pub hunk: usize,
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+}
+
+/// What a file's heading says of it besides its name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mark {
+    pub folded: bool,
+    pub on: bool,
+    pub read: bool,
+    pub comments: usize,
 }
 
 struct Ink {
@@ -43,8 +62,8 @@ fn grounds(kind: Kind, t: &Theme) -> Ink {
 }
 
 /// A file's name, what happened to it and its counts, in one row `width` wide.
-pub fn header(file: &FileDiff, folded: bool, on: bool, width: usize, t: &Theme) -> Drawn<'static> {
-    let ground = Style::default().bg(if on { t.raise } else { t.surface });
+pub fn header(file: &FileDiff, mark: Mark, width: usize, t: &Theme) -> Drawn<'static> {
+    let ground = Style::default().bg(if mark.on { t.raise } else { t.surface });
     let (word, hue) = match file.change {
         Change::Modified => ("", t.dim),
         Change::Added => ("new ", t.done),
@@ -52,10 +71,21 @@ pub fn header(file: &FileDiff, folded: bool, on: bool, width: usize, t: &Theme) 
         Change::Renamed => ("renamed ", t.accent),
     };
     let counts = [(file.added, '+', t.done), (file.removed, '-', t.blocked)];
-    let tail: Vec<Span<'static>> = counts
+    let said = match mark.comments {
+        0 => None,
+        1 => Some(" 1 comment".to_owned()),
+        n => Some(format!(" {n} comments")),
+    };
+    let tail: Vec<Span<'static>> = said
+        .map(|said| Span::styled(said, ground.fg(t.accent_hi)))
         .into_iter()
-        .filter(|(n, ..)| *n > 0)
-        .map(|(n, sign, hue)| Span::styled(format!(" {sign}{n}"), ground.fg(hue)))
+        .chain(mark.read.then(|| Span::styled(" ✓ read", ground.fg(t.done))))
+        .chain(
+            counts
+                .into_iter()
+                .filter(|(n, ..)| *n > 0)
+                .map(|(n, sign, hue)| Span::styled(format!(" {sign}{n}"), ground.fg(hue))),
+        )
         .chain(file.binary.then(|| Span::styled(" binary", ground.fg(t.mute))))
         .chain([Span::styled(" ", ground)])
         .collect();
@@ -67,9 +97,9 @@ pub fn header(file: &FileDiff, folded: bool, on: bool, width: usize, t: &Theme) 
     };
     let name = tail_of(&name, room);
     let pad = room.saturating_sub(Span::raw(name.as_str()).width());
-    let mark = if folded { " ▸ " } else { " ▾ " };
+    let fold = if mark.folded { " ▸ " } else { " ▾ " };
     let mut spans = vec![
-        Span::styled(mark, ground.fg(if on { t.accent } else { t.mute })),
+        Span::styled(fold, ground.fg(if mark.on { t.accent } else { t.mute })),
         Span::styled(word, ground.fg(hue)),
         Span::styled(name, ground.fg(t.text).add_modifier(Modifier::BOLD)),
         Span::styled(" ".repeat(pad), ground),
@@ -105,10 +135,12 @@ pub fn lay(file: &FileDiff, look: Look, width: usize, t: &Theme) -> Vec<Row> {
                 line: heading(hunk, width, t),
                 hunk: Some(i),
                 at: None,
+                cells: None,
             });
         }
         let page = Page {
             inked: inked(file, hunk, t),
+            hunk: i,
             lines: &hunk.lines,
             digits,
             fold: look.fold,
@@ -130,6 +162,7 @@ pub fn lay(file: &FileDiff, look: Look, width: usize, t: &Theme) -> Vec<Row> {
             line: Drawn::styled(format!("   {said}"), Style::default().fg(t.mute)),
             hunk: None,
             at: None,
+            cells: None,
         });
     }
     rows
@@ -184,6 +217,7 @@ fn inked(file: &FileDiff, hunk: &Hunk, t: &Theme) -> Vec<Vec<Span<'static>>> {
 }
 
 struct Page<'a> {
+    hunk: usize,
     lines: &'a [Line],
     inked: Vec<Vec<Span<'static>>>,
     digits: usize,
@@ -192,6 +226,17 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    fn cells(&self, old: Option<usize>, new: Option<usize>) -> Option<Cells> {
+        let on =
+            |i: Option<usize>, not: Kind| i.filter(|&i| ![not, Kind::Note].contains(&self.lines[i].kind));
+        let (old, new) = (on(old, Kind::Added), on(new, Kind::Removed));
+        (old.is_some() || new.is_some()).then_some(Cells {
+            hunk: self.hunk,
+            old,
+            new,
+        })
+    }
+
     fn unified(&self, width: usize, rows: &mut Vec<Row>) {
         for (i, line) in self.lines.iter().enumerate() {
             for cells in self.cell(i, &[line.old, line.new], width) {
@@ -199,6 +244,7 @@ impl Page<'_> {
                     line: Drawn::from(cells),
                     hunk: None,
                     at: line.new,
+                    cells: self.cells(Some(i), Some(i)),
                 });
             }
         }
@@ -231,6 +277,7 @@ impl Page<'_> {
                     line: Drawn::from(a),
                     hunk: None,
                     at: new.and_then(|i| self.lines[i].new),
+                    cells: self.cells(old, new),
                 });
             }
         }
@@ -396,7 +443,15 @@ mod tests {
             removed: 12,
             ..Default::default()
         };
-        let said = header(&file, true, false, 30, &PHOSPHOR);
+        let said = header(
+            &file,
+            Mark {
+                folded: true,
+                ..Mark::default()
+            },
+            30,
+            &PHOSPHOR,
+        );
         assert_eq!(said.width(), 30);
         assert!(said.to_string().ends_with("file.rs +3 -12 "), "{said}");
     }

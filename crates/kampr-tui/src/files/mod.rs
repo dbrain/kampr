@@ -3,31 +3,40 @@
 mod dir;
 mod draw;
 mod encoding;
+mod form;
+mod git;
 mod load;
+mod picker;
 mod readings;
 mod repo;
+mod review;
 mod text;
 mod transfer;
-mod wire;
+pub(crate) mod wire;
 mod zip;
 
 use crate::diff::{self, Did, DiffView, Mode};
 use crate::field::Field;
 use crate::image::{Attachment, Images, image_mime};
+use crate::review::Comment;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dir::{DirView, Sort};
-use kampr_client::{Api, Session};
+use git::Git;
+use kampr_client::git::{Change, Reading, Repo};
+use kampr_client::{Api, Client};
 use load::{Got, Landed, Loader, route};
 use ratatui::layout::Rect;
 use repo::RepoView;
+use review::ReviewView;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use text::TextView;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use transfer::{Ended, Transfer};
-use wire::{Repo, base, id, join, parent};
+use wire::{base, id, join, parent, stands};
 
 pub use load::{Ask, Which};
 
@@ -56,6 +65,14 @@ pub enum Say {
         what: String,
     },
     Ways(Ways),
+    /// An address to open now, and one to offer.
+    Open(String),
+    Offer(String),
+    /// A review, for the agent in this pane.
+    Review {
+        pane: String,
+        text: String,
+    },
     /// Pixels that were drawn are not wanted any more.
     Wipe,
 }
@@ -69,12 +86,19 @@ enum Seen {
     Binary(u64),
     Repo(RepoView),
     Patch(DiffView),
+    Review(ReviewView),
 }
 
 struct Place {
     ticket: u64,
     ask: Ask,
     seen: Seen,
+    /// The repository was written to since this was read.
+    stale: bool,
+    /// It is being read again, so what is on screen may not be what is there.
+    reading: bool,
+    /// The comment this was opened to read, until it is found.
+    goal: Option<Comment>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,7 +110,7 @@ enum Typing {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Spot {
-    Key(KeyCode),
+    Key(KeyEvent),
     Dir(String),
 }
 
@@ -99,6 +123,7 @@ pub struct Files {
     ended: UnboundedReceiver<Ended>,
     end: UnboundedSender<Ended>,
     transfers: Vec<Transfer>,
+    git: Git,
     saves: PathBuf,
     ways: Ways,
     home: Option<String>,
@@ -112,15 +137,21 @@ pub struct Files {
 }
 
 impl Files {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one thing the app knows and this does not"
+    )]
     pub fn open(
-        session: &Session,
+        client: &Arc<Client>,
         node: &str,
         machine: &str,
         ask: Ask,
         ways: Ways,
         saves: PathBuf,
+        config: Option<PathBuf>,
         theme: Theme,
     ) -> Option<Self> {
+        let session = client.session();
         let (out, landed) = unbounded_channel();
         let (end, ended) = unbounded_channel();
         let mut files = Self {
@@ -136,6 +167,7 @@ impl Files {
             ended,
             end,
             transfers: Vec::new(),
+            git: Git::new(client, config),
             saves,
             ways,
             home: None,
@@ -157,7 +189,7 @@ impl Files {
     }
 
     pub fn busy(&self) -> bool {
-        !self.transfers.is_empty()
+        !self.transfers.is_empty() || self.git.writing.is_some()
     }
 
     pub fn says(&mut self) -> Vec<Say> {
@@ -174,13 +206,19 @@ impl Files {
         self.prompt = None;
         let before = self.places.len().checked_sub(2).map(|at| &self.places[at].ask);
         if before == Some(&ask) {
-            self.places.pop();
-            return;
+            return self.back();
         }
         self.tickets += 1;
         let ticket = self.tickets;
         let seen = self.load(ticket, &ask);
-        self.places.push(Place { ticket, ask, seen });
+        self.places.push(Place {
+            ticket,
+            ask,
+            seen,
+            stale: false,
+            reading: false,
+            goal: None,
+        });
     }
 
     fn load(&self, ticket: u64, ask: &Ask) -> Seen {
@@ -189,6 +227,10 @@ impl Files {
         {
             return Seen::Picture(path.clone());
         }
+        if let Ask::Review(root) = ask {
+            self.loader.known(root.clone());
+            return Seen::Review(ReviewView::default());
+        }
         self.loader.ask(ticket, ask.clone());
         Seen::Waiting
     }
@@ -196,6 +238,9 @@ impl Files {
     fn back(&mut self) {
         self.places.pop();
         self.says.push(Say::Wipe);
+        if self.here().is_some_and(|place| place.stale) {
+            self.refresh();
+        }
     }
 
     fn here(&self) -> Option<&Place> {
@@ -208,11 +253,24 @@ impl Files {
 
     fn refresh(&mut self) {
         let Some(place) = self.places.last() else { return };
-        let (ticket, ask) = (place.ticket, place.ask.clone());
+        let (mut ticket, ask) = (place.ticket, place.ask.clone());
+        // An answer to what this place asked before would be taken for the answer to what it asks now. A
+        // folder asks for other things under the same ticket, and its listing is the same either way.
+        if !matches!(ask, Ask::Dir(_)) {
+            self.tickets += 1;
+            ticket = self.tickets;
+        }
         let seen = self.load(ticket, &ask);
-        // A listing stays on screen, with its filter, until the new one is here.
+        if let Some(place) = self.places.last_mut() {
+            place.ticket = ticket;
+            place.reading = matches!(seen, Seen::Waiting);
+        }
+        // What is on screen stays, with the place held in it, until the new one is here.
         if let Some(place) = self.places.last_mut()
-            && !matches!(place.seen, Seen::Dir(_))
+            && !matches!(
+                place.seen,
+                Seen::Dir(_) | Seen::Repo(_) | Seen::Patch(_) | Seen::Review(_)
+            )
         {
             place.seen = seen;
         }
@@ -227,6 +285,7 @@ impl Files {
         while let Ok(ended) = self.ended.try_recv() {
             self.finish(ended);
         }
+        self.tick_git();
         let loader = self.loader.clone();
         let Some(place) = self.places.last_mut() else {
             return;
@@ -275,6 +334,15 @@ impl Files {
     }
 
     fn land(&mut self, landed: Landed) {
+        match landed.got {
+            Got::Known(repo) => {
+                self.git.repos.insert(repo.root.clone(), repo);
+                self.name_commit();
+                return self.tell_patches();
+            }
+            Got::LastMessage(said) => return self.last_message(&said),
+            _ => {}
+        }
         let Some(at) = self.places.iter().position(|p| p.ticket == landed.ticket) else {
             return;
         };
@@ -295,6 +363,18 @@ impl Files {
         });
         let ways = self.ways;
         let place = &mut self.places[at];
+        // Once the last of a file's changes has been staged from here there is nothing left to read.
+        let emptied = matches!(&landed.got, Got::Patch(patch) if patch.is_empty())
+            || matches!(landed.got, Got::Failed(_));
+        if emptied && place.stale && matches!(place.seen, Seen::Patch(_)) {
+            if at + 1 == self.places.len() {
+                self.back();
+            } else {
+                self.places.remove(at);
+            }
+            return;
+        }
+        (place.stale, place.reading) = (false, false);
         let seen = std::mem::replace(&mut place.seen, Seen::Waiting);
         place.seen = match (landed.got, seen) {
             (Got::Dir(listing), Seen::Dir(mut view)) => {
@@ -330,23 +410,49 @@ impl Files {
                 Ask::File { path, .. } => Seen::Text(TextView::archive(path, &held, total)),
                 _ => return,
             },
-            (Got::Repo(repo), _) => Seen::Repo(RepoView::new(repo)),
-            (Got::Patch(patch), _) => {
-                let message = diff::message(&patch);
-                Seen::Patch(DiffView::new(message, diff::parse(&patch), ways.diff))
+            (Got::Repo(repo), seen) => {
+                self.git.repos.insert(repo.root.clone(), repo.clone());
+                match seen {
+                    Seen::Repo(mut view) => {
+                        view.again(repo);
+                        Seen::Repo(view)
+                    }
+                    _ => Seen::Repo(RepoView::new(repo)),
+                }
             }
+            (Got::Patch(patch), Seen::Patch(mut view)) => {
+                view.again(&patch);
+                Seen::Patch(view)
+            }
+            (Got::Patch(patch), _) => Seen::Patch(DiffView::new(&patch, ways.diff)),
             // What is already here is still worth reading.
             (Got::Failed(_), Seen::Text(mut view)) => {
                 view.failed();
                 Seen::Text(view)
             }
-            (Got::Failed(why), Seen::Dir(view)) => {
+            (Got::Failed(why), seen @ (Seen::Dir(_) | Seen::Repo(_))) => {
                 self.says.push(Say::Note(why));
-                Seen::Dir(view)
+                seen
             }
             (Got::Failed(why), _) => Seen::Failed(why),
-            (Got::Instead(_), seen) => seen,
+            (Got::Instead(_) | Got::Known(_) | Got::LastMessage(_), seen) => seen,
         };
+        if matches!(place.seen, Seen::Patch(_) | Seen::Repo(_)) {
+            self.tell_patches();
+            self.name_commit();
+            if self.of().is_none()
+                && let Some(root) = self.root()
+            {
+                self.loader.known(root);
+            }
+        }
+        let (body, theme) = (self.body, self.theme);
+        if let Some(place) = self.places.get_mut(at)
+            && let Seen::Patch(view) = &mut place.seen
+            && let Some(comment) = place.goal.take()
+        {
+            view.go(&comment, body, &theme);
+        }
     }
 
     /// The file or folder this place is about.
@@ -359,11 +465,14 @@ impl Files {
                 [path] => path.clone(),
                 _ => root.clone(),
             },
-            Ask::Commit { root, .. } => root.clone(),
+            Ask::Made { root, .. } | Ask::Review(root) => root.clone(),
         })
     }
 
     pub fn key(&mut self, key: KeyEvent) {
+        if self.git.over() {
+            return self.over_key(key);
+        }
         if self.prompt.is_some() {
             return self.prompt_key(key);
         }
@@ -378,6 +487,9 @@ impl Files {
         {
             return;
         }
+        if self.git_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') => {
                 self.places.clear();
@@ -385,6 +497,11 @@ impl Files {
             }
             KeyCode::Esc => match self.view() {
                 Some(Seen::Dir(view)) if !view.filter.is_empty() => view.clear(),
+                Some(Seen::Patch(view)) => {
+                    if !view.step_out() {
+                        self.back();
+                    }
+                }
                 _ => self.back(),
             },
             KeyCode::Char('r') => self.refresh(),
@@ -466,6 +583,11 @@ impl Files {
                 }
             },
             _ if key.code == KeyCode::Backspace => self.back(),
+            Some(Seen::Failed(_)) if key.code == KeyCode::Char('a') => self.other_changes(),
+            Some(Seen::Review(_)) => match step {
+                Some(by) => self.review_step(by),
+                None => self.review_key(key.code),
+            },
             _ => {}
         }
     }
@@ -478,6 +600,9 @@ impl Files {
     fn did(&mut self, did: Did) {
         match did {
             Did::Nothing | Did::Moved => {}
+            Did::Comment(lines) => self.comment_on(lines),
+            Did::Edit(at) => self.edit_comment(at),
+            Did::Read(file, read) => self.tick_read(file, read),
             Did::Mode(diff) => {
                 self.like(Ways { diff, ..self.ways });
                 if diff != diff.at(self.body.width.into()) {
@@ -487,8 +612,7 @@ impl Files {
             }
             Did::Open(path, line) => {
                 let path = match self.here().map(|place| &place.ask) {
-                    Some(Ask::Changes { root, paths, .. }) if root.is_empty() => paths[0].clone(),
-                    Some(Ask::Changes { root, .. } | Ask::Commit { root, .. }) => join(root, &path),
+                    Some(Ask::Changes { root, .. } | Ask::Made { root, .. }) => join(root, &path),
                     _ => return,
                 };
                 self.go(Ask::File { path, line });
@@ -505,7 +629,7 @@ impl Files {
     }
 
     fn enter_repo(&mut self, pick: Option<repo::Pick>) {
-        let Some(root) = self.repo().map(|repo| repo.head.root.clone()) else {
+        let Some(root) = self.repo().map(|repo| repo.root.clone()) else {
             return;
         };
         match pick {
@@ -513,9 +637,15 @@ impl Files {
                 root,
                 paths: vec![path],
                 which,
+                reading: Reading::default(),
             }),
             Some(repo::Pick::File(path)) => self.go(Ask::File { path, line: None }),
-            Some(repo::Pick::Commit(sha)) => self.go(Ask::Commit { root, sha }),
+            Some(repo::Pick::Commit(sha)) => self.go(Ask::Made {
+                root,
+                sha: Some(sha),
+                reading: Reading::default(),
+            }),
+            Some(repo::Pick::Branch) => self.since_base(),
             Some(repo::Pick::Every(which)) => self.every(which),
             None => {}
         }
@@ -531,12 +661,12 @@ impl Files {
     /// The whole tree's changes, a request for each file: the node has no diff of a folder.
     fn every(&mut self, which: Which) {
         let Some(repo) = self.repo() else { return };
-        let wanted = |c: &&wire::RepoChange| match which {
-            Which::All => !c.untracked(),
-            Which::Staged => !c.untracked() && c.is_staged(),
-            Which::Unstaged => !c.untracked() && c.is_unstaged(),
+        let wanted = |c: &&Change| match which {
+            Which::All => c.staged != "?",
+            Which::Staged => stands(&c.staged),
+            Which::Unstaged => stands(&c.unstaged),
         };
-        let root = repo.head.root.clone();
+        let root = repo.root.clone();
         let mut paths: Vec<String> = repo
             .changes
             .iter()
@@ -549,21 +679,19 @@ impl Files {
         }
         match paths.is_empty() {
             true => self.note("git has nothing to compare here"),
-            false => self.go(Ask::Changes { root, paths, which }),
+            false => self.go(Ask::Changes {
+                root,
+                paths,
+                which,
+                reading: Reading::default(),
+            }),
         }
     }
 
     fn other_changes(&mut self) {
-        let Some(Ask::Changes { root, paths, which }) = self.here().map(|place| place.ask.clone()) else {
-            return;
-        };
-        let ask = Ask::Changes {
-            root,
-            paths,
-            which: which.next(),
-        };
-        if let Some(place) = self.places.last_mut() {
-            place.ask = ask;
+        match self.places.last_mut().map(|place| &mut place.ask) {
+            Some(Ask::Changes { which, .. }) => *which = which.next(),
+            _ => return,
         }
         self.refresh();
     }
@@ -577,6 +705,7 @@ impl Files {
                 root: String::new(),
                 paths: vec![path.clone()],
                 which: Which::All,
+                reading: Reading::default(),
             }),
             Ask::Repo(_) => self.every(Which::All),
             _ => {}
@@ -586,7 +715,7 @@ impl Files {
     fn folder(&mut self) {
         if let Some(path) = self.path() {
             let dir = match self.here().map(|place| &place.ask) {
-                Some(Ask::Repo(_) | Ask::Commit { .. }) => path,
+                Some(Ask::Repo(_) | Ask::Made { .. } | Ask::Review(_)) => path,
                 _ => parent(&path).to_owned(),
             };
             self.go(Ask::Dir(dir));
@@ -745,7 +874,13 @@ impl Files {
     }
 
     pub fn paste(&mut self, data: &str) {
+        if let Some(form) = self.git.form.as_mut() {
+            return form.paste(data);
+        }
         let line = data.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(picker) = self.git.picker.as_mut() {
+            return picker.paste(&line);
+        }
         if let Some((_, field)) = self.prompt.as_mut() {
             field.insert_str(&line);
             return;
@@ -766,7 +901,18 @@ impl Files {
     pub fn wheel(&mut self, up: bool) {
         let by = if up { -WHEEL } else { WHEEL };
         let (ways, theme) = (self.ways, self.theme);
+        if let Some(picker) = self.git.picker.as_mut() {
+            return picker.wheel(up);
+        }
+        if self.git.over() {
+            let code = if up { KeyCode::Up } else { KeyCode::Down };
+            if self.git.report.is_some() {
+                self.over_key(code.into());
+            }
+            return;
+        }
         match self.view() {
+            Some(Seen::Review(_)) => self.review_step(by.signum()),
             Some(Seen::Dir(view)) => view.step(by, &ways),
             Some(Seen::Repo(view)) => view.step(by),
             Some(Seen::Text(view)) => view.scroll(by, &theme),
@@ -779,11 +925,15 @@ impl Files {
         let at = ratatui::layout::Position::new(col, row);
         let spot = self.spots.iter().find(|(rect, _)| rect.contains(at));
         match spot.map(|(_, spot)| spot.clone()) {
-            Some(Spot::Key(code)) => return self.key(KeyEvent::from(code)),
+            Some(Spot::Key(key)) => return self.key(key),
             Some(Spot::Dir(path)) => return self.go(Ask::Dir(path)),
             None => {}
         }
-        if !self.body.contains(at) {
+        if let Some(picker) = self.git.picker.as_ref() {
+            let (of, picked) = (picker.of, picker.click(at));
+            return self.picked(of, picked);
+        }
+        if self.git.over() || !self.body.contains(at) {
             return;
         }
         let row = row - self.body.y;
@@ -801,7 +951,19 @@ impl Files {
                 let did = view.click(row);
                 self.did(did);
             }
+            Some(Seen::Review(_)) => self.review_click(row),
             _ => {}
+        }
+    }
+
+    /// The button is still down, and has moved to another row.
+    pub fn drag(&mut self, row: u16) {
+        let row = i32::from(row) - i32::from(self.body.y);
+        if self.git.over() {
+            return;
+        }
+        if let Some(Seen::Patch(view)) = self.view() {
+            view.drag(row);
         }
     }
 

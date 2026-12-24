@@ -12,7 +12,7 @@ data class DeepLink(
     // any proxy in front of it. It arms the field; redeeming it is still a deliberate tap.
     val pair: String? = null,
     // An approval notification's tap. With a decision the app sends it over its own socket once
-    // connected; the service worker never answers one itself (docs/08).
+    // connected.
     val approval: String? = null,
     val decision: String? = null,
 )

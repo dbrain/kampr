@@ -1,7 +1,8 @@
-mod agents;
+pub(crate) mod agents;
 mod chunked_paste;
 mod lanes;
 pub(crate) mod managing;
+mod notices;
 mod parked;
 
 use crate::convo::{self, ConvoCtx};
@@ -26,7 +27,7 @@ use kampr_mesh::{Incoming, Outgoing, Peers};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
@@ -98,7 +99,8 @@ const DEVICE_BACKSTOP: Duration = Duration::from_secs(30);
 const DEVICE_SETTLE: Duration = Duration::from_millis(20);
 
 /// How many consecutive re-reads of the session's own device row may fail before the socket is
-/// closed.
+/// closed, once they have gone on for [`DEVICE_READ_SPAN`]: one commit is looked at more than once, so
+/// three failures alone are a third of a second.
 ///
 /// A transient database error is not a revocation and one must stay survivable — but nothing here
 /// can tell transient from permanent, and *every* condition that keeps the store unreadable (a
@@ -108,6 +110,7 @@ const DEVICE_SETTLE: Duration = Duration::from_millis(20);
 /// plausible-looking success. A session that has gone this many checks without an answer closes
 /// instead, and a client that reconnects is refused at the door for the same reason.
 const DEVICE_READ_FAILURES: u32 = 3;
+const DEVICE_READ_SPAN: Duration = Duration::from_millis(1500);
 
 /// Keepalives a client may leave unanswered before the node stops serving it.
 ///
@@ -331,12 +334,15 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         receiving: HashMap::new(),
         forwarding: HashMap::new(),
         docker_watches: HashMap::new(),
+        notices: None,
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
+        looking: HashMap::new(),
         lines: HashMap::new(),
         origin: ulid::Ulid::generate().to_string(),
         unreadable: 0,
+        unreadable_since: None,
     };
     // **Subscribed before the herd is read, and the read is the subscription's own.** `greet`
     // awaits a database round trip after it has sent the model, and a rebuild landing in that
@@ -357,6 +363,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     approvals_rx.borrow_and_update();
 
     let mut lost = crate::lost::LostFeed::subscribe(&node);
+    let mut copied = crate::clipboard::CopiedFeed::subscribe(&node);
     let mut links = node.subscribe_herd();
     links.borrow_and_update();
     let mut changes = node.auth.device_changes();
@@ -420,6 +427,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                 session.publish_approvals();
             }
             lost = lost.recv() => session.lost(&lost),
+            (pane, clip) = copied.recv() => session.copied(pane, &clip),
             changed = links.changed() => {
                 if changed.is_err() {
                     break;
@@ -708,16 +716,20 @@ struct Session {
     receiving: HashMap<u64, mpsc::Sender<crate::upload_peer::Up>>,
     forwarding: HashMap<u64, crate::forward::peer::Forwarding>,
     docker_watches: HashMap<u64, crate::mesh::AbortOnDrop>,
+    notices: Option<crate::mesh::AbortOnDrop>,
     pastes: chunked_paste::Pastes,
     lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
     /// them. Dropped with the session, which is what aborts the task.
     boot_holds: HashMap<String, BootHoldEntry>,
+    /// The panes this socket watches, which is what puts it in line for what they copy.
+    looking: HashMap<String, crate::clipboard::Looking>,
     /// What this socket has typed into each conversation pane since its last carriage return.
     lines: HashMap<(String, Option<String>), kampr_core::conversation::composer::Line>,
     /// Names this socket's typing to a peer, when a pane it relays keeps a line per typist.
     origin: String,
     unreadable: u32,
+    unreadable_since: Option<Instant>,
 }
 
 /// One attachment this node is chunking towards a hub: the credits it is waiting for, and a task
@@ -854,11 +866,13 @@ impl Session {
         let device = match self.node.auth.store().device(&self.device.id).await {
             Ok(device) => {
                 self.unreadable = 0;
+                self.unreadable_since = None;
                 device
             }
             Err(e) => {
                 self.unreadable += 1;
-                if self.unreadable < DEVICE_READ_FAILURES {
+                let since = *self.unreadable_since.get_or_insert_with(Instant::now);
+                if self.unreadable < DEVICE_READ_FAILURES || since.elapsed() < DEVICE_READ_SPAN {
                     debug!(error = %e, "could not re-read the session device");
                     return true;
                 }
@@ -942,6 +956,8 @@ impl Session {
             }
             Some(t) if t.starts_with("fwd.") && self.caller == Caller::Hub => self.forward(&value),
             Some("docker.watch") => self.docker_watch(&value),
+            Some("notices.watch") if self.device.role != Role::Agent => self.watch_notices().await,
+            Some("notices.unwatch") => self.notices = None,
             Some("docker.unwatch") => {
                 if let Some(rid) = value["rid"].as_u64() {
                     self.docker_watches.remove(&rid);
@@ -969,6 +985,38 @@ impl Session {
         true
     }
 
+    fn looks(&mut self, msg: &ClientMsg) {
+        match msg {
+            // An agent has no clipboard, and must not stand between a copy and the person who has one.
+            _ if self.device.role == Role::Agent => {}
+            ClientMsg::Watch { pane, .. } => {
+                let looking = crate::clipboard::Looking::at(&self.node, pane, &self.origin);
+                self.looking.insert(pane.clone(), looking);
+            }
+            ClientMsg::Unwatch { pane } => {
+                self.looking.remove(pane);
+            }
+            ClientMsg::Input { pane, .. }
+            | ClientMsg::Paste { pane, .. }
+            | ClientMsg::PasteOpen { pane, .. }
+            | ClientMsg::Answer { pane, .. }
+            | ClientMsg::AnswerSubmit { pane, .. }
+            | ClientMsg::ConvoSay { pane, .. }
+            | ClientMsg::ConvoAct { pane, .. } => self.node.clipboards.used(pane, &self.origin),
+            _ => {}
+        }
+    }
+
+    fn copied(&self, pane: String, clip: &kampr_core::clipboard::Clip) {
+        if self.node.clipboards.takes(&pane, &self.origin) {
+            self.wire.send(&ServerMsg::Clipboard {
+                pane,
+                text: clip.text.clone(),
+                bytes: clip.bytes,
+            });
+        }
+    }
+
     async fn run_msg(&mut self, msg: ClientMsg) {
         if self.device.role == Role::Agent
             && let Some(frame) = self.agent_frame_write(&msg)
@@ -977,6 +1025,7 @@ impl Session {
             self.refused_frame(frame.verb, &frame.pane, refusal);
             return;
         }
+        self.looks(&msg);
         match msg {
             ClientMsg::Watch {
                 pane,
@@ -1414,6 +1463,8 @@ impl Session {
                 upstream: upstream.to_string(),
                 conversation,
                 reflow,
+                clipboards: self.node.clipboards.clone(),
+                session: self.origin.clone(),
             },
         ))];
         self.panes.insert(
@@ -2906,6 +2957,22 @@ impl Session {
             op.agent_label = op.grant.as_ref().and(self.label.clone());
             raw["agent_label"] = json!(op.agent_label);
         }
+        if self.device.role == Role::Agent && op.op == crate::asking::OP {
+            self.audit_refused(
+                "manage",
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                json!({ "op": op.op }),
+            );
+            self.refuse(
+                &op.op,
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                "a question put to the operator is not an agent's to answer",
+                rid.as_ref(),
+            );
+            return;
+        }
         if self.device.role == Role::Agent
             && let Some(write) = self.agent_op_write(&op)
             && let Err(refusal) = self.judge_agent(write).await
@@ -3411,9 +3478,14 @@ fn refuse_on(wire: &Wire, op: &str, at: Option<&str>, code: ErrorCode, message: 
     wire.error(code, message, at);
 }
 
+const AUDITED_PATHS: usize = 50;
+
 fn manage_detail(op: &ManageOp) -> Value {
     let mut detail = json!({ "op": op.op });
-    let fields: [(&str, Value); 22] = [
+    let some = |paths: &[String]| json!(paths.iter().take(AUDITED_PATHS).collect::<Vec<_>>());
+    let fields: [(&str, Value); 34] = [
+        ("key", json!(op.key)),
+        ("text", json!(op.text)),
         ("node", json!(op.node)),
         ("nodes", json!(op.nodes)),
         ("id", json!(op.id)),
@@ -3439,6 +3511,22 @@ fn manage_detail(op: &ManageOp) -> Value {
         ("with", json!(op.with)),
         ("force", json!(op.force)),
         ("shell", json!(op.shell)),
+        ("root", json!(op.root)),
+        ("paths", op.paths.as_deref().map_or(Value::Null, some)),
+        // Which files a patch was for; what it says is the repository's own.
+        (
+            "patched",
+            op.patch
+                .as_deref()
+                .map_or(Value::Null, |p| some(&crate::git::patched(p))),
+        ),
+        ("to", json!(op.to)),
+        ("reverse", json!(op.reverse)),
+        ("message", json!(op.message)),
+        ("amend", json!(op.amend)),
+        ("create", json!(op.create)),
+        ("title", json!(op.title)),
+        ("draft", json!(op.draft)),
     ];
     for (key, value) in fields {
         if !value.is_null() {
@@ -3513,6 +3601,9 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     // Answered whether or not this node has a Docker of its own: a hub relays it to the peer that
     // does. Without it a reader asks `docker.detail` every few seconds instead.
     value["caps"]["docker.watch"] = json!(true);
+    if caller == Caller::Client {
+        value["caps"]["notices"] = json!(true);
+    }
     // A hub reads this to decide whether it may keep an `att` on a block it relays. It is said
     // only to a hub because `att.fetch` is answered only for one: a browser has the HTTP route,
     // and the point of that route is that bytes never share a queue with terminal frames.
@@ -3663,7 +3754,12 @@ async fn pump_attachment(ctx: AttachmentCtx) {
             // A path has no transcript behind it, so the lookup that resolves one is skipped
             // rather than made and ignored — a pane with no agent on it can still serve a file.
             if let Some(source) = path_form {
-                return crate::attach::open_path_form(&source, &node.config.journal_home(), span);
+                return crate::attach::open_path_form(
+                    node.sessions.git(),
+                    &source,
+                    &node.config.journal_home(),
+                    span,
+                );
             }
             match kampr_journal::Source::decode(&id) {
                 Ok(kampr_journal::Source::Graphic(image)) => {

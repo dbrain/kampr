@@ -32,7 +32,7 @@ kampr-watch = { path = "../kampr-watch" }
 mime_guess.workspace = true
 rust-embed.workspace = true
 reqwest.workspace = true
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 rustls.workspace = true
 tokio-rustls.workspace = true
 semver.workspace = true

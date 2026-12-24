@@ -1,6 +1,6 @@
 use crate::archive::Archive;
 use crate::layout::{Layouts, tab_of};
-use crate::live::{self, Live};
+use crate::live::{self, Live, Told};
 use crate::procs;
 use crate::reflow::{self, Views};
 use crate::resume::{self, CLOSED, Harnesses, Markers, Resumable, Resume, Taken};
@@ -10,6 +10,7 @@ use crate::watcher::{self, Change};
 use crate::workspaces::{WORKSPACE_PREFIX, Workspaces};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
+use kampr_core::clipboard::Clip;
 use kampr_core::desk::{Desk, DeskReport, Hosting};
 use kampr_core::program::ProgramStatus;
 use kampr_core::provider::{
@@ -32,6 +33,7 @@ pub const PREFIX: &str = "n:";
 /// herdr's.
 const READ_CAP: u32 = 1000;
 const LOST_DEPTH: usize = 64;
+const COPIED_DEPTH: usize = 16;
 /// The herdr provider's cap on listed hits, for the same reason: `total` still counts them all.
 const LISTED: usize = 32;
 const ORPHANED: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
@@ -134,6 +136,7 @@ pub(crate) struct Inner {
     holds: Mutex<HashMap<String, Hold>>,
     lease: AtomicU64,
     lost: broadcast::Sender<(String, u64)>,
+    copied: broadcast::Sender<(String, Arc<Clip>)>,
     pub(crate) topology: watch::Sender<u64>,
     views: Views,
     pub(crate) layouts: Mutex<Layouts>,
@@ -163,6 +166,7 @@ impl NativeProvider {
             holds: Mutex::new(HashMap::new()),
             lease: AtomicU64::new(1),
             lost: broadcast::channel(LOST_DEPTH).0,
+            copied: broadcast::channel(COPIED_DEPTH).0,
             topology: watch::channel(0).0,
             views: Views::default(),
             layouts: Mutex::new(Layouts::load(&config.root)),
@@ -457,6 +461,11 @@ impl NativeProvider {
         self.inner.lost.subscribe()
     }
 
+    /// What programs copied, by pane. A replayed log copies nothing: only what is written from now on.
+    pub fn subscribe_copied(&self) -> broadcast::Receiver<(String, Arc<Clip>)> {
+        self.inner.copied.subscribe()
+    }
+
     fn taken(&self, pane: &str, token: u64) {
         let _ = self.inner.lost.send((pane.to_string(), token));
     }
@@ -687,7 +696,10 @@ impl Inner {
             Live::start(
                 session,
                 pictures,
-                self.topology.clone(),
+                Told {
+                    topology: self.topology.clone(),
+                    copied: self.copied.clone(),
+                },
                 self.config.resume.clone(),
                 token,
                 self.closing.clone(),

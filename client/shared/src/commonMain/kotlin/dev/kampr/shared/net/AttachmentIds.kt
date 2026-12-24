@@ -15,8 +15,10 @@ private const val LS = "ls"
 private const val REPO = "repo"
 private const val SHOW = "show"
 private const val COMMIT = "commit"
+private const val BRANCH = "branch"
 private const val STAGED = "staged"
 private const val UNSTAGED = "unstaged"
+private const val IGNORE_SPACE = "w"
 private const val ZIP = "zip"
 private const val FIND = "find"
 private const val NAMES = "names"
@@ -36,9 +38,13 @@ fun fileAttachmentId(path: String): String = mint(FILE, path)
 // The same path, asked about rather than read: what git says has changed in it since HEAD.
 fun diffAttachmentId(path: String): String = mint(DIFF, path)
 
-fun stagedAttachmentId(path: String): String = mint(STAGED, path)
+fun stagedAttachmentId(path: String, ignoreSpace: Boolean = false): String = patchId(STAGED, path, ignoreSpace)
 
-fun unstagedAttachmentId(path: String): String = mint(UNSTAGED, path)
+fun unstagedAttachmentId(path: String, ignoreSpace: Boolean = false): String = patchId(UNSTAGED, path, ignoreSpace)
+
+// A field of its own rather than another tag, so a node that predates it refuses the id and the
+// plain one can be asked for in its place.
+private fun patchId(tag: String, path: String, ignoreSpace: Boolean) = if (ignoreSpace) mint(tag, path, IGNORE_SPACE) else mint(tag, path)
 
 fun zipAttachmentId(dir: String): String = mint(ZIP, dir)
 
@@ -48,7 +54,10 @@ fun repoAttachmentId(path: String): String = mint(REPO, path)
 
 fun showAttachmentId(path: String, rev: String): String = mint(SHOW, path, rev)
 
-fun commitAttachmentId(repo: String, sha: String): String = mint(COMMIT, repo, sha)
+fun commitAttachmentId(repo: String, sha: String, ignoreSpace: Boolean = false): String = if (ignoreSpace) mint(COMMIT, repo, sha, IGNORE_SPACE) else mint(COMMIT, repo, sha)
+
+// Every commit since the summary's `base`, as one patch answered the way a commit's is.
+fun branchAttachmentId(root: String, ignoreSpace: Boolean = false): String = patchId(BRANCH, root, ignoreSpace)
 
 fun findAttachmentId(base: String, tail: String): String = mint(FIND, base, tail)
 

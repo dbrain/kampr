@@ -429,21 +429,22 @@ impl App {
     /// The text, then the carriage return, as **two** messages — so a harness that debounces sees
     /// the words settle before the newline that submits them. `pane.send_text` writes raw bytes
     /// with no framing (#9), which is why a multi-line reply goes as a paste.
-    fn reply(&mut self, pane: &str, text: &str) {
+    /// Answers whether it went.
+    pub(super) fn reply(&mut self, pane: &str, text: &str) -> bool {
         if self.read_only(pane) {
-            return;
+            return false;
         }
         if !self.writes() {
             self.note("this device is read-only");
-            return;
+            return false;
         }
         let Some(pieces) = self.carried(pane, text) else {
             self.composer.replace(pane, text);
-            return;
+            return false;
         };
         let whole: String = pieces.iter().map(Part::text).collect();
         if self.say_queued(pane, text, &whole) {
-            return;
+            return true;
         }
         let sent = match text.contains('\n') {
             false => self.client.input(pane, &whole),
@@ -455,9 +456,10 @@ impl App {
         if !sent || !self.enter(pane) {
             self.composer.take(pane, text);
             self.note("not delivered — the socket is down");
-            return;
+            return false;
         }
         self.note("sent");
+        true
     }
 
     /// The reply as it goes, or nothing while a picture in it is still on its way to the node.
@@ -886,6 +888,14 @@ impl App {
                         .answered(generation, place, ack, std::time::Instant::now());
                     continue;
                 }
+                Asker::Away { since, machine } => {
+                    self.away_told(since, &machine, ack);
+                    continue;
+                }
+                Asker::Summary { pane } => {
+                    self.away_summarised(&pane, ack);
+                    continue;
+                }
                 Asker::History { node } => {
                     self.ended.insert(node, ack.history.unwrap_or_default());
                     continue;
@@ -894,7 +904,7 @@ impl App {
             if self.docker_ack(&ack) || self.headless_ack(&ack, about) {
                 continue;
             }
-            self.manage.observe(&Event::Managed(ack));
+            self.manage.observe(&Event::Managed(Box::new(ack)));
             if refresh {
                 self.client.request_caps();
             }
@@ -1018,6 +1028,7 @@ impl App {
             Files => self.browse_here(false),
             Changes => self.browse_here(true),
             Ports => self.ports_here(),
+            Away => self.open_away(),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
             FocusMachine => self.focus_machine_on_pick(),

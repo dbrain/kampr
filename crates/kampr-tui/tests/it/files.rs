@@ -4,7 +4,7 @@
 use crate::press::Press as _;
 use crate::shell::{self, Fake, painted, until};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use kampr_client::{Client, Event, Role, resolve};
+use kampr_client::{Client, Event, Role, Session, resolve};
 use kampr_node::{Config, Node, http};
 use kampr_tui::app::{App, Options};
 use kampr_tui::convo::Spot;
@@ -39,6 +39,67 @@ fn git(dir: &Path, args: &[&str]) {
 const BEFORE: &str = "use std::fmt;\n\n/// Says hello.\nfn greet(name: &str) -> String {\n    let count = 1;\n    format!(\"hello {name}\")\n}\n";
 const AFTER: &str = "use std::fmt;\n\n/// Says hello.\nfn greet(name: &str) -> String {\n    let count = 2;\n    let loud = true;\n    format!(\"hello {name}\")\n}\n";
 
+/// A real node in process, on throwaway directories, whose git and `gh` see nothing of this machine's.
+pub(crate) struct Machine {
+    pub node: Arc<Node>,
+    pub session: Session,
+}
+
+/// Opens one pull request and remembers it, as `gh` answers for the branch of one.
+const GH: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$2" in
+  view) cat "$here/pr" 2>/dev/null || exit 1 ;;
+  create)
+    cat > "$here/body"
+    printf '%s\n' "$@" > "$here/args"
+    echo '{"number":7,"url":"https://example.test/pull/7","state":"OPEN","isDraft":true}' > "$here/pr"
+    echo "https://example.test/pull/7" ;;
+esac
+"#;
+
+impl Machine {
+    pub(crate) async fn start(base: &Path) -> Self {
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::write(bin.join("gh"), GH).expect("gh");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bin.join("gh"), mode).expect("a mode");
+        let gitconfig = base.join("gitconfig");
+        std::fs::write(&gitconfig, "[user]\n\tname = Tester\n\temail = t@example.com\n").expect("a config");
+        let path = std::env::var("PATH").expect("a PATH");
+        let env = [
+            ("HOME", base.display().to_string()),
+            ("PATH", format!("{}:{path}", bin.display())),
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+            ("GIT_CONFIG_GLOBAL", gitconfig.display().to_string()),
+        ];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let at = listener.local_addr().expect("an address");
+        let (config_dir, state) = (base.join("config"), base.join("state"));
+        let mut config = Config::bootstrap("scripted");
+        config.muffit.enabled = Some(false);
+        config.git.env = Some(env.map(|(key, value)| (key.to_owned(), value)).into());
+        config.server.bind = at.to_string();
+        config.server.origin = format!("http://{at}");
+        config.config_dir = config_dir.display().to_string();
+        config.state_dir = state.display().to_string();
+        config.herdr.socket = base.join("no-herdr.sock").display().to_string();
+        config.native.root = base.join("native").display().to_string();
+        config.herdr.sessions = Some(Vec::new());
+        config.update.check = false;
+        std::fs::create_dir_all(&state).expect("a state dir");
+        config.save(&config_dir).expect("a config");
+        let node = Node::start(config, &state).await.expect("a node");
+        let router = http::router(node.clone());
+        tokio::spawn(async move { http::serve_on(listener, router).await });
+        let session = resolve(&config_dir, None, false).await.expect("a herd").session;
+        Self { node, session }
+    }
+}
+
 struct Desk {
     app: App,
     size: (u16, u16),
@@ -71,28 +132,7 @@ impl Desk {
         git(&root, &["rm", "-q", "src/old.rs"]);
         std::fs::write(root.join("new.txt"), "new\n").expect("write");
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port");
-        let at = listener.local_addr().expect("an address");
-        let (config_dir, state) = (base.join("config"), base.join("state"));
-        let mut config = Config::bootstrap("scripted");
-        config.muffit.enabled = Some(false);
-        config.server.bind = at.to_string();
-        config.server.origin = format!("http://{at}");
-        config.config_dir = config_dir.display().to_string();
-        config.state_dir = state.display().to_string();
-        config.herdr.socket = base.join("no-herdr.sock").display().to_string();
-        config.native.root = base.join("native").display().to_string();
-        config.herdr.sessions = Some(Vec::new());
-        config.update.check = false;
-        std::fs::create_dir_all(&state).expect("a state dir");
-        config.save(&config_dir).expect("a config");
-        let node = Node::start(config, &state).await.expect("a node");
-        let router = http::router(node.clone());
-        tokio::spawn(async move { http::serve_on(listener, router).await });
-
-        let session = resolve(&config_dir, None, false).await.expect("a herd").session;
+        let Machine { node, session } = Machine::start(&base).await;
         let images = Images::with(&session, None, caps, None);
         let client = Arc::new(Client::start(session));
         let mut events = client.events();

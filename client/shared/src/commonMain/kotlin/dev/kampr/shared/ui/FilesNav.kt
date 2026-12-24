@@ -17,6 +17,12 @@ sealed interface FilesPlace {
     @Immutable
     data class File(override val nodeId: String, override val anchor: String, val path: String, val lookup: Lookup? = null, val line: Int? = null) : FilesPlace
     data class Repo(override val nodeId: String, override val anchor: String, val path: String) : FilesPlace
+
+    // The diffs of a repository's changes, opened at the one `at` names.
+    data class Changes(override val nodeId: String, override val anchor: String, val repo: String, val at: String) : FilesPlace
+
+    // Every commit on the branch since `base`, as one diff.
+    data class Branch(override val nodeId: String, override val anchor: String, val repo: String, val base: String) : FilesPlace
     data class Commit(override val nodeId: String, override val anchor: String, val repo: String, val sha: String) : FilesPlace
     data class Record(override val nodeId: String, override val anchor: String, val att: Attachment) : FilesPlace
 }

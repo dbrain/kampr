@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import dev.kampr.shared.push.Notice
 import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
@@ -102,8 +103,14 @@ class KamprStore {
     private val _docker = MutableSharedFlow<ServerMsg>(extraBufferCapacity = ACK_BACKLOG)
     val docker: SharedFlow<ServerMsg> = _docker.asSharedFlow()
 
+    private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = ACK_BACKLOG)
+    val notices: SharedFlow<Notice> = _notices.asSharedFlow()
+
     private val _holdsLost = MutableSharedFlow<String>(extraBufferCapacity = ACK_BACKLOG)
     val holdsLost: SharedFlow<String> = _holdsLost.asSharedFlow()
+
+    private val _copied = MutableSharedFlow<ServerMsg.Copied>(extraBufferCapacity = ACK_BACKLOG)
+    val copied: SharedFlow<ServerMsg.Copied> = _copied.asSharedFlow()
 
     private val _looking = MutableStateFlow(Looking())
     val looking: StateFlow<Looking> = _looking.asStateFlow()
@@ -416,6 +423,8 @@ class KamprStore {
 
             is ServerMsg.Approvals -> _approvals.value = msg.items
 
+            is ServerMsg.Noticed -> _notices.tryEmit(msg.notice)
+
             // Drawn where the output would have been, on the sheet that asked for it.
             is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.let { it.refuseFollow(msg.code) || it.refuseSub(msg.code, msg.message) } != true) {
                 _failure.value = msg
@@ -448,6 +457,8 @@ class KamprStore {
             }
 
             is ServerMsg.HoldLost -> _holdsLost.tryEmit(msg.pane)
+
+            is ServerMsg.Copied -> _copied.tryEmit(msg)
 
             is ServerMsg.DockerDetail, is ServerMsg.DockerError -> _docker.tryEmit(msg)
 

@@ -74,6 +74,30 @@ pub async fn answer(
     }
 }
 
+/// The press that answers the ask `id` names, with no conversation of anybody's to send it through.
+pub async fn press(
+    link: &crate::sessions::MuffitLink,
+    id: &str,
+    key: &str,
+    text: Option<&str>,
+) -> Result<(), String> {
+    let info = link.provider.info(&link.session).ok_or(answers::ANSWERED)?;
+    let (ask, reply) = answers::reply_of(
+        info.permission.as_ref(),
+        info.question.as_ref(),
+        key,
+        Some(id),
+        text,
+        None,
+    )?;
+    let client = link.provider.client();
+    match answers::post(client, &link.session, info.question.as_ref(), &ask, &reply).await {
+        answers::Outcome::Taken => Ok(()),
+        answers::Outcome::Gone => Err(answers::ANSWERED.into()),
+        answers::Outcome::Refused(why) => Err(why),
+    }
+}
+
 /// The composer line behind an `m:` pane: its steps go to the conversation, and only what the
 /// conversation is gone takes the REST path directly.
 // too_many_arguments: the pane's wiring is one flat hand-off; a params struct would hide which caller owns each piece

@@ -215,7 +215,8 @@ private val LOCATION = Regex(""":\d+(?::\d+)?$""")
 // `File` is a path the route can fetch — absolute, `~/`-rooted, or relative to a pane directory
 // that is known. `Path` is the weaker thing beside it: a `file.rs:12` reference a reader can copy
 // but nothing can resolve, because without the pane's directory it has nothing to be relative to.
-enum class TargetKind { Link, Url, Path, File }
+// `Text` is anything else worth copying.
+enum class TargetKind { Link, Url, Path, File, Text }
 
 // `range` is the target's own place in the logical line `detectTarget` was handed, and it is what
 // lets the grid wash the cells that were hit rather than leaving the operator to guess which of
@@ -224,7 +225,7 @@ enum class TargetKind { Link, Url, Path, File }
 data class Target(val text: String, val kind: TargetKind, val range: IntRange = IntRange.EMPTY, val lookup: Lookup? = null) {
     val opens: Boolean
         get() = when (kind) {
-            TargetKind.Path -> false
+            TargetKind.Path, TargetKind.Text -> false
             TargetKind.File -> true
             TargetKind.Link, TargetKind.Url -> safeUrl(text) != null
         }

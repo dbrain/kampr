@@ -34,6 +34,9 @@ enum Lane {
     Layouts,
     Containers,
     Kills,
+    Git,
+    /// Git ops that wait on a network, and on the hooks a push runs.
+    Remotes,
     Rest,
 }
 
@@ -43,6 +46,8 @@ impl Lane {
             _ if op == "docker.kill" => Self::Kills,
             Some("layout") => Self::Layouts,
             Some("docker") => Self::Containers,
+            Some("git") if crate::git::is_remote(op) => Self::Remotes,
+            Some("git") => Self::Git,
             _ => Self::Rest,
         }
     }
@@ -50,7 +55,7 @@ impl Lane {
 
 /// Ops that run git over whole checkouts, beside each other as well as beside the loop.
 pub(super) fn unordered(op: &str) -> bool {
-    op.starts_with("worktree.") || crate::history::reads(op)
+    op.starts_with("worktree.") || crate::history::reads(op) || op == crate::away::SUMMARY
 }
 
 /// Ops a client orders against the keys it types and the panes it watches, on the loop for that: a

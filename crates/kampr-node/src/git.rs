@@ -1,10 +1,25 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kampr_journal::attach::{Between, Reading};
 use serde::Serialize;
+
+mod child;
+mod pr;
+mod remote;
+mod standing;
+mod tools;
+mod write;
+
+pub use pr::Pr;
+pub use standing::Branch;
+pub use tools::Tools;
+pub(crate) use write::run as write;
+pub use write::{is_git_op, is_remote, patched, said};
 
 /// How long `git` is given before it is abandoned.
 ///
@@ -54,7 +69,7 @@ where
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
-        .arg("--no-optional-locks")
+        .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -123,28 +138,20 @@ fn split(path: &Path) -> Result<(&Path, &OsStr), GitError> {
 /// An empty answer is [`GitError::None`] and not an empty diff: an unchanged file and a file
 /// `git` has never heard of produce the same empty stdout, and a reader offered an empty diff
 /// viewer has been told the file is unchanged when it may simply be untracked.
-/// Which two states of a file a diff compares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Between {
-    /// HEAD and the worktree: every uncommitted change.
-    Head,
-    /// HEAD and the index: what a commit would take.
-    Staged,
-    /// The index and the worktree: what a commit would leave behind.
-    Unstaged,
-}
-
-pub fn diff(path: &Path, between: Between) -> Result<String, GitError> {
+///
+/// Except ignoring whitespace, where empty is the answer: whitespace is all that changed.
+pub fn diff(path: &Path, between: Between, reading: Reading) -> Result<String, GitError> {
     let (dir, name) = split(path)?;
-    let mut args: Vec<&OsStr> = vec!["diff".as_ref(), "--no-color".as_ref(), "--no-ext-diff".as_ref()];
+    let mut args = as_read("diff", reading);
     match between {
-        Between::Head => args.push("HEAD".as_ref()),
-        Between::Staged => args.extend::<[&OsStr; 2]>(["--cached".as_ref(), "HEAD".as_ref()]),
+        Between::Head => args.push("HEAD".into()),
+        // Not named against HEAD, which a repository with no commits has not got.
+        Between::Staged => args.push("--cached".into()),
         Between::Unstaged => {}
     }
-    args.extend::<[&OsStr; 2]>(["--".as_ref(), name]);
+    args.extend(["--".into(), name.to_os_string()]);
     let text = run_text(dir, args)?;
-    match text.trim().is_empty() {
+    match text.trim().is_empty() && !reading.ignore_whitespace {
         true => Err(GitError::None),
         false => Ok(text),
     }
@@ -161,22 +168,49 @@ pub fn show_at(path: &Path, rev: &str) -> Result<Vec<u8>, GitError> {
     run(dir, [OsStr::new("show"), OsStr::new("--no-textconv"), &object])
 }
 
+/// `git <command>` with its patch as every client reads one. The prefixes and the root are what
+/// `git apply` reads a patch by, and a config can change them.
+fn as_read(command: &str, reading: Reading) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        command,
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--no-relative",
+    ]
+    .map(OsString::from)
+    .into();
+    if reading.ignore_whitespace {
+        args.push("-w".into());
+    }
+    if let Some(lines) = reading.context {
+        args.push(format!("-U{lines}").into());
+    }
+    args
+}
+
 /// One commit as `git show` prints it. `^{commit}` keeps a sha naming a blob or a tree from being
 /// shown as one.
-pub fn commit_patch(dir: &Path, sha: &str) -> Result<String, GitError> {
-    run_text(
-        dir,
-        [
-            "show",
-            "--no-color",
-            "--no-ext-diff",
-            "--stat",
-            "--patch",
-            "--format=fuller",
-            &format!("{sha}^{{commit}}"),
-            "--",
-        ],
-    )
+pub fn commit_patch(dir: &Path, sha: &str, reading: Reading) -> Result<String, GitError> {
+    let mut args = as_read("show", reading);
+    args.extend(["--stat", "--patch", "--format=fuller"].map(OsString::from));
+    args.extend([format!("{sha}^{{commit}}").into(), "--".into()]);
+    run_text(dir, args)
+}
+
+/// Everything committed here since the branch left its base, as one patch under its stat. Nothing
+/// committed since is [`GitError::None`], as it is of a file with no change.
+pub fn branch_patch(dir: &Path, reading: Reading) -> Result<String, GitError> {
+    let base = standing::base(dir).ok_or(GitError::None)?;
+    let mut args = as_read("diff", reading);
+    args.extend(["--stat", "--patch"].map(OsString::from));
+    args.extend([format!("{base}...HEAD").into(), "--".into()]);
+    let text = run_text(dir, args)?;
+    match text.trim().is_empty() && !reading.ignore_whitespace {
+        true => Err(GitError::None),
+        false => Ok(text),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -340,6 +374,8 @@ pub struct RepoChange {
     pub staged: String,
     pub unstaged: String,
     pub orig: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflict: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -357,10 +393,19 @@ pub struct RepoSummary {
     pub head: Head,
     pub changes: Vec<RepoChange>,
     pub log: Vec<RepoCommit>,
+    pub branches: Vec<Branch>,
+    /// What the branch is measured from, by the name git shortens it to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    pub remote: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doing: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<Pr>,
 }
 
 /// The repository `dir` is in: where it stands, every change in it and its recent history.
-pub fn summary(dir: &Path) -> Result<RepoSummary, GitError> {
+pub fn summary(tools: &Arc<Tools>, dir: &Path) -> Result<RepoSummary, GitError> {
     let status = status(dir, true)?;
     let root = PathBuf::from(&status.head.root);
     let changes = status
@@ -370,6 +415,7 @@ pub fn summary(dir: &Path) -> Result<RepoSummary, GitError> {
         .map(|c| RepoChange {
             abs: root.join(&c.path).display().to_string(),
             path: c.path,
+            conflict: c.staged == 'U' && c.unstaged == 'U',
             staged: c.staged.to_string(),
             unstaged: c.unstaged.to_string(),
             orig: c.orig,
@@ -393,10 +439,49 @@ pub fn summary(dir: &Path) -> Result<RepoSummary, GitError> {
         })
     })
     .collect();
+    let remote = standing::remote(&root);
+    let branch = status.head.branch.as_deref().filter(|_| remote);
+    let pr = branch.and_then(|branch| tools.pr(&status.head.root, branch));
     Ok(RepoSummary {
         head: status.head,
         changes,
         log,
+        branches: standing::branches(&root),
+        base: standing::base(&root),
+        remote,
+        doing: standing::doing(&root),
+        pr,
+    })
+}
+
+/// What a repository came to since a moment, whoever did it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Since {
+    pub root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The newest first, and only the first few.
+    pub commits: Vec<String>,
+    pub committed: usize,
+    /// Changes in the working tree that are in no commit.
+    pub uncommitted: usize,
+}
+
+const SUBJECTS: usize = 5;
+
+pub fn since(dir: &Path, since: i64) -> Result<Since, GitError> {
+    let status = status(dir, true)?;
+    let log = run_text(
+        dir,
+        ["log", "--no-merges", &format!("--since=@{since}"), "--format=%s"],
+    );
+    let log = log.unwrap_or_default();
+    Ok(Since {
+        root: status.head.root,
+        branch: status.head.branch,
+        commits: log.lines().take(SUBJECTS).map(str::to_string).collect(),
+        committed: log.lines().count(),
+        uncommitted: status.changes.len(),
     })
 }
 
@@ -468,7 +553,7 @@ mod tests {
         let dir = repo("edited");
         std::fs::write(dir.join("notes.md"), "one\nTWO\n").expect("write");
 
-        let diff = diff(&dir.join("notes.md"), Between::Head).expect("a diff");
+        let diff = diff(&dir.join("notes.md"), Between::Head, Reading::default()).expect("a diff");
 
         assert!(diff.contains("-two"), "{diff}");
         assert!(diff.contains("+TWO"), "{diff}");
@@ -482,8 +567,14 @@ mod tests {
         let dir = repo("quiet");
         std::fs::write(dir.join("fresh.md"), "never committed\n").expect("write");
 
-        assert_eq!(diff(&dir.join("notes.md"), Between::Head), Err(GitError::None));
-        assert_eq!(diff(&dir.join("fresh.md"), Between::Head), Err(GitError::None));
+        assert_eq!(
+            diff(&dir.join("notes.md"), Between::Head, Reading::default()),
+            Err(GitError::None)
+        );
+        assert_eq!(
+            diff(&dir.join("fresh.md"), Between::Head, Reading::default()),
+            Err(GitError::None)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -493,7 +584,10 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("scratch");
         std::fs::write(dir.join("loose.md"), "no repo here\n").expect("write");
 
-        assert_eq!(diff(&dir.join("loose.md"), Between::Head), Err(GitError::None));
+        assert_eq!(
+            diff(&dir.join("loose.md"), Between::Head, Reading::default()),
+            Err(GitError::None)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

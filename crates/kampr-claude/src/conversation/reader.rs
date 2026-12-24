@@ -12,6 +12,8 @@ pub(super) enum Item {
     /// A line this side wrote before the replay caught up: an answer already given, a request
     /// already sent.
     Past(String),
+    /// A line written since, by whichever side of this node wrote it.
+    Sent(String),
     /// The replay is over: from here on lines are live. `alive` is whether the child still runs.
     Replayed { alive: bool },
     /// Nothing more will come.
@@ -37,7 +39,7 @@ fn read(path: PathBuf, tx: mpsc::Sender<Item>) {
             Ok(PipeRead::Entry(entry)) => match (entry.dir, replayed) {
                 (PipeDir::Out, _) => Item::Out(entry.line),
                 (PipeDir::In, false) => Item::Past(entry.line),
-                (PipeDir::In, true) => continue,
+                (PipeDir::In, true) => Item::Sent(entry.line),
             },
             Ok(PipeRead::Truncated { .. }) => continue,
             Ok(PipeRead::CaughtUp) => {

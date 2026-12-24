@@ -8,6 +8,7 @@
 pub mod admin;
 pub mod alert;
 pub mod app;
+pub mod away;
 
 pub mod convo;
 pub mod copy;
@@ -38,6 +39,7 @@ pub mod program;
 pub mod render;
 mod replace;
 pub mod resume;
+pub mod review;
 pub mod route;
 pub mod searches;
 pub mod sidebar;
@@ -46,6 +48,7 @@ pub mod switcher;
 pub mod syntax;
 pub mod theme;
 pub mod theme_picker;
+pub mod token;
 
 use app::{App, Options};
 use crossterm::event::{EnableBracketedPaste, Event as Term, EventStream, KeyEvent, KeyEventKind};
@@ -246,12 +249,16 @@ async fn drive(
         }
         tokio::select! {
             key = keys.next() => match key {
-                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => press(terminal, &mut app, key)?,
+                Some(Ok(Term::Key(key))) if key.kind != KeyEventKind::Release => {
+                    app.present(app::unix_now());
+                    press(terminal, &mut app, key)?;
+                }
                 Some(Ok(Term::Paste(data))) => app.paste(&data),
                 Some(Ok(Term::Resize(_, _))) => app.rethink_fit(),
                 Some(Ok(Term::Mouse(event))) => {
                     let role = client.state().role;
                     let click = app.mouse.hit(event, &app.layout, role);
+                    app.present(app::unix_now());
                     app.clicked(click);
                 }
                 Some(Err(e)) => return Err(e.into()),
@@ -429,6 +436,10 @@ static SECTIONS: &[Section] = &[
                 "the next pane that needs you, then what finished unread · first in an empty go-to box too",
             ),
             (
+                "{away}",
+                "what every agent did while you were away: enter opens it, d its diff, l its link, s a summary by a small Claude model · in the go-to box too",
+            ),
+            (
                 "{previous-machine/next-machine}",
                 "previous / next machine, at the pane last looked at there",
             ),
@@ -560,6 +571,26 @@ static SECTIONS: &[Section] = &[
             (
                 "in a diff",
                 "s unified or side by side · n/p hunk · ]/[ file · z/Z fold · a staged or not · enter open the file · / find, then . and ,",
+            ),
+            (
+                "",
+                "e more around each change, then whole files · W whitespace ignored · t read, until it changes",
+            ),
+            (
+                "in what has changed",
+                "B all the branch has committed, as one diff · s stage · u unstage · x discard, a heading for all under it · c commit · b branches · P push · p pull · F fetch · O pull request",
+            ),
+            (
+                "parts of a diff",
+                "S stage · U unstage · X discard the hunk, or the lines picked: v or a click picks one, v again or a drag picks more · h/l one side",
+            ),
+            (
+                "review",
+                "m a comment on the lines picked · M all of them: s sends them to the agent, a picks which, m a note on it all",
+            ),
+            (
+                "in a box",
+                "enter is done · alt+enter a new line · alt+a amend · alt+d draft · esc closes, and a commit's words are kept",
             ),
             ("esc, q", "back a step, close"),
         ],

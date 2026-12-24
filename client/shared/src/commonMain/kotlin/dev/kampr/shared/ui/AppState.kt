@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.kampr.shared.model.Area
+import dev.kampr.shared.model.AwayBook
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.ContainerWatch
 import dev.kampr.shared.model.Dismissed
@@ -27,6 +28,7 @@ import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.readDone
 import dev.kampr.shared.model.tabOf
 import dev.kampr.shared.model.unreadDone
+import dev.kampr.shared.net.AnswerApi
 import dev.kampr.shared.net.AttachmentApi
 import dev.kampr.shared.net.AuthApi
 import dev.kampr.shared.net.DeviceRecord
@@ -51,8 +53,11 @@ import dev.kampr.shared.net.deviceName
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.platform.createPrefs
+import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
+import dev.kampr.shared.review.Reviews
+import dev.kampr.shared.review.Viewed
 import dev.kampr.shared.theme.CodeFont
 import dev.kampr.shared.theme.TerminalFont
 import dev.kampr.shared.theme.ThemeId
@@ -111,7 +116,7 @@ fun screenFor(tab: Tab): Screen = when (tab) {
 fun tabFor(screen: Screen): Tab = when (screen) {
     Screen.Setup, Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
     Screen.Fleet -> Tab.Fleet
-    Screen.Herd, Screen.Mosaic, is Screen.Pane -> Tab.Herd
+    Screen.Herd, Screen.Mosaic, Screen.Away, is Screen.Pane -> Tab.Herd
 }
 
 // Two panes of one tab, in the order and the shape the split left them: the source, then the
@@ -126,6 +131,9 @@ sealed interface Screen {
     // rather than a section of the herd: a fleet run is on nobody's desk, and "which host needs
     // me" is not the herd's question.
     data object Fleet : Screen
+
+    // What every agent did since this device was last looked at (docs/35).
+    data object Away : Screen
 
     // `from` is the screen that opened it, so back from a run opened off Fleet returns to Fleet.
     data class Pane(val paneId: String, val view: PaneView, val from: Screen = Herd) : Screen
@@ -270,6 +278,13 @@ class AppState(
 
     val filtering = Filtering(prefs, store, scope) { connection.send(it) }
 
+    val away = AwayBook(prefs, { store.herd.value }) { connection.send(it) }
+
+    fun openAway(now: Double) {
+        away.open(now)
+        go(Screen.Away)
+    }
+
     private fun askResumes(herd: Herd) {
         if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
     }
@@ -313,6 +328,11 @@ class AppState(
     val reading = ReadingWidth(prefs)
 
     val diffs = DiffLayout(prefs)
+    val copies = RemoteCopies(prefs)
+
+    val reviews = Reviews(prefs)
+
+    val viewed = Viewed(prefs)
 
     var confirmRisky: Boolean by mutableStateOf(prefs.get(KEY_CONFIRM) == "1")
         private set
@@ -419,6 +439,24 @@ class AppState(
         announcePush(target)
         connection.connect(target)
         warm(target)
+    }
+
+    val notices: SocketNotices? = push.shade?.let { shade ->
+        SocketNotices(
+            scope,
+            prefs,
+            shade,
+            api = { endpoint?.takeIf { it.token != null }?.let { AnswerApi(http, it) } },
+            watching = { if (shade.inFront) onScreen().toSet() else emptySet() },
+            send = connection::send,
+            open = ::openNotice,
+        )
+    }
+
+    private fun openNotice(notice: Notice) = when {
+        notice.kind == "approval" -> go(Screen.Agents)
+        notice.pane != null -> openPane(notice.pane, PaneView.Conversation)
+        else -> go(Screen.Herd)
     }
 
     fun install() {
@@ -934,7 +972,7 @@ class AppState(
 
     private fun origin(): Screen = when (val here = screen) {
         is Screen.Pane -> here.from
-        Screen.Fleet, Screen.Mosaic -> here
+        Screen.Fleet, Screen.Mosaic, Screen.Away -> here
         else -> Screen.Herd
     }
 
@@ -1109,7 +1147,10 @@ class AppState(
         // about the pane already filling the screen is the app talking to itself.
         for (pane in onScreen()) seenDone.saw(store.paneInfo(pane))
         tellNodeRead(herd)
-        push.reconcile(store.blocked().isNotEmpty(), herd.unreadDone(seenDone).isNotEmpty(), herd.anyAdoptionFailing)
+        val blocked = store.blocked().isNotEmpty()
+        val done = herd.unreadDone(seenDone).isNotEmpty()
+        push.reconcile(blocked, done, herd.anyAdoptionFailing)
+        notices?.reconcile(blocked, done, herd.anyAdoptionFailing)
     }
 
     private fun onScreen(): List<String> = when (val current = screen) {
@@ -1162,17 +1203,28 @@ class AppState(
                     toldNode.clear()
                     resumes.disconnected()
                     filtering.disconnected()
+                    away.dropped()
                 } else {
                     containers.reconnected()
                     askResumes(store.herd.value)
                     filtering.herd(store.herd.value)
                     answerLinked()
+                    notices?.connected(store.hello.value?.caps?.notices == true)
                 }
             }
         }
+        scope.launch { store.notices.collect { notices?.take(it) } }
         // A claim is believed when the node answers it and not before — see `MatchHolds`.
         scope.launch { store.acks.collect(matches::acked) }
         scope.launch { store.holdsLost.collect(matches::lost) }
+        scope.launch {
+            store.copied.collect {
+                val herd = store.herd.value
+                val node = herd.panes.firstOrNull { p -> p.id == it.pane }?.nodeId
+                val machine = herd.nodes.firstOrNull { n -> n.id == node }?.name ?: "Another machine"
+                copies.arrived(machine, it.text, it.bytes, store.looking.value.shown)
+            }
+        }
         scope.launch { store.looking.collect { if (!it.shown) matches.hidden() } }
         scope.launch { store.prefs.collect { adoptRememberedView() } }
         scope.launch {
@@ -1201,6 +1253,7 @@ class AppState(
         scope.launch { store.acks.collect(resumes::acked) }
         scope.launch { store.acks.collect(::mcpInstalled) }
         scope.launch { store.acks.collect(filtering::acked) }
+        scope.launch { store.acks.collect(away::acked) }
     }
 }
 

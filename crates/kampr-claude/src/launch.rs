@@ -36,13 +36,19 @@ pub enum LaunchError {
     Spawn(String),
 }
 
+/// Guard 11: nothing started under test may reach Anthropic.
+pub(crate) fn mocked(plan: &Plan) -> Result<(), LaunchError> {
+    match std::env::var("KAMPR_TEST").ok().as_deref() == Some("1") && plan.base_url.is_none() {
+        true => Err(LaunchError::NoMockUnderTest),
+        false => Ok(()),
+    }
+}
+
 /// Guard 5: the launch line. `--allow-dangerously-skip-permissions` is always on offer, so the
 /// mode control lists bypass whatever mode the session started in; and `--bare` is never passed,
 /// because a bare session reads no login and reports `tokenSource: "none"`.
 pub fn argv(plan: &Plan) -> Result<Vec<String>, LaunchError> {
-    if std::env::var("KAMPR_TEST").ok().as_deref() == Some("1") && plan.base_url.is_none() {
-        return Err(LaunchError::NoMockUnderTest);
-    }
+    mocked(plan)?;
     let mut args = vec![
         plan.binary.clone(),
         "-p".into(),
