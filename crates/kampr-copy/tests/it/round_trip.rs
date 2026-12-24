@@ -57,12 +57,7 @@ async fn a_directory_lands_with_its_links_and_without_what_points_out_of_it() {
     symlink("..", from.join("a/loop")).unwrap();
     symlink("../outside/secret", from.join("out")).unwrap();
     symlink(root.join("outside"), from.join("a/abs")).unwrap();
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        from.join("pipe"),
-        rustix::fs::Mode::from_raw_mode(0o600),
-    )
-    .unwrap();
+    named_pipe(&from.join("pipe"));
 
     let source = found(&at(&from)).unwrap();
     assert_eq!((source.files, source.left_out_more), (4, 0));
@@ -218,11 +213,16 @@ fn a_sender_waits_for_a_disk_that_is_behind_and_one_that_goes_away_lands_nothing
     assert_eq!(tree(&root), ["from"]);
 }
 
+fn named_pipe(path: &Path) {
+    let made = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(made.expect("mkfifo").success());
+}
+
 #[tokio::test]
 async fn a_special_file_is_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let pipe = dir.path().join("pipe");
-    rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::from_raw_mode(0o600)).unwrap();
+    named_pipe(&pipe);
     for (path, what) in [(at(&pipe), "a named pipe"), ("/dev/zero".into(), "a device")] {
         let said = found(&path).unwrap_err();
         assert!(said.0.contains(what), "{said}");
