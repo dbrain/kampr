@@ -89,6 +89,12 @@ impl Upload {
         }
     }
 
+    /// On the lane a keystroke for a pane there overtakes, the end as well as the chunks it follows.
+    async fn behind(&self, frame: &Value) -> Result<(), FetchError> {
+        let sent = self.link.bulk.send(frame.to_string()).await;
+        sent.map_err(|_| self.link.ended().into())
+    }
+
     /// Sends `data`, in pieces no larger than an attachment chunk, each one only once the peer has
     /// room for it.
     pub async fn send(&mut self, data: &[u8]) -> Result<(), FetchError> {
@@ -104,10 +110,11 @@ impl Upload {
                 }
             }
             self.credit -= 1;
-            self.link.request(json!({
+            self.behind(&json!({
                 "t": "up.chunk", "rid": self.rid, "seq": self.seq,
                 "b64": base64::engine::general_purpose::STANDARD.encode(piece),
-            }))?;
+            }))
+            .await?;
             self.seq += 1;
         }
         Ok(())
@@ -115,7 +122,7 @@ impl Upload {
 
     /// Asks the peer to put the file in place, and returns what it said it wrote.
     pub async fn finish(mut self) -> Result<Value, FetchError> {
-        self.link.request(json!({ "t": "up.done", "rid": self.rid }))?;
+        self.behind(&json!({ "t": "up.done", "rid": self.rid })).await?;
         loop {
             match self.event().await? {
                 UpEvent::More(_) => {}
