@@ -41,7 +41,7 @@ pub(super) fn patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut V
     }
     let many = files.len() > 1;
     for file in &files {
-        let head = many.then(|| diff::header(file, false, false, width, at.theme));
+        let head = many.then(|| diff::header(file, diff::Mark::default(), width, at.theme));
         let rows = diff::lay(file, look, width, at.theme)
             .into_iter()
             .map(|row| row.line);

@@ -1,21 +1,30 @@
 use super::wire::{base, short, size};
-use super::{Ask, Files, Place, Seen, Spot, Typing};
+use super::{Ask, Files, Place, Seen, Spot, Typing, Which};
 use crate::image::Images;
 use crate::theme::Theme;
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::borrow::Cow;
 
-type Hint = (&'static str, &'static str, KeyCode);
+type Hint = (&'static str, Cow<'static, str>, KeyEvent);
 
-const fn hint(key: &'static str, word: &'static str, c: char) -> Hint {
-    (key, word, KeyCode::Char(c))
+fn hint(key: &'static str, word: impl Into<Cow<'static, str>>, c: char) -> Hint {
+    (key, word.into(), KeyCode::Char(c).into())
 }
 
-const OPEN: Hint = ("enter", "open", KeyCode::Enter);
-const BACK: Hint = ("esc", "back", KeyCode::Esc);
+fn open() -> Hint {
+    ("enter", "open".into(), KeyCode::Enter.into())
+}
+
+fn back() -> Hint {
+    ("esc", "back".into(), KeyCode::Esc.into())
+}
+
+/// Shorter than this, the page needs the row a second line of keys would take.
+const TALL: u16 = 18;
 
 impl Files {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, images: &mut Images, now: i64, theme: &Theme) {
@@ -35,9 +44,10 @@ impl Files {
         let row = |y: u16| Rect { y, height: 1, ..area };
         self.draw_crumbs(row(area.y), buf, t);
         self.draw_said(row(area.y + 1), buf, t);
+        let footer = self.footer(area);
         self.body = Rect {
             y: area.y + 2,
-            height: area.height - 3,
+            height: footer.y - area.y - 2,
             ..area
         };
         let body = self.body;
@@ -74,13 +84,35 @@ impl Files {
             Some(Seen::Dir(view)) => view.render(body, buf, &ways, now, t),
             Some(Seen::Text(view)) => view.render(body, buf, t),
             Some(Seen::Repo(view)) => view.render(body, buf, now, t),
-            Some(Seen::Patch(view)) if view.files().is_empty() => {
-                said(body, buf, &["Nothing here has changed.".into()], t)
-            }
+            Some(Seen::Patch(view)) if view.files().is_empty() => said(
+                body,
+                buf,
+                &["Nothing here has changed, or nothing but whitespace.".into()],
+                t,
+            ),
             Some(Seen::Patch(view)) => view.render(body, buf, t),
-            Some(Seen::Picture(_)) | None => {}
+            Some(Seen::Picture(_) | Seen::Review(_)) | None => {}
         }
-        self.draw_hints(row(area.bottom() - 1), buf, t);
+        if matches!(self.places.last().map(|place| &place.seen), Some(Seen::Review(_))) {
+            self.draw_review(body, buf, t);
+        }
+        if let Some(form) = &self.git.form {
+            form.render(body, buf, t);
+        } else if let Some(picker) = self.git.picker.as_mut() {
+            picker.render(body, buf, t);
+        }
+        if let Some(report) = self.git.report.as_mut() {
+            let (width, room) = crate::popup::inside(body);
+            let run = |line: &str| {
+                let run = [Span::styled(format!(" {line}"), Style::default().fg(t.text))];
+                crate::syntax::flow(&run, width, crate::syntax::Fold::Wrap)
+            };
+            let mut lines: Vec<Line> = report.text.lines().flat_map(run).map(Line::from).collect();
+            report.top = report.top.min(lines.len().saturating_sub(room));
+            let lines = lines.split_off(report.top);
+            crate::popup::draw(&report.title, "", lines, 0, body, buf, t);
+        }
+        self.draw_hints(footer, buf, t);
     }
 
     fn draw_picture(&self, area: Rect, buf: &mut Buffer, images: &mut Images, id: &str, t: &Theme) {
@@ -121,6 +153,7 @@ impl Files {
             Ask::Commit { sha, .. } => format!("commit {}", sha.chars().take(9).collect::<String>()),
             Ask::Changes { which, .. } => which.word().to_owned(),
             Ask::Repo(_) => "changes".into(),
+            Ask::Review(_) => "review".into(),
             _ => String::new(),
         };
         let shown = short(&path, self.home.as_deref());
@@ -210,8 +243,20 @@ impl Files {
                 say(view.said(&ways));
             }
             Some((_, Seen::Text(view))) => say(view.said()),
-            Some((_, Seen::Repo(view))) => say(view.said()),
-            Some((_, Seen::Patch(view))) => {
+            Some((_, Seen::Repo(view))) => {
+                say(view.said());
+                if let n @ 1.. = self.draft().comments.len() {
+                    say(format!(" · {n} to send"));
+                }
+            }
+            Some((_, Seen::Review(_))) => {
+                let on = self.of().map(|of| of.branch).unwrap_or_default();
+                match self.draft().comments.len() {
+                    1 => say(format!("1 comment on {on}")),
+                    n => say(format!("{n} comments on {on}")),
+                }
+            }
+            Some((ask, Seen::Patch(view))) => {
                 let (added, removed) = view.counts();
                 match view.files() {
                     [one] => say(base(&one.path).to_owned()),
@@ -224,22 +269,33 @@ impl Files {
                     crate::diff::Mode::Split => " · side by side",
                 };
                 spans.push(Span::styled(mode, ground.fg(t.dim)));
+                if let Ask::Changes { reading, .. } = ask {
+                    let context = match reading.context {
+                        None => "",
+                        Some(n) if n < 1000 => " · more around it",
+                        Some(_) => " · whole files",
+                    };
+                    spans.push(Span::styled(context, ground.fg(t.dim)));
+                    if reading.ignore_whitespace {
+                        spans.push(Span::styled(" · whitespace ignored", ground.fg(t.accent)));
+                    }
+                }
             }
             _ => {}
         }
         buf.set_line(area.x, area.y, &Line::from(spans), area.width);
-        if let Some(transfer) = self.transfers.last() {
-            let said = format!(" {} ", transfer.said());
+        let writing = self.git.writing.map(|word| format!("{word}…"));
+        if let Some(said) = writing.or_else(|| self.transfers.last().map(|t| t.said())) {
+            let said = format!(" {said} ");
             let width = (Span::raw(said.as_str()).width() as u16).min(area.width);
             let line = Line::styled(said, Style::default().bg(t.accent_soft).fg(t.accent));
             buf.set_line(area.right() - width, area.y, &line, width);
         }
     }
 
-    fn draw_hints(&mut self, area: Rect, buf: &mut Buffer, t: &Theme) {
-        let ground = Style::default().bg(t.surface);
-        buf.set_style(area, ground);
-        let typed = match (&self.prompt, self.places.last().map(|place| &place.seen)) {
+    /// What is being typed on the last row, where something is.
+    fn typed_line(&self) -> Option<(&'static str, &crate::field::Field)> {
+        match (&self.prompt, self.places.last().map(|place| &place.seen)) {
             (Some((typing, field)), _) => {
                 let what = match typing {
                     Typing::Goto => "go to a path or a line",
@@ -252,8 +308,43 @@ impl Files {
                 Some(("filter", &view.filter))
             }
             _ => None,
-        };
-        if let Some((what, field)) = typed {
+        }
+    }
+
+    fn footer(&self, area: Rect) -> Rect {
+        let wide: usize = self.hints().iter().map(|hint| wide(hint) + 2).sum();
+        let two = area.height >= TALL && wide > usize::from(area.width) && self.typed_line().is_none();
+        let height = 1 + u16::from(two);
+        Rect {
+            y: area.bottom() - height,
+            height,
+            ..area
+        }
+    }
+
+    fn draw_hints(&mut self, area: Rect, buf: &mut Buffer, t: &Theme) {
+        let ground = Style::default().bg(t.surface);
+        buf.set_style(area, ground);
+        if let Some(sure) = &self.git.sure {
+            let asks = Style::default().bg(t.blocked).fg(t.bg);
+            buf.set_style(area, asks);
+            buf.set_string(area.x + 1, area.y, &sure.question, asks);
+            let keys = " y yes   esc no ";
+            let at = area.right().saturating_sub(keys.len() as u16);
+            buf.set_string(at, area.bottom() - 1, keys, asks.add_modifier(Modifier::BOLD));
+            let half = |x: u16, width: u16| Rect {
+                x,
+                width,
+                y: area.bottom() - 1,
+                height: 1,
+            };
+            self.spots = vec![
+                (half(at, 7), Spot::Key(KeyCode::Char('y').into())),
+                (half(at + 7, 8), Spot::Key(KeyCode::Esc.into())),
+            ];
+            return;
+        }
+        if let Some((what, field)) = self.typed_line().filter(|_| !self.git.over()) {
             let line = Line::from(vec![
                 Span::styled(format!(" {what} "), ground.fg(t.accent)),
                 Span::styled(field.marked('▏'), ground.fg(t.text)),
@@ -261,9 +352,59 @@ impl Files {
             buf.set_line(area.x, area.y, &line, area.width);
             return;
         }
-        let hints: Vec<Hint> = match self.places.last().map(|place| &place.seen) {
-            Some(Seen::Dir(_)) => vec![
-                OPEN,
+        if self.git.over() {
+            // What is under a box is not to be pressed through it.
+            self.spots.clear();
+        }
+        let (mut x, mut y) = (area.x + 1, area.y);
+        for hint in self.hints() {
+            let width = wide(&hint) as u16;
+            if x + width > area.right() {
+                if y + 1 == area.bottom() {
+                    break;
+                }
+                (x, y) = (area.x + 1, y + 1);
+            }
+            let (key, word, press) = hint;
+            let line = Line::from(vec![
+                Span::styled(key, ground.fg(t.accent)),
+                Span::styled(format!(" {word}"), ground.fg(t.dim)),
+            ]);
+            buf.set_line(x, y, &line, width);
+            let rect = Rect {
+                x,
+                width,
+                y,
+                height: 1,
+            };
+            self.spots.push((rect, Spot::Key(press)));
+            x += width + 2;
+        }
+    }
+
+    fn hints(&self) -> Vec<Hint> {
+        let Some(place) = self.places.last() else {
+            return Vec::new();
+        };
+        if self.git.report.is_some() {
+            return vec![("esc", "close".into(), KeyCode::Esc.into())];
+        }
+        if let Some(form) = &self.git.form {
+            let hints = form.hints().into_iter();
+            return hints
+                .map(|(key, word, press)| (key, word.into(), press))
+                .collect();
+        }
+        if self.git.picker.is_some() {
+            return vec![
+                ("enter", "choose".into(), KeyCode::Enter.into()),
+                ("↑/↓", "move".into(), KeyCode::Down.into()),
+                ("esc", "close".into(), KeyCode::Esc.into()),
+            ];
+        }
+        match &place.seen {
+            Seen::Dir(_) => vec![
+                open(),
                 hint("/", "filter", '/'),
                 hint("c", "changes", 'c'),
                 hint(".", "hidden", '.'),
@@ -274,9 +415,9 @@ impl Files {
                 hint("y", "copy path", 'y'),
                 hint("q", "close", 'q'),
             ],
-            Some(Seen::Text(view)) => {
+            Seen::Text(view) => {
                 let mut hints = vec![
-                    BACK,
+                    back(),
                     hint("/", "find", '/'),
                     hint(":", "line", ':'),
                     hint("w", "wrap", 'w'),
@@ -290,56 +431,121 @@ impl Files {
                 }
                 hints
             }
-            Some(Seen::Repo(_)) => vec![
-                OPEN,
-                hint("a", "all changes", 'a'),
-                hint("f", "folder", 'f'),
-                hint("r", "refresh", 'r'),
-                BACK,
-            ],
-            Some(Seen::Patch(_)) => {
-                let mut hints = vec![
-                    BACK,
-                    hint("s", "side by side", 's'),
-                    hint("n/p", "hunk", 'n'),
-                    hint("]/[", "file", ']'),
-                    hint("z", "fold", 'z'),
-                    hint("Z", "all", 'Z'),
-                    hint("w", "wrap", 'w'),
-                    OPEN,
-                    hint("/", "find", '/'),
-                ];
-                if let Some(Ask::Changes { .. }) = self.places.last().map(|place| &place.ask) {
-                    hints.insert(2, hint("a", "staged", 'a'));
+            Seen::Repo(view) => {
+                let mut hints = vec![open()];
+                if self.takes("git.stage") {
+                    hints.extend([
+                        hint("s", "stage", 's'),
+                        hint("u", "unstage", 'u'),
+                        hint("x", "discard", 'x'),
+                        hint("c", "commit", 'c'),
+                        hint("b", "branches", 'b'),
+                    ]);
+                    if view.repo.remote {
+                        hints.extend([
+                            hint("P", "push", 'P'),
+                            hint("p", "pull", 'p'),
+                            hint("F", "fetch", 'F'),
+                        ]);
+                        let open = view.repo.pr.as_ref().filter(|pr| pr.state == "open");
+                        match open {
+                            Some(pr) => hints.push(hint("O", format!("open #{}", pr.number), 'O')),
+                            None if self.takes("git.pr") => hints.push(hint("O", "pull request", 'O')),
+                            None => {}
+                        }
+                    }
                 }
+                hints.extend([
+                    hint("a", "all changes", 'a'),
+                    self.review_hint(),
+                    hint("f", "folder", 'f'),
+                    hint("r", "refresh", 'r'),
+                    back(),
+                ]);
                 hints
             }
-            Some(Seen::Picture(_) | Seen::Binary(_)) => {
-                vec![BACK, hint("d", "save", 'd'), hint("f", "folder", 'f')]
+            Seen::Patch(view) => self.patch_hints(view, &place.ask),
+            Seen::Review(_) => vec![
+                hint("s", "send it", 's'),
+                open(),
+                hint("e", "edit", 'e'),
+                hint("x", "delete", 'x'),
+                hint("m", "overall note", 'm'),
+                hint("a", "agent", 'a'),
+                back(),
+            ],
+            Seen::Picture(_) | Seen::Binary(_) => {
+                vec![back(), hint("d", "save", 'd'), hint("f", "folder", 'f')]
             }
-            _ => vec![BACK, hint("r", "again", 'r')],
-        };
-        let mut x = area.x + 1;
-        for (key, word, code) in hints {
-            let width = (key.len() + word.len() + 1) as u16;
-            if x + width > area.right() {
-                break;
+            Seen::Failed(_) if matches!(place.ask, Ask::Changes { .. }) => {
+                vec![back(), hint("a", "staged or not", 'a'), hint("r", "again", 'r')]
             }
-            let line = Line::from(vec![
-                Span::styled(key, ground.fg(t.accent)),
-                Span::styled(format!(" {word}"), ground.fg(t.dim)),
-            ]);
-            buf.set_line(x, area.y, &line, width);
-            let rect = Rect {
-                x,
-                width,
-                y: area.y,
-                height: 1,
-            };
-            self.spots.push((rect, Spot::Key(code)));
-            x += width + 2;
+            _ => vec![back(), hint("r", "again", 'r')],
         }
     }
+
+    fn review_hint(&self) -> Hint {
+        match self.draft().comments.len() {
+            0 => hint("M", "review", 'M'),
+            n => hint("M", format!("review ({n})"), 'M'),
+        }
+    }
+
+    fn patch_hints(&self, view: &crate::diff::DiffView, ask: &Ask) -> Vec<Hint> {
+        let mut hints = Vec::new();
+        let which = match ask {
+            Ask::Changes { which, .. } if self.takes("git.stage") => Some(*which),
+            _ => None,
+        };
+        let what = self.target_word();
+        if let Some(which) = which {
+            if which != Which::Staged {
+                hints.push(hint("S", format!("stage {what}"), 'S'));
+            }
+            if which == Which::Staged || which == Which::All && what == "file" {
+                hints.push(hint("U", format!("unstage {what}"), 'U'));
+            }
+            if which == Which::Unstaged {
+                hints.push(hint("X", format!("discard {what}"), 'X'));
+            }
+        }
+        if view.pointing() {
+            hints.extend([hint("m", "comment", 'm'), hint("v", "from here", 'v')]);
+            if view.mode().at(self.body.width.into()) == crate::diff::Mode::Split {
+                hints.push(hint("h/l", "one side", 'h'));
+            }
+            hints.push(("esc", "let go".into(), KeyCode::Esc.into()));
+        } else {
+            hints.extend([hint("v", "pick lines", 'v'), hint("m", "comment", 'm'), back()]);
+        }
+        if which.is_some() {
+            hints.push(hint("c", "commit", 'c'));
+        }
+        if matches!(ask, Ask::Changes { .. }) {
+            hints.push(hint("a", "staged or not", 'a'));
+        }
+        hints.extend([
+            hint("n/p", "hunk", 'n'),
+            hint("]/[", "file", ']'),
+            hint("t", "read", 't'),
+            hint("s", "side by side", 's'),
+        ]);
+        if which.is_some() {
+            hints.extend([hint("e", "more around", 'e'), hint("W", "whitespace", 'W')]);
+        }
+        hints.extend([
+            self.review_hint(),
+            hint("z/Z", "fold", 'z'),
+            hint("w", "wrap", 'w'),
+            open(),
+            hint("/", "find", '/'),
+        ]);
+        hints
+    }
+}
+
+fn wide((key, word, _): &Hint) -> usize {
+    Span::raw(*key).width() + Span::raw(word.as_ref()).width() + 1
 }
 
 fn said(area: Rect, buf: &mut Buffer, lines: &[String], t: &Theme) {

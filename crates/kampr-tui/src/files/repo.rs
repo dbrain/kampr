@@ -1,7 +1,8 @@
 use super::dir::git_hue;
-use super::wire::{Repo, RepoChange, git_word};
+use super::wire::{git_word, stands};
 use crate::sidebar::{ago, elide};
 use crate::theme::Theme;
+use kampr_client::git::{Change, Repo};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -18,10 +19,55 @@ pub enum Pick {
     Every(Which),
 }
 
+/// Where git has a change. A file staged and then changed again is in two of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Conflict,
+    Staged,
+    Unstaged,
+    Untracked,
+}
+
+impl Section {
+    const ALL: [Self; 4] = [Self::Conflict, Self::Staged, Self::Unstaged, Self::Untracked];
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Conflict => "in conflict",
+            Self::Staged => "staged",
+            Self::Unstaged => "not staged",
+            Self::Untracked => "untracked",
+        }
+    }
+
+    fn holds(self, change: &Change) -> bool {
+        let untracked = change.staged == "?";
+        match self {
+            Self::Conflict => change.conflict,
+            Self::Untracked => untracked,
+            _ if change.conflict || untracked => false,
+            Self::Staged => stands(&change.staged),
+            Self::Unstaged => stands(&change.unstaged),
+        }
+    }
+
+    fn which(self) -> Option<Which> {
+        match self {
+            Self::Staged => Some(Which::Staged),
+            Self::Unstaged => Some(Which::Unstaged),
+            Self::Conflict | Self::Untracked => None,
+        }
+    }
+}
+
+pub fn staged(repo: &Repo) -> usize {
+    repo.changes.iter().filter(|c| Section::Staged.holds(c)).count()
+}
+
 enum Row {
-    Head(String, Option<Which>),
-    Change(usize, Which),
-    Untracked(usize),
+    Said(String),
+    Head(Section, usize),
+    Change(usize, Section),
     Commit(usize),
     Blank,
 }
@@ -36,44 +82,28 @@ pub struct RepoView {
 impl RepoView {
     pub fn new(repo: Repo) -> Self {
         let mut rows = Vec::new();
-        let sections = [
-            (
-                "staged",
-                Which::Staged,
-                RepoChange::is_staged as fn(&RepoChange) -> bool,
-            ),
-            ("not staged", Which::Unstaged, RepoChange::is_unstaged),
-        ];
-        let numbered = || repo.changes.iter().enumerate();
-        for (word, which, wanted) in sections {
-            let found: Vec<usize> = numbered()
-                .filter(|(_, c)| !c.untracked() && wanted(c))
+        if let Some(doing) = &repo.doing {
+            rows.push(Row::Said(format!("a {doing} is under way here")));
+            rows.push(Row::Blank);
+        }
+        for section in Section::ALL {
+            let numbered = repo.changes.iter().enumerate();
+            let found: Vec<usize> = numbered
+                .filter(|(_, c)| section.holds(c))
                 .map(|(i, _)| i)
                 .collect();
             if !found.is_empty() {
-                rows.push(Row::Head(format!("{word} · {}", found.len()), Some(which)));
-                rows.extend(found.into_iter().map(|i| Row::Change(i, which)));
+                rows.push(Row::Head(section, found.len()));
+                rows.extend(found.into_iter().map(|i| Row::Change(i, section)));
                 rows.push(Row::Blank);
             }
         }
-        let new: Vec<usize> = numbered()
-            .filter(|(_, c)| c.untracked())
-            .map(|(i, _)| i)
-            .collect();
-        if !new.is_empty() {
-            rows.push(Row::Head(format!("untracked · {}", new.len()), None));
-            rows.extend(new.into_iter().map(Row::Untracked));
-            rows.push(Row::Blank);
-        }
         if repo.changes.is_empty() {
-            rows.push(Row::Head(
-                "nothing has changed since the last commit".into(),
-                None,
-            ));
+            rows.push(Row::Said("nothing has changed since the last commit".into()));
             rows.push(Row::Blank);
         }
         if !repo.log.is_empty() {
-            rows.push(Row::Head("log".into(), None));
+            rows.push(Row::Said("log".into()));
             rows.extend((0..repo.log.len()).map(Row::Commit));
         }
         let mut view = Self {
@@ -86,8 +116,44 @@ impl RepoView {
         view
     }
 
+    /// The same repository read again, with the cursor on what it was on. A file that has left its
+    /// section leaves the cursor on the one that took its place, so a key can go down a list.
+    pub fn again(&mut self, repo: Repo) {
+        let was = match self.rows.get(self.at) {
+            Some(Row::Change(i, section)) => Some((self.repo.changes[*i].path.clone(), *section)),
+            _ => None,
+        };
+        let (at, top) = (self.at, self.top);
+        *self = Self::new(repo);
+        self.top = top;
+        let same = was.as_ref().and_then(|(path, section)| {
+            self.rows.iter().position(
+                |row| matches!(row, Row::Change(i, s) if s == section && self.repo.changes[*i].path == *path),
+            )
+        });
+        let last = was.and_then(|(_, section)| {
+            let of = |row: &Row| matches!(row, Row::Change(_, s) if *s == section);
+            self.rows.iter().rposition(of)
+        });
+        self.at = same.or(last.map(|last| last.min(at))).unwrap_or(at);
+        self.step(0);
+    }
+
+    /// The files the cursor is on: one, or all of a section from its heading.
+    pub fn chosen(&self) -> Option<(Section, Vec<&Change>)> {
+        let of = |wanted: Section| {
+            let changes = self.repo.changes.iter();
+            changes.filter(|c| wanted.holds(c)).collect()
+        };
+        match self.rows.get(self.at)? {
+            Row::Change(i, section) => Some((*section, vec![&self.repo.changes[*i]])),
+            Row::Head(section, _) => Some((*section, of(*section))),
+            _ => None,
+        }
+    }
+
     fn stands(&self, at: usize) -> bool {
-        !matches!(self.rows.get(at), None | Some(Row::Blank | Row::Head(_, None)))
+        !matches!(self.rows.get(at), None | Some(Row::Blank | Row::Said(_)))
     }
 
     pub fn step(&mut self, by: isize) {
@@ -107,11 +173,16 @@ impl RepoView {
 
     pub fn picked(&self) -> Option<Pick> {
         Some(match self.rows.get(self.at)? {
-            Row::Change(i, which) => Pick::Change(self.repo.changes[*i].abs.clone(), *which),
-            Row::Untracked(i) => Pick::File(self.repo.changes[*i].abs.clone()),
+            Row::Change(i, section) => {
+                let path = self.repo.changes[*i].abs.clone();
+                match section.which() {
+                    Some(which) => Pick::Change(path, which),
+                    None => Pick::File(path),
+                }
+            }
             Row::Commit(i) => Pick::Commit(self.repo.log[*i].sha.clone()),
-            Row::Head(_, Some(which)) => Pick::Every(*which),
-            Row::Head(_, None) | Row::Blank => return None,
+            Row::Head(section, _) => Pick::Every(section.which()?),
+            Row::Said(_) | Row::Blank => return None,
         })
     }
 
@@ -125,14 +196,18 @@ impl RepoView {
     }
 
     pub fn said(&self) -> String {
-        let head = &self.repo.head;
-        let mut said = head.said();
-        if let Some(upstream) = &head.upstream {
+        let repo = &self.repo;
+        let mut said = super::wire::standing(&repo.branch, &repo.head, repo.ahead, repo.behind);
+        if let Some(upstream) = &repo.upstream {
             said.push_str(&format!(" · {upstream}"));
         }
         match self.repo.changes.len() {
             0 => said.push_str(" · clean"),
             n => said.push_str(&format!(" · {n} changed")),
+        }
+        if let Some(pr) = &repo.pr {
+            let state = if pr.draft { "draft" } else { &pr.state };
+            said.push_str(&format!(" · #{} {state}", pr.number));
         }
         said
     }
@@ -148,25 +223,35 @@ impl RepoView {
             let caret = Span::styled(if on { "▌" } else { " " }, ground.fg(t.accent));
             let line = match &self.rows[i] {
                 Row::Blank => continue,
-                Row::Head(said, which) => {
+                Row::Said(said) => Line::from(vec![
+                    caret,
+                    Span::styled(said.clone(), ground.fg(t.accent).add_modifier(Modifier::BOLD)),
+                ]),
+                Row::Head(section, count) => {
+                    let hue = match section {
+                        Section::Conflict => t.blocked,
+                        _ => t.accent,
+                    };
+                    let said = format!("{} · {count}", section.word());
                     let mut spans = vec![
                         caret,
-                        Span::styled(said.clone(), ground.fg(t.accent).add_modifier(Modifier::BOLD)),
+                        Span::styled(said, ground.fg(hue).add_modifier(Modifier::BOLD)),
                     ];
-                    if which.is_some() {
+                    if section.which().is_some() {
                         spans.push(Span::styled("  enter reads them all", ground.fg(t.mute)));
                     }
                     Line::from(spans)
                 }
-                Row::Change(at, which) => {
+                Row::Change(at, section) => {
                     let change = &self.repo.changes[*at];
-                    let letter = match which {
-                        Which::Staged => &change.staged,
-                        _ => &change.unstaged,
+                    let letter = match section {
+                        Section::Conflict => "U",
+                        Section::Untracked => "?",
+                        Section::Staged => &change.staged,
+                        Section::Unstaged => &change.unstaged,
                     };
                     changed(caret, change, letter, width, ground, t)
                 }
-                Row::Untracked(at) => changed(caret, &self.repo.changes[*at], "?", width, ground, t),
                 Row::Commit(at) => {
                     let commit = &self.repo.log[*at];
                     let tail = match width >= 70 {
@@ -195,7 +280,7 @@ impl RepoView {
 
 fn changed(
     caret: Span<'static>,
-    change: &RepoChange,
+    change: &Change,
     letter: &str,
     width: usize,
     ground: Style,
@@ -217,13 +302,13 @@ fn changed(
 mod tests {
     use super::*;
 
-    fn change(path: &str, staged: &str, unstaged: &str) -> RepoChange {
-        RepoChange {
+    fn change(path: &str, staged: &str, unstaged: &str) -> Change {
+        Change {
             path: path.into(),
             abs: format!("/r/{path}"),
             staged: staged.into(),
             unstaged: unstaged.into(),
-            orig: None,
+            ..Change::default()
         }
     }
 
@@ -239,7 +324,7 @@ mod tests {
         };
         let mut view = RepoView::new(repo);
         let mut picks = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..7 {
             picks.extend(view.picked());
             view.step(1);
         }
@@ -258,5 +343,55 @@ mod tests {
         assert_eq!(view.picked(), Some(Pick::File("/r/new".into())));
         view.step(-20);
         assert_eq!(view.picked(), Some(Pick::Every(Which::Staged)));
+    }
+
+    #[test]
+    fn a_key_goes_down_a_list_as_each_file_leaves_it() {
+        let named = |view: &RepoView| {
+            let (section, changes) = view.chosen()?;
+            Some((
+                section,
+                changes.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
+            ))
+        };
+        let repo = |letters: [(&str, &str); 3]| Repo {
+            changes: ["a", "b", "c"]
+                .iter()
+                .zip(letters)
+                .map(|(path, (staged, unstaged))| change(path, staged, unstaged))
+                .collect(),
+            ..Repo::default()
+        };
+        let left = (" ", "M");
+        let gone = ("M", " ");
+        let mut view = RepoView::new(repo([left, left, left]));
+        assert_eq!(
+            named(&view),
+            Some((Section::Unstaged, vec!["a".into(), "b".into(), "c".into()]))
+        );
+        view.step(2);
+        assert_eq!(named(&view), Some((Section::Unstaged, vec!["b".into()])));
+        view.again(repo([left, gone, left]));
+        assert_eq!(named(&view).map(|(section, _)| section), Some(Section::Unstaged));
+        view.again(repo([gone, gone, left]));
+        assert_eq!(named(&view), Some((Section::Unstaged, vec!["c".into()])));
+    }
+
+    #[test]
+    fn a_file_in_conflict_is_in_a_list_of_its_own() {
+        let conflict = Change {
+            conflict: true,
+            ..change("both", "U", "U")
+        };
+        let repo = Repo {
+            changes: vec![change("a", "M", " "), conflict],
+            doing: Some("merge".into()),
+            ..Repo::default()
+        };
+        let mut view = RepoView::new(repo);
+        assert_eq!(view.chosen().map(|(section, _)| section), Some(Section::Conflict));
+        view.step(1);
+        assert_eq!(view.picked(), Some(Pick::File("/r/both".into())));
+        assert_eq!(staged(&view.repo), 1);
     }
 }
