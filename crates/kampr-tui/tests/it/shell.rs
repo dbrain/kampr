@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 mod mosaic;
 mod tree;
 
-const BEAT: Duration = Duration::from_secs(2);
+const BEAT: Duration = Duration::from_secs(20);
 /// Long enough for a frame the client wrote to reach the scripted node over a loopback socket,
 /// and the window a "nothing was sent" assertion waits out.
 const SETTLE: Duration = Duration::from_millis(250);

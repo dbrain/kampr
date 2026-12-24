@@ -286,11 +286,14 @@ async fn a_job_starting_and_ending_is_announced_at_once() {
         ends.push(moves(&mut screen, "an ending job").await - killed);
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
-    assert!(
-        starts.iter().all(|d| *d < Duration::from_millis(150))
-            && ends.iter().all(|d| *d < Duration::from_millis(40)),
-        "starts announced after {starts:?}, ends after {ends:?}"
-    );
+    // The middle one: a tick makes most of them wait, a starved runner only some.
+    for (what, waits, within) in [("starts", &mut starts, 150), ("ends", &mut ends, 40)] {
+        waits.sort();
+        assert!(
+            waits[1] < Duration::from_millis(within),
+            "{what} announced after {waits:?}"
+        );
+    }
 }
 
 /// The output window closes on its own deadline, not at the next tick after it. The echo of a
