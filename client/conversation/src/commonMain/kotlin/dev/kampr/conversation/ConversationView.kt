@@ -59,7 +59,10 @@ import dev.kampr.shared.model.PendingSend
 import dev.kampr.shared.model.UNSEEN_AFTER_MS
 import dev.kampr.shared.model.newSendId
 import dev.kampr.shared.model.paints
+import dev.kampr.shared.model.put
+import dev.kampr.shared.model.reply
 import dev.kampr.shared.model.statusOf
+import dev.kampr.shared.model.tell
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.LocalDropArea
 import dev.kampr.shared.platform.LocalReduceMotion
@@ -310,23 +313,6 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // screen that is not given one, so it measures its own box.
     var breakpoint by remember { mutableStateOf(Breakpoint.Portrait) }
 
-    // Whether the keys left: a write with no socket to go down is dropped rather than queued, and
-    // the pane counts it, so the count moving is the whole of the answer.
-    fun say(text: String, id: String): Boolean {
-        val before = pane.undelivered
-        val keys = pane.mirror.submit(text)
-        keys.forEachIndexed { at, key -> io.send(ClientMsg.InputText(pane.id, key, id = id.takeIf { at == keys.lastIndex && info.paints })) }
-        return pane.undelivered == before
-    }
-
-    // A source that can take a message back is told the message whole, under an id it can be named
-    // by, and whether it waits behind the turn in flight; it has no keys to type.
-    val queuing = "next".takeIf { pane.runState == "running" && pane.abilities.canQueue }
-    fun tell(text: String, id: String, queue: String? = queuing): Boolean {
-        val before = pane.undelivered
-        io.send(ClientMsg.InputText(pane.id, text, id = id, queue = queue))
-        return pane.undelivered == before
-    }
     // Timed from the send rather than from this composition, so looking at the terminal for a
     // while neither restarts the window nor loses it.
     for (send in sending) {
@@ -802,7 +788,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                         now,
                                         attachments,
                                         onResend = {
-                                            val left = if (pane.abilities.canUnqueue) tell(send.text, send.id) else say(send.text, send.id)
+                                            val left = pane.put(send.text, send.id, info.paints, io::send)
                                             pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
                                         },
                                         onDismiss = { pane.sends.dismiss(send.id) },
@@ -899,6 +885,11 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     val stop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }
                     CommandHook("agent.stop", stoppable && answer.enabled, stop)
                     Column(Modifier.fillMaxWidth()) {
+                        ReviewStrip(
+                            pane.id,
+                            info?.cwd,
+                            quiet = pane.runState != "running" && info?.let(::statusOf) != AgentStatus.Working && pane.pending?.question == null && pane.draft.isEmpty(),
+                        )
                         SuggestStrip(
                             suggestions,
                             onPick = { s ->
@@ -920,9 +911,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                             answering = answer,
                             onSend = { text ->
                                 val reply = pane.files.take(text, pane.mirror)
-                                val id = newSendId()
-                                val left = if (pane.abilities.canUnqueue) tell(reply.said, id) else say(reply.said, id)
-                                pane.sends.sent(reply.said, pane.turns, pane.facets.queued, left, clock(), id, text, reply.files)
+                                pane.reply(reply.said, info.paints, clock(), text, reply.files, io::send)
                             },
                             // While a turn runs, a send on a source that queues is a queue, and the
                             // button says so; a source that can be steered gets the send-now beside it.
@@ -936,7 +925,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                 { text ->
                                     val reply = pane.files.take(text, pane.mirror)
                                     val id = newSendId()
-                                    pane.sends.sent(reply.said, pane.turns, pane.facets.queued, tell(reply.said, id, "now"), clock(), id, text, reply.files)
+                                    pane.sends.sent(reply.said, pane.turns, pane.facets.queued, pane.tell(reply.said, id, "now", io::send), clock(), id, text, reply.files)
                                 }
                             } else {
                                 null

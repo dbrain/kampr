@@ -1,7 +1,6 @@
 package dev.kampr.conversation.files
 
 import dev.kampr.shared.net.FsEntry
-import dev.kampr.shared.net.RepoChange
 
 data class Crumb(val label: String, val path: String)
 
@@ -56,24 +55,6 @@ fun gitWord(letter: String): String = when (letter) {
     "?" -> "untracked"
     else -> "changed"
 }
-
-data class Changed(val change: RepoChange, val letter: String)
-
-data class ChangeGroups(val staged: List<Changed>, val unstaged: List<Changed>, val untracked: List<Changed>)
-
-// Porcelain v1: X is the index, Y the work tree, `??` untracked. A file staged and then edited
-// again is in both of the first two lists, which is what git itself would say.
-fun groupChanges(changes: List<RepoChange>): ChangeGroups {
-    val untracked = changes.filter { it.staged == "?" }
-    val tracked = changes - untracked.toSet()
-    return ChangeGroups(
-        staged = tracked.filter { it.staged.isMarked() }.map { Changed(it, it.staged) },
-        unstaged = tracked.filter { it.unstaged.isMarked() }.map { Changed(it, it.unstaged) },
-        untracked = untracked.map { Changed(it, "?") },
-    )
-}
-
-private fun String.isMarked(): Boolean = isNotBlank() && this != "?" && this != "!"
 
 // `status` is git's letter for what was done to the file, and `from` the name a renamed one had.
 data class FilePatch(val path: String, val text: String, val status: String = "M", val from: String? = null)

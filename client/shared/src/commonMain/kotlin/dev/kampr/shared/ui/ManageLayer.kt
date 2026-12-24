@@ -285,6 +285,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
 
         is Sheet.Actions -> {
             val pane = herd.panes.firstOrNull { it.id == sheet.paneId } ?: return
+            val repo = rememberRepoHead(pane.id, pane.cwd)
             PaneActionsSheet(
                 breakpoint = breakpoint,
                 pane = pane,
@@ -297,6 +298,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                     .takeIf { state.store.hello.value?.caps?.find == true },
                 onFiles = { state.open(FilesPlace.Dir(pane.nodeId, pane.id, pane.cwd ?: "~")) }
                     .takeIf { !state.store.readOnly },
+                onReview = repo?.let { { state.open(FilesPlace.Repo(pane.nodeId, pane.id, it.root)) } },
                 tools = { surfaces.Tools(pane.id, state::closeSheet) },
                 desk = herd.hasDesk(pane.nodeId),
                 headless = herd.nodes.firstOrNull { it.id == pane.nodeId }?.claude == true,

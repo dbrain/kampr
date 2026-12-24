@@ -88,3 +88,28 @@ An overall note, where one was written.
 
 One comment is `1 comment`. The fence's tag is the file's extension, and the fence is longer than any run of
 backticks inside it.
+
+## In the app
+
+The phone, the web and the desktop app draw one screen (`client/conversation/.../git/`), reached from a folder's
+branch strip. With room for both, the files stand beside their diffs; without, a file opens the diffs as a place of
+their own.
+
+- **Whitespace** is a third field on the `staged` and `unstaged` ids, `w`. A node that predates it refuses the id,
+  and the app asks for the plain one and says whitespace is shown. Nothing is staged in part from a diff that left
+  some of it out.
+- **The lines between hunks** come from the file itself: the worktree's for what is unstaged, `HEAD`'s for what is
+  staged. No node has to be asked for more context.
+- **A file in conflict** is shown against this branch's side, and staging it is marking it resolved.
+- **Lines are picked** by their numbers: a press picks one, a press on another reaches to it, and a drag picks what
+  it crosses, at once for a pointer and after a hold for a finger, whose drag is otherwise the scroll.
+- **Committed work is reviewed the same way**: a commit from the log, or everything on the branch since the summary's
+  `base`, which is offered only where a summary has one. A comment is drawn on the diff it was made on and nowhere
+  else, since the same number is another line in another diff. All of a branch's comments are one review and one
+  message, and the message does not say which diff each came from.
+- **Quick ways in**: "Review changes" in a pane's actions where its folder is in a repository, and over the reply box
+  once the agent there has stopped, where files have changed or commits are not pushed. The herd does not say which
+  panes are in one, so the node is asked with the folder's listing.
+- **A comment on both sides of a change** is about the new lines. One on removed lines says so.
+- **A review with no connection is kept** rather than left in the pane as an unsent reply, and one cannot be sent to
+  an agent that is waiting on an answer, which would take it as the answer.

@@ -32,7 +32,9 @@ import dev.kampr.conversation.md.markUrls
 import dev.kampr.conversation.rememberConversationPalette
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.typed
+import dev.kampr.shared.ui.gestureAction
 import dev.kampr.shared.ui.glyphFallback
+import dev.kampr.shared.ui.pressable
 
 // How the rows of one patch are drawn, worked out once for all of them.
 @Immutable
@@ -59,36 +61,49 @@ internal fun digitsOf(rows: List<PatchRow>): Int {
     return if (widest == 0) 0 else widest.toString().length
 }
 
+// What pressing the numbers beside a line does, where they do anything. `left` is the old column of a
+// side-by-side diff, and null in one column.
+internal interface LineTouch {
+    fun picked(line: PatchRow.Line, left: Boolean?): Boolean
+    fun label(line: PatchRow.Line): String
+    fun press(line: PatchRow.Line, left: Boolean?)
+}
+
 @Composable
-internal fun UnifiedRow(row: PatchRow, look: DiffLook, modifier: Modifier = Modifier, wrap: Boolean = true) {
+internal fun UnifiedRow(row: PatchRow, look: DiffLook, modifier: Modifier = Modifier, wrap: Boolean = true, touch: LineTouch? = null) {
     if (row !is PatchRow.Line) return Between(row, look, modifier, wrap)
     val numbers = if (look.digits == 0) "" else "${numbered(row.old, look)} ${numbered(row.new, look)} "
-    Row(modifier.fillMaxWidth().ground(row, look)) {
-        Gutter(numbers, row, look)
+    Row(modifier.fillMaxWidth().then(if (touch?.picked(row, null) == true) Modifier.height(IntrinsicSize.Min) else Modifier).ground(row, look)) {
+        Gutter(numbers, row, look, touch, null)
         Words(row, look, wrap, if (wrap) Modifier.weight(1f) else Modifier)
     }
 }
 
 @Composable
-internal fun SideRow(row: SplitRow, look: DiffLook, modifier: Modifier = Modifier) {
+internal fun SideRow(row: SplitRow, look: DiffLook, modifier: Modifier = Modifier, touch: LineTouch? = null) {
     when (row) {
         is SplitRow.Whole -> Between(row.row, look, modifier, wrap = true)
 
         is SplitRow.Pair -> Row(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Half(row.left, row.left?.old, look, Modifier.weight(1f))
+            Half(row.left, row.left?.old, look, touch, true, Modifier.weight(1f))
             Box(Modifier.width(1.dp).fillMaxHeight().background(look.palette.rule))
-            Half(row.right, row.right?.new, look, Modifier.weight(1f))
+            Half(row.right, row.right?.new, look, touch, false, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun Half(line: PatchRow.Line?, number: Int?, look: DiffLook, modifier: Modifier) {
+private fun Half(line: PatchRow.Line?, number: Int?, look: DiffLook, touch: LineTouch?, left: Boolean, modifier: Modifier) {
     if (line == null) return Box(modifier.fillMaxHeight().background(look.palette.codeBar))
     Row(modifier.fillMaxHeight().ground(line, look)) {
-        Gutter(if (look.digits == 0) "" else "${numbered(number, look)} ", line, look)
+        Gutter(if (look.digits == 0) "" else "${numbered(number, look)} ", line, look, touch, left)
         Words(line, look, wrap = true, Modifier.weight(1f))
     }
+}
+
+internal fun gutterWidth(look: DiffLook, half: Boolean): Dp {
+    val numbers = if (look.digits == 0) 0 else (look.digits + 1) * if (half) 1 else 2
+    return look.glyph * (numbers + 1) + 12.dp
 }
 
 private fun numbered(number: Int?, look: DiffLook) = (number?.toString() ?: "").padStart(look.digits)
@@ -101,25 +116,31 @@ private fun Modifier.ground(line: PatchRow.Line, look: DiffLook): Modifier = whe
 
 // The numbers and the sign are one text, shaped once a row, and no part of what is copied.
 @Composable
-private fun Gutter(numbers: String, line: PatchRow.Line, look: DiffLook) {
+private fun Gutter(numbers: String, line: PatchRow.Line, look: DiffLook, touch: LineTouch?, left: Boolean?) {
     val mute = Kampr.tokens.color.mute
     val ink = when (line.kind) {
         LineKind.Added -> look.palette.added
         LineKind.Removed -> look.palette.removed
         LineKind.Context -> mute
     }
-    val text = remember(numbers, line.kind, mute, ink) {
+    val picked = touch?.picked(line, left) == true
+    val sign = if (picked) Kampr.tokens.color.onAccent else ink
+    val tone = if (picked) Kampr.tokens.color.onAccent else mute
+    val text = remember(numbers, line.kind, tone) {
         buildAnnotatedString {
             append(numbers)
             append(line.kind.sign)
-            addStyle(SpanStyle(color = mute), 0, numbers.length)
+            addStyle(SpanStyle(color = tone), 0, numbers.length)
         }
     }
     DisableSelection {
         BasicText(
             text,
-            Modifier.width(look.glyph * text.length + 12.dp).padding(start = 6.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
-            style = look.style.copy(color = ink),
+            Modifier.width(gutterWidth(look, left != null))
+                .then(if (touch == null) Modifier else Modifier.pressable().gestureAction(touch.label(line), { touch.press(line, left) }))
+                .then(if (picked) Modifier.fillMaxHeight().background(Kampr.tokens.color.accent) else Modifier)
+                .padding(start = 6.dp, end = 4.dp, top = 1.dp, bottom = 1.dp),
+            style = look.style.copy(color = sign),
             softWrap = false,
         )
     }

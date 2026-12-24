@@ -20,6 +20,7 @@ import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.kampr.conversation.git.CommitView
 import dev.kampr.conversation.tokensFor
 import dev.kampr.shared.net.commitAttachmentId
 import dev.kampr.shared.platform.MemoryPrefs

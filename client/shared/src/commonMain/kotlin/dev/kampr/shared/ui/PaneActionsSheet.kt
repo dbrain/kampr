@@ -57,6 +57,7 @@ fun PaneActionsSheet(
     panes: List<PaneInfo> = emptyList(),
     onFind: (() -> Unit)? = null,
     onFiles: (() -> Unit)? = null,
+    onReview: (() -> Unit)? = null,
     tools: @Composable () -> Unit = {},
     desk: Boolean = false,
     // Whether the pane's node starts Claude with no terminal, so a terminal Claude can move there.
@@ -115,7 +116,7 @@ fun PaneActionsSheet(
     }
 
     val back = { step = null }
-    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, tools)
+    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, onReview, tools)
     BottomSheet(breakpoint, onDismiss, wideWidth = if (step == null && scopes.size > 1) SHEET_WIDE_WIDTH else DIALOG_WIDTH) {
         when (val at = step) {
             is ActionStep.Rename -> RenamePage(at.kind, if (at.at == pane.id) paneTitle(pane) else at.name, at.name, at.clearable, compact, back, onDismiss) { send(ManageOp.Rename(at.at, it)) }
@@ -213,6 +214,7 @@ private fun paneScopes(
     onDismiss: () -> Unit,
     onFind: (() -> Unit)?,
     onFiles: (() -> Unit)?,
+    onReview: (() -> Unit)?,
     tools: @Composable () -> Unit,
 ): List<Scope> {
     val native = pane.isNative || pane.isMuffit
@@ -232,6 +234,9 @@ private fun paneScopes(
         }
         onFiles?.let {
             MenuRow("Browse files", leaving(it), KamprIcons.folder, label = "Browse the files where this $kind is working")
+        }
+        onReview?.let {
+            MenuRow("Review changes", leaving(it), KamprIcons.branch, label = "Review the changes in the repository this $kind is working in")
         }
         if (!pane.isMuffit) tools()
         if (pane.clears(ops)) {

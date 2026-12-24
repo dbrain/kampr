@@ -1009,6 +1009,9 @@ sealed interface ServerMsg {
         val hits: List<OutputHit>? = null,
         val total: Int? = null,
         val stopped: String? = null,
+        // `git.commit`'s answer, and `git.pr`'s (docs/33).
+        val sha: String? = null,
+        val url: String? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).

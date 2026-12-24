@@ -41,6 +41,8 @@ import dev.kampr.shared.net.GATE_HEADER
 import dev.kampr.shared.net.SetupStatus
 import dev.kampr.shared.net.UploadResult
 import dev.kampr.shared.net.UploadSource
+import dev.kampr.shared.net.decodeListing
+import dev.kampr.shared.net.lsAttachmentId
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.platform.hardKeyboardAttached
@@ -220,6 +222,9 @@ internal class AppPaneIo(private val state: AppState) : PaneIo {
     override fun holdsLost() = state.holdsLost
     override fun reflow(paneId: String, cols: Int?) = state.connection.reflow(paneId, cols)
     override suspend fun attachment(paneId: String, id: String) = state.attachments(AttachmentBytes.Failed(UNCONNECTED)) { fetch(paneId, id) }
+
+    // Asked with the folder's listing, which has always carried it.
+    override suspend fun repoOf(paneId: String, dir: String) = (attachment(paneId, lsAttachmentId(dir)) as? AttachmentBytes.Ok)?.let { decodeListing(it.bytes)?.repo }
 
     override suspend fun range(paneId: String, id: String, start: Long, endInclusive: Long) = state.attachments(AttachmentSlice.Failed(UNCONNECTED)) { range(paneId, id, start, endInclusive) }
 
@@ -505,6 +510,7 @@ private fun ScaffoldBody(
         LocalOpenPlace provides remember(state) { state::open },
         LocalReadingWidth provides state.reading,
         LocalDiffLayout provides state.diffs,
+        LocalRepoDesk provides remember(state) { AppRepoDesk(state) },
     ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
             // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,
