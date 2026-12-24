@@ -639,6 +639,13 @@ async fn under_way(a: &Agent, d: &Dirs) -> tokio::task::JoinHandle<(String, bool
     copying
 }
 
+/// How much of a copy under way into `dir` is on the disk.
+fn landed(d: &Dirs, dir: &str) -> u64 {
+    let stages = std::fs::read_dir(d.at(dir)).into_iter().flatten().flatten();
+    let written = stages.filter_map(|stage| std::fs::metadata(stage.path().join("root")).ok());
+    written.map(|meta| meta.len()).sum()
+}
+
 /// Order rather than time: the whole file would have to land before a key queued behind it did.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_keystroke_for_a_pane_crosses_while_a_copy_does() {
@@ -646,13 +653,19 @@ async fn a_keystroke_for_a_pane_crosses_while_a_copy_does() {
     let pane = a.f.pane().await;
     let d = Dirs::new();
     let copying = under_way(&a, &d).await;
+    // By now a hub that read ahead of the link would have the rest of it queued.
+    while landed(&d, "there/dir") < 2 * MIB as u64 {
+        assert!(!copying.is_finished(), "the copy ended early");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     a.f.client
         .send(json!({ "t": "input", "pane": pane, "text": "KEYSTROKE\n", "typed": true }))
         .await;
     a.f.client.shows(&pane, "KEYSTROKE").await;
+    let landed = landed(&d, "there/dir");
     assert!(
-        !copying.is_finished(),
-        "the copy was over before the key got through"
+        !copying.is_finished() && landed > 0 && landed < 15 * MIB as u64,
+        "the key got through once {landed} bytes had"
     );
     copying.abort();
 }
