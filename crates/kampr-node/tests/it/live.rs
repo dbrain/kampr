@@ -10993,8 +10993,9 @@ async fn a_pager_hides_the_rows_behind_it_and_names_itself_and_gives_both_back()
         (&line, 20, "less is not told from a build", |p| {
             p["cmd"] == "less" && p["scrollback_rows"] == 0 && p["modes"].is_null()
         }),
+        // Not that nothing is named: a sweep can catch the prompt's own command drawing it.
         ("q", 20, "the shell never got its rows back", |p| {
-            p["cmd"].is_null() && p["scrollback_rows"].as_u64() > Some(100)
+            p["cmd"] != "less" && p["scrollback_rows"].as_u64() > Some(100)
         }),
     ];
     // Nothing watches the pane, so a sweep alone would be 30 s behind each.
