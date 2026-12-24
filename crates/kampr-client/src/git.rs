@@ -143,15 +143,29 @@ pub fn diff_id(between: Between, path: &str, reading: Reading) -> String {
         Between::Staged => "staged",
         Between::Unstaged => "unstaged",
     };
+    id(&[tag, path], reading)
+}
+
+/// The attachment id of one commit's patch.
+pub fn commit_id(root: &str, sha: &str, reading: Reading) -> String {
+    id(&["commit", root, sha], reading)
+}
+
+/// The attachment id of everything committed on the branch checked out in `root` since it left
+/// [`Repo::base`], as one patch.
+pub fn branch_id(root: &str, reading: Reading) -> String {
+    id(&["branch", root], reading)
+}
+
+fn id(fields: &[&str], reading: Reading) -> String {
     let white = reading.ignore_whitespace.then(|| "w".to_string());
     let how: Vec<String> = white
         .into_iter()
         .chain(reading.context.map(|n| format!("u{n}")))
         .collect();
-    let mut fields = vec![tag.to_string(), path.to_string()];
-    if !how.is_empty() {
-        fields.push(how.join(","));
-    }
+    let how = how.join(",");
+    let how = (!how.is_empty()).then_some(how.as_str());
+    let fields: Vec<&str> = fields.iter().copied().chain(how).collect();
     URL_SAFE_NO_PAD.encode(fields.join("\u{1f}"))
 }
 
@@ -169,6 +183,9 @@ pub struct Repo {
     pub log: Vec<Commit>,
     /// Local branches, newest first.
     pub branches: Vec<Branch>,
+    /// What the branch is measured from, as `origin/main`: there is a [`branch_id`] to read where
+    /// this is.
+    pub base: Option<String>,
     pub remote: bool,
     /// `merge`, `rebase`, `cherry-pick` or `revert`, while one is under way.
     pub doing: Option<String>,
@@ -264,6 +281,20 @@ mod tests {
             ),
         ] {
             let id = diff_id(Between::Staged, "/r/a", reading);
+            assert_eq!(URL_SAFE_NO_PAD.decode(id).expect("base64"), fields.as_bytes());
+        }
+        let without = Reading {
+            ignore_whitespace: true,
+            context: None,
+        };
+        for (id, fields) in [
+            (
+                commit_id("/r", "8a50ea5", without),
+                "commit\u{1f}/r\u{1f}8a50ea5\u{1f}w",
+            ),
+            (branch_id("/r", Reading::default()), "branch\u{1f}/r"),
+            (branch_id("/r", without), "branch\u{1f}/r\u{1f}w"),
+        ] {
             assert_eq!(URL_SAFE_NO_PAD.decode(id).expect("base64"), fields.as_bytes());
         }
     }

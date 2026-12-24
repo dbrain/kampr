@@ -43,12 +43,15 @@ pub(super) async fn run(
         claude_settings: claude_settings.as_deref(),
         tags: node.sessions.tags(),
     };
-    let Managed { reply, settle } = match crate::history::is_history_op(&op.op) {
-        true => Managed {
-            reply: crate::history::run(node, session, op).await?,
-            settle: None,
-        },
-        false => manager.run(op).await?,
+    let beside_herdr = |reply| Managed { reply, settle: None };
+    let Managed { reply, settle } = match op.op.as_str() {
+        name if crate::history::is_history_op(name) => {
+            beside_herdr(crate::history::run(node, session, op).await?)
+        }
+        name if crate::git::is_git_op(name) => {
+            beside_herdr(crate::git::write(node.sessions.git().clone(), op).await?)
+        }
+        _ => manager.run(op).await?,
     };
     // A session is named rather than addressed, so its name is the id; everything
     // else herdr creates is a container this node qualifies with its own id. A Kampr

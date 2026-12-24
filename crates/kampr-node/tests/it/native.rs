@@ -222,7 +222,7 @@ impl Harness {
 pub(crate) struct Client {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     token: String,
-    nodes: HashMap<String, Value>,
+    pub(crate) nodes: HashMap<String, Value>,
     panes: HashMap<String, Value>,
     grids: HashMap<String, (Value, BTreeMap<u64, Value>)>,
     pub(crate) resets: HashMap<String, Value>,

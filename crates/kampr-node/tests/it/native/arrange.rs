@@ -222,8 +222,13 @@ async fn a_node_says_which_of_these_it_takes() {
     let h = Harness::start().await;
     let mut client = h.client().await;
     let node = client.until("the node", |c| c.nodes.get(NODE).cloned()).await;
+    let ops = node["ops"].as_array().expect("ops").iter();
+    // Which git ops there are is this machine's: git_writes.rs says what they are.
+    let ops: Vec<&Value> = ops
+        .filter(|op| !op.as_str().is_some_and(|op| op.starts_with("git.")))
+        .collect();
     assert_eq!(
-        node["ops"],
+        json!(ops),
         json!([
             "history.list",
             "history.search",

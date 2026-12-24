@@ -68,7 +68,7 @@ fn asked(ack: &Value) -> String {
 }
 
 /// The newest word this client has had about approval `id`.
-async fn approval(client: &mut Client, id: &str, state: &str) -> Value {
+pub(crate) async fn approval(client: &mut Client, id: &str, state: &str) -> Value {
     client
         .until(&format!("approval {id} {state}"), |c| {
             let newest = c.others.iter().rev().find(|v| v["t"] == "approvals")?;
@@ -78,7 +78,7 @@ async fn approval(client: &mut Client, id: &str, state: &str) -> Value {
         .await
 }
 
-async fn answer(f: &mut Fixture, id: &str, decision: &str) {
+pub(crate) async fn answer(f: &mut Fixture, id: &str, decision: &str) {
     f.client
         .send(json!({ "t": "approve", "id": id, "decision": decision }))
         .await;

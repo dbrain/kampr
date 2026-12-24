@@ -5,21 +5,18 @@ use std::time::Duration;
 /// Deleting a checkout with a large `target/` in it, or writing one out, outlasts every other op.
 pub const SLOW: Duration = Duration::from_secs(120);
 
-/// Whether an op runs git over a working tree, starts a session for every leaf of a layout, or waits
-/// on a container to stop, a shell for one to be pulled or a node to be put in one.
-pub fn slow(op: &str) -> bool {
-    matches!(
-        op,
-        "worktree.list"
-            | "worktree.create"
-            | "worktree.open"
-            | "worktree.remove"
-            | "layout.apply"
-            | "docker.stop"
-            | "docker.restart"
-            | "docker.shell"
-            | "docker.adopt"
-            | "docker.release"
-            | "mcp.install"
-    )
+/// A commit runs the repository's hooks, and a push its tests as often as not.
+pub const GIT: Duration = Duration::from_secs(600);
+
+/// How long is given to an op that runs git over a working tree, starts a session for every leaf of
+/// a layout, or waits on a container to stop, a shell for one to be pulled or a node to be put in
+/// one. `None` is every other op, which answers at once.
+pub fn of(op: &str) -> Option<Duration> {
+    match op {
+        "git.commit" | "git.switch" | "git.fetch" | "git.pull" | "git.push" | "git.pr" => Some(GIT),
+        "worktree.list" | "worktree.create" | "worktree.open" | "worktree.remove" | "layout.apply"
+        | "docker.stop" | "docker.restart" | "docker.shell" | "docker.adopt" | "docker.release"
+        | "mcp.install" | "git.stage" | "git.unstage" | "git.discard" | "git.apply" => Some(SLOW),
+        _ => None,
+    }
 }
