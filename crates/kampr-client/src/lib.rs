@@ -36,8 +36,8 @@ pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
 pub use dial::{DialError, ws_url};
 pub use frames::{
-    BookEntry, Caps, ClaudeHooks, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted,
-    Pending, PendingField, PendingOption, Role, Security, SessionCaps,
+    BookEntry, Caps, ClaudeHooks, Clipboard, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps,
+    Pasted, Pending, PendingField, PendingOption, Role, Security, SessionCaps,
 };
 pub use herd::{Gone, Herd, NodeGroup};
 pub use history::{HistoryEntry, SearchHit};
