@@ -530,6 +530,11 @@ async fn files_sent_together_all_arrive() {
         let id = json!({ "typed": false, "id": format!("c{rid}") });
         ups.insert(rid, Upload::open(&mut f.client, rid, &pane, &body, id).await);
     }
+    f.client
+        .until("room for the first file", |c| {
+            c.others.iter().any(|v| v["t"] == "paste.more").then_some(())
+        })
+        .await;
     f.client.pump(Duration::from_millis(500)).await;
     while f.client.pump(Duration::from_millis(100)).await {}
     let granted: Vec<_> = f
