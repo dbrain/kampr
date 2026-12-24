@@ -3,7 +3,7 @@ package dev.kampr.shared.push
 // What this platform can do about notifications, decided by the platform and never guessed from
 // the URL. The client renders exactly one of these; there is no fallback that "tries anyway".
 sealed interface PushCapability {
-    // No push API at all: the desktop JVM build, or a browser too old for one.
+    // No push API at all: a desktop with nowhere to show one, or a browser too old for one.
     data object Unsupported : PushCapability
 
     // iOS grants Web Push ONLY to a Home Screen web app, since 16.4. A Safari tab can neither
@@ -18,6 +18,9 @@ sealed interface PushCapability {
     // distributor is a separate app the user installs and points wherever they like, and until
     // one is there there is nothing to register with — which is a thing to say, not to swallow.
     data object NeedsDistributor : PushCapability
+
+    // The app raises its own, off the socket it already holds (`Shade`): the desktop build.
+    data object Live : PushCapability
 
     data class Ready(val permission: PushPermission) : PushCapability
 }
@@ -40,7 +43,7 @@ const val TAG_APPROVAL = "kampr.approval"
 // one: a client with a single notification slot posts whatever arrives into it, so a node that
 // sent it a `done` would take a live question off the phone. Raise it only alongside the code
 // that actually handles the new kind. Must match `kampr_push::note::VERSION`.
-const val PUSH_PAYLOAD_VERSION = 5
+const val PUSH_PAYLOAD_VERSION = 6
 
 // A browser's PushSubscription, in the shape `/api/push/subscribe` takes.
 data class PushEnrolment(
@@ -51,6 +54,9 @@ data class PushEnrolment(
 )
 
 interface PushPlatform {
+    // Where the app draws notifications it raises itself; null where a push service does.
+    val shade: Shade? get() = null
+
     fun capability(): PushCapability
 
     // Registers the service worker and hands it the device token, so it can warm the cache behind
@@ -90,8 +96,7 @@ interface PushPlatform {
 
 expect fun createPushPlatform(): PushPlatform
 
-// The shape a target with no push channel at all takes: the desktop JVM build, which is already on
-// the screen the herd is running on.
+// The shape a target with no push channel at all takes.
 class NoPush(private val why: PushCapability = PushCapability.Unsupported) : PushPlatform {
     override fun capability(): PushCapability = why
     override fun prepare(token: String?) = Unit

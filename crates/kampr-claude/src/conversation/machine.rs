@@ -136,6 +136,7 @@ impl Machine {
         match item {
             Item::Out(line) => self.line(&line),
             Item::Past(line) => self.past(&line),
+            Item::Sent(line) => self.answered(&line),
             Item::Replayed { alive } => self.replayed(alive),
             Item::Exited => {
                 self.replaying = false;

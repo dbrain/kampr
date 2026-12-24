@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::guards;
 use super::machine::Machine;
 use crate::wire::ControlRequest;
-use crate::{plan, request};
+use crate::{plan, request, tool};
 
 /// One thing the binary or a guard is waiting on a person for.
 pub(super) enum Standing {
@@ -128,7 +128,7 @@ impl Standing {
         }
     }
 
-    fn owns(&self, ask: &str) -> bool {
+    pub fn owns(&self, ask: &str) -> bool {
         match self {
             Self::Overage => ask == OVERAGE,
             Self::Question {
@@ -153,9 +153,9 @@ impl Standing {
                     kind: AskAbility::Permission,
                     by: by(r),
                     header: r.tool_name().map(str::to_string),
-                    question: r.tool_name().unwrap_or("allow this tool?").to_string(),
+                    question: tool::question(r.tool_name().unwrap_or("this tool"), &r.input()),
                     multi: false,
-                    context: Some(r.input().to_string()),
+                    context: tool::subject(&r.input()),
                     options,
                     fields: Vec::new(),
                 }]
@@ -335,6 +335,112 @@ impl Standing {
         }
         Ok(Reply::Choose { answers })
     }
+
+    /// The line that gives the child this reply, or none while more of the question is unanswered.
+    fn line(&mut self, ask: &str, reply: Reply) -> Result<Option<String>, String> {
+        let line = match (&mut *self, reply) {
+            (Self::Tool(r), Reply::Allow { input, remember }) => {
+                let perms = if remember {
+                    r.permission_suggestions()
+                } else {
+                    Vec::new()
+                };
+                request::permission_allow(&r.request_id, input.unwrap_or_else(|| r.input()), perms)
+            }
+            (Self::Tool(r), Reply::Deny { message }) => {
+                request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Denied from Kampr"))
+            }
+            (Self::Tool(r) | Self::Plan(r, _), Reply::Dismiss) => {
+                request::permission_deny(&r.request_id, "Dismissed from Kampr")
+            }
+            (
+                Self::Plan(r, _),
+                Reply::Plan {
+                    approve: true, mode, ..
+                },
+            ) => request::permission_allow(&r.request_id, r.input(), mode_change(mode)),
+            (Self::Plan(r, _), Reply::Allow { .. }) => {
+                request::permission_allow(&r.request_id, r.input(), Vec::new())
+            }
+            (Self::Plan(r, _), Reply::Plan { feedback, .. }) => {
+                request::permission_deny(&r.request_id, feedback.as_deref().unwrap_or("Revise the plan"))
+            }
+            (Self::Plan(r, _), Reply::Deny { message }) => {
+                request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Revise the plan"))
+            }
+            (Self::Form(r), Reply::Form { values }) => {
+                request::elicitation_answer(&r.request_id, "accept", values)
+            }
+            (Self::Form(r), Reply::Allow { .. }) => {
+                request::elicitation_answer(&r.request_id, "accept", json!({}))
+            }
+            (Self::Form(r), Reply::Deny { .. }) => {
+                request::elicitation_answer(&r.request_id, "decline", Value::Null)
+            }
+            (Self::Form(r), Reply::Dismiss) => {
+                request::elicitation_answer(&r.request_id, "cancel", Value::Null)
+            }
+            (standing @ Self::Question { .. }, reply) => match reply {
+                Reply::Choose { answers } => {
+                    let i = standing.part(ask).unwrap_or(0);
+                    let Self::Question {
+                        request,
+                        questions,
+                        chosen,
+                        ..
+                    } = standing
+                    else {
+                        unreachable!("matched above")
+                    };
+                    chosen[i] = Some(answers.join(", "));
+                    if chosen.iter().any(Option::is_none) {
+                        return Ok(None);
+                    }
+                    let answers: serde_json::Map<String, Value> = questions
+                        .iter()
+                        .zip(chosen.iter())
+                        .map(|(q, a)| (q.text.clone(), Value::String(a.clone().unwrap_or_default())))
+                        .collect();
+                    let mut input = request.input();
+                    input["answers"] = Value::Object(answers);
+                    request::permission_allow(&request.request_id, input, Vec::new())
+                }
+                Reply::Deny { .. } | Reply::Dismiss => {
+                    let Self::Question { request, .. } = standing else {
+                        unreachable!("matched above")
+                    };
+                    request::permission_deny(&request.request_id, "The user declined to answer the questions")
+                }
+                _ => return Err("this question is answered with a choice".into()),
+            },
+            _ => return Err("that answer does not fit what is waiting".into()),
+        };
+        Ok(Some(line))
+    }
+
+    /// The line a press answers this with when nothing holds a conversation open to keep the rest
+    /// of a question in: one that needs more than the one press is refused.
+    pub fn answered_by(&mut self, ask: &str, key: &str, text: Option<&str>) -> Result<String, String> {
+        let words = text.map(str::trim).filter(|t| !t.is_empty());
+        let reply = match self.alone() {
+            true => self.pressed(ask, key, words)?,
+            false => None,
+        };
+        let line = match reply {
+            Some(reply) => self.line(ask, reply)?,
+            None => None,
+        };
+        line.ok_or_else(|| "this question takes more than one answer; open the session to give them".into())
+    }
+
+    /// Whether one press can be the whole answer.
+    pub fn alone(&self) -> bool {
+        match self {
+            Self::Question { questions, .. } => questions.len() == 1 && !questions[0].multi,
+            Self::Overage => false,
+            _ => true,
+        }
+    }
 }
 
 fn ticked_labels(question: &Question, ticked: &[bool]) -> Vec<String> {
@@ -473,98 +579,39 @@ impl Machine {
 
     /// Returns whether the ask is finished, or why this reply does not answer it.
     fn reply(&mut self, at: usize, ask: &str, reply: Reply) -> Result<bool, String> {
-        let line = match (&mut self.st.standing[at], reply) {
-            (Standing::Overage, Reply::Allow { .. }) => {
+        if matches!(self.st.standing[at], Standing::Overage) {
+            if let Reply::Allow { .. } = reply {
                 self.st.hold = None;
                 self.st.overage_allowed = true;
                 self.release();
                 return Ok(true);
             }
-            (Standing::Overage, _) => {
-                self.st.standing.remove(at);
-                self.end_session(guards::account_trouble(
-                    "usage credits were not allowed; the session was stopped".into(),
-                ));
-                return Ok(false);
-            }
-            (Standing::Tool(r), Reply::Allow { input, remember }) => {
-                let perms = if remember {
-                    r.permission_suggestions()
-                } else {
-                    Vec::new()
-                };
-                request::permission_allow(&r.request_id, input.unwrap_or_else(|| r.input()), perms)
-            }
-            (Standing::Tool(r), Reply::Deny { message }) => {
-                request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Denied from Kampr"))
-            }
-            (Standing::Tool(r) | Standing::Plan(r, _), Reply::Dismiss) => {
-                request::permission_deny(&r.request_id, "Dismissed from Kampr")
-            }
-            (
-                Standing::Plan(r, _),
-                Reply::Plan {
-                    approve: true, mode, ..
-                },
-            ) => request::permission_allow(&r.request_id, r.input(), mode_change(mode)),
-            (Standing::Plan(r, _), Reply::Allow { .. }) => {
-                request::permission_allow(&r.request_id, r.input(), Vec::new())
-            }
-            (Standing::Plan(r, _), Reply::Plan { feedback, .. }) => {
-                request::permission_deny(&r.request_id, feedback.as_deref().unwrap_or("Revise the plan"))
-            }
-            (Standing::Plan(r, _), Reply::Deny { message }) => {
-                request::permission_deny(&r.request_id, message.as_deref().unwrap_or("Revise the plan"))
-            }
-            (Standing::Form(r), Reply::Form { values }) => {
-                request::elicitation_answer(&r.request_id, "accept", values)
-            }
-            (Standing::Form(r), Reply::Allow { .. }) => {
-                request::elicitation_answer(&r.request_id, "accept", json!({}))
-            }
-            (Standing::Form(r), Reply::Deny { .. }) => {
-                request::elicitation_answer(&r.request_id, "decline", Value::Null)
-            }
-            (Standing::Form(r), Reply::Dismiss) => {
-                request::elicitation_answer(&r.request_id, "cancel", Value::Null)
-            }
-            (standing @ Standing::Question { .. }, reply) => match reply {
-                Reply::Choose { answers } => {
-                    let i = standing.part(ask).unwrap_or(0);
-                    let Standing::Question {
-                        request,
-                        questions,
-                        chosen,
-                        ..
-                    } = standing
-                    else {
-                        unreachable!("matched above")
-                    };
-                    chosen[i] = Some(answers.join(", "));
-                    if chosen.iter().any(Option::is_none) {
-                        return Ok(false);
-                    }
-                    let answers: serde_json::Map<String, Value> = questions
-                        .iter()
-                        .zip(chosen.iter())
-                        .map(|(q, a)| (q.text.clone(), Value::String(a.clone().unwrap_or_default())))
-                        .collect();
-                    let mut input = request.input();
-                    input["answers"] = Value::Object(answers);
-                    request::permission_allow(&request.request_id, input, Vec::new())
-                }
-                Reply::Deny { .. } | Reply::Dismiss => {
-                    let Standing::Question { request, .. } = standing else {
-                        unreachable!("matched above")
-                    };
-                    request::permission_deny(&request.request_id, "The user declined to answer the questions")
-                }
-                _ => return Err("this question is answered with a choice".into()),
-            },
-            _ => return Err("that answer does not fit what is waiting".into()),
+            self.st.standing.remove(at);
+            self.end_session(guards::account_trouble(
+                "usage credits were not allowed; the session was stopped".into(),
+            ));
+            return Ok(false);
+        }
+        let Some(line) = self.st.standing[at].line(ask, reply)? else {
+            return Ok(false);
         };
         self.write(&line);
         Ok(true)
+    }
+
+    /// The child was answered by something other than this conversation: a notification, or
+    /// another client's.
+    pub(super) fn answered(&mut self, raw: &str) {
+        let Ok(line) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        if let Some(id) = request::answers(&line) {
+            let before = self.st.standing.len();
+            self.st.standing.retain(|s| !s.owns_request(id));
+            if self.st.standing.len() != before {
+                self.say_asks();
+            }
+        }
     }
 }
 

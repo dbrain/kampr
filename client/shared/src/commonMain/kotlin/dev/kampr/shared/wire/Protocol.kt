@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.push.Notice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -104,6 +105,8 @@ data class Caps(
     val forward: Boolean = false,
     // docs/19: a container's detail is pushed after one `docker.watch`; absent, it is asked for.
     @SerialName("docker.watch") val dockerWatch: Boolean = false,
+    // docs/16: `notices.watch` is answered.
+    val notices: Boolean = false,
 )
 
 // What the client may offer is decided here, never by inspecting the URL: an affordance that
@@ -1058,6 +1061,8 @@ sealed interface ServerMsg {
     // Every approval for a full device, an agent's own for an agent, replaced whole on each frame.
     data class Approvals(val items: List<Approval>) : ServerMsg
 
+    data class Noticed(val notice: Notice) : ServerMsg
+
     data class Pong(val n: Int) : ServerMsg
 
     // How many more chunks of a `PasteOpen` the node will take, and that it wants no more of it.
@@ -1169,6 +1174,11 @@ sealed interface ClientMsg {
     ) : ClientMsg
 
     data class Unwatch(val pane: String) : ClientMsg
+
+    // docs/16: the push payloads down this socket, for a client that raises its own.
+    data object NoticesWatch : ClientMsg
+
+    data object NoticesUnwatch : ClientMsg
 
     data class DockerWatch(val rid: Int, val node: String, val id: String) : ClientMsg
 

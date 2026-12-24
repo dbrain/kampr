@@ -369,11 +369,23 @@ node for whatever subverts it.
 
 **A grant's mode is enforced on the hub** (docs/28 §"Policy"), the only node that knows which device
 wrote. Approvals are answered only by a `full` device, over its own socket: an agent cannot answer
-its own approval, and a read-only device cannot either. **A notification's Allow and Deny open the
-app, which answers over its own socket.** The service worker already keeps the device's token for
-its authorised prefetches, and still only ever sends GETs: an approval is never answered by a
-worker running with no page open, so every yes to an agent's shell comes from an app a person has
-in front of them, and is audited as that device's session.
+its own approval, and a read-only device cannot either. **A notification may answer one, and may answer
+an agent's question** (docs/16). It used to only open the app, so that every yes came from an app a
+person had in front of them. That bought little: the same device's token already answers over the
+socket, and opening the app checks nothing. What was worth keeping is kept another way:
+
+- **What is agreed to is on the notification.** The button exists only where the agent said what it
+  asks through an API and the body holds all of it. A question read off a screen still opens the app.
+- **A press is for one question.** It carries the question's id, so a stale notification cannot
+  approve the next request.
+- **It is the device's own.** The press goes over HTTP with the device's token, only a `full` device
+  may make it, and it is audited as that device's with `"notification": true`. An agent's grant is
+  refused both routes and the `pane.answer` op a hub relays them by.
+- **Nothing is allowed for good** by it, beyond what an `ask_new` grant's plain Allow already
+  remembers.
+- **Android wants the phone unlocked.** A browser gives a service worker no way to ask, so whoever
+  can press a web notification on a locked phone can allow what it names. Use the Android app, or
+  leave push off, where that matters.
 
 ### 3.9 A page served through a forwarded port
 
@@ -834,7 +846,8 @@ whatever else the phone syncs notifications to, and passed through a third-party
 
 Web Push payloads are end-to-end encrypted to the subscription's own keys, so the push service does
 not read them; the phone's own notification handling is the exposure. An agent question routinely
-quotes a command, a path or a file being edited.
+quotes a command, a path or a file being edited. The desktop app's notifications are drawn by the
+desktop's own server and are as visible as anything else on that screen.
 
 There is no per-agent mute and no "identify only" mode. If any pane in the herd handles something
 that must not appear on a lock screen, do not enable push for that device.

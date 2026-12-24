@@ -33,7 +33,7 @@ test('a clock reading always goes to the network, because a cached Date header i
   assert.equal(worker()('https://node.test/api/node', { 'x-kampr-clock': '1' }), false);
 });
 
-function shade() {
+function shade({ reply = null, maxActions = 2 } = {}) {
   const listeners = {};
   const shown = [];
   const opened = [];
@@ -41,6 +41,7 @@ function shade() {
   const self = {
     location: { origin: 'https://node.test' },
     addEventListener: (type, fn) => { listeners[type] = fn; },
+    Notification: { maxActions },
     registration: {
       showNotification: async (title, options) => { shown.push({ title, options }); },
       getNotifications: async ({ tag } = {}) => shown.filter((s) => !tag || s.options.tag === tag),
@@ -51,7 +52,8 @@ function shade() {
     },
   };
   const fetch = (url, init = {}) => {
-    fetched.push({ url, method: init.method || 'GET' });
+    fetched.push({ url, method: init.method || 'GET', body: init.body && JSON.parse(init.body) });
+    if (reply && init.method === 'POST') return Promise.resolve(reply);
     return Promise.reject(new Error('offline'));
   };
   const caches = { open: async () => ({ match: async () => undefined, put: async () => {} }) };
@@ -111,12 +113,41 @@ test('several approvals carry no answer and open the Agents screen', async () =>
   assert.deepEqual(sw.opened, ['/?screen=agents']);
 });
 
-test('the worker never answers an approval itself', async () => {
-  const sw = shade();
-  await sw.push(ONE);
-  await sw.click(sw.shown.at(-1).options.data, 'allow');
-  assert.deepEqual(sw.fetched.filter((f) => f.method !== 'GET'), []);
-  assert.equal(sw.fetched.some((f) => String(f.url).includes('approv')), false);
+test('an approval that says how it can be answered is answered without opening the app', async () => {
+  const sw = shade({ reply: { ok: true } });
+  await sw.push({ ...ONE, answer: { id: '01A', options: [{ key: 'allow', label: 'Allow' }, { key: 'deny', label: 'Deny' }] } });
+  await sw.click(sw.shown.at(-1).options.data, 'press:deny');
+  assert.deepEqual(sw.fetched.filter((f) => f.method === 'POST'), [{ url: '/api/approve', method: 'POST', body: { id: '01A', decision: 'deny' } }]);
+  assert.deepEqual(sw.opened, []);
+});
+
+const ASKED = { kind: 'blocked', tag: 'kampr.blocked', title: 'claude needs you', body: 'Fruit: Which fruit?', count: 1, pane: 'n/w1:p1', panes: [{ pane: 'n/w1:p1' }], answer: { id: 'q7', options: [{ key: '1', label: 'Apple' }, { key: '2', label: 'Pear' }, { key: '3', label: 'Fig' }, { key: '4', label: 'Type something', text: true }] } };
+
+test('a question is answered by its id, with as many of its answers as the browser draws', async () => {
+  const sw = shade({ reply: { ok: true }, maxActions: 3 });
+  await sw.push(ASKED);
+  const { options } = sw.shown.at(-1);
+  assert.deepEqual(plain(options.actions), [{ action: 'press:1', title: 'Apple' }, { action: 'press:2', title: 'Pear' }, { action: 'press:3', title: 'Fig' }]);
+  await sw.click(options.data, 'press:2');
+  assert.deepEqual(sw.fetched.at(-1), { url: '/api/answer', method: 'POST', body: { pane: 'n/w1:p1', id: 'q7', key: '2' } });
+  assert.deepEqual(sw.opened, []);
+  await sw.click(options.data);
+  assert.deepEqual(sw.opened, ['/?pane=n%2Fw1%3Ap1&view=conversation']);
+});
+
+test('an answer that was not taken says why, beside whatever is asked now', async () => {
+  for (const [reply, why] of [
+    [{ ok: false, status: 409, json: async () => ({ error: 'that question has already been answered' }) }, /already been answered/],
+    [null, /could not be reached/],
+  ]) {
+    const sw = shade({ reply });
+    await sw.push(ASKED);
+    await sw.click(sw.shown.at(-1).options.data, 'press:1');
+    const failed = sw.shown.at(-1);
+    assert.match(failed.title, /^Not answered/);
+    assert.match(failed.options.body, why);
+    assert.equal(failed.options.tag, 'kampr.blocked.failed');
+  }
 });
 
 test('a blocked pane still opens in its conversation view', async () => {

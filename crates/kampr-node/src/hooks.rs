@@ -207,6 +207,13 @@ impl Hooks {
         Some(view)
     }
 
+    /// Which question stands on each pane.
+    pub fn standing(&self) -> HashMap<String, String> {
+        let state = self.state.lock().unwrap();
+        let shown = |(pane, queue): (&String, &VecDeque<Ask>)| Some((pane.clone(), queue.front()?.key()));
+        state.asks.iter().filter_map(shown).collect()
+    }
+
     pub fn decided(&self, pane: &str, id: &str) -> bool {
         self.state
             .lock()
@@ -756,6 +763,10 @@ impl Hooks {
     pub(crate) fn asking(&self, pane: &str, event: &Value) {
         let card = Card::of(event).expect("a request");
         drop(self.ask(pane, event, card));
+    }
+
+    pub(crate) fn granting(&self, pane: &str, event: &Value) {
+        drop(self.ask(pane, event, Card::grant(event)));
     }
 }
 

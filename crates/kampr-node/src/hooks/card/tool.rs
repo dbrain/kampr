@@ -1,6 +1,6 @@
 use super::{NO_WORDS, Pressed, capped, card, decision, not_an_answer, option, plan_text, worded};
 use crate::pending::Pending;
-use kampr_claude::plan;
+use kampr_claude::{plan, tool};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -16,21 +16,16 @@ pub struct Tool {
 }
 
 impl Tool {
-    pub fn of(tool: &str, event: &Value) -> Self {
+    pub fn of(name: &str, event: &Value) -> Self {
         let input = &event["tool_input"];
-        let question = input["description"]
-            .as_str()
-            .filter(|d| !d.trim().is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("Allow {tool}?"));
         let suggestions = event
             .get("permission_suggestions")
             .filter(|s| s.as_array().is_some_and(|a| !a.is_empty()))
             .cloned();
         Self {
-            tool: tool.to_string(),
-            question,
-            context: context(input),
+            tool: name.to_string(),
+            question: tool::question(name, input),
+            context: tool::subject(input).map(|s| capped(&s, CONTEXT_CHARS)),
             suggestions,
         }
     }
@@ -132,18 +127,6 @@ impl Plan {
         };
         Ok(Pressed::Decided(decision(decided)))
     }
-}
-
-fn context(input: &Value) -> Option<String> {
-    let named = ["command", "file_path", "notebook_path", "url", "query"]
-        .iter()
-        .find_map(|field| input[*field].as_str());
-    let text = match named {
-        Some(text) => text.to_string(),
-        None if input.as_object().is_none_or(|o| o.is_empty()) => return None,
-        None => input.to_string(),
-    };
-    Some(capped(&text, CONTEXT_CHARS))
 }
 
 fn always(suggestions: &Value) -> String {

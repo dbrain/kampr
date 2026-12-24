@@ -60,6 +60,13 @@ fn answer(request_id: &str, body: Value) -> String {
     .to_string()
 }
 
+/// The request a line of ours answers.
+pub fn answers(line: &Value) -> Option<&str> {
+    (line["type"] == "control_response")
+        .then(|| line.pointer("/response/request_id")?.as_str())
+        .flatten()
+}
+
 /// The `can_use_tool` allow. The binary's schema takes `updatedInput` as an object or not at all,
 /// so a request that carried no input is answered with an empty one (#645).
 pub fn permission_allow(request_id: &str, updated_input: Value, updated_permissions: Vec<Value>) -> String {

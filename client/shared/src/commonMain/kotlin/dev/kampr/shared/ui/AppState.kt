@@ -26,6 +26,7 @@ import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.readDone
 import dev.kampr.shared.model.tabOf
 import dev.kampr.shared.model.unreadDone
+import dev.kampr.shared.net.AnswerApi
 import dev.kampr.shared.net.AttachmentApi
 import dev.kampr.shared.net.AuthApi
 import dev.kampr.shared.net.DeviceRecord
@@ -49,6 +50,7 @@ import dev.kampr.shared.net.deviceName
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.platform.createPrefs
+import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
 import dev.kampr.shared.review.Reviews
@@ -432,6 +434,24 @@ class AppState(
         announcePush(target)
         connection.connect(target)
         warm(target)
+    }
+
+    val notices: SocketNotices? = push.shade?.let { shade ->
+        SocketNotices(
+            scope,
+            prefs,
+            shade,
+            api = { endpoint?.takeIf { it.token != null }?.let { AnswerApi(http, it) } },
+            watching = { if (shade.inFront) onScreen().toSet() else emptySet() },
+            send = connection::send,
+            open = ::openNotice,
+        )
+    }
+
+    private fun openNotice(notice: Notice) = when {
+        notice.kind == "approval" -> go(Screen.Agents)
+        notice.pane != null -> openPane(notice.pane, PaneView.Conversation)
+        else -> go(Screen.Herd)
     }
 
     fun install() {
@@ -1092,7 +1112,10 @@ class AppState(
         // about the pane already filling the screen is the app talking to itself.
         for (pane in onScreen()) seenDone.saw(store.paneInfo(pane))
         tellNodeRead(herd)
-        push.reconcile(store.blocked().isNotEmpty(), herd.unreadDone(seenDone).isNotEmpty(), herd.anyAdoptionFailing)
+        val blocked = store.blocked().isNotEmpty()
+        val done = herd.unreadDone(seenDone).isNotEmpty()
+        push.reconcile(blocked, done, herd.anyAdoptionFailing)
+        notices?.reconcile(blocked, done, herd.anyAdoptionFailing)
     }
 
     private fun onScreen(): List<String> = when (val current = screen) {
@@ -1151,9 +1174,11 @@ class AppState(
                     askResumes(store.herd.value)
                     filtering.herd(store.herd.value)
                     answerLinked()
+                    notices?.connected(store.hello.value?.caps?.notices == true)
                 }
             }
         }
+        scope.launch { store.notices.collect { notices?.take(it) } }
         // A claim is believed when the node answers it and not before — see `MatchHolds`.
         scope.launch { store.acks.collect(matches::acked) }
         scope.launch { store.holdsLost.collect(matches::lost) }

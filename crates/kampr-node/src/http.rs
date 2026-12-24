@@ -129,6 +129,8 @@ pub fn router(node: Arc<Node>) -> Router {
         // A raw `Body` is never held to axum's 2 MB `DefaultBodyLimit` — that limit lives in the
         // buffering extractors — so an upload streams to disk at whatever size it is.
         .route("/api/upload/{*locator}", post(crate::upload_route::upload))
+        .route("/api/answer", post(crate::answer_api::answer))
+        .route("/api/approve", post(crate::answer_api::approve))
         .route("/api/push", get(push_state))
         .route("/api/push/subscribe", post(push_subscribe))
         .route("/api/push/unsubscribe", post(push_unsubscribe))

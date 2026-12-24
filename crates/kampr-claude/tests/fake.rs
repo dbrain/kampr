@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kampr_claude::config::{Billing, Overage};
-use kampr_claude::{ClaudeSource, Config, Herd};
+use kampr_claude::{ClaudeProvider, ClaudeSource, Config, Herd};
 use kampr_core::conversation::facts::{Fix, RunState};
 use kampr_core::conversation::{Command, Ending, NewSession, Reply, Source, Update, When};
+use kampr_core::provider::{AgentStatus, Provider};
 use kampr_keep::{PipeDir, PipeRead, SeqReader, SessionDir};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -315,6 +316,7 @@ fn the_source_against_a_stand_in_child() {
     an_overage_is_stopped_for_real();
     an_answer_reaches_the_child_in_a_shape_it_accepts();
     a_node_that_restarts_comes_back_to_the_standing_request();
+    a_session_nobody_watches_says_what_it_is_doing_and_is_answered();
     a_session_that_has_ended_opens_ended();
     a_launch_under_test_with_no_mock_is_refused();
     a_conversation_is_handed_over_once_and_nothing_resumes_it_meanwhile();
@@ -704,6 +706,82 @@ fn a_node_that_restarts_comes_back_to_the_standing_request() {
     );
     assert_eq!(rig.words().len(), 1);
     block_on(again.end(&format!("c:{id}"), Ending::End)).unwrap();
+}
+
+fn a_session_nobody_watches_says_what_it_is_doing_and_is_answered() {
+    let rig = Rig::start(
+        Billing::Plan,
+        Overage::Refuse,
+        json!({
+            "initialize": initialize(plan_account()),
+            "turn": [init_line("none"), can_use_bash(), {"wait": "answer"}, result_line()],
+        }),
+    );
+    let id = rig.create(None);
+    let pane = format!("c:{id}");
+    let herd = rig.source.herd();
+    let provider = ClaudeProvider::new(herd.clone(), rig.root.path().to_path_buf());
+    let status = || block_on(provider.list_panes()).unwrap()[0].agent_status;
+    assert_eq!(status(), AgentStatus::Idle);
+
+    let mut watch = Watch::open(&rig.source, &id);
+    wait_for("the account to be allowed", 20, || {
+        watch.has(|u| matches!(u, Update::Session(s) if s.billing.provider.is_some()))
+    });
+    watch.say("go");
+    wait_for("the ask", 20, || {
+        watch.has(|u| matches!(u, Update::Asks(a) if !a.is_empty()))
+    });
+    watch.leave();
+
+    let mut topology = provider.topology();
+    wait_for("the herd to say it is blocked", 10, || {
+        status() == AgentStatus::Blocked
+    });
+    let asked = rig.source.asked(&pane).expect("the question it is blocked on");
+    assert_eq!(asked.ask.id.as_deref(), Some("tool1"));
+    assert!(asked.alone);
+    topology.borrow_and_update();
+
+    let other = Watch::open(&rig.source, &id);
+    wait_for("the same ask on another client", 10, || {
+        other.has(|u| matches!(u, Update::Asks(a) if !a.is_empty()))
+    });
+
+    let stale = rig.source.answer(&pane, "tool0", "1", None);
+    assert!(
+        stale.is_err(),
+        "a press for a question that has gone answered this one"
+    );
+    assert!(rig.source.answer(&pane, "tool1", "1", Some("words")).is_err());
+    assert!(rig.lines("answers.log").is_empty());
+
+    rig.source.answer(&pane, "tool1", "1", None).expect("the answer");
+    wait_for("the child to judge the answer", 10, || {
+        !rig.lines("answers.log").is_empty()
+    });
+    assert_eq!(rig.lines("answers.log"), ["ok"]);
+    wait_for("the open conversation to let the question go", 10, || {
+        other
+            .updates()
+            .iter()
+            .rev()
+            .find_map(|u| match u {
+                Update::Asks(asks) => Some(asks.is_empty()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    });
+    assert!(rig.source.answer(&pane, "tool1", "1", None).is_err());
+    wait_for("the herd to say it finished", 10, || {
+        status() == AgentStatus::Done
+    });
+    assert!(
+        topology.has_changed().unwrap(),
+        "the herd was not told to look again"
+    );
+    assert_eq!(rig.source.asked(&pane), None);
+    block_on(rig.source.end(&pane, Ending::End)).unwrap();
 }
 
 fn a_session_that_has_ended_opens_ended() {

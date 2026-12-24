@@ -122,6 +122,39 @@ async fn ask_each_holds_a_run_until_the_operator_allows_it_and_then_lets_it_thro
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_notification_answers_the_approval_it_named_and_only_for_a_person() {
+    let mut f = Fixture::start().await;
+    let peer = f.herd.peer_id().to_string();
+    let mut agent = connect(&f.herd, Role::Agent).await;
+    mode(&f, "ask_each").await;
+    f.client.send(json!({ "t": "notices.watch" })).await;
+    let id = asked(&start(&mut agent, &peer, "echo approved", None).await);
+    let note = f
+        .client
+        .until("the approval's note", |c| {
+            let told = c.others.iter().find(|m| m["note"]["approval"] == id.as_str())?;
+            Some(told["note"].clone())
+        })
+        .await;
+    assert_eq!(note["body"], "echo approved", "{note}");
+    assert_eq!(note["answer"]["id"], id.as_str(), "{note}");
+    assert_eq!(note["answer"]["options"][0]["key"], "allow", "{note}");
+
+    let person = f.client.token().to_string();
+    for (token, id, status) in [
+        (agent.token(), id.as_str(), "403"),
+        (person.as_str(), "01GONE", "409"),
+        (person.as_str(), id.as_str(), "200"),
+        (person.as_str(), id.as_str(), "409"),
+    ] {
+        let body = json!({ "id": id, "decision": "allow" });
+        let (said, why) = api(&f, token, "POST", "/api/approve", Some(body)).await;
+        assert!(said.contains(status), "{id}: {said} {why}");
+    }
+    approval(&mut agent, &id, "allowed").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_approval_names_the_session_that_asked_and_two_sessions_ask_apart() {
     let mut f = Fixture::start().await;
     let peer = f.herd.peer_id().to_string();

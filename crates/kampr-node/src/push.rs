@@ -1,11 +1,14 @@
+mod desks;
+
 use crate::approvals::Approvals;
+use crate::asking;
 use crate::herd::HerdModel;
 use crate::pending;
 use crate::sessions::Sessions;
 use kampr_auth::Store;
 use kampr_core::provider::AgentStatus;
-use kampr_core::wire::{Approval, PaneEntry};
-use kampr_push::{Agent, Change, Kind, Outcome, Reach, Sender, Vapid};
+use kampr_core::wire::{Approval, PaneAsk, PaneEntry};
+use kampr_push::{Agent, Ask, Change, Choice, Kind, Outcome, Reach, Sender, Vapid};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -61,6 +64,7 @@ pub struct Push {
     vapid: Option<Arc<Vapid>>,
     sender: Option<Sender>,
     changes: Option<Feeds>,
+    pub desks: desks::Desks,
 }
 
 impl std::fmt::Debug for Push {
@@ -77,6 +81,7 @@ impl Push {
             vapid: None,
             sender: None,
             changes: None,
+            desks: desks::Desks::default(),
         }
     }
 
@@ -88,6 +93,7 @@ impl Push {
             sender: Some(Sender::new(vapid.clone(), reach)?),
             vapid: Some(vapid),
             changes: None,
+            desks: desks::Desks::default(),
         })
     }
 
@@ -110,6 +116,7 @@ impl Push {
     /// A test-visible hand-delivery of one change: the batching and the fan-out are the parts
     /// worth proving, and they are the same code either way.
     pub async fn deliver(&self, store: &Store, change: &Change) -> usize {
+        self.desks.deliver(store, change).await;
         let Some(sender) = &self.sender else {
             return 0;
         };
@@ -119,19 +126,14 @@ impl Push {
         // the payload that takes the prompt down. A pane that has closed is still a row in the
         // rules table, so this answers for one that is gone from the herd.
         let mut eligible: HashMap<String, Vec<kampr_auth::PushSubscription>> = HashMap::new();
-        let panes = change
-            .outstanding
-            .iter()
-            .map(|p| p.pane.clone())
-            .chain(change.cleared.iter().cloned());
         let needs = change.kind.min_payload_version();
-        for pane in panes {
-            match store.push_targets(&pane, now, needs).await {
+        for pane in change.panes() {
+            match store.push_targets(pane, now, needs).await {
                 Ok(mut targets) => {
                     if change.kind == Kind::Approval {
                         persons_only(store, &mut targets).await;
                     }
-                    eligible.insert(pane, targets);
+                    eligible.insert(pane.to_string(), targets);
                 }
                 Err(e) => warn!(pane = %pane, error = %e, "could not read push targets"),
             }
@@ -209,19 +211,20 @@ pub fn start(
     approvals: Arc<Approvals>,
     herd: watch::Receiver<Arc<HerdModel>>,
 ) -> (Arc<Push>, Vec<tokio::task::JoinHandle<()>>) {
-    let Some(vapid) = vapid else {
-        return (Arc::new(Push::disabled()), Vec::new());
-    };
     // Absent rather than offered and failing: a node whose sender would not build cannot push, and
-    // `hello` says so, so the subscribe button is never drawn (ARCHITECTURE §3).
-    let mut push = match Push::new(vapid.clone(), Reach::Public) {
-        Ok(push) => push,
-        Err(e) => {
+    // `hello` says so, so the subscribe button is never drawn (ARCHITECTURE §3). A client that
+    // notifies off its own socket is told either way.
+    let mut push = match vapid.map(|vapid| Push::new(vapid, Reach::Public)) {
+        Some(Ok(push)) => push,
+        Some(Err(e)) => {
             tracing::error!(error = %e, "web push is unavailable: the sender would not build");
-            return (Arc::new(Push::disabled()), Vec::new());
+            Push::disabled()
         }
+        None => Push::disabled(),
     };
-    info!(key = %vapid.public_key_b64(), subject = %vapid.subject(), "web push is available");
+    if let Some(vapid) = &push.vapid {
+        info!(key = %vapid.public_key_b64(), subject = %vapid.subject(), "web push is available");
+    }
     let queues = push.feed();
     let push = Arc::new(push);
     let ctx = PushCtx {
@@ -298,7 +301,10 @@ async fn watch_herd(
     hooks: Arc<crate::hooks::Hooks>,
     out: Feeds,
 ) {
-    let mut previously: HashMap<Kind, HashSet<String>> = HashMap::new();
+    let mut previously: HashMap<Kind, HashMap<String, Option<String>>> = HashMap::new();
+    // The question each blocked pane was last known to be asking: between two of them the pane
+    // stands blocked on nothing for a moment.
+    let mut last_asked: HashMap<String, String> = HashMap::new();
     loop {
         if herd.changed().await.is_err() {
             return;
@@ -306,13 +312,13 @@ async fn watch_herd(
         let model = herd.borrow_and_update().clone();
         for kind in [Kind::Blocked, Kind::Done, Kind::Adoption] {
             let seen = previously.entry(kind).or_default();
-            let now: HashSet<String> = match kind {
-                Kind::Adoption => failing_adoptions(&model).map(|a| a.pane).collect(),
+            let now: HashMap<String, Option<String>> = match kind {
+                Kind::Adoption => failing_adoptions(&model).map(|a| (a.pane, None)).collect(),
                 kind => model
                     .panes
                     .iter()
                     .filter(|p| p.agent_status == status_for(kind))
-                    .map(|p| p.id.clone())
+                    .map(|p| (p.id.clone(), standing(kind, p).map(|ask| ask.id.clone())))
                     .collect(),
             };
             // A pane that stayed in the set is not a change, and rebuilding the herd every three
@@ -321,8 +327,26 @@ async fn watch_herd(
             if now == *seen {
                 continue;
             }
-            let fresh: HashSet<String> = now.difference(seen).cloned().collect();
-            let cleared: HashSet<String> = seen.difference(&now).cloned().collect();
+            // The pane that asks something else without ever leaving the set is news too. One whose
+            // first question is only learnt late has been told of already, without its words.
+            let mut fresh = HashSet::new();
+            let mut updated = HashSet::new();
+            for (pane, ask) in &now {
+                match seen.get(pane) {
+                    None => fresh.insert(pane.clone()),
+                    Some(before) if before == ask => continue,
+                    Some(_)
+                        if ask.is_some()
+                            && last_asked
+                                .get(pane)
+                                .is_some_and(|last| Some(last) != ask.as_ref()) =>
+                    {
+                        fresh.insert(pane.clone())
+                    }
+                    Some(_) => updated.insert(pane.clone()),
+                };
+            }
+            let cleared: HashSet<String> = seen.keys().filter(|p| !now.contains_key(*p)).cloned().collect();
             let mut outstanding = Vec::with_capacity(now.len());
             if kind == Kind::Adoption {
                 outstanding.extend(failing_adoptions(&model));
@@ -330,7 +354,7 @@ async fn watch_herd(
             for pane in model
                 .panes
                 .iter()
-                .filter(|p| kind != Kind::Adoption && now.contains(&p.id))
+                .filter(|p| kind != Kind::Adoption && now.contains_key(&p.id))
             {
                 outstanding.push(Agent {
                     pane: pane.id.clone(),
@@ -339,6 +363,7 @@ async fn watch_herd(
                     label: pane.label.clone().or_else(|| pane.workspace.clone()),
                     title: pane.title.clone(),
                     detail: detail_for(kind, pane, &sessions, &hooks).await,
+                    ask: standing(kind, pane).map(answerable),
                 });
             }
             // Newest first: a batch is titled by its first agent, and the one that just changed
@@ -361,8 +386,18 @@ async fn watch_herd(
                 outstanding,
                 fresh,
                 cleared,
+                updated,
             }) {
-                Ok(()) => *seen = now,
+                Ok(()) => {
+                    if kind == Kind::Blocked {
+                        last_asked.retain(|pane, _| now.contains_key(pane));
+                        last_asked.extend(
+                            now.iter()
+                                .filter_map(|(pane, ask)| Some((pane.clone(), ask.clone()?))),
+                        );
+                    }
+                    *seen = now;
+                }
                 Err(_) => debug!(
                     ?kind,
                     "push queue is full; this change waits for the next herd update"
@@ -384,9 +419,29 @@ fn failing_adoptions(model: &HerdModel) -> impl Iterator<Item = Agent> + '_ {
                 label: Some(c.name.clone()),
                 title: None,
                 detail: Some(c.adopt_error.clone()?),
+                ask: None,
             })
         })
     })
+}
+
+fn standing(kind: Kind, pane: &PaneEntry) -> Option<&PaneAsk> {
+    pane.ask.as_ref().filter(|_| kind == Kind::Blocked)
+}
+
+fn answerable(ask: &PaneAsk) -> Ask {
+    Ask {
+        id: ask.id.clone(),
+        options: ask
+            .options
+            .iter()
+            .map(|o| Choice {
+                key: o.key.clone(),
+                label: o.label.clone(),
+                text: o.text,
+            })
+            .collect(),
+    }
 }
 
 fn status_for(kind: Kind) -> AgentStatus {
@@ -410,7 +465,10 @@ async fn detail_for(
     hooks: &crate::hooks::Hooks,
 ) -> Option<String> {
     match kind {
-        Kind::Blocked => question_for(sessions, hooks, &pane.id, pane.agent.as_deref()).await,
+        Kind::Blocked => match &pane.ask {
+            Some(ask) => Some(ask.text.clone()),
+            None => question_for(sessions, hooks, &pane.id, pane.agent.as_deref()).await,
+        },
         Kind::Done => pane.cwd.as_deref().map(|cwd| home_relative(cwd, home())),
         Kind::Adoption | Kind::Approval => None,
     }
@@ -447,26 +505,43 @@ fn approval_change(seen: &HashSet<String>, pending: &[Approval], herd: &HerdMode
     if now == *seen {
         return None;
     }
-    let mut outstanding: Vec<Agent> = pending
-        .iter()
-        .map(|a| Agent {
-            pane: a.id.clone(),
-            node: herd
-                .node(&a.node)
-                .map_or_else(|| a.node.clone(), |n| n.name.clone()),
-            agent: Some(a.grant.clone()),
-            label: a.session.clone(),
-            title: None,
-            detail: Some(a.summary.clone()),
-        })
-        .collect();
+    let mut outstanding: Vec<Agent> = pending.iter().map(|a| approval_agent(a, herd)).collect();
     outstanding.reverse();
     Some(Change {
         kind: Kind::Approval,
         fresh: now.difference(seen).cloned().collect(),
         cleared: seen.difference(&now).cloned().collect(),
+        updated: HashSet::new(),
         outstanding,
     })
+}
+
+fn approval_agent(a: &Approval, herd: &HerdModel) -> Agent {
+    let (summary, whole) = asking::fitted(&a.summary);
+    let options = match whole {
+        true => [("allow", "Allow"), ("deny", "Deny")]
+            .map(|(key, label)| Choice {
+                key: key.into(),
+                label: label.into(),
+                text: false,
+            })
+            .into(),
+        false => Vec::new(),
+    };
+    Agent {
+        pane: a.id.clone(),
+        node: herd
+            .node(&a.node)
+            .map_or_else(|| a.node.clone(), |n| n.name.clone()),
+        agent: Some(a.grant.clone()),
+        label: a.session.clone(),
+        title: None,
+        detail: Some(summary),
+        ask: Some(Ask {
+            id: a.id.clone(),
+            options,
+        }),
+    }
 }
 
 fn home() -> Option<&'static str> {
@@ -494,17 +569,11 @@ async fn question_for(
     global: &str,
     agent: Option<&str>,
 ) -> Option<String> {
-    if let Some(asked) = hooks.question(global) {
-        return Some(asked.question);
+    if let Some(asked) = asking::standing(sessions, hooks, global) {
+        return Some(asked.text);
     }
     let session = sessions.route(global)?;
     let local = session.local_pane(global)?;
-    if let Some(link) = session.muffit_link(&local) {
-        return crate::muffit::standing(&link)
-            .into_iter()
-            .next()
-            .map(|ask| ask.question);
-    }
     let screen = pending::Screen::of(&session, &local);
     if let Some(found) = pending::read(&screen, &local, agent).await {
         return Some(found.question);
@@ -763,7 +832,7 @@ mod tests {
             question_for(&sessions(), &hooks, pane, Some("claude"))
                 .await
                 .as_deref(),
-            Some("Clean the build")
+            Some("Bash: rm -rf build\nClean the build")
         );
     }
 

@@ -5,6 +5,7 @@
 use super::Session;
 use crate::approvals::{Standing, Write};
 use crate::manage::ManageOp;
+use crate::state::Node;
 use kampr_auth::Role;
 use kampr_auth::grants::{Action, Asked, Mode, Rule, Verdict};
 use kampr_core::wire::{Approval, ClientMsg, Decision, ErrorCode, ServerMsg};
@@ -258,59 +259,12 @@ impl Session {
             );
             return;
         }
-        let now = kampr_auth::now();
-        let allowed = decision != Decision::Deny;
-        let Some((approval, device)) = self.node.approvals.pending_one(id, now) else {
-            self.wire.error(
-                ErrorCode::NotFound,
-                "nothing is waiting on that approval: it was answered, or it lapsed",
-                None,
-            );
-            return;
-        };
-        // The rule is written before the answer is published, so the agent's retry, which the
-        // answer releases, is judged against it.
-        let mut remembered = None;
-        if allowed {
-            let store = self.node.auth.store();
-            let mode = store
-                .grant_policy(&device)
-                .await
-                .map(|p| p.mode)
-                .unwrap_or_default();
-            if decision == Decision::Always || mode == Mode::AskNew {
-                let rule = rule_for(&approval, now);
-                match store.add_grant_rule(&device, &rule).await {
-                    Ok(()) => remembered = Some(rule.id),
-                    Err(e) => warn!(error = %e, "could not remember an allowed approval"),
-                }
+        match decide(&self.node, id, decision).await {
+            Ok((approval, detail)) => self.audit("grant.answered", approval.pane.as_deref(), Some(detail)),
+            Err(why) => {
+                self.wire.error(ErrorCode::NotFound, why, None);
             }
         }
-        if self
-            .node
-            .approvals
-            .decide(id, allowed, remembered.is_some(), now)
-            .is_none()
-        {
-            self.wire.error(
-                ErrorCode::NotFound,
-                "that approval lapsed as it was answered",
-                None,
-            );
-            return;
-        }
-        self.audit(
-            "grant.answered",
-            approval.pane.as_deref(),
-            Some(json!({
-                "approval": id,
-                "grant": approval.grant,
-                "session": approval.session,
-                "decision": decision,
-                "rule": remembered,
-                "summary": approval.summary,
-            })),
-        );
     }
 
     pub(super) fn publish_approvals(&self) {
@@ -319,6 +273,54 @@ impl Session {
             items: self.node.approvals.listed(own, kampr_auth::now()),
         });
     }
+}
+
+/// The operator's answer to an agent, and what the audit log says of it. The caller has checked that
+/// the device is a person's own.
+pub(crate) async fn decide(
+    node: &Node,
+    id: &str,
+    decision: Decision,
+) -> Result<(Approval, serde_json::Value), &'static str> {
+    let now = kampr_auth::now();
+    let allowed = decision != Decision::Deny;
+    let Some((approval, device)) = node.approvals.pending_one(id, now) else {
+        return Err("nothing is waiting on that approval: it was answered, or it lapsed");
+    };
+    // The rule is written before the answer is published, so the agent's retry, which the
+    // answer releases, is judged against it.
+    let mut remembered = None;
+    if allowed {
+        let store = node.auth.store();
+        let mode = store
+            .grant_policy(&device)
+            .await
+            .map(|p| p.mode)
+            .unwrap_or_default();
+        if decision == Decision::Always || mode == Mode::AskNew {
+            let rule = rule_for(&approval, now);
+            match store.add_grant_rule(&device, &rule).await {
+                Ok(()) => remembered = Some(rule.id),
+                Err(e) => warn!(error = %e, "could not remember an allowed approval"),
+            }
+        }
+    }
+    if node
+        .approvals
+        .decide(id, allowed, remembered.is_some(), now)
+        .is_none()
+    {
+        return Err("that approval lapsed as it was answered");
+    }
+    let detail = json!({
+        "approval": id,
+        "grant": approval.grant,
+        "session": approval.session,
+        "decision": decision,
+        "rule": remembered,
+        "summary": approval.summary,
+    });
+    Ok((approval, detail))
 }
 
 /// A start is remembered for its directory on its node; typing and other changes for the node,

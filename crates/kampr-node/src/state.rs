@@ -126,28 +126,29 @@ impl Node {
         let (listening, scanning) = crate::listening::watch(&scanned);
         tasks.extend([
             scanning,
-            tokio::spawn(refresh_herd(
-                sessions.clone(),
-                peers.clone(),
-                HerdOut {
-                    herd: herd.clone(),
-                    reads: reads.clone(),
-                    order: crate::order::Order::new(auth.clone(), ordered),
-                },
-                journals.clone(),
-                ledger,
-                home,
-                HerdIn {
-                    update: available,
-                    listening,
-                },
-            )),
             tokio::spawn(crate::sessions::discover(sessions.clone())),
         ]);
 
         let (hooks, mut hook_tasks) =
             crate::hooks::Hooks::start(&config, state_dir, sessions.clone(), herd.subscribe());
         tasks.append(&mut hook_tasks);
+        tasks.push(tokio::spawn(refresh_herd(
+            sessions.clone(),
+            peers.clone(),
+            HerdOut {
+                herd: herd.clone(),
+                reads: reads.clone(),
+                order: crate::order::Order::new(auth.clone(), ordered),
+            },
+            journals.clone(),
+            ledger,
+            home,
+            HerdIn {
+                update: available,
+                listening,
+                hooks: hooks.clone(),
+            },
+        )));
         let approvals = Arc::new(crate::approvals::Approvals::default());
         let (push, mut push_tasks) = crate::push::start(
             load_vapid(&config, state_dir, auth.tier()),
@@ -449,6 +450,7 @@ struct HerdOut {
 struct HerdIn {
     update: watch::Receiver<Option<String>>,
     listening: crate::listening::Scans,
+    hooks: Arc<crate::hooks::Hooks>,
 }
 
 async fn refresh_herd(
@@ -463,7 +465,9 @@ async fn refresh_herd(
     let HerdIn {
         mut update,
         mut listening,
+        hooks,
     } = inputs;
+    let mut hooked = hooks.subscribe();
     let mut stamps = Stamps::default();
     let mut mesh = peers.subscribe();
     let conversations = Conversations::default();
@@ -480,6 +484,8 @@ async fn refresh_herd(
         let journal = journals.borrow().clone();
         let available = update.borrow_and_update().clone();
         let scan = listening.borrow_and_update().clone();
+        hooked.borrow_and_update();
+        let asking = hooks.standing();
         let mut model = build_model(
             &sessions,
             &journal,
@@ -487,6 +493,7 @@ async fn refresh_herd(
             &names,
             available.as_deref(),
             scan.as_deref(),
+            &hooks,
         )
         .await;
         // One herd, whatever host a pane is on. A peer's own nodes arrive already marked `peer`
@@ -532,6 +539,7 @@ async fn refresh_herd(
             _ = moved(&mut mesh) => false,
             _ = moved(&mut update) => false,
             _ = moved(&mut listening) => false,
+            _ = asked_elsewhere(&hooks, &mut hooked, &asking) => false,
             _ = out.order.moved() => false,
             _ = files.changed() => true,
             _ = tokio::time::sleep(sweep) => pending && rearmed,
@@ -542,6 +550,17 @@ async fn refresh_herd(
         }
         // A harness installed after the node started should not need a restart to be seen.
         journals.send_replace(Arc::new(kampr_journal::registry_from_home(&home, ledger.clone())));
+    }
+}
+
+/// Hooks move for every paragraph a reply streams; the herd says only what they ask.
+async fn asked_elsewhere(
+    hooks: &crate::hooks::Hooks,
+    hooked: &mut watch::Receiver<u64>,
+    before: &std::collections::HashMap<String, String>,
+) {
+    while hooks.standing() == *before {
+        moved(hooked).await;
     }
 }
 
@@ -914,6 +933,7 @@ async fn build_model(
     names: &Names,
     update: Option<&str>,
     scan: Option<&crate::listening::Listening>,
+    hooks: &crate::hooks::Hooks,
 ) -> HerdModel {
     let mut nodes = Vec::new();
     let mut panes = Vec::new();
@@ -1063,6 +1083,7 @@ async fn build_model(
             }
             entry.updated_at = conversation_moved(spoken, marker.as_ref());
             entry.tags = sessions.tags().of(&entry.id);
+            entry.ask = crate::asking::of_pane(&session, hooks, &info.pane_id, &entry.id);
             panes.push(entry);
         }
     }

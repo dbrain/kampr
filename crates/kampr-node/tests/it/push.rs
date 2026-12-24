@@ -178,6 +178,7 @@ fn blocked(pane: &str, agent: &str, question: &str) -> Agent {
         label: Some("kampr".into()),
         title: None,
         detail: Some(question.into()),
+        ask: None,
     }
 }
 
@@ -221,6 +222,7 @@ async fn an_approval_reaches_only_a_persons_device_that_can_answer_it() {
         label: None,
         title: None,
         detail: Some("cargo test".into()),
+        ask: None,
     };
     let sent = push
         .deliver(&store, &Change::fresh(Kind::Approval, vec![asking]))
@@ -529,6 +531,7 @@ async fn a_second_agent_blocking_still_alerts_and_still_carries_the_first() {
         ],
         fresh: ["01J/w2:p1".to_string()].into_iter().collect(),
         cleared: Default::default(),
+        updated: Default::default(),
     };
     assert_eq!(push.deliver(&store, &change).await, 1);
 
@@ -552,6 +555,7 @@ fn finished(pane: &str, agent: &str, cwd: &str) -> Agent {
         label: Some("kampr".into()),
         title: None,
         detail: Some(cwd.into()),
+        ask: None,
     }
 }
 
