@@ -1,4 +1,6 @@
-use super::{FileDiff, Look, Mode, Row, header, lay};
+use super::pick::Cursor;
+use super::{FileDiff, Look, Mark, Mode, Row, by_file, header, lay, message, parse};
+use crate::review::Comment;
 use crate::syntax::{Fold, flow, over};
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -23,42 +25,63 @@ pub enum Did {
     Mode(Mode),
     /// A file was asked for, by its path and the line the view was on.
     Open(String, Option<u32>),
+    /// A comment on the lines chosen, or on one already written, by index into those it was given.
+    Comment(super::Span),
+    Edit(usize),
+    /// A file was marked as read, or as not.
+    Read(usize, bool),
 }
 
-struct Placed {
-    row: Row,
-    file: Option<usize>,
-    head: bool,
+pub(super) struct Placed {
+    pub row: Row,
+    pub file: Option<usize>,
+    pub head: bool,
+    /// The comment this row is of.
+    pub note: Option<usize>,
 }
 
 /// Several files' changes in one scroll, each under its own heading.
 pub struct DiffView {
     message: String,
-    files: Vec<FileDiff>,
+    pub(super) files: Vec<FileDiff>,
+    /// Each file's own patch, or none at all where they could not be told apart.
+    pub(super) patches: Vec<String>,
     folded: HashSet<usize>,
+    pub(super) read: HashSet<usize>,
+    pub(super) notes: Vec<Comment>,
+    pub(super) cursor: Option<Cursor>,
     mode: Mode,
     wrap: bool,
     skip: usize,
-    top: usize,
+    pub(super) top: usize,
     /// The row last jumped to, which near the end of the page is not at its top.
-    mark: Option<usize>,
+    pub(super) mark: Option<usize>,
     find: String,
-    laid: Vec<Placed>,
+    pub(super) laid: Vec<Placed>,
     /// What `laid` was laid for.
     laid_for: Option<(usize, Theme)>,
-    room: usize,
+    pub(super) room: usize,
 }
 
 impl DiffView {
-    pub fn new(message: &str, files: Vec<FileDiff>, mode: Mode) -> Self {
+    pub fn new(patch: &str, mode: Mode) -> Self {
+        let files = parse(patch);
+        let mut patches: Vec<String> = by_file(patch).into_iter().map(str::to_owned).collect();
+        if patches.len() != files.len() {
+            patches.clear();
+        }
         let lines = |f: &FileDiff| f.hunks.iter().map(|h| h.lines.len()).sum::<usize>();
         let folded = (0..files.len())
             .filter(|&i| files.len() > OPEN_FILES || files.len() > 1 && lines(&files[i]) > OPEN_LINES)
             .collect();
         Self {
-            message: message.trim_end().to_owned(),
+            message: message(patch).trim_end().to_owned(),
             files,
+            patches,
             folded,
+            read: HashSet::new(),
+            notes: Vec::new(),
+            cursor: None,
             mode,
             wrap: true,
             skip: 0,
@@ -69,6 +92,44 @@ impl DiffView {
             laid_for: None,
             room: 1,
         }
+    }
+
+    /// The same place read again: the folds, the choices and where the page was are kept.
+    pub fn again(&mut self, patch: &str) {
+        let mut new = Self::new(patch, self.mode);
+        let was_folded = |file: &FileDiff| {
+            let was = self.files.iter().position(|f| f.path == file.path);
+            was.map(|i| self.folded.contains(&i))
+        };
+        for (i, file) in new.files.iter().enumerate() {
+            match was_folded(file) {
+                Some(true) => new.folded.insert(i),
+                Some(false) => new.folded.remove(&i),
+                None => false,
+            };
+        }
+        (new.wrap, new.skip, new.room) = (self.wrap, self.skip, self.room);
+        new.find = std::mem::take(&mut self.find);
+        let at = self.place();
+        let theme = self.laid_for.take();
+        if let Some((width, theme)) = theme {
+            new.lay(width, &theme);
+            new.return_to(at);
+        }
+        *self = new;
+    }
+
+    /// What was read before, and what has been said of it.
+    pub fn told(&mut self, read: HashSet<usize>, notes: Vec<Comment>) {
+        for &file in read.difference(&self.read) {
+            self.folded.insert(file);
+        }
+        (self.read, self.notes) = (read, notes);
+        self.laid_for = None;
+    }
+
+    pub fn patch_of(&self, file: usize) -> Option<&str> {
+        self.patches.get(file).map(String::as_str)
     }
 
     pub fn files(&self) -> &[FileDiff] {
@@ -94,7 +155,7 @@ impl DiffView {
         self.to(self.top.saturating_add_signed(by));
     }
 
-    fn to(&mut self, row: usize) {
+    pub(super) fn to(&mut self, row: usize) {
         self.top = row.min(self.laid.len().saturating_sub(self.room.max(1)));
     }
 
@@ -103,11 +164,11 @@ impl DiffView {
         self.mark = None;
     }
 
-    fn at(&self) -> usize {
-        self.mark.unwrap_or(self.top)
+    pub(super) fn at(&self) -> usize {
+        self.cursor_row().or(self.mark).unwrap_or(self.top)
     }
 
-    fn jump_to(&mut self, row: usize) {
+    pub(super) fn jump_to(&mut self, row: usize) {
         self.to(row);
         self.mark = Some(row.min(self.laid.len().saturating_sub(1)));
     }
@@ -125,6 +186,7 @@ impl DiffView {
     /// Whichever folds are open, this opens them all, or closes them where none is closed.
     fn fold_all(&mut self) {
         let at = self.current();
+        self.cursor = None;
         self.folded = match self.folded.is_empty() {
             true => (0..self.files.len()).collect(),
             false => HashSet::new(),
@@ -136,7 +198,29 @@ impl DiffView {
         if !self.folded.remove(&file) {
             self.folded.insert(file);
         }
+        self.cursor = None;
         self.reveal(Some(file));
+    }
+
+    pub(super) fn unfold(&mut self, file: usize) {
+        self.folded.remove(&file);
+        self.laid_for = None;
+    }
+
+    /// Marks the file here as read and folds it, going on to the next, or takes the mark off.
+    fn read(&mut self) -> Did {
+        let Some(file) = self.current() else {
+            return Did::Nothing;
+        };
+        self.cursor = None;
+        let read = self.read.insert(file);
+        match read {
+            true => self.folded.insert(file),
+            false => self.read.remove(&file) && self.folded.remove(&file),
+        };
+        let next = (file + 1..self.files.len()).find(|i| read && !self.read.contains(i));
+        self.reveal(next.or(Some(file)));
+        Did::Read(file, read)
     }
 
     /// Lays the page again and leaves `file`'s heading on it.
@@ -151,12 +235,17 @@ impl DiffView {
     }
 
     fn jump(&mut self, forward: bool, wanted: impl Fn(&Placed) -> bool) {
+        let from_cursor = self.cursor.is_some();
         let found = match forward {
             true => (self.at() + 1..self.laid.len()).find(|&i| wanted(&self.laid[i])),
             false => (0..self.at()).rev().find(|&i| wanted(&self.laid[i])),
         };
         if let Some(at) = found {
+            self.cursor = None;
             self.jump_to(at);
+            if from_cursor {
+                self.point();
+            }
         }
     }
 
@@ -193,6 +282,9 @@ impl DiffView {
             return Did::Nothing;
         }
         let page = self.room.saturating_sub(2).max(1) as isize;
+        if let Some(did) = self.pick_key(key.code, page) {
+            return did;
+        }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.scroll(1),
             KeyCode::Up | KeyCode::Char('k') => self.scroll(-1),
@@ -223,6 +315,7 @@ impl DiffView {
                 }
             }
             KeyCode::Char('Z') => self.fold_all(),
+            KeyCode::Char('t') => return self.read(),
             KeyCode::Char('s') => {
                 self.set_mode(self.mode.flip());
                 return Did::Mode(self.mode);
@@ -254,11 +347,17 @@ impl DiffView {
                 self.fold(file);
                 Did::Moved
             }
+            Some(Placed { note: Some(note), .. }) => Did::Edit(*note),
+            Some(Placed { row, .. }) if row.cells.is_some() => {
+                self.cursor = None;
+                self.point_at(at);
+                Did::Moved
+            }
             _ => Did::Nothing,
         }
     }
 
-    fn lay(&mut self, width: usize, t: &Theme) {
+    pub(super) fn lay(&mut self, width: usize, t: &Theme) {
         let now = (width, *t);
         if self.laid_for.as_ref() == Some(&now) {
             return;
@@ -276,9 +375,11 @@ impl DiffView {
                 line,
                 hunk: None,
                 at: None,
+                cells: None,
             },
             file: None,
             head: false,
+            note: None,
         };
         self.laid.clear();
         for (i, line) in self.message.lines().enumerate() {
@@ -293,19 +394,21 @@ impl DiffView {
         }
         for (i, file) in self.files.iter().enumerate() {
             let folded = self.folded.contains(&i);
-            let mut head = plain(header(file, folded, false, width, t));
+            let mut head = plain(header(file, self.marked(i, false), width, t));
             head.file = Some(i);
             head.head = true;
             self.laid.push(head);
             if folded {
                 continue;
             }
-            self.laid
-                .extend(lay(file, look, width, t).into_iter().map(|row| Placed {
-                    row,
-                    file: Some(i),
-                    head: false,
-                }));
+            let rows = lay(file, look, width, t);
+            let rows = super::pick::beside(file, rows, &self.notes, width, t);
+            self.laid.extend(rows.into_iter().map(|(row, note)| Placed {
+                row,
+                file: Some(i),
+                head: false,
+                note,
+            }));
         }
         self.laid_for = Some(now);
     }
@@ -315,16 +418,17 @@ impl DiffView {
         self.lay(area.width.into(), t);
         self.to(self.top);
         let on = self.current();
+        let hunk = self.hunk_here();
+        let chosen = self.chosen_rows();
         let hit = Style::default().bg(t.accent).fg(t.on_accent);
-        for (y, placed) in (area.y..area.bottom()).zip(&self.laid[self.top..]) {
+        for ((y, placed), at) in (area.y..area.bottom())
+            .zip(&self.laid[self.top..])
+            .zip(self.top..)
+        {
             let mut line = match (placed.head, placed.file) {
-                (true, Some(i)) if on == Some(i) => header(
-                    &self.files[i],
-                    self.folded.contains(&i),
-                    true,
-                    area.width.into(),
-                    t,
-                ),
+                (true, Some(i)) if on == Some(i) => {
+                    header(&self.files[i], self.marked(i, true), area.width.into(), t)
+                }
                 _ => placed.row.line.clone(),
             };
             if !self.find.is_empty() {
@@ -333,6 +437,23 @@ impl DiffView {
                 line = Line::from(over(line.spans, &ranges, hit));
             }
             buf.set_line(area.x, y, &line, area.width);
+            if placed.row.hunk.is_some() && hunk == placed.file.zip(placed.row.hunk) {
+                let row = Rect { y, height: 1, ..area };
+                buf.set_style(row, Style::default().fg(t.on_accent).bg(t.accent));
+            }
+            if chosen.contains(&at) {
+                self.shade(Rect { y, height: 1, ..area }, buf, t);
+            }
+        }
+    }
+
+    fn marked(&self, file: usize, on: bool) -> Mark {
+        let path = &self.files[file];
+        Mark {
+            folded: self.folded.contains(&file),
+            on,
+            read: self.read.contains(&file),
+            comments: self.notes.iter().filter(|c| super::pick::is_of(path, c)).count(),
         }
     }
 }
@@ -340,7 +461,6 @@ impl DiffView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::parse;
     use crate::theme::PHOSPHOR;
 
     fn patch(files: usize) -> String {
@@ -350,7 +470,7 @@ mod tests {
     }
 
     fn view(files: usize) -> DiffView {
-        let mut view = DiffView::new("", parse(&patch(files)), Mode::Split);
+        let mut view = DiffView::new(&patch(files), Mode::Split);
         draw(&mut view);
         view
     }

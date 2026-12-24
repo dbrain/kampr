@@ -121,6 +121,22 @@ impl Field {
         }
     }
 
+    /// To the line above or below, as near the same column as it goes. Answers whether there was one.
+    pub fn vertical(&mut self, down: bool) -> bool {
+        let from = self.before().rfind('\n').map_or(0, |at| at + 1);
+        let column = self.text[from..self.cursor].chars().count();
+        let to = match down {
+            true => self.text[self.cursor..].find('\n').map(|at| self.cursor + at + 1),
+            false => from
+                .checked_sub(1)
+                .map(|end| self.text[..end].rfind('\n').map_or(0, |at| at + 1)),
+        };
+        let Some(to) = to else { return false };
+        let line = self.text[to..].split('\n').next().unwrap_or_default();
+        self.cursor = to + line.char_indices().nth(column).map_or(line.len(), |(at, _)| at);
+        true
+    }
+
     fn word_back(&self) -> usize {
         let lead = self.before().trim_end();
         lead.char_indices()
@@ -183,6 +199,22 @@ mod tests {
                 assert!(field.key(key(*code, *modifiers)), "{code:?} is an editing key");
             }
             assert_eq!(field.marked('|'), want, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_of_several_lines_is_gone_up_and_down() {
+        let mut field = Field::from("one two\nẅ\nthree");
+        for (down, moved, want) in [
+            (false, true, "one two\nẅ|\nthree"),
+            (false, true, "o|ne two\nẅ\nthree"),
+            (false, false, "o|ne two\nẅ\nthree"),
+            (true, true, "one two\nẅ|\nthree"),
+            (true, true, "one two\nẅ\nt|hree"),
+            (true, false, "one two\nẅ\nt|hree"),
+        ] {
+            assert_eq!(field.vertical(down), moved);
+            assert_eq!(field.marked('|'), want);
         }
     }
 

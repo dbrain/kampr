@@ -1,10 +1,11 @@
 //! Every request the file browser makes, each answered on one channel with the ticket it was sent for.
 
-use super::wire::{self, Found, Listing, Names, Repo, id};
+use super::wire::{self, Found, Listing, Names, id};
 use super::zip::{self, Held};
 use crate::diff;
 use futures_util::StreamExt;
 use kampr_client::Api;
+use kampr_client::git::{Between, Reading, Repo, branch_id, commit_id, diff_id};
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -26,11 +27,11 @@ pub enum Which {
 }
 
 impl Which {
-    fn form(self) -> &'static str {
+    fn between(self) -> Between {
         match self {
-            Self::All => "diff",
-            Self::Staged => "staged",
-            Self::Unstaged => "unstaged",
+            Self::All => Between::Head,
+            Self::Staged => Between::Staged,
+            Self::Unstaged => Between::Unstaged,
         }
     }
 
@@ -70,11 +71,16 @@ pub enum Ask {
         root: String,
         paths: Vec<String>,
         which: Which,
+        reading: Reading,
     },
-    Commit {
+    /// One commit, or with no sha every one the branch has since its base.
+    Made {
         root: String,
-        sha: String,
+        sha: Option<String>,
+        reading: Reading,
     },
+    /// The comments kept here for the repository at this root.
+    Review(String),
 }
 
 pub enum Got {
@@ -89,6 +95,10 @@ pub enum Got {
         total: u64,
     },
     Repo(Repo),
+    /// The repository a patch is of, asked for beside it.
+    Known(Repo),
+    /// What the last commit there says.
+    LastMessage(String),
     Patch(String),
     Names {
         query: String,
@@ -141,18 +151,62 @@ impl Loader {
         });
     }
 
+    /// Asks for the repository at `root` without going there.
+    pub fn known(&self, root: String) {
+        self.aside(|this| async move { Ok(Got::Known(this.json(&["repo", &root]).await?)) });
+    }
+
+    pub fn message_of(&self, root: String, sha: String) {
+        self.aside(|this| async move {
+            let patch = this.fetch(&commit_id(&root, &sha, Reading::default())).await?;
+            Ok(Got::LastMessage(written(diff::message(&patch))))
+        });
+    }
+
+    fn aside<F: Future<Output = Answer<Got>> + Send>(&self, ask: impl FnOnce(Self) -> F + Send + 'static) {
+        let (this, out) = (self.clone(), self.out.clone());
+        tokio::spawn(async move {
+            if let Ok(got) = ask(this).await {
+                let _ = out.send(Landed { ticket: 0, got });
+            }
+        });
+    }
+
     async fn answer(&self, ask: Ask) -> Answer<Got> {
         Ok(match ask {
             Ask::Dir(path) => Got::Dir(self.json(&["ls", &path]).await?),
             Ask::File { path, .. } => self.file(&path).await?,
             Ask::Look { path, near, line } => self.look(path, &near, line).await?,
             Ask::Repo(path) => Got::Repo(self.json(&["repo", &path]).await?),
-            Ask::Commit { root, sha } => Got::Patch(self.text(&["commit", &root, &sha]).await?),
-            Ask::Changes { root, paths, which } => {
+            Ask::Made { root, sha, reading } => Got::Patch(self.made(&root, sha.as_deref(), reading).await?),
+            Ask::Review(root) => Got::Known(self.json(&["repo", &root]).await?),
+            Ask::Changes {
+                root,
+                paths,
+                which,
+                reading,
+            } if root.is_empty() => {
+                // From a file alone, and what is staged or said of it is its repository's.
+                let near = wire::parent(&paths[0]).to_owned();
+                let repo = self.json::<Repo>(&["repo", &near]).await;
+                let root = repo.map(|repo| repo.root).unwrap_or(near);
+                Got::Instead(Ask::Changes {
+                    root,
+                    paths,
+                    which,
+                    reading,
+                })
+            }
+            Ask::Changes {
+                root,
+                paths,
+                which,
+                reading,
+            } => {
                 let root = root.as_str();
                 let one = paths.len() == 1;
                 let patches: Vec<Answer<String>> = futures_util::stream::iter(paths)
-                    .map(|path| async move { self.patch(which, root, &path).await })
+                    .map(|path| async move { self.patch(which, reading, root, &path).await })
                     .buffered(AT_ONCE)
                     .collect()
                     .await;
@@ -171,13 +225,35 @@ impl Loader {
         })
     }
 
+    async fn made(&self, root: &str, sha: Option<&str>, reading: Reading) -> Answer<String> {
+        let Some(sha) = sha else {
+            let all = self.fetch(&branch_id(root, reading)).await;
+            return all.map_err(|why| match why == MISSING {
+                true => "Nothing has been committed here since its base.".into(),
+                false => why,
+            });
+        };
+        self.fetch(&commit_id(root, sha, reading)).await
+    }
+
     /// The node resolves a path before it diffs it, so a file that is gone is told from HEAD.
-    async fn patch(&self, which: Which, root: &str, path: &str) -> Answer<String> {
-        let why = match self.text(&[which.form(), path]).await {
+    async fn patch(&self, which: Which, reading: Reading, root: &str, path: &str) -> Answer<String> {
+        let why = match self.fetch(&diff_id(which.between(), path, reading)).await {
             Ok(patch) => return Ok(patch),
             Err(why) => why,
         };
         if self.span(path, 0, 1).await.is_ok() {
+            return Err(why);
+        }
+        // Gone, and which of the two diffs has it going is what the repository says.
+        let repo = self.json::<Repo>(&["repo", root]).await.unwrap_or_default();
+        let change = repo.changes.iter().find(|change| change.abs == path);
+        let going = change.is_none_or(|change| match which {
+            Which::All => true,
+            Which::Staged => change.staged == "D",
+            Which::Unstaged => change.unstaged == "D",
+        });
+        if !going {
             return Err(why);
         }
         let was = self.text(&["show", path, "HEAD"]).await?;
@@ -280,7 +356,11 @@ impl Loader {
     }
 
     async fn text(&self, fields: &[&str]) -> Answer<String> {
-        let request = self.api.request(Method::GET, &self.path(fields));
+        self.fetch(&id(fields)).await
+    }
+
+    async fn fetch(&self, id: &str) -> Answer<String> {
+        let request = self.api.request(Method::GET, &attachment(&self.node, id));
         let response = self.api.send(request).await.map_err(|e| e.to_string())?;
         let bytes = accepted(response)
             .await?
@@ -300,7 +380,22 @@ impl Loader {
 }
 
 pub fn route(node: &str, fields: &[&str]) -> String {
-    format!("/api/attachment/{node}/_/{}", id(fields))
+    attachment(node, &id(fields))
+}
+
+fn attachment(node: &str, id: &str) -> String {
+    format!("/api/attachment/{node}/_/{id}")
+}
+
+/// A commit's own words out of `git show`, which sets them four spaces in below its heading.
+fn written(shown: &str) -> String {
+    let body = shown.split_once("\n\n").map_or("", |(_, body)| body);
+    let lines: Vec<&str> = body
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("    "))
+        .map(|line| line.strip_prefix("    ").unwrap_or(line))
+        .collect();
+    lines.join("\n").trim_end().to_owned()
 }
 
 /// The response, or why there is none worth reading.
@@ -323,4 +418,15 @@ pub async fn accepted(response: Response) -> Answer<Response> {
         (_, Some(why)) => why.to_owned(),
         _ => format!("The node answered {status}."),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commits_words_are_read_out_from_under_its_heading() {
+        let shown = "commit abc\nAuthor: A\nDate: D\n\n    Fix it\n    \n        indented\n    end\n---\n x | 1 +\n\ndiff --git a/x b/x\n";
+        assert_eq!(written(shown), "Fix it\n\n    indented\nend");
+    }
 }

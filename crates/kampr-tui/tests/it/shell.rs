@@ -18,7 +18,8 @@ use ratatui::backend::TestBackend;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -54,6 +55,18 @@ impl Conn {
         frames
     }
 
+    /// The next frame, for a scripted node that answers as it goes.
+    pub(crate) async fn next(&mut self) -> Option<Value> {
+        self.from_client.recv().await
+    }
+
+    pub(crate) fn sender(&self) -> impl Fn(Value) + Send + 'static {
+        let to_client = self.to_client.clone();
+        move |frame| {
+            let _ = to_client.send(Message::text(frame.to_string()));
+        }
+    }
+
     pub(crate) fn greet(&self, nodes: Value, panes: Value, role: &str) {
         self.send(json!({
             "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "comingclean",
@@ -70,15 +83,50 @@ pub(crate) struct Fake {
     conns: mpsc::UnboundedReceiver<Conn>,
 }
 
+/// What a scripted node answers a `GET` of this path with, or nothing for a 404.
+type Serve = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Answers a plain request, and says whether it was one.
+async fn served(stream: &mut TcpStream, serve: &Serve) -> bool {
+    let mut head = vec![0; 8192];
+    let Ok(read) = stream.peek(&mut head).await else {
+        return true;
+    };
+    let head = String::from_utf8_lossy(&head[..read]).to_lowercase();
+    if head.contains("upgrade: websocket") {
+        return false;
+    }
+    let mut asked = vec![0; read];
+    let _ = stream.read_exact(&mut asked).await;
+    let asked = String::from_utf8_lossy(&asked).into_owned();
+    let body = serve(asked.split(' ').nth(1).unwrap_or_default());
+    let status = if body.is_some() { "200 OK" } else { "404 Not Found" };
+    let body = body.unwrap_or_default();
+    let said = format!(
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(said.as_bytes()).await;
+    true
+}
+
 impl Fake {
     pub(crate) async fn start() -> Self {
+        Self::serving(|_| None).await
+    }
+
+    pub(crate) async fn serving(serve: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        let serve: Serve = Arc::new(serve);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let origin = format!("http://{}", listener.local_addr().expect("an address"));
         let (conns, incoming) = mpsc::unbounded_channel();
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let conns = conns.clone();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let (conns, serve) = (conns.clone(), serve.clone());
                 tokio::spawn(async move {
+                    if served(&mut stream, &serve).await {
+                        return;
+                    }
                     let accepted = tokio_tungstenite::accept_hdr_async(
                         stream,
                         #[allow(clippy::result_large_err)]

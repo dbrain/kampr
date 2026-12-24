@@ -37,12 +37,13 @@ impl App {
                 .map_or_else(|| node.to_owned(), |n| n.name.clone())
         };
         let opened = Files::open(
-            self.client.session(),
+            &self.client,
             node,
             &machine,
             ask,
             self.prefs.files,
             self.saves.clone().unwrap_or_else(downloads),
+            self.remembered.clone(),
             self.options.theme,
         );
         self.shut_drawer();
@@ -96,6 +97,15 @@ impl App {
                 Say::Ways(ways) => {
                     self.prefs.files = ways;
                     self.keep_prefs();
+                }
+                Say::Open(url) => self.open_link(&url, None),
+                Say::Offer(url) => self.offered = Some(super::Offered { url, node: None }),
+                Say::Review { pane, text } => {
+                    if self.reply(&pane, &text)
+                        && let Some(files) = self.files.as_mut()
+                    {
+                        files.review_sent();
+                    }
                 }
                 Say::Wipe => self.teardown(),
             }

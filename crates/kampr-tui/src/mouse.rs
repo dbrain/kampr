@@ -119,6 +119,8 @@ pub enum Click {
     /// A port on a machine, pressed on the top row.
     Port(String, u16),
     Files(u16, u16),
+    /// The same press moved to another row, still down.
+    FilesDrag(u16),
     FilesWheel(bool),
 }
 
@@ -128,6 +130,8 @@ pub enum Click {
 enum Grip {
     Divider(Divider, i32),
     Edge(i32),
+    /// The file browser, on this row.
+    Files(u16),
 }
 
 /// What a right-click was over, named as the thing rather than as the place: a pane, the tab
@@ -290,6 +294,7 @@ impl Mouse {
             return Click::Sound(knob);
         }
         if layout.files.is_some_and(|rect| inside(rect, at)) {
+            self.grip = Some(Grip::Files(at.1));
             return Click::Files(at.0, at.1);
         }
         if let Some(placed) = layout.panes.iter().find(|p| inside(p.rect, at)) {
@@ -354,6 +359,13 @@ impl Mouse {
     }
 
     fn extend(&mut self, at: (u16, u16), layout: &Layout, role: Role) -> Click {
+        if let Some(Grip::Files(row)) = self.grip {
+            if row == at.1 {
+                return Click::None;
+            }
+            self.grip = Some(Grip::Files(at.1));
+            return Click::FilesDrag(at.1);
+        }
         if let Some(grip) = self.grip {
             return held(grip, at, layout, false);
         }
@@ -708,6 +720,7 @@ fn held(grip: Grip, at: (u16, u16), layout: &Layout, done: bool) -> Click {
             width: moved(at.0, by).saturating_sub(layout.sidebar.x),
             done,
         },
+        Grip::Files(_) => Click::None,
     }
 }
 

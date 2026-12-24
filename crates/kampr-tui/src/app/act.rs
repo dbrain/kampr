@@ -425,18 +425,19 @@ impl App {
     /// The text, then the carriage return, as **two** messages — so a harness that debounces sees
     /// the words settle before the newline that submits them. `pane.send_text` writes raw bytes
     /// with no framing (#9), which is why a multi-line reply goes as a paste.
-    fn reply(&mut self, pane: &str, text: &str) {
+    /// Answers whether it went.
+    pub(super) fn reply(&mut self, pane: &str, text: &str) -> bool {
         if !self.writes() {
             self.note("this device is read-only");
-            return;
+            return false;
         }
         let Some(pieces) = self.carried(pane, text) else {
             self.composer.replace(pane, text);
-            return;
+            return false;
         };
         let whole: String = pieces.iter().map(Part::text).collect();
         if self.say_queued(pane, text, &whole) {
-            return;
+            return true;
         }
         let sent = match text.contains('\n') {
             false => self.client.input(pane, &whole),
@@ -448,9 +449,10 @@ impl App {
         if !sent || !self.enter(pane) {
             self.composer.take(pane, text);
             self.note("not delivered — the socket is down");
-            return;
+            return false;
         }
         self.note("sent");
+        true
     }
 
     /// The reply as it goes, or nothing while a picture in it is still on its way to the node.

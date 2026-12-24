@@ -1030,6 +1030,7 @@ impl App {
             Click::Unfilter(term) => self.unfilter(term),
             Click::Port(node, port) => self.open_port(kampr_client::forward::Target { node, port }),
             Click::Files(col, row) => self.with_files(|files| files.click(col, row)),
+            Click::FilesDrag(row) => self.with_files(|files| files.drag(row)),
             Click::FilesWheel(up) => self.with_files(|files| files.wheel(up)),
         }
     }

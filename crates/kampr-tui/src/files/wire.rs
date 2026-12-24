@@ -49,66 +49,28 @@ pub struct Head {
 
 impl Head {
     pub fn said(&self) -> String {
-        let mut said = match (&self.branch, &self.head) {
-            (Some(branch), _) => branch.clone(),
-            (None, Some(head)) => format!("detached at {}", head.chars().take(9).collect::<String>()),
-            (None, None) => "no commits yet".into(),
-        };
-        if self.ahead > 0 {
-            said.push_str(&format!(" ↑{}", self.ahead));
+        standing(&self.branch, &self.head, self.ahead, self.behind)
+    }
+}
+
+/// The branch, and how far it is from the one it follows.
+pub fn standing(branch: &Option<String>, head: &Option<String>, ahead: u64, behind: u64) -> String {
+    let mut said = match (branch, head) {
+        (Some(branch), _) => branch.clone(),
+        (None, Some(head)) => format!("detached at {}", head.chars().take(9).collect::<String>()),
+        (None, None) => "no commits yet".into(),
+    };
+    for (count, arrow) in [(ahead, '↑'), (behind, '↓')] {
+        if count > 0 {
+            said.push_str(&format!(" {arrow}{count}"));
         }
-        if self.behind > 0 {
-            said.push_str(&format!(" ↓{}", self.behind));
-        }
-        said
     }
+    said
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct Repo {
-    #[serde(flatten)]
-    pub head: Head,
-    pub changes: Vec<RepoChange>,
-    pub log: Vec<Commit>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct RepoChange {
-    pub path: String,
-    pub abs: String,
-    pub staged: String,
-    pub unstaged: String,
-    pub orig: Option<String>,
-}
-
-impl RepoChange {
-    pub fn untracked(&self) -> bool {
-        self.staged == "?"
-    }
-
-    pub fn is_staged(&self) -> bool {
-        marked(&self.staged)
-    }
-
-    pub fn is_unstaged(&self) -> bool {
-        marked(&self.unstaged)
-    }
-}
-
-fn marked(letter: &str) -> bool {
+/// Whether a letter of git's short status is a change.
+pub fn stands(letter: &str) -> bool {
     !matches!(letter.trim(), "" | "?" | "!")
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct Commit {
-    pub sha: String,
-    pub short: String,
-    pub subject: String,
-    pub author: String,
-    pub when: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
