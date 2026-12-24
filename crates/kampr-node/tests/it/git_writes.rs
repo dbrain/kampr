@@ -423,6 +423,12 @@ async fn a_commit_nobody_is_named_for_or_a_hook_refuses_says_which() {
         .refused("git.commit", json!({ "message": "m" }), "git_hook")
         .await;
     assert_eq!(said, "the pre-commit hook refused and said nothing");
+    // What fails inside a hook that lets the commit go on is not the hook refusing.
+    w.hook("pre-commit", "#!/bin/sh\ngit -c alias.x='!false' x\nexit 0\n");
+    w.git(&["config", "commit.gpgSign", "true"]);
+    w.git(&["config", "gpg.program", "false"]);
+    let said = w.refused("git.commit", json!({ "message": "m" }), "git").await;
+    assert!(said.contains("sign"), "{said}");
     std::fs::remove_file(w.root.join(".git/hooks/pre-commit")).expect("removed");
 
     std::fs::write(
