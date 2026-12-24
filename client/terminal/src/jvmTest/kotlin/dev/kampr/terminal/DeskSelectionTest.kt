@@ -107,10 +107,8 @@ class DeskSelectionTest {
         assertNull(session.view.selection, "a finger drag selected instead of panning")
     }
 
-    // The handles used to be 22 dp blobs over the cells they mark, and the end one hid the last
-    // glyphs of the selection. The dot is 10 dp now and its near edge is on the cell's edge, so
-    // it flanks the selection; the 22 dp box around it is the drag target and stays as big as it
-    // was.
+    // The box a finger takes hold of is outside the selection, so neither the dot nor the finger is
+    // over the glyphs being chosen.
     @Test
     fun theHandlesFlankTheSelectionRatherThanSittingOnItsGlyphs() = runComposeUiTest {
         val session = PaneSession(Phone.PANE)
@@ -125,19 +123,9 @@ class DeskSelectionTest {
         val startHandle = onNodeWithContentDescription("Selection start handle").getUnclippedBoundsInRoot()
         val endHandle = onNodeWithContentDescription("Selection end handle").getUnclippedBoundsInRoot()
 
-        val startCentre = (startHandle.left + startHandle.right) / 2
-        val endCentre = (endHandle.left + endHandle.right) / 2
-
-        assertTrue(
-            abs(startCentre.value - (startX - 5.dp).value) <= 1f,
-            "the start dot is not centred on the start cell's left edge: $startCentre vs $startX",
-        )
-        assertTrue(
-            abs(endCentre.value - (endX + 5.dp).value) <= 1f,
-            "the end dot is not centred on the end cell's right edge: $endCentre vs $endX",
-        )
-        assertTrue(abs((startHandle.right - startHandle.left).value - 22f) <= 1f, "the drag target shrank with the dot")
-        assertTrue(abs((endHandle.right - endHandle.left).value - 22f) <= 1f, "the drag target shrank with the dot")
+        assertTrue(abs((startHandle.right - startX).value) <= 1f, "the start handle is over the selection: $startHandle vs $startX")
+        assertTrue(abs((endHandle.left - endX).value) <= 1f, "the end handle is over the selection: $endHandle vs $endX")
+        for (handle in listOf(startHandle, endHandle)) assertTrue(handle.right - handle.left >= 44.dp, "too small to hold: $handle")
     }
 
     // The handle is the only way a finger extends a selection: a drag on the grid is a pan, so a

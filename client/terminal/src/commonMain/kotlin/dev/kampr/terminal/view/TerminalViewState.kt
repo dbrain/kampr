@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import dev.kampr.terminal.render.Selection
+import dev.kampr.terminal.render.Steps
 import dev.kampr.terminal.render.Target
 import kotlin.math.abs
 import kotlin.math.max
@@ -57,24 +58,33 @@ class TerminalViewState {
     var blockSelect by mutableStateOf(false)
     var mouseSelections by mutableIntStateOf(0)
 
-    // The three halves of one gesture, set together because they are read together: what was hit,
-    // where it sits on the grid so it can be washed, and where the pointer was so the affordance
-    // can be put beside it rather than a screen away. Kept private-set for that reason — a target
-    // with a stale span is a wash over the wrong path, which is worse than no wash at all.
-    var target by mutableStateOf<Target?>(null)
+    // What the selection could have been instead, while it is still what a press made it.
+    var words by mutableStateOf<Steps<Selection>?>(null)
         private set
-    var targetSpan by mutableStateOf<Selection?>(null)
+
+    fun select(steps: Steps<Selection>?) {
+        words = steps
+        selection = steps?.here
+    }
+
+    // What was hit, where it sits on the grid so it can be washed, and where the pointer was so the
+    // affordance can be put beside it rather than a screen away. Set together because they are read
+    // together: a target with a stale span is a wash over the wrong path.
+    data class Aimed(val target: Target, val span: Selection?)
+
+    var aimed by mutableStateOf<Steps<Aimed>?>(null)
         private set
+    val target: Target? get() = aimed?.here?.target
+    val targetSpan: Selection? get() = aimed?.here?.span
     var targetAt by mutableStateOf<Offset?>(null)
         private set
 
-    fun aim(target: Target?, span: Selection?, at: Offset?) {
-        this.target = target
-        targetSpan = if (target == null) null else span
-        targetAt = if (target == null) null else at
+    fun aim(steps: Steps<Aimed>?, at: Offset?) {
+        aimed = steps
+        targetAt = if (steps == null) null else at
     }
 
-    fun aimOff() = aim(null, null, null)
+    fun aimOff() = aim(null, null)
 
     // Where a right-click landed, and the whole of the grid's context menu state. Session-local
     // and never persisted: a menu is a gesture that has not finished yet.
@@ -318,6 +328,7 @@ class TerminalViewState {
     // first is the double, and the word under it is what a double-click selects.
     var lastClickUptime = 0L
     var lastClickPos: Offset? = null
+    var clicks = 0
 
     // Pan and scroll are distances across the surface, not across the viewport, so a change of
     // cell size has to carry them or the viewport lands on a different row than the one being read.
