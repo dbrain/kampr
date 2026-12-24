@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+pub mod git;
 pub mod history;
 pub mod muffit;
 pub mod ssh;
@@ -62,6 +63,8 @@ pub struct Config {
     pub ssh: Vec<ssh::SshHost>,
     #[serde(default)]
     pub forward: Forward,
+    #[serde(default)]
+    pub git: git::Git,
 }
 
 /// The `[claude]` section: the headless Claude source and its billing safeguards (docs/21).
@@ -591,6 +594,7 @@ impl Config {
             search: history::Search::default(),
             ssh: Vec::new(),
             forward: Forward::default(),
+            git: git::Git::default(),
         }
     }
 

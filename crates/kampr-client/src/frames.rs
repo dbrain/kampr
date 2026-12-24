@@ -137,6 +137,10 @@ pub struct Managed {
     pub total: Option<u64>,
     pub scanned_bytes: Option<u64>,
     pub stopped: Option<String>,
+    /// `git.commit`: the commit made.
+    pub sha: Option<String>,
+    /// `git.pr`: the pull request opened.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

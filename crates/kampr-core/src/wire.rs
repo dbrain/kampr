@@ -1347,6 +1347,14 @@ pub enum ErrorCode {
     /// A `worktree.remove` that would lose changed files. The message counts them; the same op with
     /// `force` removes the worktree.
     WorktreeDirty,
+    /// The `git.*` refusals a client acts on (docs/33); `message` is git's own words.
+    GitNothingStaged,
+    GitConflict,
+    GitIdentity,
+    GitAuth,
+    GitRejected,
+    GitHook,
+    Git,
     /// An agent's write that its grant's mode sends to the operator. The `error` names the
     /// approval; the same write sent again once it is allowed goes through (docs/28).
     ApprovalRequired,

@@ -1073,10 +1073,7 @@ impl PeerLink {
     async fn manage(&self, mut message: Value) -> Result<Value, RelayError> {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         message["rid"] = json!(id);
-        let patience = match deadline::slow(message["op"].as_str().unwrap_or_default()) {
-            true => deadline::SLOW,
-            false => MANAGE_TIMEOUT,
-        };
+        let patience = deadline::of(message["op"].as_str().unwrap_or_default()).unwrap_or(MANAGE_TIMEOUT);
         let (tx, rx) = oneshot::channel();
         self.manages.lock().unwrap().insert(id, tx);
         if let Err(e) = self.request(message) {
@@ -1927,6 +1924,8 @@ mod tests {
             ("docker.shell", deadline::SLOW),
             ("docker.adopt", deadline::SLOW),
             ("docker.release", deadline::SLOW),
+            ("git.stage", deadline::SLOW),
+            ("git.push", deadline::GIT),
         ] {
             let (requests, _rx) = mpsc::channel(1);
             let link = link(requests);

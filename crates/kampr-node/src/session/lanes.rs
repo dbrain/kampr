@@ -34,6 +34,9 @@ enum Lane {
     Layouts,
     Containers,
     Kills,
+    Git,
+    /// Git ops that wait on a network, and on the hooks a push runs.
+    Remotes,
     Rest,
 }
 
@@ -43,6 +46,8 @@ impl Lane {
             _ if op == "docker.kill" => Self::Kills,
             Some("layout") => Self::Layouts,
             Some("docker") => Self::Containers,
+            Some("git") if crate::git::is_remote(op) => Self::Remotes,
+            Some("git") => Self::Git,
             _ => Self::Rest,
         }
     }

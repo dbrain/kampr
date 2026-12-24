@@ -9,12 +9,13 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use futures_util::{Stream, StreamExt, TryStreamExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use kampr_journal::attach::{FILE, IMAGE, MAX_BYTES, TEXT, image_mime};
+use kampr_journal::attach::{Between, FILE, IMAGE, MAX_BYTES, Reading, TEXT, image_mime};
 use kampr_journal::{Fetched, FileRef, JournalError, Registry as Journals, Source};
 use kampr_mesh::{FetchError, Peers, Span};
 
-use crate::git::{self, Between, GitError};
+use crate::git::{self, GitError, Tools};
 use crate::http::refuse;
 use crate::served::{Refused, STREAM_CEILING, Served, Slice};
 use crate::zipped::{ARCHIVE, ZIP};
@@ -106,47 +107,62 @@ pub fn serve(journals: &Journals, transcript: &Path, id: &str) -> Response {
 /// distinguishable from outside, or the route is a way to map the filesystem by response code.
 /// Blocking: it opens files, reads directories and runs `git`. What it returns is not — a file
 /// and a zip are read as the body is polled, never here.
-pub fn open_path_form(source: &Source, home: &Path, span: Option<Span>) -> Result<Served, Refused> {
+pub fn open_path_form(
+    tools: &Arc<Tools>,
+    source: &Source,
+    home: &Path,
+    span: Option<Span>,
+) -> Result<Served, Refused> {
     match source {
         Source::File(file) => {
             let (path, opened, len) = file.open(home)?;
             Served::file(&path, opened, len, span)
         }
         Source::Zip(dir) => crate::zipped::serve(&dir.absolute(home)?),
-        _ => Ok(Served::whole(composed(source, home)?)),
+        _ => Ok(Served::whole(composed(tools, source, home)?)),
     }
 }
 
 /// The path forms whose answer the node writes itself and holds whole: a diff, a listing, a
 /// summary, a file out of history, a commit, a search, a name search.
-fn composed(source: &Source, home: &Path) -> Result<Fetched, JournalError> {
+fn composed(tools: &Arc<Tools>, source: &Source, home: &Path) -> Result<Fetched, JournalError> {
     let refused = || JournalError::NotFound(String::new());
     let git = |e: GitError| match e {
         GitError::TooLarge => JournalError::TooLarge(STREAM_CEILING),
         GitError::None => refused(),
     };
-    let diff = |file: &FileRef, between| -> Result<Fetched, JournalError> {
+    let diff = |file: &FileRef, between, reading| -> Result<Fetched, JournalError> {
         let path = file.resolve(home)?;
-        let diff = git::diff(&path, between).map_err(git)?;
+        let diff = git::diff(&path, between, reading).map_err(git)?;
         Ok(text(diff.into_bytes(), named(&path, ".diff")))
     };
     match source {
-        Source::Diff(file) => diff(file, Between::Head),
-        Source::Staged(file) => diff(file, Between::Staged),
-        Source::Unstaged(file) => diff(file, Between::Unstaged),
+        Source::Diff(file) => diff(file, Between::Head, Reading::default()),
+        Source::Staged(file) => diff(file, Between::Staged, Reading::default()),
+        Source::Unstaged(file) => diff(file, Between::Unstaged, Reading::default()),
+        Source::Read {
+            file,
+            between,
+            reading,
+        } => diff(file, *between, *reading),
         Source::Ls(dir) => {
             let listing = crate::fs::list(&dir.absolute(home)?, home).ok_or_else(refused)?;
             json(&listing)
         }
-        Source::Repo(path) => json(&git::summary(&directory_of(&path.absolute(home)?)?).map_err(git)?),
+        Source::Repo(path) => json(&git::summary(tools, &directory_of(&path.absolute(home)?)?).map_err(git)?),
         Source::Show { file, rev } => {
             let path = file.absolute(home)?;
             let data = git::show_at(&path, rev).map_err(git)?;
             Ok(as_found(&path, data))
         }
-        Source::Commit { repo, sha } => {
+        Source::Branch { root, reading } => {
+            let dir = directory_of(&root.absolute(home)?)?;
+            let patch = git::branch_patch(&dir, *reading).map_err(git)?;
+            Ok(text(patch.into_bytes(), named(&dir, ".patch")))
+        }
+        Source::Commit { repo, sha, reading } => {
             let dir = directory_of(&repo.absolute(home)?)?;
-            let patch = git::commit_patch(&dir, sha).map_err(git)?;
+            let patch = git::commit_patch(&dir, sha, *reading).map_err(git)?;
             Ok(text(patch.into_bytes(), Some(format!("{sha}.patch"))))
         }
         Source::Find { base, tail } => {
@@ -204,9 +220,9 @@ pub async fn serve_graphic(
     }
 }
 
-pub async fn serve_path(source: &Source, home: &Path, span: Option<Span>) -> Response {
-    let (source, home) = (source.clone(), home.to_path_buf());
-    match tokio::task::spawn_blocking(move || open_path_form(&source, &home, span)).await {
+pub async fn serve_path(tools: &Arc<Tools>, source: &Source, home: &Path, span: Option<Span>) -> Response {
+    let (tools, source, home) = (tools.clone(), source.clone(), home.to_path_buf());
+    match tokio::task::spawn_blocking(move || open_path_form(&tools, &source, &home, span)).await {
         Ok(Ok(served)) => answer(served).await,
         Ok(Err(why)) => refused(why),
         Err(_) => refuse(
@@ -533,6 +549,7 @@ pub async fn relay(peers: &Peers, pane: &str, id: &str, span: Option<Span>) -> R
             tracing::debug!(pane, error = %e, "a peer's attachment ended before its first chunk");
             return missing();
         }
+        None if transfer.header().bytes == Some(0) => Vec::new(),
         None => return missing(),
     };
     let header = transfer.header().clone();

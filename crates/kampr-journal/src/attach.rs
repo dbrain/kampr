@@ -130,6 +130,7 @@ const LS_TAG: &str = "ls";
 const REPO_TAG: &str = "repo";
 const SHOW_TAG: &str = "show";
 const COMMIT_TAG: &str = "commit";
+const BRANCH_TAG: &str = "branch";
 const FIND_TAG: &str = "find";
 const NAMES_TAG: &str = "names";
 const GRAPHIC_TAG: &str = "img";
@@ -269,6 +270,85 @@ impl FileRef {
     }
 }
 
+/// Which two states of a file a diff compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Between {
+    /// HEAD and the worktree: every uncommitted change.
+    Head,
+    /// HEAD and the index: what a commit would take.
+    Staged,
+    /// The index and the worktree: what a commit would leave behind.
+    Unstaged,
+}
+
+impl Between {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Head => DIFF_TAG,
+            Self::Staged => STAGED_TAG,
+            Self::Unstaged => UNSTAGED_TAG,
+        }
+    }
+
+    fn of(tag: &str) -> Option<Self> {
+        [Self::Head, Self::Staged, Self::Unstaged]
+            .into_iter()
+            .find(|between| between.tag() == tag)
+    }
+}
+
+/// How a diff is read: `w`, `u<lines>` or `w,u<lines>` in an id.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub ignore_whitespace: bool,
+    pub context: Option<u32>,
+}
+
+impl Reading {
+    const MOST_CONTEXT: u32 = 100_000;
+
+    fn parse(how: &str) -> Option<Self> {
+        let (ignore_whitespace, context) = match how.strip_prefix('w') {
+            Some("") => {
+                return Some(Self {
+                    ignore_whitespace: true,
+                    context: None,
+                });
+            }
+            Some(rest) => (true, rest.strip_prefix(',')?),
+            None => (false, how),
+        };
+        let lines = context.strip_prefix('u')?;
+        let plain = lines.bytes().all(|b| b.is_ascii_digit());
+        let lines = lines.parse().ok().filter(|n| plain && *n <= Self::MOST_CONTEXT)?;
+        Some(Self {
+            ignore_whitespace,
+            context: Some(lines),
+        })
+    }
+}
+
+impl Reading {
+    /// `id` with this as its last field, or as it is when nobody chose.
+    fn after(self, id: String) -> String {
+        match self == Self::default() {
+            true => id,
+            false => format!("{id}{SEP}{self}"),
+        }
+    }
+}
+
+impl std::fmt::Display for Reading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.ignore_whitespace, self.context) {
+            (true, Some(lines)) => write!(f, "w,u{lines}"),
+            (true, None) => f.write_str("w"),
+            (false, Some(lines)) => write!(f, "u{lines}"),
+            (false, None) => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Record(Locator),
@@ -280,6 +360,12 @@ pub enum Source {
     /// What is in the index and not in HEAD, and what is in the worktree and not in the index.
     Staged(FileRef),
     Unstaged(FileRef),
+    /// One of those three read some other way than `git` would by itself (docs/33).
+    Read {
+        file: FileRef,
+        between: Between,
+        reading: Reading,
+    },
     /// A directory, archived as it is read.
     Zip(FileRef),
     /// One of this node's own pastes, and nothing else — see [`PASTE_TAG`].
@@ -293,6 +379,12 @@ pub enum Source {
     Commit {
         repo: FileRef,
         sha: String,
+        reading: Reading,
+    },
+    /// Everything committed on the branch checked out in `root` since it left its base.
+    Branch {
+        root: FileRef,
+        reading: Reading,
     },
     /// The files below `base` whose path ends in `tail`, for a relative path an agent wrote against
     /// some directory other than the one it was asked from.
@@ -322,6 +414,15 @@ impl Source {
             Self::Diff(file) => file.encode_as(DIFF_TAG),
             Self::Staged(file) => file.encode_as(STAGED_TAG),
             Self::Unstaged(file) => file.encode_as(UNSTAGED_TAG),
+            Self::Read {
+                file,
+                between,
+                reading,
+            } => URL_SAFE_NO_PAD.encode(format!(
+                "{}{SEP}{}{SEP}{reading}",
+                between.tag(),
+                file.path.display()
+            )),
             Self::Zip(dir) => dir.encode_as(ZIP_TAG),
             Self::Paste(file) => file.encode_as(PASTE_TAG),
             Self::Ls(dir) => dir.encode_as(LS_TAG),
@@ -329,8 +430,13 @@ impl Source {
             Self::Show { file, rev } => {
                 URL_SAFE_NO_PAD.encode(format!("{SHOW_TAG}{SEP}{}{SEP}{rev}", file.path.display()))
             }
-            Self::Commit { repo, sha } => {
-                URL_SAFE_NO_PAD.encode(format!("{COMMIT_TAG}{SEP}{}{SEP}{sha}", repo.path.display()))
+            Self::Commit { repo, sha, reading } => {
+                let commit = format!("{COMMIT_TAG}{SEP}{}{SEP}{sha}", repo.path.display());
+                URL_SAFE_NO_PAD.encode(reading.after(commit))
+            }
+            Self::Branch { root, reading } => {
+                let branch = format!("{BRANCH_TAG}{SEP}{}", root.path.display());
+                URL_SAFE_NO_PAD.encode(reading.after(branch))
             }
             Self::Find { base, tail } => {
                 URL_SAFE_NO_PAD.encode(format!("{FIND_TAG}{SEP}{}{SEP}{tail}", base.path.display()))
@@ -351,11 +457,13 @@ impl Source {
             | Self::Diff(_)
             | Self::Staged(_)
             | Self::Unstaged(_)
+            | Self::Read { .. }
             | Self::Zip(_)
             | Self::Ls(_)
             | Self::Repo(_)
             | Self::Show { .. }
             | Self::Commit { .. }
+            | Self::Branch { .. }
             | Self::Find { .. }
             | Self::Names { .. } => true,
             Self::Record(_) | Self::Paste(_) | Self::Graphic(_) | Self::Original(_) => false,
@@ -389,6 +497,11 @@ impl Source {
             [tag, path] if *tag == REPO_TAG && !path.is_empty() => Ok(Self::Repo(FileRef::new(*path))),
             [tag, image] if *tag == GRAPHIC_TAG => Ok(Self::Graphic(image.parse().map_err(|_| refuse())?)),
             [tag, image] if *tag == ORIGINAL_TAG => Ok(Self::Original(image.parse().map_err(|_| refuse())?)),
+            [tag, path, how] if !path.is_empty() && Between::of(tag).is_some() => Ok(Self::Read {
+                file: FileRef::new(*path),
+                between: Between::of(tag).ok_or_else(refuse)?,
+                reading: Reading::parse(how).ok_or_else(refuse)?,
+            }),
             [tag, path, rev] if *tag == SHOW_TAG && !path.is_empty() && is_rev(rev) => Ok(Self::Show {
                 file: FileRef::new(*path),
                 rev: (*rev).to_string(),
@@ -396,6 +509,22 @@ impl Source {
             [tag, path, sha] if *tag == COMMIT_TAG && !path.is_empty() && is_sha(sha) => Ok(Self::Commit {
                 repo: FileRef::new(*path),
                 sha: (*sha).to_string(),
+                reading: Reading::default(),
+            }),
+            [tag, path, sha, how] if *tag == COMMIT_TAG && !path.is_empty() && is_sha(sha) => {
+                Ok(Self::Commit {
+                    repo: FileRef::new(*path),
+                    sha: (*sha).to_string(),
+                    reading: Reading::parse(how).ok_or_else(refuse)?,
+                })
+            }
+            [tag, root] if *tag == BRANCH_TAG && !root.is_empty() => Ok(Self::Branch {
+                root: FileRef::new(*root),
+                reading: Reading::default(),
+            }),
+            [tag, root, how] if *tag == BRANCH_TAG && !root.is_empty() => Ok(Self::Branch {
+                root: FileRef::new(*root),
+                reading: Reading::parse(how).ok_or_else(refuse)?,
             }),
             [tag, base, tail] if *tag == FIND_TAG && !base.is_empty() && is_tail(tail) => Ok(Self::Find {
                 base: FileRef::new(*base),
