@@ -10,6 +10,16 @@ printf '\033]7577;pid=%s:time=%s:argv=%s:mac=%s\033\\' $$ "$t" "$ARGV" "$m"
 exec sleep 600
 "#;
 
+/// What a boot does to a node's sessions. The node is still up and may be writing in there.
+fn boot_takes(root: &std::path::Path, gone: &std::path::Path) {
+    kampr_testkit::stop_keepers(root);
+    let deadline = std::time::Instant::now() + SOON;
+    while let Err(e) = std::fs::remove_dir_all(gone) {
+        assert!(std::time::Instant::now() < deadline, "{}: {e}", gone.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A node restarted after a boot that took the keeper of a session whose program registered
 /// `sh -c "echo brought-back; …"` under the label `work`, and that record as the node lists it.
 async fn left_by_a_boot() -> (Harness, Client, Value) {
@@ -40,8 +50,7 @@ async fn left_by_a_boot() -> (Harness, Client, Value) {
     drop(client);
 
     let root = h.root();
-    kampr_testkit::stop_keepers(&root);
-    std::fs::remove_dir_all(root.join(&local)).unwrap();
+    boot_takes(&root, &root.join(&local));
     h = h.restart().await;
     let mut client = h.client().await;
     let listed = client
@@ -164,8 +173,7 @@ async fn a_shell_that_registered_nothing_is_offered_after_a_boot_and_returns_und
     drop(client);
 
     let root = h.root();
-    kampr_testkit::stop_keepers(&root);
-    std::fs::remove_dir_all(&root).unwrap();
+    boot_takes(&root, &root);
     h = h.restart_with(|c| c.native.resume_shells = true).await;
     let mut client = h.client().await;
     let listed = client
@@ -226,8 +234,7 @@ async fn a_shell_is_kept_by_nobody_who_did_not_ask_and_one_kept_before_is_refuse
     drop(client);
 
     let root = h.root();
-    kampr_testkit::stop_keepers(&root);
-    std::fs::remove_dir_all(&root).unwrap();
+    boot_takes(&root, &root);
     std::fs::create_dir_all(&shells).unwrap();
     let local = id.rsplit_once("/n:").unwrap().1.to_string();
     std::fs::write(shells.join(format!("{local}.json")), "{}").unwrap();
