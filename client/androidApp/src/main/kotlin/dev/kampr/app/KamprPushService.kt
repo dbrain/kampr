@@ -1,7 +1,9 @@
 package dev.kampr.app
 
+import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.UNIFIED_PUSH_INSTANCE
 import dev.kampr.shared.push.UnifiedPushEndpoints
+import dev.kampr.shared.wire.Wire
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -26,7 +28,9 @@ class KamprPushService : PushService() {
         // that makes a payload this node's is that it decrypted under this device's own key. An
         // undecryptable one is a stranger writing on the lock screen.
         if (!message.decrypted) return
-        val note = runCatching { JSONObject(message.content.decodeToString()) }.getOrNull()
+        val text = message.content.decodeToString()
+        val note = runCatching { JSONObject(text) }.getOrNull()
+        val notice = runCatching { Wire.json.decodeFromString(Notice.serializer(), text) }.getOrNull()
         // A payload with no `kind` is from a node older than the second slot, and such a node only
         // ever sent the blocked one. Reading it as anything else would put a question in the wrong
         // shade entry.
@@ -47,8 +51,8 @@ class KamprPushService : PushService() {
         }
         // Likewise `alert`: absent means v1, and v1 was always news.
         when (note?.optBoolean("alert", true) != false) {
-            true -> postAgentNotification(applicationContext, kind, title, body, pane, approval)
-            false -> postAgentResync(applicationContext, kind, title, body, pane, approval)
+            true -> postAgentNotification(applicationContext, kind, title, body, pane, approval, notice)
+            false -> postAgentResync(applicationContext, kind, title, body, pane, approval, notice)
         }
     }
 

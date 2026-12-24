@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import dev.kampr.shared.push.ADOPTION_CHANNEL
 import dev.kampr.shared.push.ADOPTION_NOTIFICATION_ID
 import dev.kampr.shared.push.APPROVAL_CHANNEL
@@ -15,6 +16,7 @@ import dev.kampr.shared.push.BLOCKED_CHANNEL
 import dev.kampr.shared.push.BLOCKED_NOTIFICATION_ID
 import dev.kampr.shared.push.DONE_CHANNEL
 import dev.kampr.shared.push.DONE_NOTIFICATION_ID
+import dev.kampr.shared.push.Notice
 
 // The kinds the node sends, and the slots they land in. `wire` is the word in the payload
 // (`kampr_push::note::Kind`); a payload with no `kind` at all is from a node that only ever sent
@@ -45,26 +47,26 @@ enum class NoteKind(
 // A summary that says there is *less* outstanding than there was: the pane that was dealt with
 // somewhere else leaves the shade, the rest stay named, and nothing buzzes. A phone that vibrates
 // to report work being taken away is a phone that gets muted.
-fun postAgentResync(context: Context, kind: NoteKind, title: String, body: String, pane: String?, approval: String? = null) {
+fun postAgentResync(context: Context, kind: NoteKind, title: String, body: String, pane: String?, approval: String? = null, notice: Notice? = null) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     // A resync corrects a notification; it never conjures one. Somebody who swiped it away has
     // already dealt with it, and posting a quieter copy of what they dismissed is the app arguing
     // with them.
     if (manager.activeNotifications.none { it.id == kind.id }) return
-    post(context, manager, kind, title, body, pane, approval, alert = false)
+    post(context, manager, kind, title, body, pane, approval, notice, alert = false)
 }
 
 fun clearAgentNotification(context: Context, kind: NoteKind) {
     context.getSystemService(NotificationManager::class.java)?.cancel(kind.id)
 }
 
-fun postAgentNotification(context: Context, kind: NoteKind, title: String, body: String, pane: String?, approval: String? = null) {
+fun postAgentNotification(context: Context, kind: NoteKind, title: String, body: String, pane: String?, approval: String? = null, notice: Notice? = null) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     // An agent asks in bursts. The first ask sounds; the ones after it, while it is still in the
     // shade, update it quietly, so a busy agent is one alert rather than a phone that buzzes per
     // command.
     val quiet = kind == NoteKind.Approval && manager.activeNotifications.any { it.id == kind.id }
-    post(context, manager, kind, title, body, pane, approval, alert = !quiet)
+    post(context, manager, kind, title, body, pane, approval, notice, alert = !quiet)
 }
 
 private fun post(
@@ -75,6 +77,7 @@ private fun post(
     body: String,
     pane: String?,
     approval: String?,
+    notice: Notice?,
     alert: Boolean,
 ) {
     manager.createNotificationChannel(NotificationChannel(kind.channel, kind.label, kind.importance))
@@ -109,9 +112,12 @@ private fun post(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ),
         )
-    // The app answers over its own socket with its own credential (docs/08); an action only opens
-    // it with the decision in hand.
-    if (kind == NoteKind.Approval && approval != null) {
+    // A node that says how the question can be answered is answered in place (docs/16); an approval
+    // from one that does not opens the app with the decision in hand.
+    if (notice?.answer != null) {
+        for (action in answers(context, kind, notice)) builder.addAction(action)
+        builder.addExtras(Bundle().apply { putString(QUESTION, notice.answer?.id) })
+    } else if (kind == NoteKind.Approval && approval != null) {
         for ((index, decision) in listOf("allow" to "Allow", "deny" to "Deny").withIndex()) {
             val answer = opening(context).putExtra("approval", approval).putExtra("decision", decision.first)
             val pending = PendingIntent.getActivity(
@@ -128,5 +134,5 @@ private fun post(
 
 private const val ACTION_CODES = 100
 
-private fun opening(context: Context): Intent = Intent(context, MainActivity::class.java)
+internal fun opening(context: Context): Intent = Intent(context, MainActivity::class.java)
     .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

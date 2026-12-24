@@ -2,8 +2,12 @@ package dev.kampr.app
 
 import android.Manifest
 import android.app.NotificationManager
+import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.kampr.shared.push.Notice
+import dev.kampr.shared.push.NoticeAnswer
+import dev.kampr.shared.push.NoticeChoice
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -104,6 +108,18 @@ class AgentNotificationTest {
             assertEquals(1, ours(kind).size)
             manager.cancel(kind.id)
         }
+    }
+
+    @Test
+    fun aQuestionTheNodeSaysHowToAnswerCarriesItsAnswersAndAPlaceToType() {
+        val options = listOf(NoticeChoice("1", "Apple"), NoticeChoice("2", "Pear"), NoticeChoice("3", "Fig"), NoticeChoice("4", "Type something", text = true))
+        val notice = Notice(title = "claude needs you", body = "Which fruit?", pane = "n/p", answer = NoticeAnswer("q1", options))
+        postAgentNotification(context, NoteKind.Blocked, notice.title, notice.body, notice.pane, notice = notice)
+
+        val actions = shade(NoteKind.Blocked).notification.actions
+        assertEquals(listOf("Apple", "Pear", "Type something"), actions.map { it.title })
+        assertEquals(1, actions.last().remoteInputs.size)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) assertTrue(actions.all { it.isAuthenticationRequired })
     }
 
     // The defect this guards: a prompt answered at the desk used to sit on the phone until somebody
