@@ -33,6 +33,7 @@ first.** Several deliberate conventions here look like defects without it.
 | Mounting a node's files on the machine an agent runs on (ideas, parked) | [`docs/29`](./docs/29-mounts.md) |
 | Ended sessions kept on disk and searchable, list filters and focus, tags (built) | [`docs/30`](./docs/30-history-and-filters.md) |
 | Reaching a dev server on another machine's localhost from a phone through the hub (built) | [`docs/31`](./docs/31-forwarded-ports.md) |
+| What every agent did while nobody was looking, and the summary a small model writes on request (built) | [`docs/34`](./docs/34-while-away.md) |
 | Pictures a program draws in a Kampr session (kitty graphics), on every client (built) | [`docs/32`](./docs/32-terminal-images.md) |
 | Staging, committing, pushing and pull requests from a client, and sending review comments to an agent (being built) | [`docs/33`](./docs/33-git-and-review.md) |
 

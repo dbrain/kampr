@@ -2753,7 +2753,8 @@ the reply fields back. `pane.tags` is a write. A tag is lowercase letters, digit
 at most 32 long and 16 to a pane, kept by the node in `<state dir>/tags.json` for every kind of pane,
 herdr's included; tags of a pane unseen for 7 days are dropped (a herdr that is down does not count
 as its panes unseen). Archiving copies a session's tags into its record, and `pane.tags` on an
-archived id edits the record. A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
+archived id edits the record. `away.digest` is a read of the same standing, and `away.summary` a
+write: both are in [docs/34](./34-while-away.md). A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
 `history.search` where output search is on.
 
 ### Muffit sessions
