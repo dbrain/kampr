@@ -121,6 +121,8 @@ in-pane search started on the query.
 - **A scan first.** Logs are read newest session first, at most 3 hits per session. `index` is
   reserved for a trigram index if scanning gets too slow; `"off"` is the only value today.
 
+§5 widens the same box to conversations and files.
+
 ## 4. Tags
 
 A tag is a short word on a pane: lowercase letters, digits, `-`, `_` and `.`, at most 32
@@ -139,6 +141,83 @@ container on a machine tagged `work`, as well as sessions tagged `work` anywhere
 takes a work machine away whole, heading included. The terminal client filters by them the same
 way, and edits them from a host's menu or its settings.
 
+## 5. Searching everywhere
+
+The box can also look through every conversation, live and past, and the files of the repositories
+your panes are in, on every machine. **It is off until asked for**: *Names / Everywhere* under the
+field in the app, or Ctrl+F (⌘F on a Mac) in either client, widens the search being typed and that
+one only. Appearance → Search → "Always search everywhere", or `search_everywhere = true` in
+`tui.toml`, opens the box that way.
+
+What is found is listed under the names a kind at a time, with how many each kind matched:
+conversations, then files, then output. A conversation opens at the turn, with its own search
+standing on it. A file opens at the line. A machine that stopped early, or is still reading, says
+so.
+
+### Conversations
+
+`search.convos` searches what was *said*: prompts, replies, plans, a conversation's title, and the
+one-line heading of each tool call (its name and its command or path). **What tools printed, diffs
+and code dumps are left out.** On the machine this was measured on that is 25 MB of 4 GB, and the
+rest is what makes grepping transcripts both slow and useless.
+
+- **Every harness that keeps transcripts**: Claude, Codex, agy, omp and pi, through the parsers the
+  conversation view uses, so a hit names a turn that view can open. A conversation one of them
+  launched (a subagent's) is not searched on its own. Muffit's stored sessions are found only where
+  the harness it drove left a transcript in the usual place.
+- **An index, built on first use.** The first search reads every transcript on up to four threads
+  (a quarter of the cores), newest first, and answers with what it has after 0.6 s:
+  `stopped = "unread"` and how many are left. The clients ask again every 2 s until nothing is.
+  After that only a transcript that moved is read again, at most every 10 s, so a turn written just
+  now can be missing for that long.
+- **Kept in `<state dir>/search`**, one file per conversation, readable by the node's user alone,
+  and deleted when its transcript is. Memory is let go after 10 minutes without a search.
+- **Past conversations open read-only.** One no pane is on gets the pane id
+  `<node>/past:<handle>`. It can be watched, paged and searched like any pane, through a hub too,
+  and takes no input. The handle names a transcript, and one the harness does not list is refused.
+  A conversation still in a pane is named by that pane.
+
+### Files
+
+`search.files` runs `git grep` in the repositories the machine's panes are in, up to 24 of them,
+and matches file names. Untracked files are included and ignored ones are not. A line has to hold
+every word. Two worktrees of a repository holding the same line list it once. It reads paths, so it
+is refused to a read-only device as the file browser is, and an agent needs a grant for it.
+
+### Order
+
+Recent first, then how well it matches: hits are grouped by last day, week, month and older, and
+inside a group the exact phrase beats its words apart, words beat tool headings, and a prompt beats
+a reply. A summary a harness wrote of its own conversation ranks with the tool headings, because it
+says again everything that was asked. A file's name comes before its lines. No conversation or file gives more than 3 hits.
+Across machines, each one's best comes before any one's second.
+
+Matching is literal and ignores case, as in §3.
+
+### Cancelling
+
+Each search carries `ask`, an id for the box it was typed in. A node stops a search when a newer
+one of the same kind arrives with the same `ask`, and an empty `query` only stops it.
+
+### Measured
+
+A 16-core desktop with other builds on it (load 36 to 55), 382 transcripts of 4 GB, and six
+repositories; an optimised build, read only (`probe_search` in `search/mod.rs`).
+
+| | |
+|---|---|
+| First search ever: what it answers with | 0.65 s, with the 4 to 8 newest conversations read |
+| Reading all of them, once | 15 s, and 42 s at the highest load |
+| Kept on disk | 46 MB |
+| First search after 10 idle minutes, from disk | 0.25 to 0.6 s |
+| A conversation search after that | 70 to 140 ms, and 0.2 s more while a transcript is being written |
+| A file search over the six | 0.12 to 0.55 s |
+| The same with nothing in the page cache | past its 3 s limit, on the one run that began cold |
+
+A cold file search answers with the lines it reached and says it stopped early; the next one finds
+the files cached. Common words are the weak spot: `the` matches 20,000 turns, and recency is all
+that orders them.
+
 ## Configuration
 
 ```toml
@@ -156,10 +235,14 @@ max_scan_mb = 256    # per query; past it the answer says stopped = "bytes"
 timeout_ms = 1500    # per query; past it the answer says stopped = "timeout"
 max_hits = 50
 index = "off"
+conversations = true    # search.convos
+files = true            # search.files
+files_timeout_ms = 3000 # search.files; the conversations' limit is timeout_ms
 ```
 
 The client's own settings, under Appearance → Search: output search on or off, the pause before
-asking (300 ms), and the shortest query sent (3 characters).
+asking (300 ms), the shortest query sent (3 characters), and whether the box opens searching
+everywhere (off).
 
 ## Wire (additive)
 
@@ -167,14 +250,17 @@ asking (300 ms), and the shortest query sent (3 characters).
 |---|---|
 | `manage {op: "history.list", node, query?, grant?, ids?, before?, limit?}` | `managed` with `history: [entry]`, `more`. An entry is `record.json` with `id` made global and `node_id` added. `query` matches label, command, cwd and tags; `ids` fetches named entries; `before` is an `ended_unix` cursor; `limit` defaults to 100 |
 | `manage {op: "history.search", node, query, include_ended?, limit?}` | `managed` with `hits: [{pane, line, ended, title}]`, `total`, `scanned_bytes`, `stopped` (`"bytes"`, `"timeout"` or absent). `pane` is global |
+| `manage {op: "search.convos", node, query, ask?, limit?}` | `managed` with `hits: [{pane, turn?, role?, agent, cwd?, at, line, title, ended}]`, `total`, `stopped` (`"unread"`, `"timeout"`, `"replaced"` or absent) and `unread`. A title that matched is one hit, on the turn it was taken from; `turn` is absent where no turn said it; `at` is unix seconds |
+| `manage {op: "search.files", node, query, ask?, cwd?, limit?}` | `managed` with `hits: [{path, row?, at, line, title}]`, `total`, `stopped` (`"timeout"`, `"matches"`, `"repos"`, `"replaced"` or absent). `title` is the path in its repository; `row` is absent where the name is what matched; `cwd` puts one repository first |
 | `manage {op: "pane.tags", at, tags}` | `managed` ok |
 | `manage {op: "fleet.run", …, tags?}` | as before |
 | `PaneEntry.tags` | absent when empty |
 | `manage {op: "herd.tags", node, tags}` | `managed` ok; the hub's, never routed |
 | `NodeEntry.tags` | the machine's, stamped by the hub; absent when empty |
-| `NodeEntry.ops` | names `history.list` and `pane.tags` on a node that has them, and `history.search` where output search is on |
+| `NodeEntry.ops` | names `history.list` and `pane.tags` on a node that has them, and `history.search` where output search is on. A machine's own entry also names `search.convos` and `search.files` |
 
-Both history ops are reads: a read-only device and an agent's grant may send them. A hub relays
+The history ops and `search.convos` are reads: a read-only device and an agent's grant may send them.
+`search.files` is not. A hub relays
 them to the node they name, as it does `worktree.list`.
 
 ## Open questions
