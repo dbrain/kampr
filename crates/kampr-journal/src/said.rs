@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Block, CodeRole, Role, Turn};
+use crate::model::{Block, CodeRole, Role, Turn, TurnKind};
 
 /// Bytes kept of one turn, so a log pasted into a prompt is not most of an index.
 const LONGEST: usize = 64 * 1024;
@@ -17,7 +17,7 @@ pub struct Said {
     pub at: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// The turn's tool cards as a client heads them, one a line.
+    /// The turn's tool cards as a client heads them, one a line, or a summary the harness wrote.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cards: String,
 }
@@ -43,6 +43,10 @@ pub fn said(turn: &Turn) -> Option<Said> {
             Block::Diff { path, .. } => add(&mut cards, &[path.as_deref().unwrap_or_default()]),
             Block::Code { .. } | Block::Think { .. } => {}
         }
+    }
+    // Everything asked is in a summary again, so as words it would come before the asking.
+    if turn.kind == Some(TurnKind::Compact) {
+        add(&mut cards, &[&std::mem::take(&mut text)]);
     }
     (!text.is_empty() || !cards.is_empty()).then(|| Said {
         turn: turn.id.clone(),

@@ -38,6 +38,14 @@ struct Read1 {
     stopped: Option<&'static str>,
 }
 
+impl Read1 {
+    fn add(&mut self, other: Self) {
+        self.lines.extend(other.lines);
+        self.total += other.total;
+        self.stopped = self.stopped.or(other.stopped);
+    }
+}
+
 pub(super) async fn find(
     node: &Node,
     near: Option<&str>,
@@ -77,9 +85,14 @@ pub(super) fn search(places: &[PathBuf], query: &Query, limit: usize, stop: &Sto
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(repo) = repos.get(at) else { return };
-                    let mut one = Read1::default();
-                    names(repo, query, stop, &mut one);
-                    contents(repo, query, stop, &mut one);
+                    // Beside each other: a repository whose names are slow to list, because none
+                    // of it is in the page cache, still gives up the lines it got to.
+                    let one = std::thread::scope(|scope| {
+                        let named = scope.spawn(|| names(repo, query, stop));
+                        let mut one = contents(repo, query, stop);
+                        one.add(named.join().unwrap_or_default());
+                        one
+                    });
                     read.lock().unwrap().push((at, one));
                 }
             });
@@ -152,7 +165,7 @@ fn repositories(places: &[PathBuf], stop: &Stop) -> (Vec<PathBuf>, bool) {
         if stop.why().is_some() {
             break;
         }
-        if let Ok(top) = crate::git::toplevel(place)
+        if let Ok(top) = crate::git::toplevel(place, &|| stop.why().is_none())
             && !repos.contains(&top)
         {
             if repos.len() == REPOS {
@@ -164,11 +177,9 @@ fn repositories(places: &[PathBuf], stop: &Stop) -> (Vec<PathBuf>, bool) {
     (repos, false)
 }
 
-fn names(repo: &Path, query: &Query, stop: &Stop, one: &mut Read1) {
-    if stop.why().is_some() {
-        return;
-    }
-    for file in crate::git::files_below(repo).unwrap_or_default() {
+fn names(repo: &Path, query: &Query, stop: &Stop) -> Read1 {
+    let mut one = Read1::default();
+    for file in crate::git::files_below_while(repo, &|| stop.why().is_none()).unwrap_or_default() {
         let name = file.rsplit('/').next().unwrap_or(&file);
         let quality = match (query.quality(name), query.quality(&file)) {
             (Some((quality, _)), _) => 10 + quality,
@@ -186,9 +197,12 @@ fn names(repo: &Path, query: &Query, stop: &Stop, one: &mut Read1) {
             });
         }
     }
+    one.stopped = stop.why();
+    one
 }
 
-fn contents(repo: &Path, query: &Query, stop: &Stop, one: &mut Read1) {
+fn contents(repo: &Path, query: &Query, stop: &Stop) -> Read1 {
+    let mut one = Read1::default();
     let mut asked: Vec<&OsStr> = Vec::new();
     for (at, word) in query.words().enumerate() {
         if at > 0 {
@@ -207,18 +221,21 @@ fn contents(repo: &Path, query: &Query, stop: &Stop, one: &mut Read1) {
         .stderr(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .spawn();
-    let Ok(mut child) = spawned else { return };
-    let Some(out) = child.stdout.take() else { return };
+    let Ok(mut child) = spawned else { return one };
+    let Some(out) = child.stdout.take() else {
+        return one;
+    };
     let (child, done) = (Mutex::new(child), Arc::new(AtomicBool::new(false)));
     std::thread::scope(|scope| {
         scope.spawn(|| watch(&child, stop, &done));
-        lines(repo, query, BufReader::new(out), one);
+        lines(repo, query, BufReader::new(out), &mut one);
         done.store(true, Ordering::Relaxed);
     });
     let mut child = child.into_inner().unwrap();
     let _ = child.kill();
     let _ = child.wait();
     one.stopped = one.stopped.or(stop.why());
+    one
 }
 
 /// Ends a grep nobody is waiting for, which also ends the read of it.

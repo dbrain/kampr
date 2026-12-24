@@ -295,6 +295,9 @@ mod tests {
                 found.total,
                 found.stopped
             );
+            for hit in found.hits.iter().take(6) {
+                println!("    {:?} {:.50} | {:.110}", hit.role, hit.title, hit.line);
+            }
             let began = Instant::now();
             let found = files::search(&repos, &query, 50, &stop(3000));
             println!(

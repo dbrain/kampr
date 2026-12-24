@@ -18,6 +18,9 @@ const VERSION: u32 = 1;
 const AGAIN: Duration = Duration::from_secs(10);
 /// How long a search waits for what it found out of date before answering without it.
 const PATIENCE: Duration = Duration::from_millis(600);
+/// The same where every conversation has been read once: all it could miss is the last few turns of
+/// one being written, and on a busy machine there is always one.
+const MOVED: Duration = Duration::from_millis(200);
 pub(super) const IDLE: Duration = Duration::from_secs(600);
 const TITLE: usize = 120;
 
@@ -156,7 +159,8 @@ impl Index {
             .collect();
         self.staff(&mut inner, journals);
 
-        let patience = Instant::now() + PATIENCE.min(stop.left() / 2);
+        let new = found.iter().any(|(.., path)| !inner.talks.contains_key(path));
+        let patience = Instant::now() + if new { PATIENCE } else { MOVED }.min(stop.left() / 2);
         while !(inner.queue.is_empty() && inner.reading.is_empty()) && stop.why().is_none() {
             let left = patience.saturating_duration_since(Instant::now());
             if left.is_zero() {

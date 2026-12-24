@@ -71,6 +71,22 @@ fn a_turn_says_its_words_and_heads_its_tools_and_not_what_they_printed() {
     );
 }
 
+#[test]
+fn a_summary_the_harness_wrote_is_nobodys_words() {
+    let mut scratch = common::scratch_claude(
+        "summary",
+        &[
+            json!({"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","isCompactSummary":true,
+            "message":{"role":"user","content":"They asked about the relay."}}),
+        ],
+    );
+    let said: Vec<Said> = scratch.turns().iter().filter_map(said).collect();
+    assert_eq!(
+        (said[0].text.as_str(), said[0].cards.as_str()),
+        ("", "They asked about the relay.")
+    );
+}
+
 /// What reading every conversation on a machine costs, and what is left of it to search.
 /// `KAMPR_PROBE_HOME=~ cargo test --release -p kampr-journal --test it probe_said -- --ignored --nocapture`
 #[test]
