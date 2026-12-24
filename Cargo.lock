@@ -2836,6 +2836,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kampr-copy"
+version = "0.1.196"
+dependencies = [
+ "rustix",
+ "serde",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "tokio",
+ "ulid",
+]
+
+[[package]]
 name = "kampr-core"
 version = "0.1.196"
 dependencies = [
