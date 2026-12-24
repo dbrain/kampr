@@ -59,6 +59,7 @@ fn answer(request: &str) -> (u16, Value) {
             { "id": "R2", "action": "input", "expires_at": now() + 3 * hour, "created_at": 0 },
             { "id": "R3", "action": "read", "node": "01JPEER", "cwd": "~/logs", "created_at": 0 },
             { "id": "R4", "action": "write", "node": "01JNODE", "cwd": "~/site", "created_at": 0 },
+            { "id": "R5", "action": "manage", "node": "01JNODE", "cwd": "~/dev/kob", "created_at": 0 },
         ] }] }),
         r if r.starts_with("GET /api/audit?device=D-CLAUDE") => {
             let entry = |action: &str, detail: Value| json!({ "at": "2026-12-01T10:00:00Z", "action": action, "detail": detail });
@@ -709,6 +710,7 @@ async fn a_copy_and_the_rules_about_copies_name_what_they_cover() {
     hub.keys("3");
     hub.shows("Read ~/logs on devbox").await;
     hub.shows("Write ~/site on comingclean").await;
+    hub.shows("Change ~/dev/kob on comingclean").await;
     let copy = json!({ "id": "A2", "grant": "Claude on dev", "action": "write", "node": "01JNODE", "cwd": "~/site",
         "also": { "action": "read", "node": "01JPEER", "cwd": "~/logs" }, "summary": "copy it",
         "state": "pending", "at": now(), "expires_at": now() + 600 });

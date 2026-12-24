@@ -202,7 +202,7 @@ fun ruleText(rule: GrantRule, nodes: List<NodeInfo>): String {
     return when (rule.action) {
         "start" -> "Run in ${rule.cwd ?: "~"} on $node"
         "input" -> "Type into panes on $node"
-        "manage" -> "Change things on $node"
+        "manage" -> "Change ${rule.cwd ?: "things"} on $node"
         "read" -> "Read ${rule.cwd ?: "files"} on $node"
         "write" -> "Write ${rule.cwd ?: "files"} on $node"
         else -> "${rule.action} on $node"

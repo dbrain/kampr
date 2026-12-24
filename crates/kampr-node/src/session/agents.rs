@@ -412,8 +412,8 @@ async fn remember(store: &Store, device: &str, approval: &Approval, now: i64) ->
     Some(ids.join(" "))
 }
 
-/// A start is remembered for its directory on its node and a copy for its path; typing and other
-/// changes for the node, because the panes they name do not outlive the run that made them.
+/// A start is remembered for its directory on its node, a copy for its path and a git op for its
+/// repository; what names a pane, for the node, because a pane does not outlive the run that made it.
 fn rules_for(approval: &Approval, now: i64) -> Vec<Rule> {
     let rule = |action: &str, node: &str, cwd: Option<&str>| {
         let action = Action::parse(action).unwrap_or(Action::Manage);
@@ -421,7 +421,7 @@ fn rules_for(approval: &Approval, now: i64) -> Vec<Rule> {
             id: ulid::Ulid::generate().to_string(),
             action,
             node: Some(node.to_string()),
-            cwd: action.in_a_place().then(|| cwd.unwrap_or("~").to_string()),
+            cwd: cwd.or(action.in_a_place().then_some("~")).map(str::to_string),
             expires_at: None,
             created_at: now,
         }

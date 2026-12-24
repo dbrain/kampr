@@ -74,6 +74,8 @@ private val GRANT = AgentGrant(
         GrantRule("r2", "input", NODE),
         GrantRule("r3", "read", NODE, "~/logs"),
         GrantRule("r4", "write", NODE, "~/site"),
+        GrantRule("r5", "manage", NODE, "~/dev/kob"),
+        GrantRule("r6", "manage", NODE),
     ),
 )
 
@@ -196,6 +198,8 @@ class AgentsUiTest {
         assertTrue(shows("Type into panes on comingclean"))
         assertTrue(shows("Read ~/logs on comingclean"))
         assertTrue(shows("Write ~/site on comingclean"))
+        assertTrue(shows("Change ~/dev/kob on comingclean"))
+        assertTrue(shows("Change things on comingclean"))
         assertTrue(shows("fleet.run cargo test"))
         assertTrue(shows("cargo test"), "the grant's own waiting ask is not on its card")
         onNodeWithContentDescription("Look only", substring = true).performClick()

@@ -174,7 +174,7 @@ fn ruled(device: &str, rule: &GrantRule, seen: &Seen<'_>) -> Row {
     let what = match rule.action.as_str() {
         "start" => format!("Run in {} on {node}", rule.cwd.as_deref().unwrap_or("~")),
         "input" => format!("Type into panes on {node}"),
-        "manage" => format!("Change things on {node}"),
+        "manage" => format!("Change {} on {node}", rule.cwd.as_deref().unwrap_or("things")),
         "read" => format!("Read {} on {node}", rule.cwd.as_deref().unwrap_or("files")),
         "write" => format!("Write {} on {node}", rule.cwd.as_deref().unwrap_or("files")),
         other => format!("{other} on {node}"),

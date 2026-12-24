@@ -785,4 +785,21 @@ async fn an_agents_writes_wait_for_a_person_who_is_told_what_each_would_do() {
     let ack = agent.manage(commit("Good")).await;
     assert_eq!(ack["ok"], true, "{ack}");
     assert_eq!(w.git(&["log", "-1", "--format=%s"]), "Good");
+
+    // Always is for this repository, and another on the same machine still asks.
+    let ack = agent.manage(commit("Again")).await;
+    let id = ack["approval"].as_str().expect("an approval").to_string();
+    answer(&mut w.f, &id, "always").await;
+    approval(&mut agent, &id, "allowed").await;
+    for message in ["Again", "And again"] {
+        let ack = agent.manage(commit(message)).await;
+        assert_ne!(ack["code"], "approval_required", "{ack}");
+    }
+    let other = w.base().join("elsewhere");
+    std::fs::create_dir(&other).expect("a directory");
+    w.git_in(&other, &["init", "-q"]);
+    let mut elsewhere = commit("Again");
+    elsewhere["root"] = json!(other.display().to_string());
+    let ack = agent.manage(elsewhere).await;
+    assert_eq!(ack["code"], "approval_required", "{ack}");
 }
