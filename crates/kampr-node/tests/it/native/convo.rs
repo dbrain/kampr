@@ -182,25 +182,25 @@ impl Claude {
 }
 
 /// **A line written to the transcript is on the client at once**, rather than at the next of the
-/// pump's 400 ms re-reads: each lands well inside that, and with the reads in step with the
-/// writes, a tick would make every one of them wait most of it.
+/// pump's 400 ms re-reads, which with the reads in step with the writes every one of them would wait
+/// most of.
 #[tokio::test]
 async fn a_line_written_to_the_transcript_reaches_the_client_at_once() {
     let mut c = Claude::start(true).await;
-    let mut slowest = Duration::ZERO;
+    let mut quickest = Duration::MAX;
     for n in 0..4 {
         c.quiet().await;
         let text = format!("LINE {n}");
         let line = c.record(FIRST, &format!("{FIRST}-line-{n}"), &text, 0);
         let written = Instant::now();
         c.append(FIRST, &line);
-        slowest = slowest.max(c.arrives(&text, written).await);
+        quickest = quickest.min(c.arrives(&text, written).await);
     }
-    // 300 ms, not 100: a full-suite run has cost 150 ms of this (measured), and the budget must
-    // stay under the 400 ms tick it exists to rule out.
+    // The quickest, because a tick delays all four, by 250 ms (measured), and a busy machine only
+    // some of them.
     assert!(
-        slowest < Duration::from_millis(300),
-        "a line took {slowest:?} to arrive"
+        quickest < Duration::from_millis(150),
+        "the quickest line took {quickest:?} to arrive"
     );
 }
 
