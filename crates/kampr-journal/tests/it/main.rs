@@ -18,6 +18,7 @@ mod presence;
 mod probe_search;
 mod put_back;
 mod registry;
+mod said;
 mod scratch;
 mod search;
 mod sent_files;

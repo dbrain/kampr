@@ -31,6 +31,21 @@ pub enum Pick {
         query: String,
         ended: Option<String>,
     },
+    /// A turn of a conversation (docs/30 §5): `hit` is absent where its title is what matched, and
+    /// `ended` is the title of one no pane is on.
+    Said {
+        pane: String,
+        query: String,
+        hit: Option<kampr_core::wire::ConvoMatch>,
+        ended: Option<String>,
+    },
+    File {
+        node: String,
+        path: String,
+        line: Option<u32>,
+    },
+    /// Searches conversations and files too, or stops.
+    Everywhere,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +55,37 @@ pub enum Mark {
     Command,
     Filter,
     Output,
+    Said,
+    File,
+}
+
+impl Mark {
+    /// Whether a node chose it, rather than the letters of its name.
+    fn found(self) -> bool {
+        matches!(self, Self::Output | Self::Said | Self::File)
+    }
+}
+
+/// The parts of a note on as few rows as hold them, so none of it is past the edge. Three at most:
+/// a herd of machines all out of time must not push out what the others found.
+fn packed(note: &str, room: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for part in note.split(" · ") {
+        match rows.last_mut() {
+            Some(row) if row.chars().count() + 3 + part.chars().count() <= room => {
+                row.push_str(" · ");
+                row.push_str(part);
+            }
+            _ => rows.push(part.to_string()),
+        }
+    }
+    rows.truncate(3);
+    rows
+}
+
+/// The key that searches everywhere, or stops.
+pub fn everywhere(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('f') && key.modifiers == KeyModifiers::CONTROL
 }
 
 #[derive(Debug, Clone)]
@@ -177,12 +223,14 @@ impl Switcher {
         area: Rect,
         items: &[Item],
         note: Option<&str>,
+        everywhere: bool,
         t: &crate::theme::Theme,
     ) -> Option<(Rect, Vec<(Rect, Pick)>)> {
         let query = self.query.as_ref()?;
         let found = matches(query.text(), items);
         let width = area.width.saturating_sub(4).min(72);
-        let chrome = 3 + u16::from(note.is_some());
+        let notes = note.map_or_else(Vec::new, |note| packed(note, width.saturating_sub(6) as usize));
+        let chrome = 3 + notes.len() as u16;
         let drawn = width >= 20 && area.height > chrome;
         self.room
             .set(if drawn { (area.height - chrome) as usize } else { 0 });
@@ -259,6 +307,8 @@ impl Switcher {
                         Mark::Command => Span::styled(" › ", Style::default().fg(t.accent).bg(ground)),
                         Mark::Filter => Span::styled(" ◇ ", Style::default().fg(t.accent).bg(ground)),
                         Mark::Output => Span::styled(" ⌕ ", Style::default().fg(t.mute).bg(ground)),
+                        Mark::Said => Span::styled(" ❝ ", Style::default().fg(t.accent).bg(ground)),
+                        Mark::File => Span::styled(" ≡ ", Style::default().fg(t.dim).bg(ground)),
                         Mark::Container { running } => Span::styled(
                             " ▣ ",
                             Style::default()
@@ -273,11 +323,27 @@ impl Switcher {
                 .style(Style::default().bg(ground)),
             );
         }
-        if let Some(note) = note {
+        for note in notes {
             lines.push(Line::from(Span::styled(
                 format!("   {note}"),
                 Style::default().fg(t.mute).bg(t.surface),
             )));
+        }
+        let toggle = match everywhere {
+            true => "● ctrl+f everywhere",
+            false => "○ ctrl+f everywhere",
+        };
+        if !self.commanding() {
+            let across = toggle.chars().count() as u16;
+            rows.push((
+                Rect {
+                    x: popup.x + 2,
+                    y: popup.y + popup.height - 1,
+                    width: across.min(width - 3),
+                    height: 1,
+                },
+                Pick::Everywhere,
+            ));
         }
         Clear.render(popup, buf);
         Paragraph::new(lines)
@@ -292,13 +358,19 @@ impl Switcher {
                         },
                         Style::default().fg(t.accent_hi).add_modifier(Modifier::BOLD),
                     ))
-                    .title_bottom(Span::styled(
-                        match self.commanding() {
-                            true => " ↑↓ pick · ↵ run · 1-9 · esc ",
-                            false => " ↑↓ pick · ↵ go · 1-9 · > commands · esc ",
-                        },
-                        Style::default().fg(t.mute),
-                    )),
+                    .title_bottom(match self.commanding() {
+                        true => Line::styled(" ↑↓ pick · ↵ run · 1-9 · esc ", Style::default().fg(t.mute)),
+                        false => Line::from(vec![
+                            Span::styled(
+                                format!(" {toggle}"),
+                                Style::default().fg(if everywhere { t.accent_hi } else { t.mute }),
+                            ),
+                            Span::styled(
+                                " · ↑↓ pick · ↵ go · 1-9 · > commands · esc ",
+                                Style::default().fg(t.mute),
+                            ),
+                        ]),
+                    }),
             )
             .style(Style::default().bg(t.surface))
             .render(popup, buf);
@@ -313,22 +385,28 @@ pub fn matches<'a>(query: &str, items: &'a [Item]) -> Vec<&'a Item> {
     if crate::filter::parse(query).is_some() {
         return items.iter().collect();
     }
+    // Beside what a search found, a name has to hold the words rather than their letters somewhere,
+    // or the names that do not are what fills the box.
+    let words: Vec<String> = match items.iter().any(|i| matches!(i.mark, Mark::Said | Mark::File)) {
+        true => query.split_whitespace().map(str::to_lowercase).collect(),
+        false => Vec::new(),
+    };
     let mut scored: Vec<(i32, usize, &Item)> = items
         .iter()
         .enumerate()
-        .filter(|(_, item)| item.mark != Mark::Output)
+        .filter(|(_, item)| !item.mark.found())
         .filter_map(|(i, item)| {
             let hay = format!("{} {}", item.name, item.place);
+            let lower = hay.to_lowercase();
+            if !words.iter().all(|word| lower.contains(word)) {
+                return None;
+            }
             score(query, &hay).map(|s| (s, i, item))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let output = items.iter().filter(|item| item.mark == Mark::Output);
-    scored
-        .into_iter()
-        .map(|(_, _, item)| item)
-        .chain(output)
-        .collect()
+    let found = items.iter().filter(|item| item.mark.found());
+    scored.into_iter().map(|(_, _, item)| item).chain(found).collect()
 }
 
 /// Every query character in order, case-insensitively, scored up for runs and for landing on the

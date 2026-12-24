@@ -371,8 +371,21 @@
     "op": "history.search",
     "node": "01JNODE",
     "query": "error: linking",
-    "include_ended": true,
-    "limit": 20
+    "ask": "box"
+  },
+  "search.convos": {
+    "t": "manage",
+    "op": "search.convos",
+    "node": "01JNODE",
+    "query": "relay",
+    "ask": "box"
+  },
+  "search.files": {
+    "t": "manage",
+    "op": "search.files",
+    "node": "01JNODE",
+    "query": "relay",
+    "ask": "box"
   },
   "pane.tags": {
     "t": "manage",

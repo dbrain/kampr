@@ -74,6 +74,10 @@ impl App {
                 self.switcher.close();
                 return;
             }
+            if crate::switcher::everywhere(key) && !self.switcher.commanding() {
+                self.toggle_everywhere();
+                return;
+            }
             let items = self.switch_items();
             if let crate::switcher::Went::To(to) = self.switcher.key(key, &items) {
                 self.go_to(to);
@@ -112,7 +116,7 @@ impl App {
             }
         }
         if self.router.mode() == Mode::Pane && self.router.keys.is(self.router.keys.goto, key) {
-            self.switcher.open();
+            self.open_goto();
             return;
         }
         if self.router.mode() == Mode::Pane && self.files.is_some() && !self.router.prefixes(key) {
@@ -427,6 +431,9 @@ impl App {
     /// with no framing (#9), which is why a multi-line reply goes as a paste.
     /// Answers whether it went.
     pub(super) fn reply(&mut self, pane: &str, text: &str) -> bool {
+        if self.read_only(pane) {
+            return false;
+        }
         if !self.writes() {
             self.note("this device is read-only");
             return false;
@@ -487,6 +494,9 @@ impl App {
             return;
         }
         let Some(pane) = self.focus.clone() else { return };
+        if self.read_only(&pane) {
+            return;
+        }
         if !self.writes() {
             self.note("this device is read-only");
             return;
@@ -560,6 +570,9 @@ impl App {
     /// Typed into a terminal as they come; held in a reply box until the reply goes.
     fn send_pictures(&mut self, pictures: Vec<(Vec<u8>, String)>) {
         let Some(pane) = self.focus.clone() else { return };
+        if self.read_only(&pane) {
+            return;
+        }
         if !self.writes() {
             self.note("this device is read-only");
             return;
@@ -870,9 +883,9 @@ impl App {
                     continue;
                 }
                 Asker::Release => continue,
-                Asker::Search { generation, node } => {
-                    self.outputs
-                        .answered(generation, &node, ack.hits.unwrap_or_default(), ack.stopped);
+                Asker::Search { generation, place } => {
+                    self.searches
+                        .answered(generation, place, ack, std::time::Instant::now());
                     continue;
                 }
                 Asker::Away { since, machine } => {
@@ -982,7 +995,7 @@ impl App {
             }
             OpenWorkspace => self.open_pick(),
             ToggleOrder => self.flip_order(),
-            Switcher => self.switcher.open(),
+            Switcher => self.open_goto(),
             Commands => self.switcher.open_commands(),
             PairDevice => self.open_pair_device(),
             Settings => self.open_admin(crate::admin::Section::Node),

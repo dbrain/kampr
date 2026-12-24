@@ -72,6 +72,7 @@ pub struct Node {
     /// permit before it starts serving, or a handful of peers would close the door behind them.
     pub handshakes: Arc<Semaphore>,
     pub stream_tickets: crate::stream_tickets::StreamTickets,
+    pub(crate) searches: crate::search::Searches,
     pub forwards: crate::forward::Forwards,
     /// Held by every session for as long as it is served: the port scan runs only while one is.
     pub listening: crate::listening::Demand,
@@ -187,6 +188,7 @@ impl Node {
             approvals,
             toaster: crate::toast::Toaster::default(),
             stream_tickets: crate::stream_tickets::StreamTickets::default(),
+            searches: crate::search::Searches::new(state_dir),
             children: crate::adopt::Children::default(),
             ssh: crate::ssh::Machines::default(),
             journals,
@@ -981,7 +983,8 @@ async fn build_model(
             tags: Vec::new(),
             ops: crate::manage::offered(
                 session.native.is_some(),
-                sessions.config().search.output,
+                session.node_id == sessions.primary().node_id,
+                &sessions.config().search,
                 session.claude.as_ref().is_some_and(|c| c.found()),
                 &sessions.git().ops(),
             ),

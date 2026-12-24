@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.files.LocalHeldBytes
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.Landing
 import dev.kampr.shared.model.PLACED_ANSWER_WAIT_MS
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.PendingFile
@@ -106,6 +107,7 @@ import dev.kampr.shared.wire.canAttach
 import dev.kampr.shared.wire.canQueue
 import dev.kampr.shared.wire.canSendNow
 import dev.kampr.shared.wire.canUnqueue
+import dev.kampr.shared.wire.isPast
 import dev.kampr.shared.wire.talks
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -273,7 +275,17 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // Matched on the query as well as the pane, so what is on screen is never a count from a
     // search the reader has since typed past.
     val whole = pane.convoFound?.takeIf { it.pane == pane.id && it.query == query && query.length >= 2 }
-    val results = remember(whole, rows, query) { resultsOf(whole, rows, query) }
+    // Opened on a turn found from outside this conversation: its search, standing on that turn.
+    var landed by remember { mutableStateOf<Landing?>(null) }
+    LaunchedEffect(pane.landing) {
+        val landing = pane.landing ?: return@LaunchedEffect
+        pane.landing = null
+        landed = landing
+        search.open = true
+        query = landing.query
+        standingOn = landing.turn
+    }
+    val results = remember(whole, rows, query, landed) { resultsOf(whole, rows, query).landing(landed, query) }
     // **The search starts on the match nearest the end the reader is standing at, which is the
     // newest.** A transcript is read from its end, so the first thing a search should show is the
     // last time the word was said — starting at the oldest match means a walk backwards through
@@ -657,331 +669,340 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                     return@CompositionLocalProvider
                 }
 
-                ConversationColumn(Modifier.fillMaxSize().background(tokens.color.bg), bar = {
-                    // The trouble is under the header and over everything else on the pane: it is
-                    // what is happening to the pane right now, and the search bar is what the reader
-                    // happened to be doing.
-                    TroubleBanner(
-                        pane,
-                        paneClock,
-                        onOpenSession = { sessionOpen = true },
-                        onTerminal = { io.show(PaneView.Terminal) },
-                    )
-                    if (search.open) {
-                        SearchBar(
-                            query = query,
-                            hits = results.size,
-                            // Every matching turn the node found, which is not what it listed: the list is
-                            // capped so one keystroke cannot become a frame of hundreds. Absent where this
-                            // client did the searching, because then there is no wider number to know.
-                            total = whole?.total,
-                            // The one frame between a result set arriving and the effect above standing on
-                            // its newest match has nothing to be on, and a bar that reads "0/2" for it is
-                            // a worse lie than one that reads "1/2".
-                            focus = focus.coerceAtLeast(0),
-                            older = whole == null && pageable,
-                            reaching = reaching,
-                            listing = listing,
-                            onQuery = {
-                                query = it
-                                standingOn = null
-                            },
-                            onClose = { search.open = false },
-                            onStep = { step ->
-                                if (results.isNotEmpty()) {
-                                    val from = if (focus >= 0) focus else results.lastIndex
-                                    standingOn = results[(from + step + results.size) % results.size].turn
-                                }
-                            },
-                            onListing = { listing = it },
+                ConversationColumn(
+                    Modifier.fillMaxSize().background(tokens.color.bg),
+                    bar = {
+                        // The trouble is under the header and over everything else on the pane: it is
+                        // what is happening to the pane right now, and the search bar is what the reader
+                        // happened to be doing.
+                        TroubleBanner(
+                            pane,
+                            paneClock,
+                            onOpenSession = { sessionOpen = true },
+                            onTerminal = { io.show(PaneView.Terminal) },
                         )
-                    }
+                        if (search.open) {
+                            SearchBar(
+                                query = query,
+                                hits = results.size,
+                                // Every matching turn the node found, which is not what it listed: the list is
+                                // capped so one keystroke cannot become a frame of hundreds. Absent where this
+                                // client did the searching, because then there is no wider number to know.
+                                total = whole?.total,
+                                // The one frame between a result set arriving and the effect above standing on
+                                // its newest match has nothing to be on, and a bar that reads "0/2" for it is
+                                // a worse lie than one that reads "1/2".
+                                focus = focus.coerceAtLeast(0),
+                                older = whole == null && pageable,
+                                reaching = reaching,
+                                listing = listing,
+                                onQuery = {
+                                    query = it
+                                    standingOn = null
+                                },
+                                onClose = { search.open = false },
+                                onStep = { step ->
+                                    if (results.isNotEmpty()) {
+                                        val from = if (focus >= 0) focus else results.lastIndex
+                                        standingOn = results[(from + step + results.size) % results.size].turn
+                                    }
+                                },
+                                onListing = { listing = it },
+                            )
+                        }
 
-                    // Everything the transcript shows, under one selection: the turns, the prompt the agent
-                    // is waiting on, and the line that stands in for both when there is nothing yet. A lazy
-                    // list only holds the items it has composed, so a drag reaches as far as the reader has
-                    // scrolled and no further — the alternative is laying an unbounded transcript out at once.
-                }, transcript = {
-                    // The matches instead of the transcript, while the reader asked for that. Outside the
-                    // selection container and outside the list below it: it is a list of controls, and a
-                    // drag across it is a scroll rather than a copy.
-                    if (listing && results.isNotEmpty()) {
-                        SearchResults(
-                            results = results,
-                            focus = focus,
-                            query = query,
-                            agent = info?.agent,
-                            now = now,
-                            whole = whole != null,
-                            found = whole?.total,
-                            onPick = { at ->
-                                standingOn = results[at].turn
-                                listing = false
-                            },
-                        )
-                        return@ConversationColumn
-                    }
-                    SelectionContainer(Modifier.fillMaxSize()) {
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val questionMax = maxHeight * OVERLAY_SHARE
-                            if (turns.isEmpty() && sending.isEmpty() && plan == null) {
-                                KText(
-                                    if (info?.hasConversation == false) {
-                                        "no messages yet \u2014 send one to get started"
-                                    } else {
-                                        "waiting for the transcript"
-                                    },
-                                    tokens.type.caption,
-                                    tokens.color.mute,
-                                    Modifier.align(Alignment.Center),
-                                )
-                            }
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(
-                                        bottom = with(density) { foot.toDp() },
+                        // Everything the transcript shows, under one selection: the turns, the prompt the agent
+                        // is waiting on, and the line that stands in for both when there is nothing yet. A lazy
+                        // list only holds the items it has composed, so a drag reaches as far as the reader has
+                        // scrolled and no further — the alternative is laying an unbounded transcript out at once.
+                    },
+                    transcript = {
+                        // The matches instead of the transcript, while the reader asked for that. Outside the
+                        // selection container and outside the list below it: it is a list of controls, and a
+                        // drag across it is a scroll rather than a copy.
+                        if (listing && results.isNotEmpty()) {
+                            SearchResults(
+                                results = results,
+                                focus = focus,
+                                query = query,
+                                agent = info?.agent,
+                                now = now,
+                                whole = whole != null,
+                                found = whole?.total,
+                                onPick = { at ->
+                                    standingOn = results[at].turn
+                                    listing = false
+                                },
+                            )
+                            return@ConversationColumn
+                        }
+                        SelectionContainer(Modifier.fillMaxSize()) {
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                val questionMax = maxHeight * OVERLAY_SHARE
+                                if (turns.isEmpty() && sending.isEmpty() && plan == null) {
+                                    KText(
+                                        if (info?.hasConversation == false) {
+                                            "no messages yet \u2014 send one to get started"
+                                        } else {
+                                            "waiting for the transcript"
+                                        },
+                                        tokens.type.caption,
+                                        tokens.color.mute,
+                                        Modifier.align(Alignment.Center),
                                     )
-                                    .onSizeChanged { viewport = it.height },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 16.dp + sides.left,
-                                    end = 16.dp + sides.right,
-                                    top = 12.dp,
-                                    bottom = 16.dp,
-                                ),
-                                // None. A block is one box drawn a piece at a time, and a gap between the
-                                // pieces is a gap in the box — the foot of each block pays the space that
-                                // separates it from the next one, outside its own paint.
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                if (pageable) {
-                                    item(key = "older") {
-                                        DisableSelection {
-                                            Row(
-                                                Modifier.fillMaxWidth().announce("Loading earlier turns").padding(bottom = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                IconGlyph(ConversationIcons.history, 12.dp, tokens.color.mute)
-                                                KText("loading earlier turns", tokens.type.meta, tokens.color.mute)
+                                }
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            bottom = with(density) { foot.toDp() },
+                                        )
+                                        .onSizeChanged { viewport = it.height },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                        start = 16.dp + sides.left,
+                                        end = 16.dp + sides.right,
+                                        top = 12.dp,
+                                        bottom = 16.dp,
+                                    ),
+                                    // None. A block is one box drawn a piece at a time, and a gap between the
+                                    // pieces is a gap in the box — the foot of each block pays the space that
+                                    // separates it from the next one, outside its own paint.
+                                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                                ) {
+                                    if (pageable) {
+                                        item(key = "older") {
+                                            DisableSelection {
+                                                Row(
+                                                    Modifier.fillMaxWidth().announce("Loading earlier turns").padding(bottom = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    IconGlyph(ConversationIcons.history, 12.dp, tokens.color.mute)
+                                                    KText("loading earlier turns", tokens.type.meta, tokens.color.mute)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    itemsIndexed(shown, key = { _, row -> row.key }) { at, _ ->
+                                        TranscriptRowView(
+                                            shown, at, stamps.getOrNull(at), query, expanded, toggle,
+                                            attachments = attachments, now = now, agent = info?.agent, clock = clock,
+                                            onRecall = { recall(pane, io, clock()) }.takeIf { recallable(pane, info?.agent, mirroring) },
+                                        )
+                                    }
+                                    plan?.let { standing ->
+                                        item(key = "standing-plan") {
+                                            PlanCard(standing, PlanStanding.Waiting, open = true, onToggle = null, query = query, Modifier.padding(bottom = 8.dp))
+                                        }
+                                    }
+                                    items(sending, key = { "sending:${it.id}" }) { send ->
+                                        SendingCard(
+                                            send,
+                                            info?.agent,
+                                            now,
+                                            attachments,
+                                            onResend = {
+                                                val left = pane.put(send.text, send.id, info.paints, io::send)
+                                                pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
+                                            },
+                                            onDismiss = { pane.sends.dismiss(send.id) },
+                                            // The words go back to the box to be edited when the source
+                                            // says it has let them go (`convo.input`), and not before: they
+                                            // would be in the box and read as well.
+                                            onUnqueue = { withdraw(pane, io, send) }.takeIf { withdrawable(pane, io, send) },
+                                        )
+                                    }
+                                    catchingUp?.let { said ->
+                                        item(key = "read-up-to") {
+                                            DisableSelection { CatchingUpLine(said) }
+                                        }
+                                    }
+                                    // In the list, at its foot, rather than over it: it must never cover the
+                                    // question card or the reply box, and on a phone there is no band to spare.
+                                    hooksOffer?.let { offer ->
+                                        item(key = "claude-hooks") {
+                                            DisableSelection {
+                                                HooksOffer(
+                                                    offer,
+                                                    asking = pane.hooks.asking,
+                                                    refusal = pane.hooks.refusal,
+                                                    onInstall = { mode -> pane.hooks.ask(ManageOp.ClaudeHooksInstall(pane.id, mode), io::send) },
+                                                    onNotNow = { notNow = true },
+                                                    onDecline = { pane.hooks.ask(ManageOp.ClaudeHooksDecline(pane.id), io::send) },
+                                                )
                                             }
                                         }
                                     }
                                 }
-                                itemsIndexed(shown, key = { _, row -> row.key }) { at, _ ->
-                                    TranscriptRowView(
-                                        shown, at, stamps.getOrNull(at), query, expanded, toggle,
-                                        attachments = attachments, now = now, agent = info?.agent, clock = clock,
-                                        onRecall = { recall(pane, io, clock()) }.takeIf { recallable(pane, info?.agent, mirroring) },
-                                    )
-                                }
-                                plan?.let { standing ->
-                                    item(key = "standing-plan") {
-                                        PlanCard(standing, PlanStanding.Waiting, open = true, onToggle = null, query = query, Modifier.padding(bottom = 8.dp))
-                                    }
-                                }
-                                items(sending, key = { "sending:${it.id}" }) { send ->
-                                    SendingCard(
-                                        send,
+                                // The header of whatever the reader is standing in the middle of, pinned where
+                                // that turn's own header used to be, so putting a long message away never means
+                                // scrolling back up to find the chevron that does it.
+                                pinned?.let { at ->
+                                    PinnedBlockBar(
+                                        at,
                                         info?.agent,
                                         now,
-                                        attachments,
-                                        onResend = {
-                                            val left = pane.put(send.text, send.id, info.paints, io::send)
-                                            pane.sends.resent(send.id, pane.turns, pane.facets.queued, left, clock())
+                                        onCollapse = collapseKey(at.head)?.let { key ->
+                                            {
+                                                toggle(key)
+                                                scope.launch { listState.scrollToItem(at.index + leading) }
+                                            }
                                         },
-                                        onDismiss = { pane.sends.dismiss(send.id) },
-                                        // The words go back to the box to be edited when the source
-                                        // says it has let them go (`convo.input`), and not before: they
-                                        // would be in the box and read as well.
-                                        onUnqueue = { withdraw(pane, io, send) }.takeIf { withdrawable(pane, io, send) },
+                                        modifier = Modifier.align(Alignment.TopStart),
                                     )
                                 }
-                                catchingUp?.let { said ->
-                                    item(key = "read-up-to") {
-                                        DisableSelection { CatchingUpLine(said) }
+                                // Measured, and the list handed that much of its own box: an overlay that takes
+                                // nothing back sits on the transcript rather than above it.
+                                Column(Modifier.align(Alignment.BottomStart)) {
+                                    question?.let {
+                                        PendingStrip(
+                                            it,
+                                            answering = answering(LocalConnectionStatus.current, pane.undelivered),
+                                            onAnswer = { key ->
+                                                val reply = permissionReply(key).takeIf { _ -> it.kind == null || it.kind == "permission" }
+                                                io.send(ClientMsg.Answer(pane.id, key, it.id, reply = reply))
+                                            },
+                                            onSubmit = { io.send(ClientMsg.AnswerSubmit(pane.id, it.id)) },
+                                            byKeys = info.paints,
+                                            onWords = { key, words -> io.send(ClientMsg.Answer(pane.id, key, it.id, words)) },
+                                            onForm = { values -> io.send(ClientMsg.Answer(pane.id, "1", it.id, reply = Reply.Form(values))) },
+                                            agent = info?.agent,
+                                            maxHeight = questionMax,
+                                            modifier = Modifier.onSizeChanged { size -> strip = size.height }.absolutePadding(left = sides.left, right = sides.right),
+                                        )
                                     }
                                 }
-                                // In the list, at its foot, rather than over it: it must never cover the
-                                // question card or the reply box, and on a phone there is no band to spare.
-                                hooksOffer?.let { offer ->
-                                    item(key = "claude-hooks") {
-                                        DisableSelection {
-                                            HooksOffer(
-                                                offer,
-                                                asking = pane.hooks.asking,
-                                                refusal = pane.hooks.refusal,
-                                                onInstall = { mode -> pane.hooks.ask(ManageOp.ClaudeHooksInstall(pane.id, mode), io::send) },
-                                                onNotNow = { notNow = true },
-                                                onDecline = { pane.hooks.ask(ManageOp.ClaudeHooksDecline(pane.id), io::send) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            // The header of whatever the reader is standing in the middle of, pinned where
-                            // that turn's own header used to be, so putting a long message away never means
-                            // scrolling back up to find the chevron that does it.
-                            pinned?.let { at ->
-                                PinnedBlockBar(
-                                    at,
-                                    info?.agent,
-                                    now,
-                                    onCollapse = collapseKey(at.head)?.let { key ->
+                                if (!following && rows.isNotEmpty()) {
+                                    ToEnd(
                                         {
-                                            toggle(key)
-                                            scope.launch { listState.scrollToItem(at.index + leading) }
-                                        }
-                                    },
-                                    modifier = Modifier.align(Alignment.TopStart),
-                                )
-                            }
-                            // Measured, and the list handed that much of its own box: an overlay that takes
-                            // nothing back sits on the transcript rather than above it.
-                            Column(Modifier.align(Alignment.BottomStart)) {
-                                question?.let {
-                                    PendingStrip(
-                                        it,
-                                        answering = answering(LocalConnectionStatus.current, pane.undelivered),
-                                        onAnswer = { key ->
-                                            val reply = permissionReply(key).takeIf { _ -> it.kind == null || it.kind == "permission" }
-                                            io.send(ClientMsg.Answer(pane.id, key, it.id, reply = reply))
+                                            scope.launch {
+                                                listState.scrollToItem(rows.lastIndex + leading + (if (plan == null) 0 else 1 + trailing), END_OF_THE_ITEM)
+                                                jumped = true
+                                            }
                                         },
-                                        onSubmit = { io.send(ClientMsg.AnswerSubmit(pane.id, it.id)) },
-                                        byKeys = info.paints,
-                                        onWords = { key, words -> io.send(ClientMsg.Answer(pane.id, key, it.id, words)) },
-                                        onForm = { values -> io.send(ClientMsg.Answer(pane.id, "1", it.id, reply = Reply.Form(values))) },
-                                        agent = info?.agent,
-                                        maxHeight = questionMax,
-                                        modifier = Modifier.onSizeChanged { size -> strip = size.height }.absolutePadding(left = sides.left, right = sides.right),
+                                        Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = with(density) { foot.toDp() } + 12.dp),
                                     )
                                 }
-                            }
-                            if (!following && rows.isNotEmpty()) {
-                                ToEnd(
-                                    {
-                                        scope.launch {
-                                            listState.scrollToItem(rows.lastIndex + leading + (if (plan == null) 0 else 1 + trailing), END_OF_THE_ITEM)
-                                            jumped = true
-                                        }
-                                    },
-                                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = with(density) { foot.toDp() } + 12.dp),
-                                )
                             }
                         }
-                    }
-                }, composer = {
-                    val answer = answering(LocalConnectionStatus.current, pane.undelivered)
-                    val type = { keys: List<String> -> keys.forEach { io.send(ClientMsg.InputText(pane.id, it)) } }
-                    // What the operator is completing, where the source completes: a line that starts on
-                    // a `/` it declared `slash` for, and a word after a `@` it declared `mention` for.
-                    val token = suggestQuery(pane.draft, pane.abilities)
-                    val suggestions = pane.suggested
-                        .takeIf { token != null && pane.suggestedKind == token.first && pane.suggestedQuery == token.second }
-                        .orEmpty()
-                    val composerTools = toolsOf(pane)
-                    val stoppable = canStop(pane) && !io.readOnly
-                    val stop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }
-                    CommandHook("agent.stop", stoppable && answer.enabled, stop)
-                    Column(Modifier.fillMaxWidth()) {
-                        ReviewStrip(
-                            pane.id,
-                            info?.cwd,
-                            quiet = pane.runState != "running" && info?.let(::statusOf) != AgentStatus.Working && pane.pending?.question == null && pane.draft.isEmpty(),
-                        )
-                        SuggestStrip(
-                            suggestions,
-                            onPick = { s ->
-                                val (kind, _) = token ?: return@SuggestStrip
-                                val label = if (kind == "commands") s.label.removePrefix("/") else s.id
-                                pane.write(
-                                    if (kind == "commands") {
-                                        "/$label "
-                                    } else {
-                                        val at = pane.draft.lastIndexOf('@')
-                                        pane.draft.substring(0, at + 1) + label
-                                    },
-                                )
-                            },
-                        )
-                        Composer(
-                            agent = info?.agent,
-                            enabled = !io.readOnly,
-                            answering = answer,
-                            onSend = { text ->
-                                val reply = pane.files.take(text, pane.mirror)
-                                pane.reply(reply.said, info.paints, clock(), text, reply.files, io::send)
-                            },
-                            // While a turn runs, a send on a source that queues is a queue, and the
-                            // button says so; a source that can be steered gets the send-now beside it.
-                            midTurn = when {
-                                pane.runState != "running" -> null
-                                pane.abilities.canQueue -> MidTurn.Queued
-                                pane.abilities.canUnqueue -> MidTurn.Joined
-                                else -> null
-                            },
-                            onSendNow = if (pane.runState == "running" && pane.abilities.canSendNow && !io.readOnly) {
-                                { text ->
-                                    val reply = pane.files.take(text, pane.mirror)
-                                    val id = newSendId()
-                                    pane.sends.sent(reply.said, pane.turns, pane.facets.queued, pane.tell(reply.said, id, "now", io::send), clock(), id, text, reply.files)
-                                }
-                            } else {
-                                null
-                            },
-                            mirror = pane.mirror,
-                            mirroring = mirroring,
-                            onKeys = type,
-                            onCaret = { pane.draftCaret = it },
-                            edits = pane.files.edits,
-                            onEdit = { pane.files.edits.remove(it) },
-                            onLabelGone = pane.files::gone,
-                            draft = pane.draft,
-                            onDraft = { pane.draft = it },
-                            onAttach = if (io.readOnly || !filePickAvailable || !pane.abilities.canAttach) {
-                                null
-                            } else {
-                                {
-                                    scope.launch {
-                                        val picked = pickFile() ?: return@launch
-                                        attach(pane, io, picked, typing)
-                                    }
-                                }
-                            },
-                            files = pane.files.all,
-                            onOpenFile = { file -> openHeld(file, pane.id, held, openPlace) },
-                            onRemoveFile = { file -> pane.files.remove(file.id) },
-                            desk = pane.desk,
-                            // The keystroke is the node's measurement and arrives with the line, so nothing
-                            // here decides what empties a box on a machine it has never seen. It goes as
-                            // ordinary `input`, which is the path a device that may not type is already
-                            // refused on.
-                            onTakeOver = { line -> line.clear?.let { io.send(ClientMsg.InputText(pane.id, it)) } },
-                            tools = composerTools,
-                            onTool = { control ->
-                                sessionFocus = control
-                                sessionOpen = true
-                            },
-                            onUsage = { usageOpen = true },
-                            onStop = stop.takeIf { stoppable },
-                            activity = {
-                                if (tall) {
-                                    ActivityLine(
-                                        pane,
-                                        openTask,
-                                        open = ACTIVITY_OPEN in expanded,
-                                        onFold = { toggle(ACTIVITY_OPEN) },
-                                        now = paneClock.now,
-                                        maxHeight = activityMax,
-                                        worded = wide,
+                    },
+                    composer = composer@{
+                        if (info?.isPast == true) {
+                            KText("A past conversation: it can be read and searched, not replied to.", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(12.dp), maxLines = 2)
+                            return@composer
+                        }
+                        val answer = answering(LocalConnectionStatus.current, pane.undelivered)
+                        val type = { keys: List<String> -> keys.forEach { io.send(ClientMsg.InputText(pane.id, it)) } }
+                        // What the operator is completing, where the source completes: a line that starts on
+                        // a `/` it declared `slash` for, and a word after a `@` it declared `mention` for.
+                        val token = suggestQuery(pane.draft, pane.abilities)
+                        val suggestions = pane.suggested
+                            .takeIf { token != null && pane.suggestedKind == token.first && pane.suggestedQuery == token.second }
+                            .orEmpty()
+                        val composerTools = toolsOf(pane)
+                        val stoppable = canStop(pane) && !io.readOnly
+                        val stop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }
+                        CommandHook("agent.stop", stoppable && answer.enabled, stop)
+                        Column(Modifier.fillMaxWidth()) {
+                            ReviewStrip(
+                                pane.id,
+                                info?.cwd,
+                                quiet = pane.runState != "running" && info?.let(::statusOf) != AgentStatus.Working && pane.pending?.question == null && pane.draft.isEmpty(),
+                            )
+                            SuggestStrip(
+                                suggestions,
+                                onPick = { s ->
+                                    val (kind, _) = token ?: return@SuggestStrip
+                                    val label = if (kind == "commands") s.label.removePrefix("/") else s.id
+                                    pane.write(
+                                        if (kind == "commands") {
+                                            "/$label "
+                                        } else {
+                                            val at = pane.draft.lastIndexOf('@')
+                                            pane.draft.substring(0, at + 1) + label
+                                        },
                                     )
-                                }
-                            },
-                            onTakeBack = { takeBack(pane, io, info?.agent, mirroring, clock()) },
-                        )
-                    }
-                })
+                                },
+                            )
+                            Composer(
+                                agent = info?.agent,
+                                enabled = !io.readOnly,
+                                answering = answer,
+                                onSend = { text ->
+                                    val reply = pane.files.take(text, pane.mirror)
+                                    pane.reply(reply.said, info.paints, clock(), text, reply.files, io::send)
+                                },
+                                // While a turn runs, a send on a source that queues is a queue, and the
+                                // button says so; a source that can be steered gets the send-now beside it.
+                                midTurn = when {
+                                    pane.runState != "running" -> null
+                                    pane.abilities.canQueue -> MidTurn.Queued
+                                    pane.abilities.canUnqueue -> MidTurn.Joined
+                                    else -> null
+                                },
+                                onSendNow = if (pane.runState == "running" && pane.abilities.canSendNow && !io.readOnly) {
+                                    { text ->
+                                        val reply = pane.files.take(text, pane.mirror)
+                                        val id = newSendId()
+                                        pane.sends.sent(reply.said, pane.turns, pane.facets.queued, pane.tell(reply.said, id, "now", io::send), clock(), id, text, reply.files)
+                                    }
+                                } else {
+                                    null
+                                },
+                                mirror = pane.mirror,
+                                mirroring = mirroring,
+                                onKeys = type,
+                                onCaret = { pane.draftCaret = it },
+                                edits = pane.files.edits,
+                                onEdit = { pane.files.edits.remove(it) },
+                                onLabelGone = pane.files::gone,
+                                draft = pane.draft,
+                                onDraft = { pane.draft = it },
+                                onAttach = if (io.readOnly || !filePickAvailable || !pane.abilities.canAttach) {
+                                    null
+                                } else {
+                                    {
+                                        scope.launch {
+                                            val picked = pickFile() ?: return@launch
+                                            attach(pane, io, picked, typing)
+                                        }
+                                    }
+                                },
+                                files = pane.files.all,
+                                onOpenFile = { file -> openHeld(file, pane.id, held, openPlace) },
+                                onRemoveFile = { file -> pane.files.remove(file.id) },
+                                desk = pane.desk,
+                                // The keystroke is the node's measurement and arrives with the line, so nothing
+                                // here decides what empties a box on a machine it has never seen. It goes as
+                                // ordinary `input`, which is the path a device that may not type is already
+                                // refused on.
+                                onTakeOver = { line -> line.clear?.let { io.send(ClientMsg.InputText(pane.id, it)) } },
+                                tools = composerTools,
+                                onTool = { control ->
+                                    sessionFocus = control
+                                    sessionOpen = true
+                                },
+                                onUsage = { usageOpen = true },
+                                onStop = stop.takeIf { stoppable },
+                                activity = {
+                                    if (tall) {
+                                        ActivityLine(
+                                            pane,
+                                            openTask,
+                                            open = ACTIVITY_OPEN in expanded,
+                                            onFold = { toggle(ACTIVITY_OPEN) },
+                                            now = paneClock.now,
+                                            maxHeight = activityMax,
+                                            worded = wide,
+                                        )
+                                    }
+                                },
+                                onTakeBack = { takeBack(pane, io, info?.agent, mirroring, clock()) },
+                            )
+                        }
+                    },
+                )
 
                 // The pane's sheets, drawn over it and dismissed by their own header. Both hold only
                 // what the source gave: a sheet with nothing to say is not offered, for the reason the

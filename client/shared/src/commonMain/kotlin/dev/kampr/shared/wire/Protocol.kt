@@ -332,7 +332,12 @@ val PaneInfo.isHeadlessClaude: Boolean get() = provider == null && id.substringA
 
 // A muffit session or a headless Claude: its conversation is the whole pane, it has no grid to
 // read, size or wait on, and it belongs to its node rather than to herdr.
-val PaneInfo.hasTerminal: Boolean get() = !isMuffit && !isHeadlessClaude
+val PaneInfo.hasTerminal: Boolean get() = !isMuffit && !isHeadlessClaude && !isPast
+
+// A conversation no pane is on, opened from a search (docs/30 §5) and only read. This client's own
+// word for it: nothing in a herd carries it.
+const val PAST = "past"
+val PaneInfo.isPast: Boolean get() = provider == PAST
 
 // A Kampr session running Claude, which its node can continue without the terminal.
 val PaneInfo.isTerminalClaude: Boolean get() = provider == "native" && agent == "claude"
@@ -1012,10 +1017,12 @@ sealed interface ServerMsg {
         // `history.list`'s answer (docs/30), newest first, and whether more lie past its end.
         val history: List<HistoryEntry>? = null,
         val more: Boolean? = null,
-        // `history.search`'s. `stopped` is `bytes` or `timeout` when the node gave up early.
-        val hits: List<OutputHit>? = null,
+        // A search's. `stopped` says why the node gave up early, and `unread` how many
+        // conversations it answered without, which it is reading now.
+        val hits: List<SearchHit>? = null,
         val total: Int? = null,
         val stopped: String? = null,
+        val unread: Int? = null,
         // `git.commit`'s answer, and `git.pr`'s (docs/33).
         val sha: String? = null,
         val url: String? = null,

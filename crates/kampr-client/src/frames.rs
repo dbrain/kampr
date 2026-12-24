@@ -140,6 +140,8 @@ pub struct Managed {
     pub total: Option<u64>,
     pub scanned_bytes: Option<u64>,
     pub stopped: Option<String>,
+    /// `search.convos`: conversations it answered without, which it is reading now.
+    pub unread: Option<u32>,
     /// `git.commit`: the commit made.
     pub sha: Option<String>,
     /// `git.pr`: the pull request opened.

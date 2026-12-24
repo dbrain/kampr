@@ -242,6 +242,8 @@ async fn a_node_says_which_of_these_it_takes() {
             "pane.answer",
             "pane.clear",
             "pane.tags",
+            "search.convos",
+            "search.files",
             "worktree.list",
             "worktree.remove"
         ]),

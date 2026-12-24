@@ -57,6 +57,15 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_while(dir, args, &|| true)
+}
+
+/// [`run`], given up on as soon as `wanted` says nobody is waiting for it.
+fn run_while<I, S>(dir: &Path, args: I, wanted: &dyn Fn() -> bool) -> Result<Vec<u8>, GitError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -87,11 +96,11 @@ where
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < deadline && wanted() => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                // The reader is left to end by itself: a child of `git`'s own can hold the pipe.
                 return Err(GitError::None);
             }
         }
@@ -476,12 +485,24 @@ pub fn since(dir: &Path, since: i64) -> Result<Since, GitError> {
     })
 }
 
+/// The top of the worktree `dir` is in.
+pub fn toplevel(dir: &Path, wanted: &dyn Fn() -> bool) -> Result<PathBuf, GitError> {
+    let top = run_while(dir, ["rev-parse", "--show-toplevel"], wanted)?;
+    let top = String::from_utf8(top).map_err(|_| GitError::None)?;
+    Ok(PathBuf::from(top.trim_end_matches('\n')))
+}
+
 /// Every file below `dir` that the project holds — tracked, or untracked and not ignored — as
 /// paths relative to `dir`.
 pub fn files_below(dir: &Path) -> Result<Vec<String>, GitError> {
-    let raw = run(
+    files_below_while(dir, &|| true)
+}
+
+pub fn files_below_while(dir: &Path, wanted: &dyn Fn() -> bool) -> Result<Vec<String>, GitError> {
+    let raw = run_while(
         dir,
         ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        wanted,
     )?;
     Ok(raw
         .split(|b| *b == 0)
@@ -515,6 +536,16 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-qm", "first"]);
         dir
+    }
+
+    #[test]
+    fn a_git_nobody_waits_for_any_more_is_ended_there_and_then() {
+        let dir = repo("unwanted");
+        let began = Instant::now();
+        let wanted = || began.elapsed() < Duration::from_millis(100);
+        let slow = ["-c", "alias.nap=!exec sleep 4", "nap"];
+        assert_eq!(run_while(&dir, slow, &wanted), Err(GitError::None));
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod presence;
 pub mod process;
 mod rewrap;
 pub mod root;
+pub mod said;
 pub(crate) mod scan;
 pub mod search;
 mod store;
@@ -50,7 +51,8 @@ pub use model::{
 pub use omp::OmpAdapter;
 pub use process::{Harness, PaneProcess, Started};
 pub use root::TranscriptRoot;
-pub use search::{ConvoFound, ConvoHit, search_turns};
+pub use said::{Said, said};
+pub use search::{ConvoFound, ConvoHit, Needle, excerpt, search_turns};
 pub use sub::SubRef;
 pub use summary::marker_of;
 pub use tail::{FileJournal, Journal, TranscriptParser};

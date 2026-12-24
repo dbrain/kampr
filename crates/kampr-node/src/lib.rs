@@ -57,6 +57,7 @@ pub mod reads;
 pub mod relay;
 mod relay_transfer;
 pub mod restore;
+mod search;
 pub mod served;
 pub mod serving;
 pub mod session;

@@ -260,12 +260,13 @@ async fn the_box_of_panes_and_commands_goes_only_where_its_rows_can_be_seen() {
             .map(|(_, rows)| rows)
             .unwrap_or_default();
         rows.into_iter()
-            .map(|(rect, to)| {
-                assert!(rect.y < height - 1, "a row is drawn past the box");
-                match to {
-                    kampr_tui::switcher::Pick::Pane(id) => id,
-                    other => panic!("{other:?}"),
+            .filter_map(|(rect, to)| match to {
+                kampr_tui::switcher::Pick::Pane(id) => {
+                    assert!(rect.y < height - 1, "a row is drawn past the box");
+                    Some(id)
                 }
+                kampr_tui::switcher::Pick::Everywhere => None,
+                other => panic!("{other:?}"),
             })
             .collect()
     };

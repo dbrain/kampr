@@ -1,20 +1,18 @@
-//! docs/30 §1 and §3 at this desk: the goto box's In output section, the archive `is:ended` lists,
-//! and a session opened from either, which is read-only.
+//! docs/30 §1 at this desk: the archive `is:ended` lists, and a session opened from it, which is
+//! read-only.
 
 use super::{App, Asker};
 use crate::filter::{Clause, Is, Subject, Term};
 use crate::sidebar::Row;
-use crate::switcher::{Item, Mark, Pick};
 use kampr_client::{Herd, HistoryEntry};
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::NodeEntry;
 use serde_json::json;
-use std::time::Instant;
 
 /// What one machine's archive is asked for at a time.
 const LISTED: usize = 100;
 
-fn offers(node: &NodeEntry, op: &str) -> bool {
+pub(super) fn offers(node: &NodeEntry, op: &str) -> bool {
     node.is_serving() && node.ops.iter().any(|o| o == op)
 }
 
@@ -39,71 +37,6 @@ fn title(entry: &HistoryEntry) -> String {
 }
 
 impl App {
-    pub(super) fn ask_outputs(&mut self) {
-        let query = self.switcher.query().to_string();
-        let searching = self.switcher.active()
-            && !self.switcher.commanding()
-            && self.prefs.output_search != Some(false)
-            && crate::filter::parse(&query).is_none();
-        if !searching {
-            self.outputs.close();
-            return;
-        }
-        let now = Instant::now();
-        self.outputs.typed(&query, now);
-        let Some((generation, query)) = self.outputs.due(now) else {
-            return;
-        };
-        let nodes: Vec<(String, String)> = {
-            let state = self.client.state();
-            state
-                .herd
-                .nodes
-                .iter()
-                .filter(|n| offers(n, "history.search"))
-                .map(|n| (n.id.clone(), n.name.clone()))
-                .collect()
-        };
-        self.outputs.asking(nodes.len());
-        for (id, node) in nodes {
-            let op = json!({ "op": "history.search", "node": id, "query": query });
-            self.spawn_manage(op, Asker::Search { generation, node }, None);
-        }
-    }
-
-    pub(super) fn output_items(&self) -> Vec<Item> {
-        let Some(query) = self.outputs.query() else {
-            return Vec::new();
-        };
-        self.outputs
-            .hits()
-            .iter()
-            .map(|(node, hit)| Item {
-                to: Pick::Output {
-                    pane: hit.pane.clone(),
-                    query: query.to_string(),
-                    ended: hit.ended.then(|| hit.title.clone()),
-                },
-                name: hit.line.trim().to_string(),
-                place: match hit.ended {
-                    true => format!("{} · {node} · ended", hit.title),
-                    false => format!("{} · {node}", hit.title),
-                },
-                mark: Mark::Output,
-                hidden: false,
-            })
-            .collect()
-    }
-
-    /// The pane a line came from, with the in-pane find started on the query.
-    pub(super) fn open_found(&mut self, pane: String, query: &str, ended: Option<String>) {
-        if let Some(title) = ended {
-            self.archived.insert(pane.clone(), title);
-        }
-        self.go_to(Pick::Pane(pane));
-        self.search_scrollback(query, false);
-    }
-
     pub(super) fn list_ended(&mut self) {
         if !asks_ended(&self.in_force()) {
             self.listing = false;
@@ -202,9 +135,9 @@ impl App {
             .map(title)
     }
 
-    /// An archived session is served to read and never to type into.
+    /// An archived session, or a past conversation, is served to read and never to type into.
     pub(super) fn read_only(&mut self, pane: &str) -> bool {
-        if !self.archived.contains_key(pane) {
+        if !self.archived.contains_key(pane) && !kampr_client::history::is_past(pane) {
             return false;
         }
         self.note("that session has ended · it is read-only");

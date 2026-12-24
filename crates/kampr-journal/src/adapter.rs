@@ -108,6 +108,20 @@ pub trait JournalAdapter: Send + Sync {
         Vec::new()
     }
 
+    /// Every conversation this harness has kept on this machine, less the ones another launched.
+    fn transcripts(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// The directory a transcript declares it was held in, where it declares one.
+    fn declared_cwd(&self, transcript: &Path) -> Option<String> {
+        crate::discover::head(transcript).iter().find_map(|record| {
+            [&record["cwd"], &record["payload"]["cwd"]]
+                .into_iter()
+                .find_map(|cwd| cwd.as_str().map(str::to_string))
+        })
+    }
+
     fn parser(&self) -> Box<dyn TranscriptParser>;
 
     /// What this harness wrote down beside the conversation that is about the *session* rather
@@ -237,6 +251,10 @@ impl Registry {
 
     pub fn register(&mut self, adapter: Arc<dyn JournalAdapter>) {
         self.adapters.insert(adapter.agent().to_string(), adapter);
+    }
+
+    pub fn adapters(&self) -> impl Iterator<Item = &Arc<dyn JournalAdapter>> {
+        self.adapters.values()
     }
 
     pub fn get(&self, agent: &str) -> Option<&Arc<dyn JournalAdapter>> {

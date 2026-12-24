@@ -86,6 +86,44 @@ fn said_by(turn: &Turn, visit: &mut impl FnMut(&str)) {
     }
 }
 
+/// One thing to look for, in either case, for a search over more than one transcript.
+pub struct Needle {
+    text: String,
+    lowered: Vec<char>,
+}
+
+impl Needle {
+    /// `None` for nothing to look for.
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty()).then(|| Self {
+            text: text.to_string(),
+            lowered: text.chars().flat_map(char::to_lowercase).collect(),
+        })
+    }
+
+    pub fn first(&self, haystack: &str) -> Option<usize> {
+        self.next(haystack, 0).map(|(at, _)| at)
+    }
+
+    /// The first match that is not part of a longer word.
+    pub fn first_whole(&self, haystack: &str) -> Option<usize> {
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let mut from = 0;
+        while let Some((at, len)) = self.next(haystack, from) {
+            if !word(haystack[..at].chars().next_back()) && !word(haystack[at + len..].chars().next()) {
+                return Some(at);
+            }
+            from = at + haystack[at..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    }
+
+    fn next(&self, haystack: &str, from: usize) -> Option<(usize, usize)> {
+        next_match(haystack, &self.text, &self.lowered, from)
+    }
+}
+
 pub fn search_turns(turns: &[Turn], query: &str, cap: usize) -> ConvoFound {
     if query.chars().count() < FLOOR {
         return ConvoFound {
@@ -204,7 +242,7 @@ fn matches_at(haystack: &str, lowered: &[char]) -> Option<usize> {
 }
 
 /// The line the match is on, clipped around it. `at` is a byte offset into `text`.
-fn excerpt(text: &str, at: usize) -> String {
+pub fn excerpt(text: &str, at: usize) -> String {
     let start = text[..at].rfind('\n').map_or(0, |nl| nl + 1);
     let end = text[at..].find('\n').map_or(text.len(), |nl| at + nl);
     let line = text[start..end].trim();

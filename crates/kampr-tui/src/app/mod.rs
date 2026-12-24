@@ -18,6 +18,7 @@ mod media;
 mod overlay;
 mod ports;
 mod read;
+mod searches;
 mod strip;
 mod themes;
 mod tiles;
@@ -186,10 +187,10 @@ pub(super) enum Asker {
     Operator,
     Claim(Claim),
     Release,
-    /// `history.search` for one generation of the goto box's query, of the node named.
+    /// One search of one node, for one generation of the goto box's query.
     Search {
         generation: u64,
-        node: String,
+        place: crate::searches::Place,
     },
     History {
         node: String,
@@ -262,7 +263,9 @@ pub struct App {
     /// The filters [`Self::prefs`] keeps, read, and the focus held until it is cleared (docs/30 §2).
     standing: Vec<crate::filter::Clause>,
     held: Vec<crate::filter::Clause>,
-    outputs: crate::outputs::Outputs,
+    searches: crate::searches::Searches,
+    /// This client's own goto box to the nodes it asks, among everybody else's behind the same hub.
+    ask_id: String,
     /// `history.list` by node, while `is:ended` is in force, and whether it has been asked.
     ended: HashMap<String, Vec<kampr_client::HistoryEntry>>,
     listing: bool,
@@ -404,7 +407,8 @@ impl App {
             prefs: crate::prefs::Prefs::default(),
             standing: Vec::new(),
             held: Vec::new(),
-            outputs: crate::outputs::Outputs::default(),
+            searches: crate::searches::Searches::default(),
+            ask_id: format!("{:x}-{:x}", std::process::id(), unix_now()),
             ended: HashMap::new(),
             listing: false,
             archived: HashMap::new(),
@@ -722,7 +726,7 @@ impl App {
                 true => items.insert(usize::from(next.is_some()).min(items.len()), self.away_item()),
                 false => items.push(self.away_item()),
             }
-            items.extend(self.output_items());
+            items.extend(self.found_items());
         }
         items
     }
@@ -892,6 +896,9 @@ impl App {
                 {
                     self.client.convo_load(&page.pane, Some(&before));
                 }
+                if let Event::Convo(page) = event {
+                    self.stand_on_match(&page.pane);
+                }
             }
             _ => {}
         }
@@ -991,6 +998,7 @@ impl App {
             }
             Click::Tab(tab) => self.open_tab(&tab),
             Click::Order => self.flip_order(),
+            Click::Go(crate::switcher::Pick::Everywhere) => self.toggle_everywhere(),
             Click::Go(to) => {
                 self.switcher.close();
                 self.go_to(to);
@@ -1273,6 +1281,9 @@ impl App {
     }
 
     pub fn has_terminal(&self, pane: &str) -> bool {
+        if kampr_client::history::is_past(pane) {
+            return false;
+        }
         self.client
             .state()
             .herd

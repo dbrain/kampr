@@ -13,7 +13,9 @@ import dev.kampr.shared.model.Fold
 import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
+import dev.kampr.shared.model.Landing
 import dev.kampr.shared.model.ResumeOffers
+import dev.kampr.shared.model.SearchKind
 import dev.kampr.shared.model.SeenDone
 import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.anyAdoptionFailing
@@ -42,6 +44,7 @@ import dev.kampr.shared.net.PasskeyApi
 import dev.kampr.shared.net.PasskeyOutcome
 import dev.kampr.shared.net.PushApi
 import dev.kampr.shared.net.SetupStatus
+import dev.kampr.shared.net.anchorPane
 import dev.kampr.shared.net.createHttpClient
 import dev.kampr.shared.net.createInstallPrompt
 import dev.kampr.shared.net.createPasskeys
@@ -64,14 +67,16 @@ import dev.kampr.shared.theme.codeFontOf
 import dev.kampr.shared.theme.modeOf
 import dev.kampr.shared.theme.terminalFontOf
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.util.isoOfUnix
 import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.DockerAction
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
-import dev.kampr.shared.wire.OutputHit
+import dev.kampr.shared.wire.PAST
 import dev.kampr.shared.wire.PaneInfo
+import dev.kampr.shared.wire.SearchHit
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SplitDirection
 import dev.kampr.shared.wire.Wire
@@ -826,12 +831,42 @@ class AppState(
         store.clearFound()
     }
 
-    // A line Ctrl+K found in a session's output: the session, with the find bar already on it. One
-    // that ended is not in the herd, so its record is asked for by id to name it.
-    fun openHit(hit: OutputHit, query: String) {
+    fun openHit(row: SearchRow, query: String) = when (row.kind) {
+        SearchKind.Convos -> openSaid(row.node, row.hit, query)
+        SearchKind.Files -> row.hit.path?.let { open(FilesPlace.File(row.node, anchorPane(row.node), it, line = row.hit.row)) } ?: Unit
+        SearchKind.Output -> openPrinted(row.hit, query)
+    }
+
+    // A line a session printed: the session, with the find bar already on it. One that ended is not
+    // in the herd, so its record is asked for by id to name it.
+    private fun openPrinted(hit: SearchHit, query: String) {
         if (hit.ended && store.paneInfo(hit.pane) == null) filtering.history.fetch(hit.pane)
         openPane(hit.pane)
         openFind(hit.pane, query)
+    }
+
+    // A turn somebody said: its conversation, with the transcript's own search standing on it. One no
+    // pane is on is in no herd and no archive, so what the hit says of it is what names it.
+    private fun openSaid(node: String, hit: SearchHit, query: String) {
+        if (hit.ended) {
+            store.archive(
+                listOf(
+                    PaneInfo(
+                        id = hit.pane,
+                        nodeId = node,
+                        title = hit.title,
+                        cwd = hit.cwd,
+                        agent = hit.agent,
+                        hasConversation = true,
+                        converses = true,
+                        provider = PAST,
+                        updatedAt = hit.at?.let(::isoOfUnix),
+                    ),
+                ),
+            )
+        }
+        store.pane(hit.pane).landing = hit.turn?.let { Landing(it, query, hit.line, hit.role.orEmpty()) }
+        openPane(hit.pane, PaneView.Conversation)
     }
 
     // The node searches, not this client: the ring here is a window on the pane's history and

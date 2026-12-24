@@ -52,6 +52,7 @@ internal class Source(
     val record: Boolean,
     val saveAs: String?,
     val lookup: Lookup? = null,
+    val line: Int? = null,
 )
 
 private sealed interface Fetch {
@@ -63,7 +64,7 @@ private sealed interface Fetch {
 @Composable
 fun FileView(place: FilesPlace.File, nav: FilesNav, modifier: Modifier = Modifier) {
     val source = remember(place) {
-        Source(place.nodeId, place.anchor, fileAttachmentId(place.path), fileName(place.path), place.path, place.path, record = false, saveAs = fileName(place.path), lookup = place.lookup)
+        Source(place.nodeId, place.anchor, fileAttachmentId(place.path), fileName(place.path), place.path, place.path, record = false, saveAs = fileName(place.path), lookup = place.lookup, line = place.line)
     }
     FileScreen(source, nav, modifier)
 }
@@ -160,7 +161,7 @@ private fun FileScreen(source: Source, nav: FilesNav, modifier: Modifier) {
 
                 is Fetch.Got -> when (val o = f.opened) {
                     is Opened.Picture -> ZoomImage(o.image, source.name)
-                    is Opened.Words -> TextFile(source.anchor, source.name, source.path, o.stream)
+                    is Opened.Words -> TextFile(source.anchor, source.name, source.path, o.stream, line = source.line)
                     is Opened.Archive -> ArchiveView(o.listing)
                     is Opened.Opaque -> Note(o.why, tokens.color.dim)
                     is Opened.Sound -> Streamed(source) { url, again -> SoundPlayer(source.name, url, o.mime, again, Modifier.padding(vertical = 12.dp)) }

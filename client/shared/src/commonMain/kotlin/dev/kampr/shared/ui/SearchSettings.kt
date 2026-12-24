@@ -12,7 +12,7 @@ import dev.kampr.shared.theme.Kampr
 private val PAUSES = listOf(150, 300, 600, 1000)
 private val SHORTEST = listOf(2, 3, 4, 5)
 
-// Appearance → Search: whether Ctrl+K reads what sessions printed, and how eagerly it asks.
+// Appearance → Search: what Ctrl+K looks through past the names, and how eagerly it asks.
 @Composable
 fun SearchSettings(search: SearchPrefs, onSearch: (SearchPrefs) -> Unit, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
@@ -23,7 +23,11 @@ fun SearchSettings(search: SearchPrefs, onSearch: (SearchPrefs) -> Unit, modifie
             "Search what sessions printed",
             "Ctrl+K also looks through the output of Kampr sessions, live and ended, on every machine that offers it.",
         ) { onSearch(search.copy(output = it)) }
-        if (!search.output) return@Column
+        Toggle(
+            search.everywhere,
+            "Always search everywhere",
+            "Ctrl+K opens looking through conversations, live and past, and the files of the repositories your panes are in. Off, it is one press away in the box.",
+        ) { onSearch(search.copy(everywhere = it)) }
         KText("Pause before asking", tokens.type.captionSmall, tokens.color.dim)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (ms in PAUSES) {

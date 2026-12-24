@@ -96,6 +96,14 @@ impl JournalAdapter for AgyAdapter {
         vec![self.root.path().join("presence"), self.root.path().join("brain")]
     }
 
+    fn transcripts(&self) -> Vec<PathBuf> {
+        crate::discover::subdirectories(&self.root.path().join("brain"))
+            .into_iter()
+            .map(|conversation| conversation.join(TRANSCRIPT))
+            .filter(|transcript| transcript.is_file())
+            .collect()
+    }
+
     fn parser(&self) -> Box<dyn TranscriptParser> {
         Box::new(AgyParser::default())
     }

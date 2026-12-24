@@ -57,7 +57,7 @@ fun PaletteHost(
     modifier: Modifier = Modifier,
     deck: CommandDeck = remember { CommandDeck() },
     offers: (String) -> List<PaletteItem> = { emptyList() },
-    output: PaletteOutput? = null,
+    search: PaletteSearch? = null,
     content: @Composable () -> Unit,
 ) {
     val palette = deck.palette
@@ -79,7 +79,7 @@ fun PaletteHost(
                     onDismiss = { deck.palette = null },
                     prefill = palette,
                     offers = offers,
-                    output = output,
+                    search = search,
                 )
             }
         }
@@ -125,7 +125,7 @@ fun CommandPalette(
     onDismiss: () -> Unit,
     prefill: String = "",
     offers: (String) -> List<PaletteItem> = { emptyList() },
-    output: PaletteOutput? = null,
+    search: PaletteSearch? = null,
 ) {
     val tokens = Kampr.tokens
     var query by remember { mutableStateOf(prefill) }
@@ -136,9 +136,9 @@ fun CommandPalette(
     // stop at nine.
     fun rows() = offers(query) + paletteSearch(items, query).let { if (onlyCommands(query)) it else it.take(PALETTE_SHOWN) }
     val shown = remember(items, query) { rows() }
-    val hits = output?.rows.orEmpty()
-    LaunchedEffect(output, query) { output?.typed(query) }
-    DisposableEffect(output) { onDispose { output?.typed("") } }
+    val hits = search?.rows.orEmpty()
+    LaunchedEffect(search, query) { search?.typed(query) }
+    DisposableEffect(search) { onDispose { search?.closed() } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) {
         repeat(FOCUS_FRAMES) {
@@ -160,7 +160,7 @@ fun CommandPalette(
         if (jumped) return
         val listed = rows()
         listed.getOrNull(index)?.let { return onPick(it.target) }
-        output?.rows?.getOrNull(index - listed.size)?.let { onPick(PaletteTarget.Hit(it.hit, output.asked ?: query)) }
+        search?.rows?.getOrNull(index - listed.size)?.let { onPick(PaletteTarget.Hit(it, search.asked ?: query)) }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -183,6 +183,7 @@ fun CommandPalette(
                         event.key == Key.Enter || event.key == Key.NumPadEnter -> pick(selected)
                         event.key == Key.DirectionDown -> selected = (selected + 1).coerceAtMost((rows().size + hits.size - 1).coerceAtLeast(0))
                         event.key == Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
+                        event.key == Key.F && !bare && !event.isAltPressed && search?.reaches == true -> search.reach(!search.everywhere)
                         digit >= 0 && bare && !event.isShiftPressed -> pick(digit)
                         else -> return@onPreviewKeyEvent false
                     }
@@ -211,6 +212,7 @@ fun CommandPalette(
                     }
                 },
             )
+            if (!commands) search?.let { ReachChoice(it) }
             if (shown.isEmpty() && hits.isEmpty()) {
                 KText("Nothing matches.", tokens.type.caption, tokens.color.mute, Modifier.padding(8.dp))
             }
@@ -221,10 +223,14 @@ fun CommandPalette(
                 shown.forEachIndexed { index, item ->
                     PaletteRow(index, item, index == selected) { onPick(item.target) }
                 }
-                output?.let { OutputSection(it, shown.size, selected) { row -> onPick(PaletteTarget.Hit(row.hit, it.asked ?: query)) } }
+                search?.let { FoundSections(it, shown.size, selected) { row -> onPick(PaletteTarget.Hit(row, it.asked ?: query)) } }
             }
             KText(
-                if (commands) "1–9 run · ↑↓ move · Enter run · Esc close" else "1–9 jump · ↑↓ move · Enter open · > commands · Esc close",
+                when {
+                    commands -> "1–9 run · ↑↓ move · Enter run · Esc close"
+                    search?.reaches == true -> "1–9 jump · ↑↓ move · Enter open · Ctrl+F everywhere · > commands · Esc close"
+                    else -> "1–9 jump · ↑↓ move · Enter open · > commands · Esc close"
+                },
                 tokens.type.micro,
                 tokens.color.mute,
                 Modifier.padding(horizontal = 8.dp),

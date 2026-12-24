@@ -21,7 +21,8 @@ pub struct HistoryEntry {
     pub bytes: u64,
 }
 
-/// One line `history.search` found (docs/30 §3); `pane` is global, and `ended` says it is archived.
+/// One hit of `history.search` (docs/30 §3), `search.convos` or `search.files` (§5). `pane` is
+/// global, and empty for a file; `ended` says it has left the herd.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct SearchHit {
@@ -29,6 +30,19 @@ pub struct SearchHit {
     pub line: String,
     pub ended: bool,
     pub title: String,
+    pub turn: Option<String>,
+    pub role: Option<String>,
+    pub agent: Option<String>,
+    pub cwd: Option<String>,
+    pub path: Option<String>,
+    pub row: Option<u32>,
+    pub at: Option<u64>,
+}
+
+/// Whether a pane id is a conversation no pane is on, which has no terminal and is in no herd.
+pub fn is_past(pane: &str) -> bool {
+    pane.split_once('/')
+        .is_some_and(|(_, local)| local.starts_with("past:"))
 }
 
 #[cfg(test)]

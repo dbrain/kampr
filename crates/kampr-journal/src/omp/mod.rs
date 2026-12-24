@@ -409,6 +409,13 @@ impl JournalAdapter for OmpAdapter {
         dirs
     }
 
+    fn transcripts(&self) -> Vec<PathBuf> {
+        discover::subdirectories(&self.sessions())
+            .iter()
+            .flat_map(|bucket| discover::jsonl_files(bucket))
+            .collect()
+    }
+
     fn parser(&self) -> Box<dyn TranscriptParser> {
         Box::new(OmpParser::default())
     }

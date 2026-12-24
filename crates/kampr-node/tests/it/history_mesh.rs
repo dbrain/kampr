@@ -62,3 +62,40 @@ async fn a_hub_relays_history_list_and_search_to_the_node_they_name() {
     assert_eq!(away["ok"], json!(true), "{away}");
     assert_eq!(away["agents"], json!([]), "{away}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_relays_a_search_of_conversations_and_the_past_one_it_found() {
+    let home = tempfile::tempdir().expect("a home");
+    crate::native::searched::transcript(
+        home.path(),
+        "0b000000-0000-4000-8000-000000000001",
+        &[
+            json!({ "type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z",
+                  "message": { "role": "user", "content": "a relayed question" } }),
+        ],
+    );
+    let at = home.path().display().to_string();
+    let f = Fixture::start_tweaked(|config| config.journals.home = at).await;
+    let peer = f.herd.peer_id();
+    let mut reader = connect(&f.herd, Role::Readonly).await;
+    let found = asked(
+        &mut reader,
+        json!({ "op": "search.convos", "node": peer, "query": "relayed question", "ask": "b" }),
+    )
+    .await;
+    let hit = &found["hits"][0];
+    let pane = hit["pane"].as_str().unwrap_or_else(|| panic!("{found}"));
+    assert!(pane.starts_with(&format!("{peer}/past:")), "{found}");
+    reader
+        .send(json!({ "t": "watch", "pane": pane, "conversation": true }))
+        .await;
+    let page = reader.reply("convo").await;
+    assert_eq!(page["turns"][0]["id"], hit["turn"], "{page}");
+
+    let refused = asked(
+        &mut reader,
+        json!({ "op": "search.files", "node": peer, "query": "anything" }),
+    )
+    .await;
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+}

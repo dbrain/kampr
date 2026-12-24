@@ -15,7 +15,7 @@ sealed interface FilesPlace {
     data class Dir(override val nodeId: String, override val anchor: String, val path: String) : FilesPlace
 
     @Immutable
-    data class File(override val nodeId: String, override val anchor: String, val path: String, val lookup: Lookup? = null) : FilesPlace
+    data class File(override val nodeId: String, override val anchor: String, val path: String, val lookup: Lookup? = null, val line: Int? = null) : FilesPlace
     data class Repo(override val nodeId: String, override val anchor: String, val path: String) : FilesPlace
 
     // The diffs of a repository's changes, opened at the one `at` names.

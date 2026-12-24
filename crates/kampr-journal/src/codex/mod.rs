@@ -130,24 +130,21 @@ impl JournalAdapter for CodexAdapter {
     /// the child; and `/new` **takes a second lock without releasing the first**, so agy's
     /// "exactly one held lock or nothing" rule would refuse a session that has used it.
     fn locate_by_cwd(&self, cwd: &Path, since: Option<SystemTime>) -> Result<PathBuf, JournalError> {
-        let rollouts = discover::descend(&self.root.path().join("sessions"), 3)
-            .iter()
-            .flat_map(|d| discover::jsonl_files(d))
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("rollout-"))
-            })
-            .collect();
-        discover::newest_declaring(rollouts, cwd, since, discover::Silent::Refuse, |record| {
-            if record.get("type").and_then(Value::as_str) != Some("session_meta") {
-                return None;
-            }
-            record
-                .pointer("/payload/cwd")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+        discover::newest_declaring(
+            self.transcripts(),
+            cwd,
+            since,
+            discover::Silent::Refuse,
+            |record| {
+                if record.get("type").and_then(Value::as_str) != Some("session_meta") {
+                    return None;
+                }
+                record
+                    .pointer("/payload/cwd")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            },
+        )
         .ok_or_else(|| discover::not_found(cwd))
     }
 
@@ -166,6 +163,18 @@ impl JournalAdapter for CodexAdapter {
         }
         dirs.push(level);
         dirs
+    }
+
+    fn transcripts(&self) -> Vec<PathBuf> {
+        discover::descend(&self.root.path().join("sessions"), 3)
+            .iter()
+            .flat_map(|day| discover::jsonl_files(day))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("rollout-"))
+            })
+            .collect()
     }
 
     fn parser(&self) -> Box<dyn TranscriptParser> {

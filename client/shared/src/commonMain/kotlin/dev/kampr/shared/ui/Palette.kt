@@ -15,7 +15,6 @@ import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.anchorPane
 import dev.kampr.shared.wire.ContainerInfo
 import dev.kampr.shared.wire.NodeInfo
-import dev.kampr.shared.wire.OutputHit
 import dev.kampr.shared.wire.PaneInfo
 
 sealed interface PaletteTarget {
@@ -30,8 +29,8 @@ sealed interface PaletteTarget {
     data class Focus(val terms: List<FilterTerm>) : PaletteTarget
     data class Stand(val terms: List<FilterTerm>) : PaletteTarget
 
-    // A line found in a session's output, opened with the find bar on what was typed.
-    data class Hit(val hit: OutputHit, val query: String) : PaletteTarget
+    // What a machine found, opened at the line, the turn or the file, looking for what was typed.
+    data class Hit(val row: SearchRow, val query: String) : PaletteTarget
 }
 
 data class PaletteField(val text: String, val weight: Int)

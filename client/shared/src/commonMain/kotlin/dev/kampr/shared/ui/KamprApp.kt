@@ -181,13 +181,13 @@ fun KamprApp(
                             is PaletteTarget.Run -> Unit
                             is PaletteTarget.Focus -> state.filtering.focus(target.terms)
                             is PaletteTarget.Stand -> state.filtering.stand(target.terms)
-                            is PaletteTarget.Hit -> state.openHit(target.hit, target.query)
+                            is PaletteTarget.Hit -> state.openHit(target.row, target.query)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                     deck = deck,
                     offers = ::filterOffers,
-                    output = state.filtering.takeIf { it.search.output },
+                    search = state.filtering,
                 ) {
                     AppScaffold(state, breakpoint, surfaces, mosaic, now, auth, connectionStatus, deepLink)
                 }

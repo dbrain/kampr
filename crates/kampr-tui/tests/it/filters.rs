@@ -93,6 +93,13 @@ impl Desk {
         }
     }
 
+    /// Whatever has arrived, taken in.
+    pub(crate) fn absorb(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.app.absorb(&event);
+        }
+    }
+
     pub(crate) fn hit(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.app.press(KeyEvent::new(code, modifiers));
     }

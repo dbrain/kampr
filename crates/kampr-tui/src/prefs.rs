@@ -49,6 +49,9 @@ pub struct Prefs {
     /// `output_search = false` keeps the goto box from asking nodes what their sessions printed.
     #[serde(skip)]
     pub output_search: Option<bool>,
+    /// `search_everywhere = true` opens the goto box searching conversations and files as well.
+    #[serde(skip)]
+    pub search_everywhere: Option<bool>,
     /// `clipboard = false` leaves this terminal's clipboard alone when a program in a pane copies.
     #[serde(skip)]
     pub clipboard: Option<bool>,
@@ -105,6 +108,7 @@ impl Prefs {
         prefs.away = prefs.field(&mut table, "away").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
+        prefs.search_everywhere = prefs.field(&mut table, "search_everywhere");
         prefs.clipboard = prefs.field(&mut table, "clipboard");
         prefs.keys = table.remove("keys");
         prefs.settled = toml::Table::try_from(&prefs).unwrap_or_default();

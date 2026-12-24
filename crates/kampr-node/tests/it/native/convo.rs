@@ -464,3 +464,14 @@ async fn a_pane_watched_again_without_its_conversation_is_sent_no_more_of_it() {
         "the conversation went on after the watch that asked for it"
     );
 }
+
+#[tokio::test]
+async fn a_search_names_the_pane_a_conversation_is_still_in() {
+    let mut claude = Claude::start(true).await;
+    let found = claude
+        .client
+        .manage(json!({ "op": "search.convos", "node": NODE, "query": "first turn" }))
+        .await;
+    assert_eq!(found["hits"][0]["pane"], claude.pane, "{found}");
+    assert_eq!(found["hits"][0]["ended"], json!(false), "{found}");
+}

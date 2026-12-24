@@ -3,6 +3,7 @@ package dev.kampr.conversation
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import dev.kampr.shared.model.Landing
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Turn
@@ -78,6 +79,13 @@ fun resultsOf(found: ServerMsg.ConvoFound?, rows: List<TranscriptRow>, query: St
     return found.matches.reversed().map {
         Result(it.turn, it.role, it.at, it.text, it.hits.coerceAtLeast(1), it.fromEnd)
     } + here.filterNot { it.turn in named }
+}
+
+// The turn a search outside this conversation opened it on, which this one's own may not find: the
+// query's words can be apart in it, or it can be older than the matches the node lists.
+internal fun List<Result>.landing(landed: Landing?, query: String): List<Result> {
+    if (landed == null || landed.query != query || any { it.turn == landed.turn }) return this
+    return listOf(Result(landed.turn, landed.role, null, landed.line, 1, null)) + this
 }
 
 private fun localResults(rows: List<TranscriptRow>, query: String): List<Result> = rows.mapNotNull { row ->
