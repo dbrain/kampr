@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.push.Notice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -233,6 +234,8 @@ object Wire {
 
             "approvals" -> ServerMsg.Approvals(obj.decodeList<Approval>("items"))
 
+            "notice" -> ServerMsg.Noticed(obj.decode<Notice>("note") ?: return null)
+
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 
             "paste.more" -> ServerMsg.PasteMore(obj.int("rid") ?: return null, obj.int("n") ?: 0)
@@ -352,6 +355,10 @@ object Wire {
             put("t", "unwatch")
             put("pane", msg.pane)
         }
+
+        ClientMsg.NoticesWatch -> buildJsonObject { put("t", "notices.watch") }
+
+        ClientMsg.NoticesUnwatch -> buildJsonObject { put("t", "notices.unwatch") }
 
         is ClientMsg.DockerWatch -> buildJsonObject {
             put("t", "docker.watch")
