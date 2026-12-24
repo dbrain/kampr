@@ -148,16 +148,18 @@ async function handlePush(data) {
   // shade, update it quietly.
   const sounds = alert && !(note.kind === 'approval' && (await self.registration.getNotifications({ tag })).length > 0);
 
-  // One agent's ask can be answered from the shade. Answering is still the app's: an action only
-  // opens it with the decision, and the app says it over its own socket with its own credential
-  // (docs/08). This worker never posts an approval.
+  // `answer` is on a note only where the agent itself said what it asks and the body holds all of
+  // it (docs/16). An approval from a node that sends none opens the app with the decision.
   const approval = note.kind === 'approval' ? note.approval || null : null;
+  const answer = answerable(note);
   await self.registration.showNotification(note.title, {
     body: note.body || '',
     tag,
-    actions: approval
-      ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
-      : [],
+    actions: answer
+      ? answer.options.map((o) => ({ action: PRESS + o.key, title: o.label }))
+      : approval
+        ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
+        : [],
     // Both off for a resync: a phone that buzzes to report *less* waiting is a phone that gets
     // muted, and that is the failure this whole feature is trying not to cause.
     renotify: sounds,
@@ -168,9 +170,57 @@ async function handlePush(data) {
     data: {
       kind: note.kind || null,
       approval,
+      answer: answer && { id: answer.id, options: answer.options },
+      tag,
+      title: note.title,
       pane: note.pane || null,
       count: note.count || (note.panes || []).length || 1,
     },
+  });
+}
+
+const PRESS = 'press:';
+
+// What this browser can offer of a question: no browser takes typed words in a notification, and
+// each draws only so many buttons. The body still opens the rest.
+function answerable(note) {
+  const answer = note.answer;
+  if (!answer || !answer.id) return null;
+  const most = (self.Notification && self.Notification.maxActions) || 2;
+  const options = (answer.options || []).filter((o) => !o.text).slice(0, most);
+  return options.length ? { id: answer.id, options } : null;
+}
+
+// Answers the question the notification was about, by its id: a press on a stale one is refused by
+// the node, and the operator is told rather than left thinking it was answered.
+async function press(data, key) {
+  const [url, body] = data.approval
+    ? ['/api/approve', { id: data.answer.id, decision: key }]
+    : ['/api/answer', { pane: data.pane, id: data.answer.id, key }];
+  let why = 'The node could not be reached. Tap to open Kampr.';
+  try {
+    const bearer = await token.get();
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: Object.assign(
+        { 'Content-Type': 'application/json' },
+        bearer ? { Authorization: 'Bearer ' + bearer } : {},
+      ),
+      body: JSON.stringify(body),
+    });
+    if (response.ok) return;
+    const said = await response.json().catch(() => ({}));
+    why = said.error || 'The node refused it (' + response.status + ').';
+  } catch (_) {
+  }
+  await self.registration.showNotification('Not answered: ' + data.title, {
+    body: why,
+    // A slot of its own: the question may have been replaced by the next one meanwhile.
+    tag: data.tag + '.failed',
+    icon: '/icons/kampr-192.png',
+    badge: '/icons/kampr-192.png',
+    data: { kind: data.kind, approval: data.approval, pane: data.pane },
   });
 }
 
@@ -260,7 +310,9 @@ async function warmFirst(request) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(open(target(event.notification.data || {}, event.action)));
+  const data = event.notification.data || {};
+  const pressed = (event.action || '').startsWith(PRESS) && data.answer;
+  event.waitUntil(pressed ? press(data, event.action.slice(PRESS.length)) : open(target(data, event.action)));
 });
 
 // One blocked pane opens that pane in its conversation view — the view an answer can be given
