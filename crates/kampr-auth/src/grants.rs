@@ -5,7 +5,7 @@
 use crate::store::{Result, Store};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,8 +84,9 @@ pub struct Rule {
     pub action: Action,
     /// A node id; `None` is every node.
     pub node: Option<String>,
-    /// A directory a start may be under, or the path a copy may be at or under; `None` is
-    /// anywhere. `~` is the node's home, which is where a start that names no directory runs.
+    /// A directory a start may be under, the path a copy may be at or under, or the repository a
+    /// git op may write to; `None` is anywhere. `~` is the node's home, which is where a start
+    /// that names no directory runs.
     pub cwd: Option<String>,
     pub expires_at: Option<i64>,
     pub created_at: i64,
@@ -139,9 +140,12 @@ impl Rule {
     }
 }
 
-/// By whole components, so `~/dev/kob` does not cover `~/dev/kobweb`.
+/// By whole components, so `~/dev/kob` does not cover `~/dev/kobweb`. A path with a `..` in it is
+/// under nothing: where it leads is the node's to know.
 fn under(cwd: &str, root: &str) -> bool {
-    Path::new(cwd).starts_with(Path::new(root))
+    let cwd = Path::new(cwd);
+    let climbs = cwd.components().any(|part| part == Component::ParentDir);
+    !climbs && cwd.starts_with(Path::new(root))
 }
 
 impl Store {
@@ -267,6 +271,9 @@ mod tests {
         assert_eq!(kob.judge(&start("n1", Some("~/dev/kobweb")), NOW), Verdict::Ask);
         assert_eq!(kob.judge(&start("n2", Some("~/dev/kob")), NOW), Verdict::Ask);
         assert_eq!(kob.judge(&start("n1", None), NOW), Verdict::Ask);
+        for out in ["~/dev/kob/..", "~/dev/kob/../../.ssh", "~/dev/kob/src/../.."] {
+            assert_eq!(kob.judge(&start("n1", Some(out)), NOW), Verdict::Ask, "{out}");
+        }
 
         let home = policy(rule(Action::Start, None, Some("~"), None));
         assert_eq!(home.judge(&start("n9", None), NOW), Verdict::Allow);
