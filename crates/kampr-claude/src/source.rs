@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -18,6 +19,7 @@ use crate::launch::{self, Plan};
 use crate::provider::{self, Herd};
 use crate::request;
 use crate::stored::{Store, claude_id};
+use crate::summary::{self, Summary};
 
 /// How long a headless child has to exit before a terminal may open its transcript.
 const LET_GO: Duration = Duration::from_secs(10);
@@ -75,6 +77,7 @@ pub struct ClaudeSource {
     login: LoginEnv,
     binary: tokio::sync::Mutex<Option<String>>,
     claims: Claims,
+    found: AtomicBool,
 }
 
 impl ClaudeSource {
@@ -91,6 +94,7 @@ impl ClaudeSource {
             login: LoginEnv::new(shell),
             binary: tokio::sync::Mutex::new(None),
             claims: Claims::default(),
+            found: AtomicBool::new(false),
         }
     }
 
@@ -103,11 +107,41 @@ impl ClaudeSource {
         }
         let found = binary::resolve(self.config.binary(), &self.login.get().await)?;
         *kept = Some(found.clone());
+        self.found.store(true, Ordering::Relaxed);
         Ok(found)
     }
 
     pub fn herd(&self) -> Arc<Herd> {
         self.herd.clone()
+    }
+
+    /// Whether the binary has been found, which [`Self::look`] asks once as the node starts.
+    pub fn found(&self) -> bool {
+        self.found.load(Ordering::Relaxed)
+    }
+
+    /// Looks for the binary and has the herd told, so an op that needs it is offered only where it
+    /// is there.
+    pub async fn look(&self) {
+        // The node's own PATH first: asking the login shell for its own runs one.
+        if binary::resolve(self.config.binary(), &[]).is_ok() || self.binary().await.is_ok() {
+            self.found.store(true, Ordering::Relaxed);
+            self.herd.changed();
+        }
+    }
+
+    /// The transcript a headless pane's conversation is written to.
+    pub fn transcript(&self, pane: &str) -> Option<PathBuf> {
+        let spec = SessionDir::at(self.root.join(provider::session_of(pane)?))
+            .spec()
+            .ok()?;
+        self.store.find(claude_id(&spec.argv)?)
+    }
+
+    /// One answer to `prompt` from a cheap model, in no session.
+    pub async fn summarise(&self, system: &str, prompt: &str) -> Result<Summary, Refusal> {
+        let plan = self.plan(self.binary().await?, None, None);
+        summary::run(&self.config, &plan, self.login.get().await, system, prompt).await
     }
 
     fn plan(&self, binary: String, cwd: Option<&Path>, resume: Option<String>) -> Plan {

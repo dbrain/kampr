@@ -466,6 +466,24 @@ sealed interface ManageOp {
         }
     }
 
+    // docs/35. `since` is unix seconds.
+    data class AwayDigest(val node: String, val since: Long) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "away.digest"
+        }
+    }
+
+    // A small model on that machine's own Claude login, only ever because somebody pressed for it.
+    data class AwaySummary(val at: String, val since: Long) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "away.summary"
+        }
+    }
+
     // Replaces the pane's tags whole, so an empty list is how they are cleared.
     data class PaneTags(val at: String, val tags: List<String>) : ManageOp {
         override val op: String get() = OP
@@ -729,6 +747,16 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             put("query", query)
             if (includeEnded != null) put("include_ended", includeEnded)
             if (limit != null) put("limit", JsonPrimitive(limit))
+        }
+
+        is ManageOp.AwayDigest -> {
+            put("node", node)
+            put("since", since.toString())
+        }
+
+        is ManageOp.AwaySummary -> {
+            put("at", at)
+            put("since", since.toString())
         }
 
         is ManageOp.PaneTags -> {

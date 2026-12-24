@@ -1016,6 +1016,9 @@ sealed interface ServerMsg {
         // `git.commit`'s answer, and `git.pr`'s (docs/33).
         val sha: String? = null,
         val url: String? = null,
+        // `away.digest`'s and `away.summary`'s (docs/35).
+        val agents: List<AwayAgent>? = null,
+        val summary: AwaySummary? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).

@@ -875,6 +875,14 @@ impl App {
                         .answered(generation, &node, ack.hits.unwrap_or_default(), ack.stopped);
                     continue;
                 }
+                Asker::Away { since, machine } => {
+                    self.away_told(since, &machine, ack);
+                    continue;
+                }
+                Asker::Summary { pane } => {
+                    self.away_summarised(&pane, ack);
+                    continue;
+                }
                 Asker::History { node } => {
                     self.ended.insert(node, ack.history.unwrap_or_default());
                     continue;
@@ -883,7 +891,7 @@ impl App {
             if self.docker_ack(&ack) || self.headless_ack(&ack, about) {
                 continue;
             }
-            self.manage.observe(&Event::Managed(ack));
+            self.manage.observe(&Event::Managed(Box::new(ack)));
             if refresh {
                 self.client.request_caps();
             }
@@ -1007,6 +1015,7 @@ impl App {
             Files => self.browse_here(false),
             Changes => self.browse_here(true),
             Ports => self.ports_here(),
+            Away => self.open_away(),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
             FocusMachine => self.focus_machine_on_pick(),

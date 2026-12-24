@@ -1,6 +1,7 @@
 //! The boxes this client opens over the panes for its own settings, one at a time.
 
 use super::App;
+use crate::away::Away;
 use crate::layouts::Sheet;
 use crate::theme_picker::ThemePicker;
 use crossterm::event::KeyEvent;
@@ -10,6 +11,7 @@ use ratatui::layout::Rect;
 pub(super) enum Overlay {
     Theme(ThemePicker),
     Layouts(Sheet),
+    Away(Away),
 }
 
 impl App {
@@ -22,6 +24,10 @@ impl App {
             Some(Overlay::Layouts(mut sheet)) => {
                 let took = sheet.key(key, &self.layout_rows());
                 self.layouts_took(sheet, took);
+            }
+            Some(Overlay::Away(mut away)) => {
+                let took = away.key(key);
+                self.away_took(away, took);
             }
             None => {}
         }
@@ -36,6 +42,10 @@ impl App {
             Some(Overlay::Layouts(mut sheet)) => {
                 let took = sheet.choose(row);
                 self.layouts_took(sheet, took);
+            }
+            Some(Overlay::Away(mut away)) => {
+                let took = away.choose(row);
+                self.away_took(away, took);
             }
             None => {}
         }
@@ -59,6 +69,10 @@ impl App {
         match self.overlay.as_ref()? {
             Overlay::Theme(picker) => Some(picker.render(area, buf, t)),
             Overlay::Layouts(sheet) => Some(sheet.render(&self.layout_rows(), area, buf, t)),
+            Overlay::Away(away) => {
+                let names = self.away_names();
+                Some(away.render(&names, self.prefs.away.offer, super::unix_now(), area, buf, t))
+            }
         }
     }
 }

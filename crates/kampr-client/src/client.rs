@@ -948,7 +948,7 @@ impl Inner {
             let _ = waiter.send(ack);
             return;
         }
-        self.emit(Event::Managed(ack));
+        self.emit(Event::Managed(Box::new(ack)));
     }
 
     /// An unrecognised code renders its `message`. The vocabulary is open — a hub forwards a

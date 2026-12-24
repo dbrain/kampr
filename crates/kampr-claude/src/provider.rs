@@ -59,6 +59,10 @@ impl Herd {
         self.topology.send_modify(|n| *n += 1);
     }
 
+    pub(crate) fn changed(&self) {
+        self.topology.send_modify(|n| *n += 1);
+    }
+
     pub fn sessions(&self) -> Vec<String> {
         self.sessions.lock().unwrap().iter().cloned().collect()
     }

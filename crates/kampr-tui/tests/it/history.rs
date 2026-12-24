@@ -31,7 +31,7 @@ async fn desk() -> Desk {
 
 impl Desk {
     /// What the client asked of the node, with its rid.
-    async fn asked(&mut self, op: &str) -> Vec<Value> {
+    pub(crate) async fn asked(&mut self, op: &str) -> Vec<Value> {
         self.conn
             .heard()
             .await
@@ -40,7 +40,7 @@ impl Desk {
             .collect()
     }
 
-    fn answer(&self, asked: &Value, body: Value) {
+    pub(crate) fn answer(&self, asked: &Value, body: Value) {
         let mut frame = json!({ "t": "managed", "rid": asked["rid"], "op": asked["op"], "ok": true });
         frame
             .as_object_mut()
@@ -49,7 +49,7 @@ impl Desk {
         self.conn.send(frame);
     }
 
-    async fn shows(&mut self, text: &str) -> String {
+    pub(crate) async fn shows(&mut self, text: &str) -> String {
         for _ in 0..50 {
             let screen = self.screen();
             if screen.contains(text) {

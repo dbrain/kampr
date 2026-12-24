@@ -17,6 +17,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 mod adopt;
 mod archive;
 mod arrange;
+mod away;
 mod claude;
 mod clear;
 mod clipboard;

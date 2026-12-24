@@ -129,6 +129,7 @@ pub fn action_name(action: Action) -> String {
         NeedsYou => "needs-you",
         Themes => "theme",
         Layouts => "layouts",
+        Away => "away",
     };
     fixed.into()
 }

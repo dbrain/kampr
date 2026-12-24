@@ -130,6 +130,9 @@ pub struct Managed {
     pub approval: Option<String>,
     /// `mcp.install`: false when Claude already had Kampr's server.
     pub installed: Option<bool>,
+    /// `away.digest` and `away.summary` (docs/35).
+    pub agents: Option<Vec<crate::AwayAgent>>,
+    pub summary: Option<crate::AwaySummary>,
     pub history: Option<Vec<crate::HistoryEntry>>,
     pub more: Option<bool>,
     /// `history.search`: what it found, how many in all, what it read, and why it stopped early.
@@ -459,7 +462,7 @@ pub enum Event {
     Caps(NodeCaps),
     /// A `managed` ack nothing was waiting on — one sent without an `rid`, or one whose caller
     /// stopped waiting.
-    Managed(Managed),
+    Managed(Box<Managed>),
     Error(Failure),
     Pong {
         n: u64,

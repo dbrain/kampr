@@ -51,6 +51,7 @@ pub(super) async fn run(
         name if crate::git::is_git_op(name) => {
             beside_herdr(crate::git::write(node.sessions.git().clone(), op).await?)
         }
+        name if crate::away::is_away_op(name) => beside_herdr(crate::away::run(node, session, op).await?),
         _ => manager.run(op).await?,
     };
     // A session is named rather than addressed, so its name is the id; everything

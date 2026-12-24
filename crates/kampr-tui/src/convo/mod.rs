@@ -23,7 +23,7 @@ mod pictures;
 mod reading;
 mod search;
 mod sheet;
-mod stamps;
+pub(crate) mod stamps;
 mod strip;
 mod table;
 mod thoughts;

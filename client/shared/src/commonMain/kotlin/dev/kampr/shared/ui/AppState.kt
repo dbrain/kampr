@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.kampr.shared.model.Area
+import dev.kampr.shared.model.AwayBook
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.ContainerWatch
 import dev.kampr.shared.model.Dismissed
@@ -108,7 +109,7 @@ fun screenFor(tab: Tab): Screen = when (tab) {
 fun tabFor(screen: Screen): Tab = when (screen) {
     Screen.Setup, Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
     Screen.Fleet -> Tab.Fleet
-    Screen.Herd, Screen.Mosaic, is Screen.Pane -> Tab.Herd
+    Screen.Herd, Screen.Mosaic, Screen.Away, is Screen.Pane -> Tab.Herd
 }
 
 // Two panes of one tab, in the order and the shape the split left them: the source, then the
@@ -123,6 +124,9 @@ sealed interface Screen {
     // rather than a section of the herd: a fleet run is on nobody's desk, and "which host needs
     // me" is not the herd's question.
     data object Fleet : Screen
+
+    // What every agent did since this device was last looked at (docs/35).
+    data object Away : Screen
 
     // `from` is the screen that opened it, so back from a run opened off Fleet returns to Fleet.
     data class Pane(val paneId: String, val view: PaneView, val from: Screen = Herd) : Screen
@@ -266,6 +270,13 @@ class AppState(
     val resumes = ResumeOffers({ connection.send(it) }, { opening(it) }, { store.noteRefusal(it) })
 
     val filtering = Filtering(prefs, store, scope) { connection.send(it) }
+
+    val away = AwayBook(prefs, { store.herd.value }) { connection.send(it) }
+
+    fun openAway(now: Double) {
+        away.open(now)
+        go(Screen.Away)
+    }
 
     private fun askResumes(herd: Herd) {
         if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
@@ -906,7 +917,7 @@ class AppState(
 
     private fun origin(): Screen = when (val here = screen) {
         is Screen.Pane -> here.from
-        Screen.Fleet, Screen.Mosaic -> here
+        Screen.Fleet, Screen.Mosaic, Screen.Away -> here
         else -> Screen.Herd
     }
 
@@ -1134,6 +1145,7 @@ class AppState(
                     toldNode.clear()
                     resumes.disconnected()
                     filtering.disconnected()
+                    away.dropped()
                 } else {
                     containers.reconnected()
                     askResumes(store.herd.value)
@@ -1181,6 +1193,7 @@ class AppState(
         scope.launch { store.acks.collect(resumes::acked) }
         scope.launch { store.acks.collect(::mcpInstalled) }
         scope.launch { store.acks.collect(filtering::acked) }
+        scope.launch { store.acks.collect(away::acked) }
     }
 }
 

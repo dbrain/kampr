@@ -5,7 +5,7 @@ use super::*;
 use std::io::Write;
 use tokio::time::Instant;
 
-const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+pub(super) const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 /// The node looks at a harness's directories at most this often (`RETRY_EVERY` in `convo.rs`),
@@ -43,10 +43,10 @@ while :; do dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n' >> keys; don
     path
 }
 
-struct Claude {
-    h: Harness,
+pub(super) struct Claude {
+    pub(super) h: Harness,
     client: Client,
-    pane: String,
+    pub(super) pane: String,
     project: PathBuf,
 }
 
@@ -57,7 +57,17 @@ impl Claude {
 
     /// Its box drawn between two rules, with `said` above it.
     async fn start_under(marker: bool, said: Option<&str>) -> Self {
-        let h = Harness::start().await;
+        Self::start_on(Harness::start().await, marker, said).await
+    }
+
+    pub(super) async fn start_tweaked(tweak: impl FnOnce(&Path, &mut Config)) -> Self {
+        let home = Harness::home();
+        let path = home.path().to_path_buf();
+        let h = Harness::start_with(home, |config| tweak(&path, config)).await;
+        Self::start_on(h, true, None).await
+    }
+
+    async fn start_on(h: Harness, marker: bool, said: Option<&str>) -> Self {
         let home = h.home.as_ref().unwrap().path().to_path_buf();
         let work = h.work();
         let claude = claude_at_its_box(&work);
@@ -108,7 +118,16 @@ impl Claude {
         format!("{record}\n")
     }
 
-    fn append(&self, session: &str, line: &str) {
+    /// As if last written at `at`, for a transcript whose turns are stamped ahead of the clock.
+    pub(super) fn written_at(&self, session: &str, at: std::time::SystemTime) {
+        let file = std::fs::File::options()
+            .append(true)
+            .open(self.project.join(format!("{session}.jsonl")))
+            .unwrap();
+        file.set_modified(at).unwrap();
+    }
+
+    pub(super) fn append(&self, session: &str, line: &str) {
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)

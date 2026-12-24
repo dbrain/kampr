@@ -206,6 +206,8 @@ object Wire {
                 stopped = obj.str("stopped"),
                 sha = obj.str("sha"),
                 url = obj.str("url"),
+                agents = obj["agents"]?.let { obj.decodeList<AwayAgent>("agents") },
+                summary = obj.decode<AwaySummary>("summary"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)
