@@ -80,7 +80,8 @@ async fn coming_back_offers_what_happened_and_one_key_opens_it_from_when_they_le
     desk.prefix('B');
     let asked = answered(&mut desk).await;
     assert_eq!(asked.len(), 2, "only the machines that can say: {asked:?}");
-    assert!(asked.iter().all(|a| a["since"] == left.to_string()), "{asked:?}");
+    let from = json!(left.to_string());
+    assert!(asked.iter().all(|a| a["since"] == from), "{asked:?}");
     let screen = desk.screen();
     assert!(!screen.contains("have news"), "taken:\n{screen}");
     assert!(screen.contains("while you were away · 2h 00m"), "{screen}");

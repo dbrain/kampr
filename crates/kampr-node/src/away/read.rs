@@ -37,13 +37,19 @@ pub(super) struct Told {
 
 /// By transcript: a large one takes seconds to parse, and most have not grown since the last look.
 #[derive(Clone, Default)]
-pub(super) struct Remembered(Arc<Mutex<HashMap<PathBuf, (u64, i64, Told)>>>);
+pub(super) struct Remembered(Arc<Mutex<HashMap<PathBuf, Look>>>);
+
+struct Look {
+    length: u64,
+    since: i64,
+    told: Told,
+}
 
 impl Remembered {
     fn get(&self, path: &Path, length: u64, since: i64) -> Option<Told> {
         let kept = self.0.lock().unwrap();
-        let (was, window, told) = kept.get(path)?;
-        ((*was, *window) == (length, since)).then(|| told.clone())
+        let look = kept.get(path)?;
+        ((look.length, look.since) == (length, since)).then(|| look.told.clone())
     }
 
     fn keep(&self, path: PathBuf, length: u64, since: i64, told: &Told) {
@@ -51,7 +57,8 @@ impl Remembered {
         if kept.len() >= REMEMBERED {
             kept.clear();
         }
-        kept.insert(path, (length, since, told.clone()));
+        let told = told.clone();
+        kept.insert(path, Look { length, since, told });
     }
 }
 
