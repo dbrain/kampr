@@ -12,6 +12,7 @@ import dev.kampr.shared.model.Looking
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.AttachmentSlice
+import dev.kampr.shared.net.RepoHead
 import dev.kampr.shared.net.UploadResult
 import dev.kampr.shared.net.UploadSource
 import dev.kampr.shared.net.sliceOfWhole
@@ -126,6 +127,9 @@ interface PaneIo {
     // socket: the socket is carrying live terminal frames and a screenshot on it head-of-lines
     // every pane for seconds on a phone link.
     suspend fun attachment(paneId: String, id: String): AttachmentBytes = AttachmentBytes.Failed("This device has no node to fetch it from.")
+
+    // The repository a folder is in, or null where there is none or nobody to say.
+    suspend fun repoOf(paneId: String, dir: String): RepoHead? = null
 
     // `endInclusive` like HTTP's Range. A surface with no ranged route behind it cuts the slice out
     // of the whole, so a viewer reads in slices whatever it is talking to.

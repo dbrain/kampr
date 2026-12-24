@@ -15,27 +15,31 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.waitUntilAtLeastOneExists
-import dev.kampr.conversation.files.text
-import dev.kampr.conversation.git.GitNode
-import dev.kampr.shared.net.AttachmentBytes
-import dev.kampr.shared.net.lsAttachmentId
+import dev.kampr.shared.net.RepoHead
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.nodeOfPane
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val OFFER = "Review changes, 3 files changed · 1 commit not pushed"
 
-private fun folder(repo: String) = text("""{"path":"/r/src","entries":[]$repo}""")
+private class Folder(var repo: RepoHead?) : PaneIo by RecordingIo {
+    var asked = 0
+    override suspend fun repoOf(paneId: String, dir: String): RepoHead? {
+        asked++
+        return repo.takeIf { dir == "/r/src" }
+    }
+}
 
 @OptIn(ExperimentalTestApi::class)
 class ReviewStripTest {
-    private val node = GitNode(mutableMapOf(lsAttachmentId("/r/src") to folder(""","repo":{"root":"/r","branch":"it","changed":3,"ahead":1}""")))
+    private val node = Folder(RepoHead("/r", "it", changed = 3, ahead = 1))
     private val opened = mutableListOf<FilesPlace>()
     private var info by mutableStateOf(demoInfo().copy(cwd = "/r/src", agentStatus = "idle"))
 
@@ -61,15 +65,14 @@ class ReviewStripTest {
 
     @Test
     fun nothingIsOfferedWhereThereIsNothingToReview() {
-        val nothing = listOf<AttachmentBytes>(folder(""), folder(""","repo":{"root":"/r","branch":"it"}"""))
-        for (answer in nothing) {
-            node.answers[lsAttachmentId("/r/src")] = answer
+        for (repo in listOf(null, RepoHead("/r", "it"))) {
+            node.repo = repo
+            node.asked = 0
             conversation {
-                waitUntil(timeoutMillis = 5_000) { lsAttachmentId("/r/src") in node.asked }
+                waitUntil(timeoutMillis = 5_000) { node.asked > 0 }
                 waitForIdle()
                 assertEquals(0, onAllNodesWithContentDescription("Review changes", substring = true).fetchSemanticsNodes().size)
             }
-            node.asked.clear()
         }
     }
 }
