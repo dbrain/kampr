@@ -58,10 +58,14 @@ const REARM_RETRY: Duration = Duration::from_secs(2);
 /// When a write is announced again, counted from the write. SQLite appends a commit to `-wal`,
 /// syncs it, and only then shows it to readers through its mapped wal-index, which no file event
 /// reports: a reader woken by the write finds nothing until the sync returns, and on a busy disk
-/// that is seconds.
-const LATER_LOOKS: [Duration; 3] = [
+/// that is seconds. The gaps grow with the wait, so a revocation is late by about as long as its
+/// sync took.
+const LATER_LOOKS: [Duration; 6] = [
     Duration::from_millis(300),
+    Duration::from_secs(1),
     Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(7),
     Duration::from_secs(10),
 ];
 

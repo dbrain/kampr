@@ -52,6 +52,10 @@ fn said(lines: &Mutex<Vec<String>>) -> String {
     lines.lock().unwrap().join("\n")
 }
 
+/// Far short of the minute's backstop, and past what a slow disk adds: a commit is seen by the look
+/// after its sync.
+const AT_ONCE: Duration = Duration::from_secs(4);
+
 #[tokio::test]
 async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once() {
     let log = captured();
@@ -78,7 +82,7 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
         .enrol(KEY, "01JHUB", "hub", MeshRole::Hub, Some(&url), kampr_auth::now())
         .await
         .expect("the hub row");
-    let Ok(accepted) = tokio::time::timeout(Duration::from_secs(1), hub.accept()).await else {
+    let Ok(accepted) = tokio::time::timeout(AT_ONCE, hub.accept()).await else {
         panic!(
             "the joined hub was not dialled promptly; the node said:\n{}",
             said(&log)
@@ -92,7 +96,7 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
         .expect("forgotten")
         .expect("a row");
     let mut buf = [0u8; 4096];
-    let closed = tokio::time::timeout(Duration::from_secs(1), async {
+    let closed = tokio::time::timeout(AT_ONCE, async {
         loop {
             match link.read(&mut buf).await {
                 Ok(0) | Err(_) => return,
@@ -110,11 +114,11 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
     for (key, stays) in [(PEER, false), (KEY, true)] {
         let entry = serde_json::json!({ "id": key, "name": "away", "kind": "peer", "online": false });
         let entry = serde_json::from_value(entry).expect("a node");
-        node.peers.absent(key, entry, "away is not connected");
         cli.mesh()
             .enrol(key, key, "away", MeshRole::Peer, None, kampr_auth::now())
             .await
             .expect("a peer row");
+        node.peers.absent(key, entry, "away is not connected");
         match stays {
             true => cli.mesh().revoke(key, kampr_auth::now()).await.expect("revoked"),
             false => cli
@@ -124,7 +128,7 @@ async fn a_hub_joined_or_left_by_another_process_is_dialled_or_dropped_at_once()
                 .expect("forgotten"),
         };
         let listed = || node.peers.herd().nodes.iter().any(|n| n.id == key);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let deadline = tokio::time::Instant::now() + AT_ONCE;
         while listed() != stays || (stays && tokio::time::Instant::now() < deadline) {
             assert!(
                 tokio::time::Instant::now() < deadline,
