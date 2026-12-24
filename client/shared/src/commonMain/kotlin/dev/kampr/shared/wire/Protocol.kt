@@ -859,6 +859,10 @@ sealed interface ServerMsg {
         val refused: String? = null,
     ) : ServerMsg
 
+    // A program in the pane copied, sent to the device last used on it. No `text` is more than the
+    // wire carries.
+    data class Copied(val pane: String, val text: String?, val bytes: Long) : ServerMsg
+
     data class Scrollback(
         val pane: String,
         val fromTop: Int,

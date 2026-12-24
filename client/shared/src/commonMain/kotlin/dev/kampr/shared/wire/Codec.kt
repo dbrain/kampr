@@ -98,6 +98,12 @@ object Wire {
                 refused = obj.str("refused"),
             )
 
+            "clipboard" -> ServerMsg.Copied(
+                pane = obj.str("pane") ?: return null,
+                text = obj.str("text"),
+                bytes = obj.long("bytes") ?: 0,
+            )
+
             "scrollback" -> ServerMsg.Scrollback(
                 pane = obj.str("pane") ?: return null,
                 fromTop = obj.int("from_top") ?: 0,

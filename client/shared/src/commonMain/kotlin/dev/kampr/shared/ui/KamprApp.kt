@@ -411,6 +411,7 @@ private fun ScaffoldBody(
                     onBack = { state.go(Screen.Setup) },
                     search = state.filtering.search,
                     onSearch = state.filtering::useSearch,
+                    copies = state.copies,
                 )
 
                 Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
@@ -505,6 +506,7 @@ private fun ScaffoldBody(
         LocalOpenPlace provides remember(state) { state::open },
         LocalReadingWidth provides state.reading,
         LocalDiffLayout provides state.diffs,
+        LocalSay provides remember(state) { state.copies::say },
     ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
             // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,
@@ -516,6 +518,7 @@ private fun ScaffoldBody(
                 refused?.let { RefusedNotice(it.reason) { state.go(Screen.Setup) } }
                 state.note?.takeIf { it.refused }?.let { ErrorStrip(it.message, it.code, state::dismissNote) }
                 state.store.roleNote?.let { RoleNotice(it, state.store::dismissRoleNote) }
+                CopiedNotice(state.copies)
                 ManageLayer(state, herd, breakpoint, surfaces)
                 FilesLayer(state, surfaces, filesNav)
                 return@KeyboardFloor
@@ -615,6 +618,7 @@ private fun ScaffoldBody(
             // A demotion or a promotion that landed on this socket. Nothing the operator did caused
             // it, so it is said here rather than discovered by pressing a control that has gone.
             state.store.roleNote?.let { RoleNotice(it, state.store::dismissRoleNote) }
+            CopiedNotice(state.copies)
             ManageLayer(state, herd, breakpoint, surfaces)
             FilesLayer(state, surfaces, filesNav)
         }

@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,3 +30,12 @@ actual suspend fun readClipboard(): Clipping? {
 }
 
 actual fun plainTextClip(text: String): ClipEntry = ClipEntry(ClipData.newPlainText("Kampr", text))
+
+actual suspend fun writeClipboard(clipboard: Clipboard, text: String): Boolean = try {
+    clipboard.setClipEntry(plainTextClip(text))
+    true
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    false
+}
