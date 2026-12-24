@@ -53,6 +53,7 @@ pub struct Node {
     /// What each pane's conversation last cost to open, kept for the next watcher of it. Empty on
     /// a node nobody has opened a conversation on. See [`crate::warm`].
     pub convo_warmth: Arc<crate::warm::ConvoWarmth>,
+    pub clipboards: Arc<crate::clipboard::Clipboards>,
     /// Controllers held open on the operator's behalf by `pane.size`. Empty on every node that has
     /// never been asked to reshape a pane, which is nearly all of them.
     pub holds: Arc<crate::holds::PaneHolds>,
@@ -175,6 +176,7 @@ impl Node {
             sessions,
             peers,
             convo_warmth: Arc::new(crate::warm::ConvoWarmth::default()),
+            clipboards: Arc::default(),
             holds: Arc::new(crate::holds::PaneHolds::default()),
             hooks,
             auth,

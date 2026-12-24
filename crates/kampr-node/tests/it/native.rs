@@ -19,6 +19,7 @@ mod archive;
 mod arrange;
 mod claude;
 mod clear;
+mod clipboard;
 mod convo;
 mod docker;
 mod grant;

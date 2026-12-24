@@ -15,6 +15,7 @@ pub mod book;
 pub mod caps;
 pub mod child;
 mod claude_mode;
+pub mod clipboard;
 pub mod config;
 pub mod conversations;
 pub mod convo;
