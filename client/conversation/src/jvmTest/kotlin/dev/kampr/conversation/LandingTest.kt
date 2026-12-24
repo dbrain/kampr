@@ -51,6 +51,7 @@ private class LandingIo(private val store: KamprStore) : PaneIo {
     override fun send(msg: ClientMsg) {
         when (msg) {
             is ClientMsg.ConvoFind -> store.accept(ServerMsg.ConvoFound(PANE_ID, msg.query, emptyList(), 0))
+
             is ClientMsg.ConvoLoad -> OLDER[msg.before]?.let { page ->
                 store.accept(ServerMsg.Convo(pane = PANE_ID, cursor = "u-$page-0", more = "u-$page-0" in OLDER, turns = turns(page)))
             }
