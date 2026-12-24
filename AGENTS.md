@@ -35,6 +35,7 @@ first.** Several deliberate conventions here look like defects without it.
 | Reaching a dev server on another machine's localhost from a phone through the hub (built) | [`docs/31`](./docs/31-forwarded-ports.md) |
 | Pictures a program draws in a Kampr session (kitty graphics), on every client (built) | [`docs/32`](./docs/32-terminal-images.md) |
 | Staging, committing, pushing and pull requests from a client, and sending review comments to an agent (being built) | [`docs/33`](./docs/33-git-and-review.md) |
+| What happens when a program in a pane copies, and what a tap, long press or double click takes (built) | [`docs/34`](./docs/34-clipboard.md) |
 
 `docs/01`, `02`, `05` and `06` are history, not status.
 

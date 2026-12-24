@@ -697,6 +697,12 @@ is the most attacker-influenced thing in the product, and every change to it inh
 CSP hash, the canvas rendering, the strict scheme match and the refusal to auto-navigate are all one
 control, and weakening any of them weakens the set.
 
+**A pane can write to a clipboard, and that is on purpose** ([`docs/34`](./34-clipboard.md)). Anything that
+prints in a pane you are looking at can put text on that device's clipboard, as it can in any
+terminal that honours `OSC 52`. So a pasted command may not be the one you copied. What bounds it:
+the pane has to be one you are watching on the device last used there, the device says which machine
+copied, reads are never answered, and it can be turned off per device.
+
 ### 7.4 The bottom rung is cleartext, and the banner is the only thing saying so
 
 A token on a plain-HTTP LAN is replayable by anyone on the path. The persistent banner is not

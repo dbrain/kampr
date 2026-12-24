@@ -22,6 +22,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers
 | `convo.heard` | ack a send | decoded, unused | drops this client's matching queued send |
 | `pending` (every field, `kind`, `fields`) | card; a form's `1` opens its fields | strip; a form's `1` fills its fields in the box one at a time | both send `reply.form.values`; a form's fields are its context line. See [asks](#asks-and-the-node) |
 | `pasted` | yes | no | a picture in a conversation is handed over with `typed: false` and stands in the reply box as a label until the reply goes; a refusal takes the label out and says why. The terminal view still sends typed pastes |
+| `clipboard` (docs/34) | written to the device, or offered as one tap | no | `OSC 52` to the terminal it runs in, "copied from devbox"; `clipboard = false` in `tui.toml` turns it off |
 | `fleet.book` | Saved and recent commands | no | listed under the runs on the fleet board |
 | `convo.abilities` | gates pieces | no | gates every piece below |
 | `convo.live` | live turn | no | the last turn of the transcript, `still writing`; empty withdraws it |
