@@ -1405,7 +1405,7 @@ mod tests {
                         torn += kampr_keep::list(&root)
                             .unwrap_or_default()
                             .iter()
-                            .filter(|s| !s.path().join(kampr_keep::EXIT).exists())
+                            .filter(|s| !s.path().join(kampr_keep::EXIT).exists() && s.path().exists())
                             .count();
                     }
                     torn
