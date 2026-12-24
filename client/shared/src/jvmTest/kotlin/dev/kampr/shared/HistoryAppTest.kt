@@ -2,6 +2,7 @@ package dev.kampr.shared
 
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.KamprStore
+import dev.kampr.shared.model.SearchKind
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.parseTerm
 import dev.kampr.shared.net.Endpoint
@@ -9,8 +10,11 @@ import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.push.NoPush
 import dev.kampr.shared.ui.AppState
+import dev.kampr.shared.ui.FilesPlace
+import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.Screen
-import dev.kampr.shared.wire.OutputHit
+import dev.kampr.shared.ui.SearchRow
+import dev.kampr.shared.wire.SearchHit
 import dev.kampr.shared.wire.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -194,7 +198,7 @@ class HistoryAppTest {
     fun aHitOpensItsSessionWithTheFindAlreadyOnIt() = live { app, node ->
         node.push(herd())
         until("the herd") { app.store.herd.value.known }
-        app.openHit(OutputHit("$HUB/n:GONE", "error: it broke", ended = true), "broke")
+        app.openHit(SearchRow(SearchKind.Output, HUB, SearchHit("$HUB/n:GONE", "error: it broke", ended = true), "hub", "build"), "broke")
         assertEquals("$HUB/n:GONE", (app.screen as Screen.Pane).paneId)
         assertEquals("$HUB/n:GONE", app.findingOn)
         assertEquals("broke", app.findQuery)
@@ -204,6 +208,69 @@ class HistoryAppTest {
         assertEquals(listOf("$HUB/n:GONE"), (ask["ids"] as JsonArray).map { (it as JsonPrimitive).content })
         node.push("""{"t":"managed","op":"history.list","ok":true,"rid":"${ask.text("rid")}","history":[${entry("GONE", 1_765_260_000)}]}""")
         until("the name") { app.store.paneInfo("$HUB/n:GONE") != null }
+    }
+
+    private val everything = """"ops":["search.convos","search.files","history.search"]"""
+
+    private fun places(node: StubNode) = listOf("search.convos", "search.files", "history.search").associateWith { op -> sent(node, op).map { it.text("node") } }
+
+    @Test
+    fun everywhereIsAskedOnlyWhenTurnedOnAndOnlyForThatSearch() = live { app, node ->
+        node.push(herd(peerOps = everything))
+        until("the herd") { app.store.herd.value.known }
+        app.filtering.useSearch(app.filtering.search.copy(pauseMs = 20))
+        assertTrue(app.filtering.reaches)
+        app.filtering.typed("relay")
+        until("output") { sent(node, "history.search").size == 2 }
+        delay(100)
+        assertEquals(emptyList(), sent(node, "search.convos") + sent(node, "search.files"))
+
+        app.filtering.reach(true)
+        until("everywhere") { sent(node, "search.files").isNotEmpty() && sent(node, "history.search").size == 4 }
+        assertEquals(mapOf("search.convos" to listOf(PEER), "search.files" to listOf(PEER), "history.search" to listOf(HUB, PEER, HUB, PEER)), places(node))
+        val asks = listOf("search.convos", "search.files", "history.search").map { sent(node, it).last().text("ask") }
+        assertEquals(1, asks.toSet().size, "one box: $asks")
+
+        app.filtering.closed()
+        assertEquals(false, app.filtering.everywhere)
+        app.filtering.useSearch(app.filtering.search.copy(everywhere = true))
+        assertEquals(true, app.filtering.everywhere)
+    }
+
+    @Test
+    fun whatIsFoundIsListedAKindAtATimeAndAMachineStillReadingIsAskedAgain() = live { app, node ->
+        node.push(herd(peerOps = everything))
+        until("the herd") { app.store.herd.value.known }
+        app.filtering.useSearch(app.filtering.search.copy(pauseMs = 20, output = false, everywhere = true))
+        app.filtering.typed("relay")
+        until("the asks") { sent(node, "search.files").isNotEmpty() && sent(node, "search.convos").isNotEmpty() }
+        val (files, convos) = listOf("search.files", "search.convos").map { sent(node, it).last().text("rid") }
+        node.push("""{"t":"managed","op":"search.files","ok":true,"rid":"$files","total":9,"hits":[{"path":"/u/relay.rs","row":3,"line":"fn relay()","title":"relay.rs"}]}""")
+        node.push("""{"t":"managed","op":"search.convos","ok":true,"rid":"$convos","total":1,"stopped":"unread","unread":5,"hits":[{"pane":"$PEER/past:x","turn":"t1","agent":"claude","line":"the relay","title":"slow relay","ended":true}]}""")
+        until("both") { app.filtering.rows.size == 2 }
+        assertEquals(listOf(SearchKind.Convos, SearchKind.Files), app.filtering.rows.map { it.kind })
+        assertEquals(9, app.filtering.counted(SearchKind.Files))
+        assertEquals(listOf("peer is still reading 5 conversations"), app.filtering.notes)
+        until("the second ask") { sent(node, "search.convos").size == 2 }
+        val again = sent(node, "search.convos").last().text("rid")
+        node.push("""{"t":"managed","op":"search.convos","ok":true,"rid":"$again","total":0,"hits":[]}""")
+        until("its answer") { app.filtering.rows.size == 1 }
+        assertEquals(emptyList(), app.filtering.notes)
+    }
+
+    @Test
+    fun aPastConversationOpensOnItsTurnAndAFileOnItsLine() = live { app, node ->
+        node.push(herd(peerOps = everything))
+        until("the herd") { app.store.herd.value.known }
+        val said = SearchHit("$PEER/past:x", "the relay", ended = true, title = "slow relay", turn = "t1", role = "user", agent = "claude")
+        app.openHit(SearchRow(SearchKind.Convos, PEER, said, "peer", "slow relay"), "relay")
+        assertEquals("$PEER/past:x" to PaneView.Conversation, (app.screen as Screen.Pane).let { it.paneId to it.view })
+        assertEquals("t1", app.store.pane("$PEER/past:x").landing?.turn)
+        assertEquals("slow relay", app.store.paneInfo("$PEER/past:x")?.title)
+        until("the watch") { node.received.any { it.contains(""""t":"watch"""") && it.contains("$PEER/past:x") } }
+
+        app.openHit(SearchRow(SearchKind.Files, PEER, SearchHit("", "fn relay()", path = "/u/relay.rs", row = 3), "peer", "relay.rs"), "relay")
+        assertEquals("/u/relay.rs" to 3, (app.files.single() as FilesPlace.File).let { it.path to it.line })
     }
 
     @Test

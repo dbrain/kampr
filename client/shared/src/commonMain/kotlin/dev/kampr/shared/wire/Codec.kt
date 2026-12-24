@@ -195,9 +195,10 @@ object Wire {
                 installed = obj.bool("installed"),
                 history = obj["history"]?.let { obj.decodeList<HistoryEntry>("history") },
                 more = obj.bool("more"),
-                hits = obj["hits"]?.let(::outputHits),
+                hits = obj["hits"]?.let(::searchHits),
                 total = obj.int("total"),
                 stopped = obj.str("stopped"),
+                unread = obj.int("unread"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)

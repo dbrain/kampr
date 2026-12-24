@@ -453,18 +453,8 @@ sealed interface ManageOp {
         }
     }
 
-    data class HistorySearch(
-        val node: String,
-        val query: String,
-        val includeEnded: Boolean? = null,
-        val limit: Int? = null,
-    ) : ManageOp {
-        override val op: String get() = OP
-
-        companion object {
-            const val OP = "history.search"
-        }
-    }
+    // One of `SearchKind`'s ops. A newer one with the same `ask` stops the one before.
+    data class Search(override val op: String, val node: String, val query: String, val ask: String) : ManageOp
 
     // Replaces the pane's tags whole, so an empty list is how they are cleared.
     data class PaneTags(val at: String, val tags: List<String>) : ManageOp {
@@ -724,11 +714,10 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             if (limit != null) put("limit", JsonPrimitive(limit))
         }
 
-        is ManageOp.HistorySearch -> {
+        is ManageOp.Search -> {
             put("node", node)
             put("query", query)
-            if (includeEnded != null) put("include_ended", includeEnded)
-            if (limit != null) put("limit", JsonPrimitive(limit))
+            put("ask", ask)
         }
 
         is ManageOp.PaneTags -> {

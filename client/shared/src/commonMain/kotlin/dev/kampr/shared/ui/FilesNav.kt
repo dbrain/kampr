@@ -15,7 +15,7 @@ sealed interface FilesPlace {
     data class Dir(override val nodeId: String, override val anchor: String, val path: String) : FilesPlace
 
     @Immutable
-    data class File(override val nodeId: String, override val anchor: String, val path: String, val lookup: Lookup? = null) : FilesPlace
+    data class File(override val nodeId: String, override val anchor: String, val path: String, val lookup: Lookup? = null, val line: Int? = null) : FilesPlace
     data class Repo(override val nodeId: String, override val anchor: String, val path: String) : FilesPlace
     data class Commit(override val nodeId: String, override val anchor: String, val repo: String, val sha: String) : FilesPlace
     data class Record(override val nodeId: String, override val anchor: String, val att: Attachment) : FilesPlace

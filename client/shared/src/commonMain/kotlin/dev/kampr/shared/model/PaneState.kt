@@ -32,6 +32,8 @@ import dev.kampr.shared.wire.Turn
 //
 // `text` is empty for a box that is drawn with nothing in it, which a reply box can still type into
 // when `keys` came with it; no line at all is a pane whose box is not taking keys.
+data class Landing(val turn: String, val query: String, val line: String, val role: String)
+
 data class DeskLine(val text: String, val clear: String?, val caret: Int? = null, val keys: EditKeys? = null)
 
 // The depth a client keeps, and it is **the node's own** rather than a display cap.
@@ -410,6 +412,9 @@ class PaneState(val id: String, val styles: StyleTable) {
     // of. Dropped when the transcript is replaced, for exactly that reason.
     var convoFound by mutableStateOf<ServerMsg.ConvoFound?>(null)
         internal set
+
+    // The turn this conversation was opened on from outside it, until its view has gone there.
+    var landing by mutableStateOf<Landing?>(null)
 
     var convoCursor by mutableStateOf<String?>(null)
         private set

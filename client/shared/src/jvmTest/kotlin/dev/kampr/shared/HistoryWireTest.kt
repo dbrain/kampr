@@ -4,7 +4,7 @@ import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.HistoryEntry
 import dev.kampr.shared.wire.HistoryExit
 import dev.kampr.shared.wire.ManageOp
-import dev.kampr.shared.wire.OutputHit
+import dev.kampr.shared.wire.SearchHit
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Wire
 import kotlin.test.Test
@@ -21,9 +21,7 @@ class HistoryWireTest {
             ManageOp.HistoryList("01JNODE") to """{"t":"manage","op":"history.list","node":"01JNODE"}""",
             ManageOp.HistoryList("01JNODE", "deploy", "Claude on dev", listOf("01JNODE/n:01A"), 1765260042, 20) to
                 """{"t":"manage","op":"history.list","node":"01JNODE","query":"deploy","grant":"Claude on dev","ids":["01JNODE/n:01A"],"before":1765260042,"limit":20}""",
-            ManageOp.HistorySearch("01JNODE", "cargo test") to """{"t":"manage","op":"history.search","node":"01JNODE","query":"cargo test"}""",
-            ManageOp.HistorySearch("01JNODE", "x", includeEnded = false, limit = 5) to
-                """{"t":"manage","op":"history.search","node":"01JNODE","query":"x","include_ended":false,"limit":5}""",
+            ManageOp.Search("history.search", "01JNODE", "cargo test", "b") to """{"t":"manage","op":"history.search","node":"01JNODE","query":"cargo test","ask":"b"}""",
             ManageOp.PaneTags("01JNODE/w1:p1", listOf("deploy", "ci")) to """{"t":"manage","op":"pane.tags","at":"01JNODE/w1:p1","tags":["deploy","ci"]}""",
             ManageOp.PaneTags("01JNODE/w1:p1", emptyList()) to """{"t":"manage","op":"pane.tags","at":"01JNODE/w1:p1","tags":[]}""",
             ManageOp.FleetRun("01JNODE", "C1", "make", tags = listOf("deploy")) to
@@ -71,9 +69,26 @@ class HistoryWireTest {
         assertEquals("timeout", ack.stopped)
         assertEquals(
             listOf(
-                OutputHit("01JNODE/n:01A", "error: cargo", ended = true, title = "build"),
-                OutputHit("01JNODE/n:01C", "cargo ok"),
-                OutputHit("01JNODE/n:01D", "cargo again", ended = true),
+                SearchHit("01JNODE/n:01A", "error: cargo", ended = true, title = "build"),
+                SearchHit("01JNODE/n:01C", "cargo ok"),
+                SearchHit("01JNODE/n:01D", "cargo again", ended = true),
+            ),
+            ack.hits,
+        )
+    }
+
+    @Test
+    fun aTurnAndAFileAreHitsToo() {
+        val ack = Wire.decode(
+            """{"t":"managed","op":"search.convos","ok":true,"unread":4,"stopped":"unread","hits":[""" +
+                """{"pane":"01JNODE/past:x","turn":"t7","role":"user","agent":"claude","cwd":"/u","at":1765000000,"line":"why","title":"the relay","ended":true},""" +
+                """{"path":"/u/a.rs","row":12,"line":"let a = 1;","title":"a.rs","ended":false},{"line":"nowhere"}]}""",
+        ) as ServerMsg.Managed
+        assertEquals(4, ack.unread)
+        assertEquals(
+            listOf(
+                SearchHit("01JNODE/past:x", "why", ended = true, title = "the relay", turn = "t7", role = "user", agent = "claude", cwd = "/u", at = 1765000000),
+                SearchHit("", "let a = 1;", title = "a.rs", path = "/u/a.rs", row = 12),
             ),
             ack.hits,
         )

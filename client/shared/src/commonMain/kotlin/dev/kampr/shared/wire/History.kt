@@ -37,20 +37,42 @@ data class HistoryEntry(
     @SerialName("agent_label") val agentLabel: String? = null,
 )
 
-// One line `history.search` found. `pane` is global; `ended` says it is in the archive.
+// One hit of `history.search`, `search.convos` or `search.files` (docs/30 §3, §5). `pane` is global,
+// and empty for a file; `ended` says it has left the herd.
 @Immutable
-data class OutputHit(val pane: String, val line: String, val ended: Boolean = false, val title: String? = null)
+data class SearchHit(
+    val pane: String,
+    val line: String,
+    val ended: Boolean = false,
+    val title: String? = null,
+    val turn: String? = null,
+    val role: String? = null,
+    val agent: String? = null,
+    val cwd: String? = null,
+    val path: String? = null,
+    val row: Int? = null,
+    val at: Long? = null,
+)
 
 // `ended` is read as any present, non-false value, so an `ended_unix`-shaped answer still reads
 // as ended rather than dropping the hit.
-internal fun outputHits(element: JsonElement?): List<OutputHit> = (element as? JsonArray).orEmpty().mapNotNull { item ->
+internal fun searchHits(element: JsonElement?): List<SearchHit> = (element as? JsonArray).orEmpty().mapNotNull { item ->
     val hit = item as? JsonObject ?: return@mapNotNull null
     fun text(key: String) = (hit[key] as? JsonPrimitive)?.contentOrNull
+    fun number(key: String) = (hit[key] as? JsonPrimitive)?.longOrNull
     val ended = hit["ended"] as? JsonPrimitive
-    OutputHit(
-        pane = text("pane") ?: return@mapNotNull null,
+    val path = text("path")
+    SearchHit(
+        pane = text("pane") ?: if (path != null) "" else return@mapNotNull null,
         line = text("line").orEmpty(),
         ended = ended != null && (ended.booleanOrNull ?: (ended.longOrNull != null)),
         title = text("title"),
+        turn = text("turn"),
+        role = text("role"),
+        agent = text("agent"),
+        cwd = text("cwd"),
+        path = path,
+        row = number("row")?.toInt(),
+        at = number("at"),
     )
 }

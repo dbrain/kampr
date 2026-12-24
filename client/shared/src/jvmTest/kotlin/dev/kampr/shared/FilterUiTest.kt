@@ -9,19 +9,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.FilterTerm
 import dev.kampr.shared.model.Filters
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.SearchKind
 import dev.kampr.shared.model.SearchPrefs
 import dev.kampr.shared.model.TermKind
 import dev.kampr.shared.model.filtered
@@ -34,19 +39,19 @@ import dev.kampr.shared.ui.HerdLandscape
 import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.HerdSidebar
 import dev.kampr.shared.ui.LocalHerdFilters
-import dev.kampr.shared.ui.OutputRow
 import dev.kampr.shared.ui.PaletteHost
-import dev.kampr.shared.ui.PaletteOutput
+import dev.kampr.shared.ui.PaletteSearch
 import dev.kampr.shared.ui.PaletteTarget
 import dev.kampr.shared.ui.PaneMenu
 import dev.kampr.shared.ui.PaneSubline
+import dev.kampr.shared.ui.SearchRow
 import dev.kampr.shared.ui.SearchSettings
 import dev.kampr.shared.ui.filterOffers
 import dev.kampr.shared.ui.paletteItems
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
-import dev.kampr.shared.wire.OutputHit
 import dev.kampr.shared.wire.PaneInfo
+import dev.kampr.shared.wire.SearchHit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -142,26 +147,33 @@ class FilterUiTest {
         onNodeWithContentDescription("tagged deploy", substring = true).assertExists()
     }
 
-    private class FakeOutput : PaletteOutput {
+    private class FakeSearch : PaletteSearch {
+        override val reaches = true
+        override var everywhere by mutableStateOf(false)
+        override fun reach(on: Boolean) {
+            everywhere = on
+        }
+        override fun closed() = typed("")
+        override fun counted(kind: SearchKind): Int? = 3.takeIf { kind == SearchKind.Output }
         val typed = mutableListOf<String>()
         override fun typed(query: String) {
             typed += query
         }
         override val asked: String? = "boom"
-        override val rows = listOf(OutputRow(OutputHit("01JHUB/n:A", "error: boom happened", ended = true), "hub", "build"))
+        override val rows = listOf(SearchRow(SearchKind.Output, "01JHUB", SearchHit("01JHUB/n:A", "error: boom happened", ended = true), "hub", "build"))
         override val searching = false
         override val notes = listOf("hub stopped early: it ran out of time")
     }
 
     @Composable
-    private fun Palette(picked: MutableList<PaletteTarget>, output: PaletteOutput? = null, filter: Filters = Filters()) {
+    private fun Palette(picked: MutableList<PaletteTarget>, search: PaletteSearch? = null, filter: Filters = Filters()) {
         CompositionLocalProvider(LocalTokens provides phoneTokens()) {
             PaletteHost(
                 { paletteItems(UI_HERD, mosaic = false, canCreate = false, canBrowse = false, filter = filter.active) },
                 { picked += it },
                 Modifier.size(900.dp, 900.dp),
                 offers = ::filterOffers,
-                output = output,
+                search = search,
             ) {
                 Box(Modifier.size(900.dp, 900.dp)) { dev.kampr.shared.ui.PaletteBar(hint = false) }
             }
@@ -209,18 +221,30 @@ class FilterUiTest {
     @Test
     fun outputHitsFillInBelowAndOpenWithTheQuery() = runComposeUiTest {
         val picked = mutableListOf<PaletteTarget>()
-        val output = FakeOutput()
-        setContent { Palette(picked, output) }
+        val search = FakeSearch()
+        setContent { Palette(picked, search) }
         onNodeWithContentDescription("Search every pane and place").performClick()
         onNodeWithContentDescription("Search panes and places").performTextInput("boom")
         waitForIdle()
-        assertEquals("boom", output.typed.last())
+        assertEquals("boom", search.typed.last())
         onNodeWithText("In output", substring = true, ignoreCase = true).assertExists()
         onNodeWithText("hub stopped early: it ran out of time").assertExists()
         onNodeWithContentDescription("error: boom happened", substring = true).performClick()
-        assertEquals(listOf<PaletteTarget>(PaletteTarget.Hit(output.rows.single().hit, "boom")), picked)
+        assertEquals(listOf<PaletteTarget>(PaletteTarget.Hit(search.rows.single(), "boom")), picked)
         waitForIdle()
-        assertEquals("", output.typed.last(), "closing the palette left its search running")
+        assertEquals("", search.typed.last(), "closing the palette left its search running")
+    }
+
+    @Test
+    fun aSearchIsWidenedByAPressOrByItsKey() = runComposeUiTest {
+        val search = FakeSearch()
+        setContent { Palette(mutableListOf(), search) }
+        onNodeWithContentDescription("Search every pane and place").performClick()
+        onNodeWithContentDescription("Everywhere", substring = true).performClick()
+        assertEquals(true, search.everywhere)
+        onNodeWithContentDescription("Search panes and places").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.F) } }
+        waitForIdle()
+        assertEquals(false, search.everywhere)
     }
 
     @Test
@@ -271,7 +295,7 @@ class FilterUiTest {
         assertEquals(SearchPrefs(pauseMs = 600, minChars = 4), prefs)
         onNodeWithContentDescription("Search what sessions printed", substring = true).performClick()
         assertEquals(false, prefs.output)
-        waitForIdle()
-        assertTrue(onAllNodesWithContentDescription("Ask after", substring = true).fetchSemanticsNodes().isEmpty())
+        onNodeWithContentDescription("Always search everywhere", substring = true).performClick()
+        assertEquals(true, prefs.everywhere)
     }
 }

@@ -62,7 +62,7 @@ private const val MINIFIED_LINE = 200
 private fun minified(stream: TextStream) = stream.lines.lines.firstOrNull()?.let { it.length > MINIFIED_LINE } ?: (stream.lines.bytes > 0)
 
 @Composable
-fun TextFile(anchor: String, name: String, path: String?, stream: TextStream, modifier: Modifier = Modifier) {
+fun TextFile(anchor: String, name: String, path: String?, stream: TextStream, modifier: Modifier = Modifier, line: Int? = null) {
     val tokens = Kampr.tokens
     val io = LocalPaneIo.current
     var changes by remember(path) { mutableStateOf<Changes>(Changes.Asking) }
@@ -85,7 +85,7 @@ fun TextFile(anchor: String, name: String, path: String?, stream: TextStream, mo
             }
         }
         if (tab == 0 || path == null) {
-            Contents(anchor, name, path, stream, Modifier.weight(1f))
+            Contents(anchor, name, path, stream, line, Modifier.weight(1f))
         } else {
             when (val c = changes) {
                 Changes.Asking -> Skeleton(SkeletonShape.Lines, "the changes")
@@ -108,7 +108,7 @@ private fun Note(words: String, tint: Color) {
 // A file with a reading other than its source lines — markdown laid out, a spreadsheet as a table —
 // opens on that reading, and the source is a press away.
 @Composable
-private fun Contents(anchor: String, name: String, path: String?, stream: TextStream, modifier: Modifier) {
+private fun Contents(anchor: String, name: String, path: String?, stream: TextStream, line: Int?, modifier: Modifier) {
     val markdown = isMarkdown(name)
     val delimiter = remember(name, stream) { csvDelimiter(name, stream.lines.lines.firstOrNull().orEmpty()) }
     val json = isJson(name)
@@ -118,7 +118,7 @@ private fun Contents(anchor: String, name: String, path: String?, stream: TextSt
         json -> "Formatted"
         else -> null
     }
-    var rendered by rememberSaveable(name) { mutableStateOf(if (json) minified(stream) else reading != null) }
+    var rendered by rememberSaveable(name) { mutableStateOf(line == null && if (json) minified(stream) else reading != null) }
     Column(modifier.fillMaxWidth()) {
         // Said because it was judged from the bytes rather than declared by them, and a reader
         // looking at mojibake needs to know which guess produced it.
@@ -144,7 +144,7 @@ private fun Contents(anchor: String, name: String, path: String?, stream: TextSt
             }
         }
         when {
-            !rendered -> NumberedLines(stream, langOf(name), Modifier.weight(1f))
+            !rendered -> NumberedLines(stream, langOf(name), Modifier.weight(1f), line)
             delimiter != null -> CsvTable(stream, delimiter, Modifier.weight(1f))
             json -> Formatted(stream, Modifier.weight(1f))
             else -> PathLinks(anchor, path?.substringBeforeLast('/')?.ifEmpty { "/" }) { Rendered(stream, Modifier.weight(1f)) }

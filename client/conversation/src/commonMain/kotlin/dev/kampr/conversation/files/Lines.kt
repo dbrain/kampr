@@ -1,5 +1,6 @@
 package dev.kampr.conversation.files
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +19,11 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +49,7 @@ import dev.kampr.shared.ui.glyphFallback
 private const val CHUNK_LINES = 100
 private const val CHUNKS_KEPT = 48
 internal const val READ_AHEAD = 200
+private const val LINES_ABOVE = 5
 
 // One line shaped as one text node is fine until the line is a minified bundle: shaping two
 // million characters is a frame nobody gets back. The rest of such a line is still in Copy.
@@ -90,7 +96,7 @@ internal fun rememberDigitWidth(style: TextStyle): Dp {
 }
 
 @Composable
-fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifier) {
+fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifier, open: Int? = null) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val palette = rememberConversationPalette()
@@ -111,6 +117,15 @@ fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifi
             }
     }
 
+    // The line may be past the slices read so far, so they are read until it is not.
+    var opened by rememberSaveable(stream, open) { mutableStateOf(open == null) }
+    LaunchedEffect(stream, open) {
+        if (open == null || opened) return@LaunchedEffect
+        while (stream.lines.lines.size < open && !stream.complete && stream.failed == null) stream.more()
+        opened = true
+        list.scrollToItem((open - 1 - LINES_ABOVE).coerceIn(0, stream.lines.lines.size))
+    }
+
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val wide = max(maxWidth, gutter + body + safe.left + safe.right + 24.dp)
         SelectionContainer(Modifier.horizontalScroll(rememberScrollState())) {
@@ -120,7 +135,7 @@ fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifi
                 contentPadding = PaddingValues(start = 12.dp + safe.left, end = 12.dp + safe.right, top = 4.dp, bottom = 16.dp),
             ) {
                 items(count, key = { it }) { index ->
-                    Line(index + 1, highlights.line(lines, index), gutter, style)
+                    Line(index + 1, highlights.line(lines, index), gutter, style, index + 1 == open)
                 }
                 item(key = "end") { End(stream) }
             }
@@ -129,9 +144,9 @@ fun NumberedLines(stream: TextStream, lang: String?, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun Line(number: Int, text: AnnotatedString, gutter: Dp, style: TextStyle) {
+private fun Line(number: Int, text: AnnotatedString, gutter: Dp, style: TextStyle, wanted: Boolean) {
     val tokens = Kampr.tokens
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().let { if (wanted) it.background(tokens.color.accentSoft) else it }) {
         DisableSelection {
             BasicText(
                 number.toString(),
