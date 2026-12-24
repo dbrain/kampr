@@ -224,10 +224,10 @@ mod tests {
     #[tokio::test]
     async fn nobody_served_is_nobody_scanned_for_and_the_first_to_arrive_is_scanned_for_at_once() {
         let demand = Demand::default();
-        let every = Duration::from_millis(50);
+        let every = Duration::from_millis(500);
         let (_scans, task) = scanning(&demand, every, quiet);
         assert!(
-            !scans_within(&demand, 0, every * 4).await,
+            !scans_within(&demand, 0, every * 2).await,
             "the machine was scanned with no session to send it to"
         );
 
