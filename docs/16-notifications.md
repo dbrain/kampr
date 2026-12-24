@@ -93,6 +93,9 @@ So a subscription records the payload version its client declared (`v` on
 `Kind::Blocked` needs nothing, because every client that ever subscribed was built for it. **An old
 client is never sent a `done` or an `adoption` at all**, rather than sent one it renders wrongly.
 
+**v6 added `answer`, and no kind asks for it.** It is a field an older client does not read, and one
+that ignores it does what it always did: the tap, and an approval's Allow and Deny, open the app.
+
 ### `adoption`, the one that is not about an agent
 
 The third set is every container entry in the herd carrying `adopt_error`, keyed
@@ -198,7 +201,7 @@ the three-second poll.
 first: somebody who swiped the notification away has already dealt with it, and posting a quieter
 copy of what they dismissed is the app arguing with them.
 
-**The clear degrades rather than breaking.** Payload `v` is 3, and it is additive: a client that
+**The clear degrades rather than breaking.** It was version 3 and additive: a client that
 predates it reads `title` and `body` and shows the clear as an ordinary notification, which under
 the same tag *replaces* the stale prompt instead of leaving it. The degradation is a notification
 to dismiss, never a prompt that lies. Old Android APKs are the reason this matters — they are on
@@ -218,6 +221,76 @@ reconciling against it would take down the very notification whose tap opened th
 *removes*: rewriting a shrunken summary would mean reproducing the node's title and body shaping in
 every client, and the resync push already does that from the one place that holds the questions.
 
+## Answering from the notification
+
+A `blocked` or `approval` payload about **one** agent may carry
+
+```jsonc
+"answer": { "id": "toolu_01…", "options": [ { "key": "1", "label": "Allow" }, { "key": "3", "label": "Deny" } ] }
+```
+
+and a client that knows the field answers there, without opening the app. An option with
+`"text": true` takes typed words.
+
+**Only a question the agent put to the node itself.** `crates/kampr-node/src/asking.rs` builds it
+from a hook, muffit or a headless Claude, and publishes it on the pane as `ask`, which is how a hub
+says a peer's question whole. A question read off a screen or a transcript never has one: those
+words are the node's reading of a drawing, and a press on a wrong reading answers something nobody
+asked. They open the app, as before.
+
+**The body is the whole question, or there is nothing to press.** What each source says, and what it
+offers, is one table in `asking/tests.rs`:
+
+| Question | Body | In place |
+|---|---|---|
+| A tool's permission | `Bash: rm -rf build`, then the model's description on its own line | Allow, Deny |
+| A question with one answer | `Fruit: Which fruit?` | Its answers, and typed words where it takes them |
+| Several answers, or several questions in one request | The first question | — |
+| A plan, a form, an agent asking for a grant | What it is, and the plan's text | — |
+| An approval (docs/28) | What the agent wants to run or type | Allow, Deny |
+
+The command comes first because the description is the model's account of it: a body that read
+`List files` over an `rm` is the failure this order exists to prevent. "Always allow" is never
+offered. Text over 900 bytes is cut and loses its answers. An `Allow` on a tool that edits a file
+names the file and not the change, which is what the card in the app says too.
+
+**A press names the question.** `POST /api/answer {pane, id, key, text?}` and
+`POST /api/approve {id, decision}` take the device's own token (and the gate header), refuse any
+device but a `full` one, and are audited with `"notification": true`. The id has to be the question
+standing now, so a notification left on a phone from an hour ago is answered with `409` and "that
+question has already been answered", never applied to the next one. A hub relays the press as the
+`pane.answer` manage op, which an agent's grant may not use. **A press that was not taken says so**
+in a notification of its own, `Not answered: …`, beside whatever is asked by then.
+
+A pane that asks a second question without leaving `blocked` buzzes again, because the baseline is
+the pane and its question. A question learnt a moment after the pane blocked updates the
+notification quietly.
+
+| Client | In place | Words |
+|---|---|---|
+| Android | Up to three actions. Android 12 and later asks for the unlock first; before that the app refuses while the phone is locked | `RemoteInput` |
+| Web | As many buttons as the browser draws (`Notification.maxActions`) | No browser offers it: the body opens the app |
+| Linux desktop | Every answer the server draws | Where the server has `inline-reply` (KDE) |
+| macOS, Windows desktop | None: the tray balloon has no buttons | — |
+
+A batch of several agents carries no `answer`: it opens the list.
+
+## The desktop app raises its own
+
+There is no push service to wake a desktop app, and it holds a socket anyway. A client whose
+`hello` has `caps.notices` sends `{"t":"notices.watch"}` and gets each payload above as
+`{"t":"notice","note":{…}}`: first all four sets as they stand, none alerting, then each change.
+They follow the device's own mutes and snoozes, and work with push off or on a Tier 0 origin, since
+nothing leaves the socket. `notices.unwatch` stops them. `crates/kampr-node/src/push/desks.rs`.
+
+`LiveNotices` decides what is worth showing. What stood before the app opened is not news; what
+arrived while the socket was away is, once it is back. A pane on screen in a focused window is not
+told of. On Linux it is `org.freedesktop.Notifications` over the session bus (`BusShade`); on macOS
+and Windows it is the tray icon's balloon (`TrayShade`), whose click opens what the newest was about
+and which cannot be taken down. Both switches are on the Notifications screen: notifying is on by
+default, and staying in the tray once the window is closed is off. With it off, closing the window
+ends the notifications too.
+
 ## Tiers — what is possible where
 
 Web Push needs a **secure context**, and plain HTTP on a LAN IP is not one (findings §3.7). This
@@ -235,9 +308,9 @@ control on either.
 
 ## Client
 
-- **Service worker** at `/sw.js`, scope `/`. Four jobs and no others: show the push, open the
-  right pane on a tap, warm a small cache on the way to both, and serve those two warm URLs back
-  to the page. It deliberately does **not** proxy the app's own fetches — the wasm bundle is
+- **Service worker** at `/sw.js`, scope `/`. Five jobs and no others: show the push, open the
+  right pane on a tap, answer the question on a press of its button, warm a small cache on the way
+  to them, and serve those two warm URLs back to the page. It deliberately does **not** proxy the app's own fetches — the wasm bundle is
   served immutable and the browser already caches it.
 - **The token reaches the worker over `postMessage` and is kept in IndexedDB.** A service worker
   cannot read `localStorage` and outlives every page. A cookie would have taken fewer lines and
@@ -325,6 +398,13 @@ Three rules, in `crates/kampr-node/src/toast.rs`:
 attached client it returns `shown: false, reason: "no_foreground_client"` (probe #77).
 
 ## What is not proved
+
+- **Answering from a real phone, browser or desktop.** The routes and the ids are tested against a
+  real node, the worker in Node, and the Linux shade over a private bus with a stand-in server. No
+  Android device has pressed an action, no KDE or GNOME desktop has drawn one, and the tray balloon
+  has never run on macOS or Windows.
+- **Whether a browser lets a notification's button be pressed on a locked phone.** The worker cannot
+  ask, so docs/08 assumes it does.
 
 - **A real phone.** Everything here was measured on a desktop browser against a loopback origin.
   The Android emulator has no distributor, and no physical device was available.

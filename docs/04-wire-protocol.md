@@ -198,6 +198,9 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                               "title": "US East", "msg": "Pushing image" } ],   // ABSENT unless more than a root record
                "program_progress": 40,               // ABSENT unless the record the status folds to is working with a progress
                "tags": ["deploy", "db.v2"],          // ABSENT when the pane has none — see "Session history"
+               "ask": { "id":"toolu_01…", "kind":"permission",   // ABSENT unless its harness told the node what it waits for (a hook, muffit, a headless Claude), never read off a screen
+                        "text":"Bash: make deploy",             // cut with … past 900 bytes, and then it has no options
+                        "options":[{ "key":"1","label":"Allow" }, { "key":"3","label":"Deny" }] },   // one press answers it; ABSENT when it has to be seen first. "text":true takes words
                "ports": [5173],                      // ABSENT when none of the node's ports are this pane's — see "Ports and addresses"
                "tile": { "group": "01J.../w3:t1",    // ABSENT on a pane in no tree — see "Tiles"
                          "path": [ { "split": "right", "ratio": 600, "second": true },
@@ -2738,7 +2741,17 @@ session copies nothing: the new one starts with its screen. The archive is prune
 //                   "ended":true, "title":"build" } ] }
 
 { "t":"manage", "op":"pane.tags", "at":"01J…/w1:p2", "tags":["deploy","db.v2"] }   // replaces; [] clears
+
+{ "t":"manage", "op":"pane.answer", "at":"01J…/w1:p2", "id":"toolu_01…", "key":"1" }   // "text" beside a key that takes words
 ```
+
+`pane.answer` answers the `ask` a pane carries, whether or not anybody has the pane open, and acks
+once it was taken. `id` is required: one that is not standing is refused with `bad_request`, as is a
+key the ask does not offer. An agent's grant is refused it. `POST /api/answer {pane, id, key, text?}`
+is the same press with no socket, and `POST /api/approve {id, decision}` is `approve`; both take a
+`full` device's token and say `409 {"error"}` when nothing was answered. [docs/16](./16-notifications.md)
+has the rest, with `notices.watch`, sent to a node whose `hello` has `caps.notices`: it is answered
+with the notification payloads themselves, as `{"t":"notice","note":{…}}`, until `notices.unwatch`.
 
 `history.search` reads every Kampr session log on the node, live sessions newest first and then the
 archive newest first, and a line is a hit when it holds every word of `query`, case-insensitive,

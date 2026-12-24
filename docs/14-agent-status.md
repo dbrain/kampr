@@ -255,6 +255,14 @@ still work: the marker stays `busy`.
 herdr answers DA1 and not 7501 (#611), and the query is asked once, at boot. A native session
 *hosted* in a herdr pane does, because `kampr attach` answers 7501 ahead of herdr's DA1 (#612).
 
+### A headless Claude's status is its keeper's log
+
+There is no screen to read. The node follows each session's log whether or not anybody has it open
+(`kampr-claude/src/follow.rs`): `blocked` while a permission, a question, a plan or a form stands,
+`working` from a prompt or the turn's `init` to its `result`, `done` after that, `idle` before the
+first turn. It was `idle` throughout until this was added, so a headless Claude waiting on somebody
+raised nothing.
+
 ### Cross-agent coverage — measured
 
 Three of the four publish a live status transparently. The ladder is per-harness by design;
