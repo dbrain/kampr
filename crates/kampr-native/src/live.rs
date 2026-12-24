@@ -369,8 +369,9 @@ impl Live {
         // The tail can feed the echo before write_master returns, and an echo fed with no
         // keystroke on record is read as the program working.
         self.activity.lock().unwrap().input = Some(Instant::now());
-        self.write_master(bytes)?;
+        // Counted before the write: a report it sets off can be read before it returns, and is news.
         let reports = self.state.lock().unwrap().screen.program_reports();
+        self.write_master(bytes)?;
         let mut activity = self.activity.lock().unwrap();
         activity.done = false;
         if activity.typed_at_report != Some(reports) {

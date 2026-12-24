@@ -269,3 +269,19 @@ fn a_keeper_unlisted_between_two_looks_is_let_go_of() {
         live.stop();
     }
 }
+
+/// The first line is answered while the rest is still being written, which is what a program that
+/// ends at once looks like on a busy machine.
+#[test]
+fn what_a_keystroke_set_off_is_news_however_soon_it_ends() {
+    let kept = Kept::new();
+    let live = kept.live(watching(SessionDir::kept, really_open));
+    let mut typed = b"\x1b]7501;state=done:app=t\x07\n".to_vec();
+    typed.extend(b"and more\n".repeat(20_000));
+    live.write(&typed).unwrap();
+    until("the report", || live.program().is_some());
+    assert_eq!(live.status(), AgentStatus::Done);
+    live.write(b"x").unwrap();
+    assert_eq!(live.status(), AgentStatus::Idle, "typing reads it");
+    live.stop();
+}
