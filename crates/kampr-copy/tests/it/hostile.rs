@@ -48,7 +48,7 @@ async fn sent(entries: &[Entry<'_>], to: &Path, overwrite: bool) -> Result<(), S
 async fn a_name_or_a_link_that_leaves_the_copy_is_refused_and_nothing_is_written() {
     use EntryType::{Block, Directory, Link, Regular, Symlink};
     let root: Entry<'_> = (Directory, "root", "", b"");
-    let cases: [(&str, Vec<Entry<'_>>); 9] = [
+    let cases: [(&str, Vec<Entry<'_>>); 10] = [
         ("climbs", vec![root, (Regular, "root/../../evil", "", b"x")]),
         ("absolute", vec![root, (Regular, "/evil", "", b"x")]),
         ("another root", vec![root, (Regular, "evil", "", b"x")]),
@@ -58,8 +58,18 @@ async fn a_name_or_a_link_that_leaves_the_copy_is_refused_and_nothing_is_written
             "through a link",
             vec![
                 root,
+                (Directory, "root/d", "", b""),
                 (Symlink, "root/l", "d", b""),
                 (Regular, "root/l/evil", "", b"x"),
+            ],
+        ),
+        (
+            "a link through a link",
+            vec![
+                root,
+                (Directory, "root/d", "", b""),
+                (Symlink, "root/d/l", "..", b""),
+                (Symlink, "root/d/l/m", "../../out", b""),
             ],
         ),
         ("hard link", vec![root, (Link, "root/h", "/etc/passwd", b"")]),

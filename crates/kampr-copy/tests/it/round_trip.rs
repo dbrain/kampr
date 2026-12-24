@@ -176,6 +176,48 @@ async fn a_copy_cut_off_leaves_nothing_and_a_tree_copied_into_itself_ends() {
     );
 }
 
+#[test]
+fn a_sender_waits_for_a_disk_that_is_behind_and_one_that_goes_away_lands_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    made(&root.join("from"), 0o644, b"whole");
+    let source = found(&at(&root.join("from"))).unwrap();
+    let target = wanted(&at(&root.join("to")), &source, false).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let whole = kampr_copy::pack(&source.path, false)
+            .recv()
+            .await
+            .unwrap()
+            .unwrap();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let disk = tokio::task::spawn_blocking(move || wait.recv());
+        let mut landing = kampr_copy::Landing::open(target, None);
+        landing.send(whole).await.unwrap();
+        let mut ahead = 0;
+        while ahead < 100 {
+            let mut sending = std::pin::pin!(landing.send(Vec::new()));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            match sending.as_mut().poll(&mut cx) {
+                std::task::Poll::Ready(sent) => sent.unwrap(),
+                std::task::Poll::Pending => break,
+            }
+            ahead += 1;
+        }
+        assert!(ahead < 4, "{ahead} chunks were taken with nothing writing them");
+        drop(landing);
+        go.send(()).unwrap();
+        disk.await.unwrap().unwrap();
+        // The one thread there is runs it only once the landing has ended.
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+    });
+    assert_eq!(tree(&root), ["from"]);
+}
+
 #[tokio::test]
 async fn a_special_file_is_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();

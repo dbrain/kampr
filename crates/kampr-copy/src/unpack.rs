@@ -122,6 +122,9 @@ impl<'a> Tree<'a> {
                 "what arrived is not what was asked for, so nothing was written",
             ));
         }
+        // Deepest first, so that one named inside another finds nothing there to be made through.
+        self.links
+            .sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
         for (path, to) in self.links.drain(..) {
             std::os::unix::fs::symlink(to, path).map_err(blamed)?;
         }
