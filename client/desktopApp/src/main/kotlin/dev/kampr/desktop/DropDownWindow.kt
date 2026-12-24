@@ -14,7 +14,7 @@ import java.awt.MouseInfo
 import java.awt.Toolkit
 
 @Composable
-fun ApplicationScope.DropDownWindow(toggles: Flow<Unit>, startShown: Boolean, size: DropDownSize, content: @Composable () -> Unit) {
+fun ApplicationScope.DropDownWindow(toggles: Flow<Unit>, raises: Flow<Unit>, startShown: Boolean, size: DropDownSize, content: @Composable () -> Unit) {
     var visible by remember { mutableStateOf(startShown) }
     Window(
         onCloseRequest = ::exitApplication,
@@ -31,6 +31,12 @@ fun ApplicationScope.DropDownWindow(toggles: Flow<Unit>, startShown: Boolean, si
                     ToggleAction.Raise -> window.dropUnderPointer(size)
                     ToggleAction.Hide -> visible = false
                 }
+            }
+        }
+        LaunchedEffect(Unit) {
+            raises.collect {
+                visible = true
+                window.dropUnderPointer(size)
             }
         }
         LaunchedEffect(visible) {
