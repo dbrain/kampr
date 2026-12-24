@@ -206,7 +206,17 @@ async fn shared_memory_a_program_sends_is_deleted_by_the_node_unless_a_host_term
         let path = format!("/api/attachment/{id}/{}", Source::Graphic(IMAGE).encode());
         let got = fetch(&h.origin, &path, &client.token).await;
         assert_eq!((got.status, got.body == png()), (200, true), "hosted {hosted}");
-        assert_eq!(shared.exists(), hosted, "hosted {hosted}");
+        match hosted {
+            true => assert!(shared.exists(), "deleted under the terminal that reads it"),
+            false => {
+                let gone = async {
+                    while shared.exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                };
+                tokio::time::timeout(SOON, gone).await.expect("deleted once read");
+            }
+        }
         let _ = std::fs::remove_file(&shared);
     }
 }
