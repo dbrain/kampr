@@ -896,31 +896,36 @@ must already handle.
   from the node's gzip/brotli layer: compressing it would make `Content-Range` count bytes the
   client never sees and drop the `Content-Length` a download's progress is drawn from.
 
-#### The other path forms: `diff`, `staged`, `unstaged`, `zip`, `ls`, `repo`, `show`, `commit`, `find`, `names`
+#### The other path forms: `diff`, `staged`, `unstaged`, `zip`, `ls`, `repo`, `show`, `commit`, `branch`, `find`, `names`
 
 The same encoding with a different tag, and every one of them is a path form: gated as typing on
 the route and on the mesh peer (one predicate, `Source::is_path_form`), routed by node id alone,
 `~` expanded the same way, and every refusal — not there, not a directory, not a repository, a
 rev that names nothing, an id that does not decode — is the one `404`. Past the ceiling is `413`.
-`git` runs as `git -C <dir> --no-optional-locks`, with no pager and no prompt, abandoned after
+`git` runs as `git -C <dir> --no-optional-locks --literal-pathspecs`, with no pager and no prompt, abandoned after
 5 s, its stdout capped at 64 MiB (git's answers are held whole to be typed; a file is not).
 
 | id fields | answer | `Content-Type` |
 |---|---|---|
 | `diff` ␟ path | `git diff --no-color --no-ext-diff HEAD -- <name>` in the file's directory; no change is `404` | `text/plain; charset=utf-8` |
-| `staged` ␟ path | `git diff --no-color --no-ext-diff --cached HEAD -- <name>` — index against HEAD; nothing staged is `404` | `text/plain; charset=utf-8` |
+| `staged` ␟ path | `git diff --no-color --no-ext-diff --cached -- <name>` — index against HEAD; nothing staged is `404` | `text/plain; charset=utf-8` |
 | `unstaged` ␟ path | `git diff --no-color --no-ext-diff -- <name>` — worktree against the index; nothing unstaged is `404` | `text/plain; charset=utf-8` |
+| any of those three ␟ `w`, `u<lines>` or `w,u<lines>` | that diff ignoring whitespace (`-w`), with that many lines of context (`-U`, up to 100000), or both. With `w` a change of whitespace alone is an empty answer. Only a node naming `git.stage` in `ops` takes it, through a hub as new | `text/plain; charset=utf-8` |
 | `zip` ␟ dir | the directory as a zip, built while it is sent (below) | `application/zip`, `Content-Disposition: attachment; filename="<dir>.zip"` |
 | `ls` ␟ dir | the directory listing below | `application/json` |
 | `repo` ␟ path in a repo | the repository summary below | `application/json` |
 | `show` ␟ path ␟ rev | `git show --no-textconv <rev>:./<name>` in the file's directory — the file as it was | an image by extension, else `text/plain; charset=utf-8` when UTF-8 with no NUL, else bytes to download |
 | `commit` ␟ repo path ␟ sha | `git show --no-color --no-ext-diff --stat --patch --format=fuller <sha>^{commit}` | `text/plain; charset=utf-8` |
+| `commit` ␟ repo path ␟ sha ␟ `w`, `u<lines>` or `w,u<lines>` | that patch, read as a diff is with the same field | `text/plain; charset=utf-8` |
+| `branch` ␟ repo path, optionally ␟ the same field | `git diff --stat --patch <base>...HEAD`: everything committed since the branch left its base (docs/33); nothing, or no base, is `404` | `text/plain; charset=utf-8` |
 | `find` ␟ base dir ␟ tail | the files below the base whose path ends in the tail (below); none is `404` | `application/json` |
 | `names` ␟ base dir ␟ query | the files and directories below the base whose name is like the query (below); none is an empty answer | `application/json` |
 
 - **`rev` is `[0-9A-Za-z_.~^/@{}-]{1,100}` not starting with `-`, `sha` is `[0-9a-f]{4,64}`**, and an
   id with anything else does not decode at all, so neither ever reaches `git`'s argv as an option, a
   pathspec or a second revision. `^{commit}` keeps a sha naming a tree or a blob a refusal.
+- A diff is headed `a/` and `b/` with paths from the repository's top whatever git is configured to print, so a
+  hunk of one can go back in `git.apply` (docs/33).
 - `show`'s path need not exist in the worktree, only its directory: a deleted file is still there at
   `HEAD`.
 - The `Content-Type`s in the `text/plain` and `application/json` rows are the node's own words for
@@ -966,9 +971,18 @@ rev that names nothing, an id that does not decode — is the one `404`. Past th
   ],
   "log": [
     { "sha": "8a50ea5…", "short": "8a50ea5", "subject": "kobup: 0.1.127", "author": "Danny", "when": 1730000000 }
-  ] }
+  ],
+  "branches": [ { "name": "main", "upstream": "origin/main", "current": true } ],   // local, newest commit first, at most 200
+  "base": "origin/main",           // what the branch is measured from; absent when there is nothing to
+  "remote": true,                  // whether it has one
+  "doing": "merge",                // or rebase, cherry-pick, revert; absent when none is under way
+  "pr": { "number": 7, "url": "https://…", "state": "open", "draft": false } }   // the branch's, by gh; absent when there is none
 ```
 
+- `branches`, `base`, `remote`, `doing`, `pr` and a change's `conflict: true` (absent when it is not in one) are absent
+  from an older node.
+- `pr` waits 1.5 s for `gh` and is left out of a summary it is too slow for. An answer is kept for a minute, or
+  until a push or a pull request made here.
 - `changes` is `git status -uall` (every untracked file named), paths relative to `root`, at most
   2000. `staged`/`unstaged` are porcelain v1's X and Y columns: a space for unchanged, `??` for
   untracked, `U` on both for a conflict.
@@ -1940,7 +1954,8 @@ Codes: `not_writer` · `unknown_pane` · `node_offline` · `herdr_unavailable` �
 `session_unavailable` (a native session refused: it has ended, or its keeper is not answering) ·
 `busy` (a Claude hand-over would stop a turn, a question or a command; `message` names it) ·
 `worktree_dirty` (removing the worktree would lose changed files, or commits no ref has; `message`
-counts them) · `approval_required` (an agent's write its grant's mode sends to the operator; the
+counts them) · `git_nothing_staged` · `git_conflict` · `git_identity` · `git_auth` · `git_rejected` ·
+`git_hook` · `git` (a `git.*` op git refused, `message` in git's words; docs/33) · `approval_required` (an agent's write its grant's mode sends to the operator; the
 `error`, and the `managed` ack of a refused op, carry `approval`, the id to wait on; docs/28).
 
 There is no `rate_limited` error code. Pairing throttling is an HTTP **429**, so nothing ever
@@ -2634,6 +2649,17 @@ With `"provider":"herdr"` the list is git's, with `open` a pane of the workspace
 herdr removes a worktree by that workspace and closes it (#718), so its own panes do not stand in the
 way; one nothing is open on, or that is `gone`, is removed by git.
 
+#### Git
+
+```jsonc
+{ "t":"manage", "op":"git.commit", "node":"01J…", "root":"/home/me/dev/api", "message":"Fix the thing" }
+// ack: { "t":"managed", "op":"git.commit", "ok":true, "sha":"8a50ea5…" }
+```
+
+`git.stage`, `git.unstage`, `git.discard`, `git.apply`, `git.commit`, `git.switch`, `git.fetch`, `git.pull`, `git.push` and
+`git.pr` are docs/33's, with their fields, answers and refusals. A hub waits ten minutes for the ones that run hooks or
+reach a remote.
+
 #### Clearing a pane
 
 `pane.clear {at}` empties a pane's screen and scrollback and keeps the line its cursor is on, at the
@@ -3092,9 +3118,9 @@ before anything sent after them is read, because what follows is ordered against
 lease the claim before it took, and keys typed after a clear land on the cleared screen. So are the ops
 that are only this node's own files: the fleet book's, `herd.order`, `herd.tags` and `claude.hooks.*`.
 
-Every other op of one socket runs in the order it was sent, one at a time, in one of four lines: the
+Every other op of one socket runs in the order it was sent, one at a time, in one of six lines: the
 `layout.*` ops, the `docker.start`, `stop`, `restart` and `remove` ops, `docker.kill`, which a stop that is
-taking its time must not hold up, and the rest. Acks of
+taking its time must not hold up, `git.fetch`, `pull`, `push` and `pr`, the other `git.*` ops, and the rest. Acks of
 ops in different lines may come in any order, so an op whose target another line's op makes or removes is
 sent after that op's ack. The four `worktree.*` ops and `docker.detail`, `shell`, `adopt` and `release` are
 in no line and run beside everything. A `session.*` op's ack follows the host catching up, off its line.
@@ -3106,7 +3132,8 @@ next with `bad_request`. An op the node broke off part way through is refused th
 some of it.
 
 A hub waits ten seconds for a peer's answer, and two minutes for `worktree.*`, `layout.apply`,
-`docker.stop`, `restart`, `shell`, `adopt` and `release`; a client waits longer than that and shows the op
+`docker.stop`, `restart`, `shell`, `adopt` and `release`, and `git.stage`, `unstage`, `discard` and `apply`. It waits
+ten minutes for the other `git.*` ops, which run hooks or reach a remote. A client waits longer than that and shows the op
 as under way meanwhile.
 
 **`pane.size` puts what it *measured* on its ack**, because `ok` does not answer the question the
