@@ -71,7 +71,7 @@ impl Repo<'_> {
         Ok(json!({}))
     }
 
-    fn branch(&self) -> Result<String, ManageError> {
+    pub(super) fn branch(&self) -> Result<String, ManageError> {
         self.said(&["symbolic-ref", "-q", "--short", "HEAD"])
             .ok_or_else(|| git("no branch is checked out here"))
     }

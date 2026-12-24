@@ -14,7 +14,11 @@ const GH: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 printf '%s\n' "$@" > "$here/args"
 case "$2" in
-  view) [ -f "$here/pr" ] || exit 1; cat "$here/pr" ;;
+  view)
+    said=$(cat "$here/pr" 2>/dev/null)
+    [ -f "$here/slow" ] && sleep 3
+    [ -n "$said" ] || exit 1
+    echo "$said" ;;
   create)
     if [ -f "$here/loggedout" ]; then
       echo "To get started with GitHub CLI, please run:  gh auth login" >&2
@@ -551,6 +555,23 @@ async fn a_pull_request_pushes_first_and_is_then_in_the_summary() {
     assert_eq!(body, "A body\n");
     let pr = json!({ "number": 7, "url": "https://example.test/pull/7", "state": "open", "draft": true });
     assert_eq!(w.summary().await["pr"], pr);
+}
+
+/// GitHub can take longer than a summary waits, and can be asked before the pull request is opened
+/// and answer after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_just_opened_is_known_however_slowly_github_answers() {
+    let mut w = Work::committed().await;
+    w.with_remote();
+    w.does("git.switch", json!({ "branch": "topic", "create": true }))
+        .await;
+    std::fs::write(w.base().join("bin/slow"), "").expect("a mark");
+    assert!(w.summary().await.get("pr").is_none());
+    w.does("git.pr", json!({ "title": "it", "draft": true })).await;
+    let pr = json!({ "number": 7, "url": "https://example.test/pull/7", "state": "open", "draft": true });
+    assert_eq!(w.summary().await["pr"], pr);
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    assert_eq!(w.summary().await["pr"], pr, "the older answer won");
 }
 
 #[tokio::test(flavor = "multi_thread")]

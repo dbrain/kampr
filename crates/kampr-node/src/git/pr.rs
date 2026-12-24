@@ -33,15 +33,24 @@ struct Known {
 #[derive(Default)]
 pub(super) struct Seen {
     known: Mutex<HashMap<(PathBuf, String), Known>>,
-    asking: Mutex<Vec<(PathBuf, String)>>,
+    /// When each was asked: an answer whose question is no longer here is out of date.
+    asking: Mutex<HashMap<(PathBuf, String), Instant>>,
 }
 
 impl Seen {
+    /// What is known goes, and so does whatever `gh` is still being asked.
     pub fn forget(&self, root: &Path) {
-        self.known
-            .lock()
-            .expect("pull requests")
-            .retain(|(at, _), _| at != root);
+        let mut asking = self.asking.lock().expect("pull requests");
+        asking.retain(|(at, _), _| at != root);
+        let mut known = self.known.lock().expect("pull requests");
+        known.retain(|(at, _), _| at != root);
+    }
+
+    fn opened(&self, root: &Path, branch: String, pr: Pr) {
+        self.forget(root);
+        let at = Instant::now();
+        let mut known = self.known.lock().expect("pull requests");
+        known.insert((root.to_path_buf(), branch), Known { at, pr: Some(pr) });
     }
 }
 
@@ -58,12 +67,13 @@ impl Tools {
                 stale => stale.and_then(|k| k.pr.clone()),
             }
         };
+        let asked = Instant::now();
         {
             let mut asking = self.seen.asking.lock().expect("pull requests");
-            if asking.contains(&key) {
+            if asking.contains_key(&key) {
                 return stale;
             }
-            asking.push(key.clone());
+            asking.insert(key.clone(), asked);
         }
         let (tell, told) = mpsc::channel();
         let tools = self.clone();
@@ -72,12 +82,14 @@ impl Tools {
             command.args(["pr", "view", "--json", "number,url,state,isDraft"]);
             let ran = child::run(command, None, SLOWEST);
             let pr = ran.ok.then(|| read(&ran.out)).flatten();
+            let mut asking = tools.seen.asking.lock().expect("pull requests");
+            if asking.get(&key) != Some(&asked) {
+                return;
+            }
+            asking.remove(&key);
             let at = Instant::now();
             let mut known = tools.seen.known.lock().expect("pull requests");
-            known.insert(key.clone(), Known { at, pr: pr.clone() });
-            drop(known);
-            let mut asking = tools.seen.asking.lock().expect("pull requests");
-            asking.retain(|k| *k != key);
+            known.insert(key, Known { at, pr: pr.clone() });
             let _ = tell.send(pr);
         });
         told.recv_timeout(QUICK).unwrap_or(stale)
@@ -119,10 +131,24 @@ pub(super) fn create(repo: &Repo, op: &ManageOp) -> Result<Value, ManageError> {
         command.arg(format!("--base={base}"));
     }
     let body = op.body.as_deref().unwrap_or_default();
+    let branch = repo.branch()?;
     let out = done(repo.tools.run(command, Some(body.as_bytes())))?;
-    repo.tools.seen.forget(repo.root);
-    match out.split_whitespace().rfind(|w| w.starts_with("https://")) {
-        Some(url) => Ok(json!({ "url": url })),
-        None => Err(git("gh gave no address for the pull request")),
+    let url = out
+        .split_whitespace()
+        .rfind(|w| w.starts_with("https://"))
+        .ok_or_else(|| git("gh gave no address for the pull request"))?;
+    match url.rsplit('/').next().and_then(|n| n.parse().ok()) {
+        Some(number) => repo.tools.seen.opened(
+            repo.root,
+            branch,
+            Pr {
+                number,
+                url: url.to_string(),
+                state: "open".into(),
+                draft: op.draft == Some(true),
+            },
+        ),
+        None => repo.tools.seen.forget(repo.root),
     }
+    Ok(json!({ "url": url }))
 }
