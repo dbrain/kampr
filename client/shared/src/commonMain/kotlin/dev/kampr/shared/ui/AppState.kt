@@ -1280,7 +1280,7 @@ class AppState(
                 looked(it.shown)
             }
         }
-        scope.launch { store.visits.collect(sessions::told) }
+        scope.launch { store.visits.collect { sessions.told(it.at, it.rests) } }
         scope.launch { store.prefs.collect { adoptRememberedView() } }
         scope.launch {
             store.herd.collect {

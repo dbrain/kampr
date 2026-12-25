@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.model.Rest
 import dev.kampr.shared.push.Notice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -875,7 +876,7 @@ sealed interface ServerMsg {
     data class Copied(val pane: String, val text: String?, val bytes: Long) : ServerMsg
 
     // docs/36 §3: when each pane was last looked at, all of them after a greeting and then only what moved.
-    data class Visits(val at: Map<String, Long>) : ServerMsg
+    data class Visits(val at: Map<String, Long>, val rests: List<Rest>? = null) : ServerMsg
 
     data class Scrollback(
         val pane: String,

@@ -113,8 +113,8 @@ class KamprStore {
     private val _copied = MutableSharedFlow<ServerMsg.Copied>(extraBufferCapacity = ACK_BACKLOG)
     val copied: SharedFlow<ServerMsg.Copied> = _copied.asSharedFlow()
 
-    private val _visits = MutableSharedFlow<Map<String, Long>>(extraBufferCapacity = ACK_BACKLOG)
-    val visits: SharedFlow<Map<String, Long>> = _visits.asSharedFlow()
+    private val _visits = MutableSharedFlow<ServerMsg.Visits>(extraBufferCapacity = ACK_BACKLOG)
+    val visits: SharedFlow<ServerMsg.Visits> = _visits.asSharedFlow()
 
     private val _looking = MutableStateFlow(Looking())
     val looking: StateFlow<Looking> = _looking.asStateFlow()
@@ -461,7 +461,7 @@ class KamprStore {
                 _acks.tryEmit(msg)
             }
 
-            is ServerMsg.Visits -> _visits.tryEmit(msg.at)
+            is ServerMsg.Visits -> _visits.tryEmit(msg)
 
             is ServerMsg.HoldLost -> _holdsLost.tryEmit(msg.pane)
 

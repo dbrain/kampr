@@ -9,7 +9,11 @@ import dev.kampr.shared.util.parseIsoMillis
 import dev.kampr.shared.wire.PaneInfo
 
 private const val KEY_VISITS = "sessions.visits"
+private const val KEY_RESTS = "sessions.rests"
+private const val KEY_LAST = "sessions.last"
 private const val KEY_VIEW = "sessions.view"
+
+private const val RESTS = 60
 
 enum class ListView(val key: String) { Sessions("sessions"), Machines("machines") }
 
@@ -19,6 +23,11 @@ enum class ListView(val key: String) { Sessions("sessions"), Machines("machines"
 @Stable
 class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, private val now: () -> Long) {
     private var visits: Map<String, Long> by mutableStateOf(decode(prefs.get(KEY_VISITS)))
+
+    private var rests: List<Rest> by mutableStateOf(restsOf(prefs.get(KEY_RESTS)))
+
+    // Kept apart from `visits`, which forgets a session that is closed.
+    private var last: Long = prefs.get(KEY_LAST)?.toLongOrNull() ?: visits.values.maxOrNull() ?: 0L
 
     // The visits the sections stand on. A row leaves its section on the next open rather than under
     // the finger that opened it, so these lag `visits` by the session in hand.
@@ -50,7 +59,7 @@ class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, privat
         quietOpen = open
     }
 
-    fun heat(id: String): Heat = if (id == inHand) Heat.Now else heatOf(visits[id], stood.values.maxOrNull() ?: 0L)
+    fun heat(id: String): Heat = if (id == inHand) Heat.Now else heatOf(visits[id], stood.values.maxOrNull() ?: 0L, rests)
 
     // A session is on screen: the rest are laid out as they stood without it.
     fun opened(id: String) {
@@ -78,9 +87,11 @@ class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, privat
         lay()
     }
 
-    fun told(at: Map<String, Long>) {
+    fun told(at: Map<String, Long>, theirs: List<Rest>?) {
         inHand?.let { id -> at[id]?.takeIf { it < stamped }?.let { before = maxOf(before ?: 0L, it) } }
         keep(visits + at.filter { (id, seen) -> seen > (visits[id] ?: 0L) })
+        theirs?.let { reconcile(it, at) }
+        seen(at.values.maxOrNull() ?: 0L)
         if (due) {
             due = false
             lay()
@@ -101,7 +112,7 @@ class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, privat
         val regulars = sections.regulars.filter { it in here }
         val moved = sections.moved.filter { it in here }
         val placed = (regulars + moved).toSet()
-        val (came, quiet) = all.filter { it.id !in placed }.partition { hasMoved(it, newest) && !(it.idle && it.id == inHand) }
+        val (came, quiet) = all.filter { it.id !in placed }.partition { hasMoved(it, newest, rests) && !(it.idle && it.id == inHand) }
         sections = Sections(regulars, moved + ids(came), ids(quiet))
     }
 
@@ -116,12 +127,35 @@ class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, privat
                 else -> visits + (id to was)
             }
         }
-        sections = sectionsOf(sessions(stood), sections.moved)
+        sections = sectionsOf(sessions(stood), sections.moved, rests)
     }
 
     private fun sessions(seen: Map<String, Long>): List<Session> = herd().panes.filter { it.fleet == null }.map { it.session(seen[it.id]) }
 
-    private fun stamp(id: String) = keep(visits + (id to maxOf(now(), visits[id] ?: 0L)))
+    private fun stamp(id: String) {
+        val at = maxOf(now(), visits[id] ?: 0L)
+        if (last > 0) restBetween(last, at)?.let { rest(rests + it) }
+        seen(at)
+        keep(visits + (id to at))
+    }
+
+    // The hub's list is the whole of what it knows. It knows nothing of a visit it was not told, by a
+    // read-only device or one just opened, so what this device rested after its newest is kept.
+    private fun reconcile(theirs: List<Rest>, at: Map<String, Long>) {
+        val heard = maxOf(at.values.maxOrNull() ?: 0L, theirs.maxOfOrNull { it.to } ?: 0L)
+        rest(theirs + rests.mapNotNull { restBetween(maxOf(it.from, heard), it.to) })
+    }
+
+    private fun rest(next: List<Rest>) {
+        rests = next.takeLast(RESTS)
+        prefs.set(KEY_RESTS, rests.joinToString("\n") { "${it.from}\t${it.to}" }.ifEmpty { null })
+    }
+
+    private fun seen(at: Long) {
+        if (at <= last) return
+        last = at
+        prefs.set(KEY_LAST, at.toString())
+    }
 
     // A pane whose node is missing too is a hub whose peers are not back yet.
     private fun forget(next: Herd) {
@@ -137,6 +171,11 @@ class SessionBook(private val prefs: Prefs, private val herd: () -> Herd, privat
     }
 
     private companion object {
+        fun restsOf(text: String?): List<Rest> = text.orEmpty().lines().mapNotNull { line ->
+            val (from, to) = line.split('\t').mapNotNull(String::toLongOrNull).takeIf { it.size == 2 } ?: return@mapNotNull null
+            Rest(from, to)
+        }
+
         fun decode(text: String?): Map<String, Long> = text.orEmpty().lines().mapNotNull { line ->
             val at = line.substringAfter('\t', "").toLongOrNull() ?: return@mapNotNull null
             line.substringBefore('\t') to at

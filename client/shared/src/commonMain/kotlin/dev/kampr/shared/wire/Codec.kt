@@ -1,5 +1,6 @@
 package dev.kampr.shared.wire
 
+import dev.kampr.shared.model.Rest
 import dev.kampr.shared.push.Notice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -247,7 +248,10 @@ object Wire {
 
             "notice" -> ServerMsg.Noticed(obj.decode<Notice>("note") ?: return null)
 
-            "visits" -> ServerMsg.Visits(obj.decode<Map<String, Long>>("at").orEmpty())
+            "visits" -> ServerMsg.Visits(
+                obj.decode<Map<String, Long>>("at").orEmpty(),
+                obj.decode<List<List<Long>>>("rests")?.filter { it.size == 2 }?.map { (from, to) -> Rest(from, to) },
+            )
 
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 

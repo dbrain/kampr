@@ -95,8 +95,8 @@ class VisitsAppTest {
 
     @Test
     fun whatTheHubHeardElsewhereReachesTheListAndItsAnswerReachesNoSheet() = connected { app, node ->
-        node.push("""{"t":"visits","at":{"$TWO":1766491200}}""")
-        until("the hub's visits") { app.sessions.sections.regulars == listOf(TWO) }
+        node.push("""{"t":"visits","at":{"$TWO":1766491200,"$ONE":1766419200},"rests":[[1766422800,1766491200]]}""")
+        until("the hub's visits and rests") { app.sessions.sections.regulars == listOf(ONE, TWO) }
         node.push("""{"t":"managed","op":"herd.visit","ok":true}""")
         node.push("""{"t":"visits","at":{"$ONE":1766491201}}""")
         delay(200)

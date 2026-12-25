@@ -2,6 +2,7 @@ package dev.kampr.shared
 
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.ListView
+import dev.kampr.shared.model.Rest
 import dev.kampr.shared.model.SessionBook
 import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.util.isoOfUnix
@@ -30,7 +31,7 @@ class SessionBookTest {
     @Test
     fun aSessionThatMovesJoinsTheEndAndNothingElseShifts() {
         stand(pane("a", 1), pane("b", 2), pane("c", 3))
-        book.told(mapOf("n/a" to T - H))
+        book.told(mapOf("n/a" to T - H), emptyList())
         assertEquals(listOf("n/a"), book.sections.regulars)
         stand(pane("a", 1), pane("b", 2), pane("c", 3, T, "working"))
         assertEquals(listOf("n/c"), book.sections.moved)
@@ -42,7 +43,7 @@ class SessionBookTest {
     @Test
     fun aRowOpenedKeepsItsPlaceUntilAnotherIsOpened() {
         stand(pane("a", 1), pane("b", 2, T, "done"))
-        book.told(mapOf("n/a" to T - H))
+        book.told(mapOf("n/a" to T - H), emptyList())
         assertEquals(listOf("n/b"), book.sections.moved)
         now = T + 60
         book.opened("n/b")
@@ -71,6 +72,53 @@ class SessionBookTest {
         assertEquals(listOf("n/a"), book.sections.moved, "the newest change is what an unvisited list counts back from")
         stand(PaneInfo(id = "n/c", nodeId = "n"))
         assertEquals(true, book.sections.onlyQuiet)
+    }
+
+    // Ten in the evening, the app opened again in the morning, and two more opened there.
+    private fun aNightAndTwoOpened(between: () -> Unit = {}, morning: (SessionBook) -> Unit = {}) {
+        val names = ('a'..'j').map(Char::toString)
+        stand(*names.mapIndexed { i, it -> pane(it, i.toLong()) }.toTypedArray())
+        for (name in names) {
+            now += 600
+            book.opened("n/$name")
+            book.left("n/$name")
+        }
+        between()
+        now += 12 * H
+        val next = SessionBook(prefs, { herd }) { now }
+        next.moved(herd)
+        assertEquals(names.map { "n/$it" }, next.sections.regulars, "on opening it")
+        for (name in listOf("a", "b", "c")) {
+            next.opened("n/$name")
+            morning(next)
+            assertEquals(names.map { "n/$it" }, next.sections.regulars, "with $name open")
+            next.left("n/$name")
+            now += 600
+        }
+    }
+
+    @Test
+    fun aNightAwayMovesNothingOnADeviceThatKeepsItsOwnVisits() = aNightAndTwoOpened()
+
+    @Test
+    fun aNightAwayMovesNothingAfterTheLastSessionOfTheEveningIsClosed() = aNightAndTwoOpened({
+        now += 60
+        book.opened("n/z")
+        book.left("n/z")
+        book.moved(herd)
+    })
+
+    @Test
+    fun aHubThatHasNotHeardOfThisMorningTakesNoneOfItBack() {
+        val evening = (0..9).associate { "n/${'a' + it}" to T + 600 * (it + 1) }
+        aNightAndTwoOpened { it.told(evening, listOf(Rest(T - 40 * H, T - 30 * H))) }
+    }
+
+    @Test
+    fun theHubsRestsAreTheOnesCounted() {
+        stand(pane("a", 1), pane("b", 2))
+        book.told(mapOf("n/a" to T, "n/b" to T - 20 * H), listOf(Rest(T - 19 * H, T)))
+        assertEquals(listOf("n/a", "n/b"), book.sections.regulars)
     }
 
     @Test

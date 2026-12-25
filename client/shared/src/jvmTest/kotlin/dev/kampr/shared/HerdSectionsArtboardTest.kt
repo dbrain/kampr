@@ -87,7 +87,7 @@ class HerdSectionsArtboardTest {
 
     private fun listing(view: ListView) = SessionBook(MemoryPrefs(), { HERD }) { T }.apply {
         moved(HERD)
-        told(VISITED)
+        told(VISITED, emptyList())
         show(view)
     }.let { HerdListing(it.view, it.sections, it::heat) }
 
