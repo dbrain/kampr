@@ -254,6 +254,27 @@ async fn the_foot_of_the_sidebar_says_the_newest_change_and_opens_what_happened(
 }
 
 #[tokio::test]
+async fn a_program_that_is_no_known_agent_is_heard_when_it_asks() {
+    let mut entries = herd("idle");
+    let asker = entries.as_array_mut().unwrap().iter_mut();
+    for entry in asker.filter(|e| e["label"] == "elm") {
+        entry["agent"] = Value::Null;
+        entry["agent_status"] = json!("blocked");
+    }
+    let mut desk = Desk::start(nodes(), entries, None).await;
+    desk.click(" oak");
+    let foot = desk.sidebar().lines().last().unwrap().to_string();
+    assert!(foot.contains("elm · bash needs you"), "{}", desk.sidebar());
+    desk.click("bash needs you");
+    let page = desk.screen();
+    assert!(
+        page.lines()
+            .any(|l| l.contains("▸ elm") && l.trim_end().ends_with("· needs you")),
+        "{page}"
+    );
+}
+
+#[tokio::test]
 async fn an_agents_approval_is_answered_from_what_happened() {
     let mut desk = Desk::start(nodes(), herd("idle"), None).await;
     desk.conn.send(json!({ "t": "approvals", "items": [

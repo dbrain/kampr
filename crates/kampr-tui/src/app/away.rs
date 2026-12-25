@@ -8,7 +8,8 @@ use crate::files::Ask;
 use crate::keymap::{Action, Bind};
 use crate::switcher::{Item, Mark, Pick};
 use kampr_client::Managed;
-use kampr_core::wire::NodeEntry;
+use kampr_core::provider::AgentStatus;
+use kampr_core::wire::{NodeEntry, PaneEntry};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -104,7 +105,8 @@ impl App {
                     place: name(&a.node),
                 })
                 .collect();
-            let agents = state.herd.panes.iter().filter(|p| p.agent.is_some());
+            let heard = |p: &&PaneEntry| p.agent.is_some() || p.agent_status == AgentStatus::Blocked;
+            let agents = state.herd.panes.iter().filter(heard);
             let standing = agents
                 .map(|p| {
                     let pending = self.convo.pending(&p.id);
@@ -194,8 +196,8 @@ impl App {
     pub(super) fn away_names(&self) -> HashMap<String, Named> {
         let writes = self.writes();
         let state = self.client.state();
-        let agents = state.herd.panes.iter().filter(|p| p.agent.is_some());
-        agents
+        let panes = state.herd.panes.iter();
+        panes
             .map(|p| {
                 let node = state.herd.node(&p.node_id);
                 let named = Named {

@@ -144,14 +144,18 @@ impl App {
             super::approvals::outstanding(&state.approvals, unix_now())
                 .map(|a| (a.at, format!("{} asks", a.asker()), AgentStatus::Blocked))
                 .collect();
-        for pane in sidebar::listed(&state.herd).filter(|p| p.agent.is_some()) {
+        for pane in sidebar::listed(&state.herd) {
             let changed = sidebar::changed(pane).unwrap_or_default();
             let seen = self.visits.get(&pane.id).is_some_and(|at| *at >= changed);
             let current = !self.sections.quiet.contains(&pane.id);
             let said = match pane.agent_status {
                 AgentStatus::Blocked => "needs you",
                 AgentStatus::Done => "finished",
-                AgentStatus::Idle if pane.updated_at.is_some() && !seen && current => "finished",
+                AgentStatus::Idle
+                    if pane.agent.is_some() && pane.updated_at.is_some() && !seen && current =>
+                {
+                    "finished"
+                }
                 _ => continue,
             };
             if !on_screen.contains(&pane.id) {
