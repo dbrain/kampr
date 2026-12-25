@@ -15,6 +15,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -55,6 +56,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val NODE = "01JNODE"
+private const val MAP = "Show a map of this tab's 3 panes"
 private const val A = "$NODE/w1:p1"
 private const val B = "$NODE/w1:p2"
 private const val D = "$NODE/w1:p3"
@@ -135,7 +137,11 @@ class PaneMapTest {
     }
 
     private fun ComposeUiTest.openTheMap() {
-        onNodeWithContentDescription("Show a map of this tab's 3 panes").performClick()
+        if (onAllNodesWithContentDescription(MAP).fetchSemanticsNodes().isEmpty()) {
+            onNodeWithContentDescription("More about this pane", substring = true).performClick()
+            waitForIdle()
+        }
+        onNodeWithContentDescription(MAP).performClick()
         waitForIdle()
     }
 
@@ -208,7 +214,7 @@ class PaneMapTest {
         mainClock.advanceTimeBy(64)
         assertEquals(B, (state.screen as Screen.Pane).paneId, "open at once")
         onNodeWithTag(MAP_TAG).assertDoesNotExist()
-        onNodeWithContentDescription("Show a map of this tab's 3 panes").assertExists()
+        onNodeWithContentDescription("More about this pane", substring = true).assertExists()
         assertEquals(2, Drawn.drawn, "the miniatures are still on their way off")
         mainClock.advanceTimeBy(600)
         assertEquals(0, Drawn.drawn, "and then they are gone")

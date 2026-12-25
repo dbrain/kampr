@@ -32,25 +32,6 @@ fun PortChips(info: PaneInfo?) {
     }
 }
 
-// Under a phone's header, which has no room left in its one row.
-@Composable
-fun PortStrip(info: PaneInfo?, modifier: Modifier = Modifier) {
-    if (info == null || info.ports.isEmpty() || !LocalForwards.current.enabled) return
-    val tokens = Kampr.tokens
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(tokens.color.bar)
-            .edgeBottom()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        PortChips(info)
-    }
-}
-
 // A machine listens on more than anybody wants on the menu's first page, so its ports wait a step down.
 @Composable
 fun NodePortsRow(node: NodeInfo, open: () -> Unit) {

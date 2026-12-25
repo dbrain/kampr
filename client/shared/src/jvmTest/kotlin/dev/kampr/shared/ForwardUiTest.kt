@@ -122,6 +122,14 @@ class ForwardUiTest {
         }
     }
 
+    private fun ComposeUiTest.pressThePort(breakpoint: Breakpoint) {
+        if (breakpoint != Breakpoint.Desktop) {
+            onNodeWithContentDescription("More about this pane", substring = true).performClick()
+            waitForIdle()
+        }
+        onNodeWithContentDescription(OPEN_PEER).performClick()
+    }
+
     private fun ComposeUiTest.opened(browser: Browser, url: String) {
         runBlocking { until("the browser to open $url") { url in browser.opened } }
         waitForIdle()
@@ -133,7 +141,7 @@ class ForwardUiTest {
             withApp(breakpoint = breakpoint) { app, node, browser ->
                 app.openPane(PEER_PANE)
                 waitForIdle()
-                onNodeWithContentDescription(OPEN_PEER).performClick()
+                pressThePort(breakpoint)
                 opened(browser, MINTED)
                 val asked = node.asked.single { it.path == "/api/forward" }
                 assertEquals("POST", asked.method, "$breakpoint")
@@ -193,7 +201,7 @@ class ForwardUiTest {
     fun aReadOnlyDeviceIsToldSoAndNothingOpens() = withApp(status = 403) { app, node, browser ->
         app.openPane(PEER_PANE)
         waitForIdle()
-        onNodeWithContentDescription(OPEN_PEER).performClick()
+        pressThePort(Breakpoint.Portrait)
         runBlocking { until("the refusal") { onAllNodesWithText("read-only", substring = true).fetchSemanticsNodes().isNotEmpty() } }
         assertEquals(1, node.asked.count { it.path == "/api/forward" })
         assertTrue(browser.opened.isEmpty(), "a refused forward opened ${browser.opened}")

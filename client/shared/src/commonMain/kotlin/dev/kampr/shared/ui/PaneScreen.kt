@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -24,20 +23,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.PaneGone
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.WatchPresence
+import dev.kampr.shared.model.homeRelative
 import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.statusOf
@@ -74,7 +72,7 @@ private val PaneInfo?.switches: Boolean get() = talks && paints
 // less than a box you can type into, so the header is what yields.
 val REPLY_ROOM: Dp = 70.dp
 
-private val DESK_HEADER: Dp = 42.dp
+private val LANDSCAPE_HEADER: Dp = 42.dp
 
 // A desktop window has no gesture handle and, since the status strip went, nothing of the app's
 // under the pane either — and a matched pane's last row lands wherever the division by the cell
@@ -120,25 +118,13 @@ private fun ZoomSlot(pane: PaneState, surfaces: PaneSurfaces, shown: PaneView, b
     }
 }
 
-private fun statusLabel(status: AgentStatus): String? = when (status) {
-    AgentStatus.Blocked, AgentStatus.Working, AgentStatus.Done -> statusWord(status)
-    else -> null
-}
-
+// What the agent is doing, before the pane's name on a line whose badges have their own room.
 @Composable
-private fun StatusChip(info: PaneInfo?) {
-    val tokens = Kampr.tokens
+fun LineMark(info: PaneInfo?) {
     val status = info?.let(::statusOf) ?: AgentStatus.Unknown
-    val label = statusLabel(status) ?: return
-    val tone = statusColor(status)
-    Row(
-        Modifier.announce("This agent is ${label.lowercase()}", urgent = status == AgentStatus.Blocked),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        StatusMark(status, 7.dp)
-        StatusBadge(label, tone, if (status == AgentStatus.Blocked) tokens.color.blockedBg else tokens.color.surface)
-    }
+    val said = statusWord(status).lowercase()
+    val heard = if (status == AgentStatus.Unknown) Modifier else Modifier.announce("This agent is $said", urgent = status == AgentStatus.Blocked)
+    Box(heard) { StatusMark(status, 8.dp) }
 }
 
 // The agent's state as the herd list draws it, colour and shape, on every pane including one with
@@ -146,7 +132,7 @@ private fun StatusChip(info: PaneInfo?) {
 // corner on it in the most serious one's colour; the badges themselves are composed unseen so each
 // still says its own sentence to a reader.
 @Composable
-private fun StatusMarkFor(info: PaneInfo?, warnings: List<PaneStatus>, backLabel: String, onBack: () -> Unit, onPrograms: (() -> Unit)?) {
+private fun StatusMarkFor(info: PaneInfo?, warnings: List<LineExtra>, backLabel: String, onBack: () -> Unit, onPrograms: (() -> Unit)?) {
     val tokens = Kampr.tokens
     val status = info?.let(::statusOf) ?: AgentStatus.Unknown
     val word = statusWord(status)
@@ -160,7 +146,7 @@ private fun StatusMarkFor(info: PaneInfo?, warnings: List<PaneStatus>, backLabel
         contentAlignment = Alignment.Center,
     ) {
         StatusMark(status, 10.dp)
-        warnings.firstOrNull { it.warns }?.let { IconGlyph(KamprIcons.warning, 10.dp, it.tone, Modifier.align(Alignment.Center).offset(6.dp, (-7).dp)) }
+        warnings.firstNotNullOfOrNull { it.tone }?.let { IconGlyph(KamprIcons.warning, 10.dp, it, Modifier.align(Alignment.Center).offset(6.dp, (-7).dp)) }
         CompositionLocalProvider(LocalStatusUnseen provides true) { warnings.forEach { it.draw() } }
         Hint((listOf(word) + warnings.map { it.words }).joinToString(" · "), byTouch = onPrograms == null)
     }
@@ -177,101 +163,99 @@ private fun rememberLastKnown(paneId: String, info: PaneInfo?): PaneInfo? {
     return last
 }
 
-// What the header says *about* the pane rather than which pane it is. `words` is what the overflow
-// pill lists when this one does not fit, and `tone` is what that pill borrows when this is the most
-// serious one hidden.
-private class PaneStatus(val words: String, val tone: Color, val agent: Boolean = false, val warns: Boolean = !agent, val draw: @Composable () -> Unit)
-
-// One order on every layout: what the agent is doing first, then what is wrong with the pane, the
-// keyboard or the device, most serious first. Every host keeps them after the controls, so a status
-// arriving never moves a control.
+// What is wrong with the pane, the keyboard or the device, most serious first, then what is merely
+// worth knowing. What the agent is doing is the mark before the name.
 @Composable
-private fun paneStatuses(pane: PaneState, info: PaneInfo?, readOnly: Boolean, gone: PaneGone?, shown: PaneView, onPrograms: () -> Unit): List<PaneStatus> {
+fun paneExtras(pane: PaneState, info: PaneInfo?, readOnly: Boolean, gone: PaneGone?, shown: PaneView, onPrograms: () -> Unit): List<LineExtra> {
     val tokens = Kampr.tokens
-    val agent = info?.let(::statusOf) ?: AgentStatus.Unknown
     val programs = info?.program.orEmpty().size
     return listOfNotNull(
-        statusLabel(agent)?.let { PaneStatus(it, statusColor(agent), agent = true) { StatusChip(info) } },
-        PaneStatus("$programs programs", tokens.color.dim, warns = false) { ProgramsBadge(programs, onPrograms) }.takeIf { programs > 0 },
-        usageStatus(pane),
-        info?.let(::programFailure)?.let { PaneStatus(it, tokens.color.blocked) { ProgramFailureBadge(info) } },
-        gone?.let { PaneStatus(goneWord(it), tokens.color.blocked) { GoneBadge(it) } },
-        pane.undelivered.takeIf { it > 0 }?.let { PaneStatus("Not sent", tokens.color.blocked) { UnsentBadge(it) } },
-        PaneStatus("No stream", tokens.color.blocked) { StreamBadge() }.takeIf { info?.detail != null && info.paints },
-        PaneStatus("Stale", tokens.color.working) { StaleBadge(shown) }.takeIf { pane.stale },
-        PaneStatus("Quiet", tokens.color.working) { QuietBadge() }.takeIf { pane.quiet },
-        PaneStatus("Read-only", tokens.color.dim) {
-            StatusBadge(
-                "Read-only",
-                tokens.color.dim,
-                tokens.color.surface,
-                label = "This device is read-only — it cannot type into the pane",
-                icon = KamprIcons.lockSmall,
-                outlined = true,
-            )
-        }.takeIf { readOnly },
+        info?.let(::programFailure)?.let { LineExtra(it, tokens.color.blocked, { ProgramFailureBadge(info) }) },
+        gone?.let { LineExtra(goneWord(it), tokens.color.blocked, { GoneBadge(it) }) },
+        pane.undelivered.takeIf { it > 0 }?.let { LineExtra("Not sent", tokens.color.blocked, { UnsentBadge(it) }) },
+        LineExtra("No stream", tokens.color.blocked, { StreamBadge() }).takeIf { info?.detail != null && info.paints },
+        LineExtra("Stale", tokens.color.working, { StaleBadge(shown) }).takeIf { pane.stale },
+        LineExtra("Quiet", tokens.color.working, { QuietBadge() }).takeIf { pane.quiet },
+        LineExtra(
+            "Read-only",
+            tokens.color.dim,
+            {
+                StatusBadge(
+                    "Read-only",
+                    tokens.color.dim,
+                    tokens.color.surface,
+                    label = "This device is read-only — it cannot type into the pane",
+                    icon = KamprIcons.lockSmall,
+                    outlined = true,
+                )
+            },
+        ).takeIf { readOnly },
+        usageExtra(pane),
+        LineExtra(
+            "$programs programs",
+            draw = { ProgramsBadge(programs, onPrograms) },
+            rows = { close ->
+                MenuRow("$programs programs", {
+                    close()
+                    onPrograms()
+                }, KamprIcons.shell)
+            },
+        ).takeIf { programs > 0 },
     )
 }
 
 // What the plan has used and when it comes back. A session being throttled says so by the reply box.
 @Composable
-private fun usageStatus(pane: PaneState): PaneStatus? {
+private fun usageExtra(pane: PaneState): LineExtra? {
     if (pane.abilities.facts.none { it == "limits" || it == "billing" } || pane.session?.billing?.rateLimited == true) return null
     val limits = pane.limits ?: return null
     val words = usageChip(limits, wallClockMillis()) ?: return null
-    val tokens = Kampr.tokens
     val said = limitsWord(limits, wallClockMillis())
-    return PaneStatus(words, tokens.color.dim, warns = false) {
+    return LineExtra(words, draw = {
+        val tokens = Kampr.tokens
         StatusBadge(words, tokens.color.dim, tokens.color.surface, label = "Usage: $said", outlined = true)
-    }
-}
-
-// One line, end-aligned, most important first. What does not fit is counted in a pill that wears
-// the most serious hidden status's colour and names them all on hover or a long press — never
-// wrapped, because a header that grows a line insets the terminal under it, and every status change
-// would shove the grid down. The unplaced badges keep their semantics, so a reader hears them all.
-@Composable
-private fun StatusLine(statuses: List<PaneStatus>, modifier: Modifier) {
-    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
-    SubcomposeLayout(modifier) { constraints ->
-        // Unbounded, so a badge that does not fit is counted rather than ellipsized to fit.
-        val loose = Constraints(maxHeight = constraints.maxHeight)
-        val all = statuses.mapIndexed { index, status -> subcompose(index) { status.draw() }.map { it.measure(loose) } }
-        val widths = all.map { row -> row.sumOf { it.width } }
-        fun fits(count: Int, more: Int): Boolean = widths.take(count).sum() + gap * (count - 1).coerceAtLeast(0) + more <= constraints.maxWidth
-        var shown = all.size
-        var extra: Placeable? = null
-        while (!fits(shown, extra?.let { it.width + gap } ?: 0) && shown > 0) {
-            shown--
-            val hidden = statuses.drop(shown)
-            extra = subcompose("more-$shown") { MoreStatuses(hidden) }.single().measure(loose)
-        }
-        val height = if (constraints.hasBoundedHeight) constraints.maxHeight else (all.flatten().maxOfOrNull { it.height } ?: 0)
-        layout(constraints.maxWidth, height) {
-            var x = constraints.maxWidth
-            extra?.let {
-                x -= it.width
-                it.place(x, (height - it.height) / 2)
-                x -= gap
-            }
-            for (row in all.take(shown).asReversed()) {
-                x -= row.sumOf { it.width }
-                row.forEach { it.place(x, (height - it.height) / 2) }
-                x -= gap
-            }
-        }
-    }
+    })
 }
 
 @Composable
-private fun MoreStatuses(hidden: List<PaneStatus>) {
-    val tokens = Kampr.tokens
-    val tone = hidden.first().tone
-    Box(Modifier.clearAndSetSemantics {}) {
-        StatusBadge("+${hidden.size}", tone, tokens.color.surface, icon = KamprIcons.warning.takeIf { tone != tokens.color.dim }, outlined = true)
-        Hint(hidden.joinToString(" · ") { it.words })
+fun portExtra(info: PaneInfo?): LineExtra? {
+    if (info == null || info.ports.isEmpty() || !LocalForwards.current.enabled) return null
+    val words = info.ports.joinToString(" ") { ":$it" }
+    return LineExtra(
+        words,
+        draw = { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { PortChips(info) } },
+        rows = { close ->
+            val forwards = LocalForwards.current
+            val browser = LocalUriHandler.current
+            for (port in info.ports) {
+                MenuRow(":$port", {
+                    close()
+                    forwards.open(info.nodeId, port, browser)
+                }, KamprIcons.open, label = "Open port $port on ${forwards.nameOf(info.nodeId)}")
+            }
+        },
+    )
+}
+
+// The machine a pane is on and the folder it is in.
+@Composable
+private fun placeOf(info: PaneInfo?): String {
+    if (info == null) return ""
+    val machine = LocalForwards.current.nameOf(info.nodeId).takeIf { it != info.nodeId }
+    return listOfNotNull(machine, info.cwd?.let(::homeRelative)).joinToString("  ")
+}
+
+@Composable
+private fun LineControls(paneId: String, views: List<PaneView>, shown: PaneView, onView: (PaneView) -> Unit, width: Dp, height: Dp, radius: Dp) {
+    if (views.isEmpty() && !LocalManage.current.enabled) return
+    Joined(radius = radius) {
+        ViewButtons(views, shown, onView, width, height)
+        NewButton(paneId, width, height)
+        ActionsButton(paneId, width, height)
     }
 }
+
+private val PHONE_VIEWS = listOf(PaneView.Terminal, PaneView.Conversation)
 
 @Composable
 fun PaneScreenMobile(
@@ -307,8 +291,12 @@ fun PaneScreenMobile(
     val named = rememberLastKnown(pane.id, info)
     var programsOpen by remember(pane.id) { mutableStateOf(false) }
     val openPrograms = { programsOpen = true }
+    val views = if (info.switches) PHONE_VIEWS else emptyList()
+    val phoneView = if (shown == PaneView.Split) PaneView.Terminal else shown
+    val tabs = tabExtra(tab, pane.id, onTab, onMap = onMap)
+    val ports = portExtra(info)
     BoxWithConstraints(modifier.fillMaxSize().background(tokens.color.surface2)) {
-        val guessed = chrome ?: if (landscape) DESK_HEADER else PHONE_HEADER
+        val guessed = chrome ?: if (landscape) LANDSCAPE_HEADER else PHONE_HEADER
         // Never more of the window than leaves a reply box standing. The terminal is unaffected:
         // it paints edge to edge and insets its own scrollable content by what it measures.
         val inset = guessed.coerceAtMost((maxHeight - REPLY_ROOM).coerceAtLeast(0.dp))
@@ -344,11 +332,11 @@ fun PaneScreenMobile(
             ) {
                 if (landscape) {
                     BackAction(backLabel, onBack, target = LANDSCAPE_TOUCH)
-                    KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f).asHeading())
-                    WatchersTag(presence.others, glyph = 13.dp, standalone = true)
-                    StatusLine(paneStatuses(pane, info, readOnly, gone, shown, openPrograms), Modifier.weight(1f).height(LANDSCAPE_TOUCH))
+                    LineRoom(listOfNotNull(tabs, ports) + paneExtras(pane, info, readOnly, gone, shown, openPrograms), Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
+                        LineName(info, paneName(named, pane), presence)
+                    }
                     if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
-                    if (info.switches) ViewSwitch(shown, onView, Modifier, compact = true)
+                    LineControls(pane.id, views, phoneView, onView, 38.dp, LANDSCAPE_TOUCH, tokens.radii.md)
                 } else {
                     // One row on a phone held upright, and one width for the title whatever the
                     // pane is doing: every status is the one mark before it, which names them all on
@@ -369,7 +357,7 @@ fun PaneScreenMobile(
                         ) {
                             StatusMarkFor(
                                 info,
-                                paneStatuses(pane, info, readOnly, gone, shown, openPrograms).filterNot { it.agent },
+                                paneExtras(pane, info, readOnly, gone, shown, openPrograms),
                                 backLabel,
                                 onBack,
                                 openPrograms.takeIf { !info?.program.isNullOrEmpty() },
@@ -378,16 +366,16 @@ fun PaneScreenMobile(
                             WatchersTag(presence.others, glyph = 13.dp, standalone = true)
                         }
                     }
+                    listOfNotNull(tabs, ports).takeIf { it.isNotEmpty() }?.let { extras ->
+                        val here = tab.indexOfFirst { it.id == pane.id }
+                        LineMore(extras, if (tabs != null) "${here + 1}/${tab.size}" else ports?.words.orEmpty().substringBefore(' '), tokens.color.dim, thumb = true)
+                    }
                     CompositionLocalProvider(LocalZoomGlyph provides true) {
                         if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
                     }
-                    if (info.switches) ViewSwitch(shown, onView, Modifier, compact = true, glyphs = true)
+                    LineControls(pane.id, views, phoneView, onView, 36.dp, 40.dp, tokens.radii.md)
                 }
-                NewAction(pane.id, target = LANDSCAPE_TOUCH)
-                PaneManageAction(pane.id, target = LANDSCAPE_TOUCH)
             }
-            TabStrip(tab, pane.id, onTab, onSideBySide = null, Modifier.absolutePadding(left = safe.left, right = safe.right), onMap)
-            PortStrip(info, Modifier.absolutePadding(left = safe.left, right = safe.right))
             gone?.let { GoneStrip(it, Modifier.fillMaxWidth()) }
         }
 
@@ -406,7 +394,7 @@ fun PaneScreenMobile(
             Modifier
                 .align(Alignment.TopEnd)
                 .readingOrder(-0.5f)
-                .padding(top = (chrome ?: if (landscape) DESK_HEADER else PHONE_HEADER) + 8.dp, end = 12.dp),
+                .padding(top = (chrome ?: if (landscape) LANDSCAPE_HEADER else PHONE_HEADER) + 8.dp, end = 12.dp),
         )
 
         // The conversation surface renders its own prompt strip and reply box, so the terminal
@@ -432,16 +420,13 @@ fun PaneScreenMobile(
 }
 
 @Composable
-private fun ViewSwitch(view: PaneView, onView: (PaneView) -> Unit, modifier: Modifier, compact: Boolean = false, glyphs: Boolean = false) {
-    Segmented(
-        listOf("Terminal", "Conversation"),
-        if (view == PaneView.Conversation) 1 else 0,
-        { onView(if (it == 1) PaneView.Conversation else PaneView.Terminal) },
-        modifier,
-        what = "view",
-        compact = compact,
-        icons = listOf(KamprIcons.shell, KamprIcons.chat).takeIf { glyphs },
-    )
+private fun LineName(info: PaneInfo?, name: String, presence: WatchPresence) {
+    val tokens = Kampr.tokens
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        LineMark(info)
+        KText(name, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f, fill = false).asHeading())
+        WatchersTag(presence.others, glyph = 13.dp, standalone = true)
+    }
 }
 
 // A frame that has stopped arriving is a fact about what is on the screen, and the eye gets it
@@ -538,7 +523,7 @@ fun PaneScreenDesktop(
                         surfaces.Conversation(
                             pane,
                             info,
-                            Modifier.weight(1f).fillMaxHeight().padding(top = chrome ?: DESK_HEADER),
+                            Modifier.weight(1f).fillMaxHeight().padding(top = chrome ?: PANE_LINE),
                         )
                     }
                 }
@@ -558,43 +543,20 @@ fun PaneScreenDesktop(
                     .background(tokens.color.bar)
                     .edgeBottom()
                     .progressEdge(info?.programProgress, tokens.color.working)
-                    .absolutePadding(left = 12.dp + safe.left, top = 3.dp + safe.top, right = 8.dp + safe.right, bottom = 3.dp),
+                    .absolutePadding(left = 13.dp + safe.left, top = safe.top, right = safe.right),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.asHeading(), maxLines = 1)
-                paneStatuses(pane, info, readOnly, gone, shown) { programsOpen = true }.forEach { it.draw() }
-                PortChips(info)
-                Box(Modifier.weight(1f))
-                if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
-                if (info.switches) {
-                    // Terminal first and Split last, in the order a pane is actually opened in: the
-                    // switch led with the one view a pane never opens as, so the two that matter sat
-                    // where the eye arrives second.
-                    Segmented(
-                        listOf("Terminal", "Conversation", "Split"),
-                        when (shown) {
-                            PaneView.Terminal -> 0
-                            PaneView.Conversation -> 1
-                            PaneView.Split -> 2
-                        },
-                        { index ->
-                            onView(
-                                when (index) {
-                                    0 -> PaneView.Terminal
-                                    1 -> PaneView.Conversation
-                                    else -> PaneView.Split
-                                },
-                            )
-                        },
-                        what = "view",
-                        compact = true,
-                    )
-                }
-                NewAction(pane.id, target = LANDSCAPE_TOUCH)
-                PaneManageAction(pane.id, target = LANDSCAPE_TOUCH)
+                val place = placeOf(info)
+                LineRoom(
+                    listOfNotNull(tabExtra(tab, pane.id, onTab, onSideBySide), portExtra(info)) +
+                        paneExtras(pane, info, readOnly, gone, shown) { programsOpen = true },
+                    Modifier.weight(1f).height(PANE_LINE),
+                    place = place.takeIf { it.isNotEmpty() }?.let { { KText(it, tokens.type.captionSmall, tokens.color.mute, overflow = ELIDE_MIDDLE) } },
+                ) { LineName(info, paneName(named, pane), presence) }
+                if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(POINTER_TOUCH))
+                LineControls(pane.id, if (info.switches) PaneView.entries else emptyList(), shown, onView, 36.dp, PANE_LINE, 0.dp)
             }
-            TabStrip(tab, pane.id, onTab, onSideBySide, Modifier.absolutePadding(left = safe.left, right = safe.right))
             gone?.let { GoneStrip(it, Modifier.fillMaxWidth()) }
         }
 
@@ -607,7 +569,7 @@ fun PaneScreenDesktop(
             Modifier
                 .align(Alignment.TopEnd)
                 .readingOrder(-0.5f)
-                .padding(top = (chrome ?: DESK_HEADER) + 8.dp, end = 14.dp),
+                .padding(top = (chrome ?: PANE_LINE) + 8.dp, end = 14.dp),
         )
 
         // The desktop breakpoint is not a desk. An Android tablet in landscape is 1280x800 dp,

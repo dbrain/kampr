@@ -2,14 +2,11 @@ package dev.kampr.shared.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,61 +43,69 @@ internal fun Modifier.flipsTab(tab: List<PaneInfo>, showing: String, onTab: (Str
     }
 }
 
-// The panes split beside this one, one tap apart. A phone has room for one grid, so a tab is a
-// strip to flip along; a desk can draw the tab whole, which `onSideBySide` opens.
+// The panes split beside this one: chips on the line of a desk, rows behind its count everywhere
+// else. A phone has room for one grid, so there the tab is flipped along; a desk can draw it whole,
+// which `onSideBySide` opens.
+internal fun tabExtra(tab: List<PaneInfo>, showing: String, onTab: (String) -> Unit, onSideBySide: (() -> Unit)? = null, onMap: (() -> Unit)? = null): LineExtra? {
+    if (tab.size < 2) return null
+    val map = "Show a map of this tab's ${tab.size} panes"
+    val whole = "Show this tab's ${tab.size} panes side by side"
+    return LineExtra(
+        words = "${tab.size} panes in this tab",
+        draw = {
+            Joined(radius = Kampr.tokens.radii.sm) {
+                for (pane in tab) TabChip(pane, pane.id == showing, onTab)
+                onMap?.let { LineButton(KamprIcons.map, map, it, width = 28.dp, height = CHIP) }
+                onSideBySide?.let { LineButton(KamprIcons.mosaic, whole, it, width = 28.dp, height = CHIP) }
+            }
+        },
+        rows = { close ->
+            for (pane in tab) {
+                val title = paneTitle(pane)
+                val here = pane.id == showing
+                MenuRow(
+                    title,
+                    {
+                        close()
+                        if (!here) onTab(pane.id)
+                    },
+                    if (here) KamprIcons.done else null,
+                    label = "$title, in this tab",
+                )
+            }
+            for ((words, icon, open) in listOf(Triple(map, KamprIcons.map, onMap), Triple(whole, KamprIcons.mosaic, onSideBySide))) {
+                if (open == null) continue
+                MenuRow(
+                    if (open === onMap) "Map" else "Side by side",
+                    {
+                        close()
+                        open()
+                    },
+                    icon,
+                    label = words,
+                )
+            }
+        },
+    )
+}
+
+private val CHIP = 24.dp
+
 @Composable
-fun TabStrip(
-    tab: List<PaneInfo>,
-    showing: String,
-    onTab: (String) -> Unit,
-    onSideBySide: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-    onMap: (() -> Unit)? = null,
-) {
-    if (tab.size < 2) return
+private fun TabChip(pane: PaneInfo, here: Boolean, onTab: (String) -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val title = paneTitle(pane)
     Row(
-        modifier
-            .fillMaxWidth()
-            .background(tokens.color.bar)
-            .edgeBottom()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier
+            .height(CHIP)
+            .widthIn(max = 132.dp)
+            .background(if (here) tokens.color.raise else tokens.color.surface)
+            .action("$title, in this tab", { if (!here) onTab(pane.id) }, role = Role.Tab, selected = here)
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for (pane in tab) {
-                val here = pane.id == showing
-                val title = paneTitle(pane)
-                Row(
-                    Modifier
-                        .let { if (here) it.background(tokens.color.raise, shape) else it }
-                        .action("$title, in this tab", { if (!here) onTab(pane.id) }, shape, role = Role.Tab, selected = here)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.padding(top = 1.dp)) { StatusMark(statusOf(pane), 6.dp) }
-                    KText(title, tokens.type.meta, if (here) tokens.color.text else tokens.color.dim, maxLines = 1)
-                }
-            }
-        }
-        onMap?.let { open ->
-            GlyphAction(KamprIcons.map, "Show a map of this tab's ${tab.size} panes", tokens.color.dim, LANDSCAPE_TOUCH, onClick = open)
-        }
-        onSideBySide?.let { open ->
-            GlyphAction(
-                KamprIcons.split,
-                "Show this tab's ${tab.size} panes side by side",
-                tokens.color.dim,
-                LANDSCAPE_TOUCH,
-                onClick = open,
-            )
-        }
+        StatusMark(statusOf(pane), 6.dp)
+        KText(title, tokens.type.meta, if (here) tokens.color.text else tokens.color.dim, maxLines = 1)
     }
 }

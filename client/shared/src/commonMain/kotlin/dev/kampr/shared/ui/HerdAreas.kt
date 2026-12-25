@@ -257,7 +257,7 @@ private fun MoveRow(node: NodeInfo, by: Int, text: String, icon: Icon, close: ()
 }
 
 // The sheet covers the window rather than hanging off the glyph that opened it.
-private object WholeWindow : PopupPositionProvider {
+object WholeWindow : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset.Zero
 }
 

@@ -13,7 +13,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -27,6 +31,7 @@ import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalZoomGlyph
+import dev.kampr.shared.ui.PANE_LINE
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneSurfaces
@@ -212,5 +217,41 @@ class PaneStatusPlacementTest {
             }
         }
         assertEquals(emptyList(), strays)
+    }
+
+    // Tabs, ports and everything wrong with it at once, on a desk narrow enough to have no room for
+    // them: still one line, its controls where they were, and what did not fit one press away.
+    @Test
+    fun aCrowdedDeskPaneIsStillOneLineAndLosesNothing() {
+        val tab = listOf("a", "b", "c").map { info("idle").copy(id = "01JNODE/n:$it", label = "session $it", provider = "native") }
+        val seen = listOf(false, true).map { crowded ->
+            var switch: Rect? = null
+            runSkikoComposeUiTest(Size(560f, 700f), Density(1f)) {
+                setContent {
+                    CompositionLocalProvider(LocalTokens provides tokensFor(themeOf("soft"), TypeScale.Phone, Ground.Dark), LocalManage provides AllowManage) {
+                        PaneScreenDesktop(
+                            pane(if (crowded) LOOKS.last() else LOOKS.first()),
+                            tab.first(),
+                            PaneView.Terminal,
+                            Blank,
+                            crowded,
+                            onView = {},
+                            tab = if (crowded) tab else emptyList(),
+                        )
+                    }
+                }
+                waitForIdle()
+                switch = described()["Terminal view"]
+                assertEquals(PANE_LINE.value, switch!!.bottom, "crowded=$crowded: the controls are not on the first line")
+                if (crowded) {
+                    val hidden = onNodeWithContentDescription("More about this pane", substring = true)
+                    hidden.performClick()
+                    waitForIdle()
+                    onAllNodesWithContentDescription("session c", substring = true).onLast().assertExists()
+                }
+            }
+            switch
+        }
+        assertEquals(seen[0], seen[1], "the view switch moved")
     }
 }
