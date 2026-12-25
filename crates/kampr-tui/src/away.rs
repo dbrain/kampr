@@ -1,15 +1,18 @@
-//! docs/35: what every agent did since this desk was last looked at, one after another.
+//! docs/35 and docs/36 §4–5: what wants an answer, then what every agent did since this desk was last
+//! looked at, one after another.
 
 use crate::popup;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::{AwayAgent, AwaySummary, Managed};
+use kampr_core::provider::AgentStatus;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// Nobody at the keyboard for this long is somebody who was away.
 const ABSENCE: i64 = 30 * 60;
@@ -19,24 +22,15 @@ const FIRST: i64 = 8 * 3600;
 const NOTED: i64 = 60;
 const HOURS: [i64; 3] = [1, 8, 24];
 const FILES: usize = 5;
+/// Prose wider than this is read across, not down.
+const ROOM: usize = 100;
 
 /// When this desk was last looked at, and when it was before the last long absence, by herd.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seen {
     seen: BTreeMap<String, i64>,
     since: BTreeMap<String, i64>,
-    pub offer: bool,
-}
-
-impl Default for Seen {
-    fn default() -> Self {
-        Self {
-            seen: BTreeMap::new(),
-            since: BTreeMap::new(),
-            offer: true,
-        }
-    }
 }
 
 pub struct Looked {
@@ -64,6 +58,63 @@ impl Seen {
     }
 }
 
+/// What was last told of each herd, by its origin, so the page is drawn before anything is asked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Kept(BTreeMap<String, Vec<AwayAgent>>);
+
+impl Kept {
+    fn path(config_dir: &Path) -> PathBuf {
+        config_dir.join("away.json")
+    }
+
+    /// Anything unreadable is as good as nothing kept: the machines are asked either way.
+    pub fn load(config_dir: &Path) -> Self {
+        std::fs::read(Self::path(config_dir))
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(config_dir)?;
+        let path = Self::path(config_dir);
+        crate::replace::whole(&path, &serde_json::to_string(self)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // It quotes what was said in every session.
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
+    }
+
+    pub fn of(&self, herd: &str) -> Vec<AwayAgent> {
+        self.0.get(herd).cloned().unwrap_or_default()
+    }
+
+    pub fn keep(&mut self, herd: &str, agents: Vec<AwayAgent>) {
+        self.0.insert(herd.into(), agents);
+    }
+}
+
+/// An agent's approval (docs/28), as this page asks it.
+pub struct Ask {
+    pub id: String,
+    pub asker: String,
+    pub summary: String,
+    pub place: String,
+}
+
+/// How one agent stands right now, whatever it was told to be doing.
+pub struct Standing {
+    pub agent: String,
+    pub status: AgentStatus,
+    /// What it is asking, and the keys that answer.
+    pub question: Option<String>,
+    pub options: Vec<(String, String)>,
+}
+
 pub enum Took {
     Stay,
     Back,
@@ -72,7 +123,8 @@ pub enum Took {
     Link { pane: String, url: String },
     Summarise(String),
     Window,
-    Offer,
+    Decide { id: String, key: char },
+    Answer { pane: String, key: char },
 }
 
 /// Where a pane is, as the herd names it.
@@ -87,24 +139,31 @@ pub struct Away {
     /// Hours back from now, in place of since they left.
     hours: Option<i64>,
     at: usize,
+    asks: Vec<Ask>,
     agents: Vec<AwayAgent>,
+    options: HashMap<String, Vec<(String, String)>>,
     waiting: usize,
     trouble: Vec<String>,
     asked: HashSet<String>,
     refused: HashMap<String, String>,
+    /// Told of since this was opened, not kept from another time.
+    fresh: HashSet<String>,
 }
 
 impl Away {
-    pub fn new(left: i64) -> Self {
+    pub fn new(left: i64, agents: Vec<AwayAgent>) -> Self {
         Self {
             left,
             hours: None,
             at: 0,
-            agents: Vec::new(),
+            asks: Vec::new(),
+            agents,
+            options: HashMap::new(),
             waiting: 0,
             trouble: Vec::new(),
             asked: HashSet::new(),
             refused: HashMap::new(),
+            fresh: HashSet::new(),
         }
     }
 
@@ -113,8 +172,6 @@ impl Away {
     }
 
     pub fn asking(&mut self, machines: usize, unable: Vec<String>) {
-        self.agents.clear();
-        self.at = 0;
         self.waiting = machines;
         self.trouble = unable
             .into_iter()
@@ -122,22 +179,93 @@ impl Away {
             .collect();
     }
 
-    pub fn told(&mut self, machine: &str, ack: Managed) {
+    /// One machine's answer, in place of what was last told of it.
+    pub fn told(&mut self, node: &str, machine: &str, ack: Managed) {
         self.waiting = self.waiting.saturating_sub(1);
         if !ack.ok {
             let why = ack.message.unwrap_or_default();
             self.trouble.push(format!("{machine} did not say · {why}"));
+            return;
         }
-        let here = self
-            .agents
-            .get(self.at)
-            .map(|a| a.pane.clone())
-            .filter(|_| self.at > 0);
-        self.agents.extend(ack.agents.unwrap_or_default());
-        self.agents.sort_by_key(AwayAgent::rank);
-        self.at = here
-            .and_then(|pane| self.agents.iter().position(|a| a.pane == pane))
-            .unwrap_or(0);
+        let here = self.picked();
+        self.agents
+            .retain(|a| a.pane.split_once('/').is_none_or(|(on, _)| on != node));
+        let told = ack.agents.unwrap_or_default();
+        self.fresh.extend(told.iter().map(|a| a.pane.clone()));
+        self.agents.extend(told);
+        self.hold(here);
+    }
+
+    /// What is asked and how every agent stands as the herd has it now. `standing` leaves out a pane
+    /// that has closed.
+    pub fn live(&mut self, asks: Vec<Ask>, mut standing: HashMap<String, Standing>) {
+        let here = self.picked();
+        self.asks = asks;
+        self.options.clear();
+        self.agents.retain(|a| standing.contains_key(&a.pane));
+        let known: HashSet<String> = self.agents.iter().map(|a| a.pane.clone()).collect();
+        for (pane, now) in standing.iter().filter(|(pane, _)| !known.contains(*pane)) {
+            if now.status == AgentStatus::Blocked {
+                self.agents.push(AwayAgent {
+                    pane: pane.clone(),
+                    agent: now.agent.clone(),
+                    state: "asking".into(),
+                    ..AwayAgent::default()
+                });
+            }
+        }
+        for agent in &mut self.agents {
+            let Some(now) = standing.remove(&agent.pane) else {
+                continue;
+            };
+            match (now.status, agent.state.as_str()) {
+                (AgentStatus::Blocked, _) => agent.state = "asking".into(),
+                (AgentStatus::Working, "asking" | "finished" | "stopped") => agent.state = "working".into(),
+                (_, "asking") if now.question.is_some() || self.fresh.contains(&agent.pane) => {}
+                (AgentStatus::Working, _) | (_, "stuck" | "stopped" | "finished") => {}
+                _ => agent.state = "finished".into(),
+            }
+            match agent.state == "asking" {
+                true => agent.question = now.question.or(agent.question.take()),
+                false => agent.question = None,
+            }
+            if !now.options.is_empty() {
+                self.options.insert(agent.pane.clone(), now.options);
+            }
+        }
+        self.hold(here);
+    }
+
+    pub fn agents(&self) -> &[AwayAgent] {
+        &self.agents
+    }
+
+    pub fn settled(&self) -> bool {
+        self.waiting == 0 && self.hours.is_none()
+    }
+
+    /// What the cursor is on, once it has been moved off the first: until then the first is wherever
+    /// the newest question puts it.
+    fn picked(&self) -> Option<String> {
+        let at = self.at;
+        // Something with keys to answer it stays under the cursor whatever arrives, so a key never
+        // lands on a question that took its place.
+        let answers = |a: &AwayAgent| self.options.contains_key(&a.pane);
+        if at == 0 && self.asks.is_empty() && !self.agents.first().is_some_and(answers) {
+            return None;
+        }
+        match self.asks.get(at) {
+            Some(ask) => Some(ask.id.clone()),
+            None => self.agents.get(at - self.asks.len()).map(|a| a.pane.clone()),
+        }
+    }
+
+    fn hold(&mut self, here: Option<String>) {
+        self.agents
+            .sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.pane.cmp(&b.pane)));
+        let ids = self.asks.iter().map(|a| &a.id);
+        let mut every = ids.chain(self.agents.iter().map(|a| &a.pane));
+        self.at = here.and_then(|id| every.position(|one| *one == id)).unwrap_or(0);
     }
 
     pub fn summarising(&mut self, pane: &str) {
@@ -160,7 +288,7 @@ impl Away {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Took {
-        let last = self.agents.len().saturating_sub(1);
+        let last = (self.asks.len() + self.agents.len()).saturating_sub(1);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.at = self.at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.at = (self.at + 1).min(last),
@@ -174,7 +302,6 @@ impl Away {
                 return Took::Window;
             }
             KeyCode::Char('r') => return Took::Window,
-            KeyCode::Char('o') => return Took::Offer,
             KeyCode::Esc | KeyCode::Char('q') => return Took::Back,
             code => return self.about(code).unwrap_or(Took::Stay),
         }
@@ -182,7 +309,16 @@ impl Away {
     }
 
     fn about(&self, code: KeyCode) -> Option<Took> {
-        let agent = self.agents.get(self.at)?;
+        if let Some(ask) = self.asks.get(self.at) {
+            return match code {
+                KeyCode::Char(key) => Some(Took::Decide {
+                    id: ask.id.clone(),
+                    key,
+                }),
+                _ => None,
+            };
+        }
+        let agent = self.agent()?;
         let pane = agent.pane.clone();
         Some(match code {
             KeyCode::Enter => Took::Open(pane),
@@ -195,8 +331,13 @@ impl Away {
                 url: agent.links.first()?.url.clone(),
             },
             KeyCode::Char('s') if !self.asked.contains(&pane) => Took::Summarise(pane),
+            KeyCode::Char(key) if self.options.contains_key(&pane) => Took::Answer { pane, key },
             _ => return None,
         })
+    }
+
+    fn agent(&self) -> Option<&AwayAgent> {
+        self.agents.get(self.at.checked_sub(self.asks.len())?)
     }
 
     /// A click picks an agent, and one on the agent picked opens it.
@@ -204,30 +345,36 @@ impl Away {
         if i == self.at {
             return self.about(KeyCode::Enter).unwrap_or(Took::Stay);
         }
-        self.at = i.min(self.agents.len().saturating_sub(1));
+        self.at = i.min((self.asks.len() + self.agents.len()).saturating_sub(1));
         Took::Stay
     }
 
     pub fn render(
         &self,
         named: &HashMap<String, Named>,
-        offer: bool,
+        decides: bool,
         now: i64,
         area: Rect,
         buf: &mut Buffer,
         t: &Theme,
     ) -> (Rect, Vec<Rect>) {
-        let room = popup::inside(area).0;
+        let room = popup::across(area).min(ROOM);
         let mut lines = Vec::new();
         let mut starts = Vec::new();
+        for (i, ask) in self.asks.iter().enumerate() {
+            starts.push(lines.len());
+            lines.extend(asking(ask, decides, i == self.at, room, t));
+            lines.push(Line::default());
+        }
         for (i, agent) in self.agents.iter().enumerate() {
             starts.push(lines.len());
-            lines.extend(self.entry(agent, named.get(&agent.pane), i == self.at, room, t));
+            let on = i + self.asks.len() == self.at;
+            lines.extend(self.entry(agent, named.get(&agent.pane), on, room, t));
             lines.push(Line::default());
         }
         let quiet = |text: String| Line::from(Span::styled(format!(" {text}"), Style::default().fg(t.mute)));
-        match (self.waiting, self.agents.is_empty()) {
-            (0, true) => lines.push(quiet("no agent did anything".into())),
+        match (self.waiting, starts.is_empty()) {
+            (0, true) => lines.push(quiet("nothing happened".into())),
             (0, false) => {
                 lines.pop();
             }
@@ -236,30 +383,37 @@ impl Away {
         lines.extend(self.trouble.iter().map(|why| quiet(why.clone())));
         let end = starts.get(self.at + 1).map_or(lines.len(), |next| next - 1);
         let title = match self.hours {
-            None => format!("while you were away · {}", long(now - self.left)),
-            Some(hours) => format!("the last {hours}h"),
+            None => format!(
+                "What happened · the last {}, since you left",
+                long(now - self.left)
+            ),
+            Some(hours) => format!("What happened · the last {hours}h"),
         };
-        let picked = self.agents.get(self.at);
+        let picked = self.agent();
         let has = |on: bool, key: &'static str| if on { key } else { "" };
         let keys = format!(
-            " ↵ open{}{}{} · w window · o offer {} · esc ",
-            has(picked.is_some_and(|a| a.repo.is_some()), " · d diff"),
-            has(picked.is_some_and(|a| !a.links.is_empty()), " · l link"),
+            " {}{}{}{}{}w window · esc ",
+            has(picked.is_some(), "↵ open · "),
+            has(
+                picked.is_none() && decides && !self.asks.is_empty(),
+                "1 allow · 2 always · 3 deny · "
+            ),
+            has(picked.is_some_and(|a| a.repo.is_some()), "d diff · "),
+            has(picked.is_some_and(|a| !a.links.is_empty()), "l link · "),
             has(
                 picked.is_some_and(|a| named.get(&a.pane).is_some_and(|n| n.summarises)),
-                " · s summarise"
+                "s summarise · "
             ),
-            if offer { "on" } else { "off" },
         );
         let total = lines.len();
-        let (popup, top) = popup::draw(&title, &keys, lines, end.saturating_sub(1), area, buf, t);
-        let rows = popup::rects(popup, top, total);
+        let (page, top) = popup::page(&title, &keys, lines, end.saturating_sub(1), area, buf, t);
+        let rows = popup::rects(page, top, total);
         let block = |i: usize| {
             let until = starts.get(i + 1).copied().unwrap_or(total);
             let shown = rows[starts[i]..until].iter().filter(|r| r.height > 0);
             shown.copied().reduce(|a, b| a.union(b)).unwrap_or_default()
         };
-        (popup, (0..starts.len()).map(block).collect())
+        (page, (0..starts.len()).map(block).collect())
     }
 
     fn entry(
@@ -279,7 +433,7 @@ impl Away {
         };
         let width = room.saturating_sub(right.chars().count() + 4);
         let title = cut(title, width);
-        let ground = if on { t.accent_soft } else { t.surface };
+        let ground = if on { t.accent_soft } else { t.bg };
         let bold = Style::default().bg(ground).add_modifier(Modifier::BOLD);
         let mut out = vec![Line::from(vec![
             Span::styled(if on { " ▸ " } else { "   " }, bold.fg(t.accent_hi)),
@@ -314,6 +468,13 @@ impl Away {
         }
         if let Some(question) = &agent.question {
             say(&format!("asking · {question}"), t.blocked, 4);
+        }
+        if let Some(options) = self.options.get(&agent.pane) {
+            let chips: Vec<String> = options
+                .iter()
+                .map(|(key, label)| format!("[{key} {label}]"))
+                .collect();
+            say(&chips.join("  "), t.accent, 3);
         }
         if let Some(trouble) = &agent.trouble {
             say(trouble, t.blocked, 2);
@@ -351,6 +512,35 @@ impl Away {
         }
         out
     }
+}
+
+fn asking(ask: &Ask, decides: bool, on: bool, room: usize, t: &Theme) -> Vec<Line<'static>> {
+    let ground = if on { t.accent_soft } else { t.bg };
+    let bold = Style::default().bg(ground).add_modifier(Modifier::BOLD);
+    let right = format!("{} · asks you ", ask.place);
+    let width = room.saturating_sub(right.chars().count() + 4);
+    let asker = cut(&ask.asker, width);
+    let mut out = vec![Line::from(vec![
+        Span::styled(if on { " ▸ " } else { "   " }, bold.fg(t.accent_hi)),
+        Span::styled(format!("{asker:<width$} "), bold.fg(t.text)),
+        Span::styled(right, Style::default().bg(ground).fg(t.blocked)),
+    ])];
+    for line in crate::manage::wrap(&ask.summary, room.saturating_sub(5))
+        .into_iter()
+        .take(4)
+    {
+        out.push(Line::from(Span::styled(
+            format!("   {line}"),
+            Style::default().fg(t.text),
+        )));
+    }
+    if decides {
+        out.push(Line::from(Span::styled(
+            "   [1 allow]  [2 always]  [3 deny]",
+            Style::default().fg(t.accent),
+        )));
+    }
+    out
 }
 
 fn standing(agent: &AwayAgent, t: &Theme) -> (String, Color) {

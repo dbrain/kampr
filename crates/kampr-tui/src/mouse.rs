@@ -31,8 +31,12 @@ pub enum Click {
     None,
     Focus(String),
     Tab(String),
-    /// The sidebar header's grouped/priority switch.
+    /// The sidebar header's sessions/machines switch.
     Order,
+    /// The sidebar header's way into the go-to box.
+    Goto,
+    /// The line at the foot of the sidebar.
+    News,
     /// The sidebar's offer to pair with this machine's hub.
     Pair,
     /// A row of the `prefix g` box.
@@ -271,6 +275,9 @@ impl Mouse {
         if let Some(tab) = pick(&layout.tabs, at) {
             return Click::Tab(tab);
         }
+        if let Some(pane) = pick(&layout.beside, at) {
+            return Click::Focus(pane);
+        }
         // A border is part of the pane's rect, so a boundary is asked before the pane is.
         if let Some(divider) = layout.dividers.iter().find(|d| inside(d.grip, at)) {
             self.grip = Some(Grip::Divider(
@@ -362,6 +369,12 @@ impl Mouse {
         }
         if layout.order.is_some_and(|rect| inside(rect, at)) {
             return Click::Order;
+        }
+        if layout.goto.is_some_and(|rect| inside(rect, at)) {
+            return Click::Goto;
+        }
+        if layout.news.is_some_and(|rect| inside(rect, at)) {
+            return Click::News;
         }
         if layout.pair.is_some_and(|rect| inside(rect, at)) {
             return Click::Pair;

@@ -53,6 +53,7 @@ async fn desk(role: &str) -> (Arc<Client>, Conn) {
 fn launched(client: &Arc<Client>, dir: &std::path::Path) -> App {
     let mut app = App::new(client.clone(), Options::default(), Images::default());
     app.remember_in(dir.to_path_buf());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.refocus();
     app
 }
@@ -179,11 +180,11 @@ fn a_tui_toml_with_the_old_section_folds_still_loads() {
     let dir = tempfile::tempdir().expect("a config dir");
     std::fs::write(
         Prefs::path(dir.path()),
-        "order = \"priority\"\n\n[folds.01JNODE]\nmuffit = false\ncontainers = true\nstopped = true\n",
+        "list = \"machines\"\n\n[folds.01JNODE]\nmuffit = false\ncontainers = true\nstopped = true\n",
     )
     .expect("written");
     let prefs = Prefs::load(dir.path());
-    assert_eq!(prefs.order, kampr_tui::sidebar::Order::Priority);
+    assert_eq!(prefs.list, kampr_tui::sidebar::Listing::Machines);
     assert_eq!(prefs.hosts.area("01JNODE"), Area::Terminals);
 }
 

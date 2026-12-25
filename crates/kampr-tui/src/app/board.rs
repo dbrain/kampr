@@ -8,7 +8,6 @@ use crate::sidebar;
 use crate::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent};
 use kampr_client::BookEntry;
-use kampr_core::provider::AgentStatus;
 use kampr_core::wire::PaneEntry;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -187,16 +186,6 @@ impl App {
                     super::approvals::line(approval, node, answers, &t),
                 ));
             }
-            for pane in sidebar::triage(&state.herd) {
-                if pane.agent_status != AgentStatus::Blocked {
-                    break;
-                }
-                let node = state.herd.node(&pane.node_id).map(|n| n.name.clone());
-                rows.push((
-                    Some(Spot::Pane(pane.id.clone())),
-                    herd_line(pane, node, area.width, &t),
-                ));
-            }
             for group in state.herd.groups() {
                 if !rows.is_empty() {
                     rows.push((None, Line::default()));
@@ -215,10 +204,7 @@ impl App {
                     ));
                 }
                 for pane in group.panes {
-                    rows.push((
-                        Some(Spot::Pane(pane.id.clone())),
-                        herd_line(pane, None, area.width, &t),
-                    ));
+                    rows.push((Some(Spot::Pane(pane.id.clone())), herd_line(pane, area.width, &t)));
                 }
             }
         }
@@ -402,13 +388,12 @@ fn question_line<'a>(question: &kampr_core::question::Question, others: usize, t
 }
 
 /// `node` names the machine where no heading above the row does.
-fn herd_line(pane: &PaneEntry, node: Option<String>, width: u16, t: &Theme) -> Line<'static> {
+fn herd_line(pane: &PaneEntry, width: u16, t: &Theme) -> Line<'static> {
     let space = pane
         .workspace
         .clone()
         .or_else(|| pane.cwd.as_deref().map(|cwd| sidebar::short(cwd).to_string()));
     let name = (width as usize / 2).clamp(16, 44);
-    let place: Vec<String> = [node, space].into_iter().flatten().collect();
     Line::from(vec![
         Span::styled(
             format!("  {} ", sidebar::glyph(pane.agent_status)),
@@ -425,6 +410,6 @@ fn herd_line(pane: &PaneEntry, node: Option<String>, width: u16, t: &Theme) -> L
             format!("{:<10}  ", pane.agent.as_deref().unwrap_or("shell")),
             Style::default().fg(t.dim),
         ),
-        Span::styled(place.join(" · "), Style::default().fg(t.mute)),
+        Span::styled(space.unwrap_or_default(), Style::default().fg(t.mute)),
     ])
 }

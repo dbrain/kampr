@@ -784,7 +784,7 @@ async fn a_click_on_a_tab_opens_it_and_a_click_in_the_sidebar_opens_the_herd() {
 
     let click = app
         .mouse
-        .hit(down(sidebar.x + 2, sidebar.y), &app.layout, Role::Full);
+        .hit(down(sidebar.x + 24, sidebar.y), &app.layout, Role::Full);
     assert_eq!(click, Click::OpenHerd);
     app.clicked(click);
     let screen = painted(&mut app, 100, 20);
@@ -1070,13 +1070,13 @@ async fn the_wheel_moves_the_ring_under_the_pointer_and_the_sidebar_under_it() {
 
     let sidebar = app.layout.sidebar;
     assert!(
-        scrolled.contains(" spaces"),
+        scrolled.contains(" sessions"),
         "the sidebar opens at its own top:\n{scrolled}"
     );
     wheel(&mut app, &client, false, sidebar.x + 2, sidebar.y + 4);
     let moved = painted(&mut app, 100, 20);
     assert!(
-        !moved.contains(" spaces"),
+        !moved.contains(" sessions"),
         "the wheel over the sidebar moved the sidebar:\n{moved}"
     );
     assert!(

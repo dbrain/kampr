@@ -141,6 +141,7 @@ impl Desk {
         std::fs::create_dir_all(&saves).expect("saves");
         let mut app = App::new(client, Options::default(), images);
         app.remember_in(base.join("desk"));
+        app.list(kampr_tui::sidebar::Listing::Machines);
         app.save_in(saves.clone());
         app.refocus();
         let mut desk = Self {

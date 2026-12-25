@@ -7,7 +7,7 @@ use kampr_tui::prefs::Prefs;
 use std::path::Path;
 
 const FIELDS: [(&str, &str, &str); 5] = [
-    ("order", "order = \"priority\"", "order = \"sideways\""),
+    ("list", "list = \"machines\"", "list = \"sideways\""),
     ("sidebar", "sidebar = 31", "sidebar = \"wide\""),
     (
         "toast",
@@ -60,7 +60,7 @@ async fn one_bad_value_costs_only_itself_and_is_never_written_over() {
         assert!(help.contains(&format!("{name}: ")), "{name}:\n{help}");
 
         let mut prefs = Prefs::load(dir.path());
-        assert_eq!(prefs.order == good.order, name == "order", "{name}");
+        assert_eq!(prefs.list == good.list, name == "list", "{name}");
         assert_eq!(prefs.sidebar, (name != "sidebar").then_some(31), "{name}");
         assert_eq!(prefs.toast.is_some(), name != "toast", "{name}");
         assert_eq!(prefs.recent("http://hub").is_empty(), name == "recent", "{name}");
@@ -79,8 +79,8 @@ async fn one_bad_value_costs_only_itself_and_is_never_written_over() {
             "{name}:\n{kept}"
         );
         assert_eq!(
-            kept.contains("order = \"priority\""),
-            name != "order",
+            kept.contains("list = \"machines\""),
+            name != "list",
             "{name}:\n{kept}"
         );
         assert_eq!(
@@ -89,7 +89,7 @@ async fn one_bad_value_costs_only_itself_and_is_never_written_over() {
             "{name}:\n{kept}"
         );
         assert_eq!(
-            kept.contains("\"01JNODE/w1:p1\""),
+            kept.contains("[\"01JNODE/w1:p1\""),
             name != "recent",
             "{name}:\n{kept}"
         );

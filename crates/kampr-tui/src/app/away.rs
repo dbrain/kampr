@@ -1,10 +1,9 @@
-//! docs/35 at this desk: when it was last looked at, the quiet offer on coming back, and the box
-//! that says what every agent did in between.
+//! docs/35 at this desk: when it was last looked at, and the page that says what wants an answer and
+//! what every agent did in between.
 
 use super::overlay::Overlay;
 use super::{App, Asker, unix_now};
-use crate::away::{Away, Named, Took};
-use crate::convo::stamps;
+use crate::away::{Ask as Asked, Away, Named, Standing, Took};
 use crate::files::Ask;
 use crate::keymap::{Action, Bind};
 use crate::switcher::{Item, Mark, Pick};
@@ -12,14 +11,6 @@ use kampr_client::Managed;
 use kampr_core::wire::NodeEntry;
 use serde_json::json;
 use std::collections::HashMap;
-
-/// How long the offer stays on the strip for somebody who does not take it.
-const OFFERED: i64 = 3 * 60;
-
-pub(super) struct Offer {
-    since: i64,
-    until: i64,
-}
 
 fn does(node: &NodeEntry, op: &str) -> bool {
     node.ops.iter().any(|o| o == op)
@@ -30,54 +21,31 @@ impl App {
     pub fn present(&mut self, now: i64) {
         let herd = self.origin();
         let looked = self.prefs.away.look(&herd, now);
-        if let Some(since) = looked.back
-            && self.prefs.away.offer
-        {
-            self.offer = Some(Offer {
-                since,
-                until: now + OFFERED,
-            });
+        if looked.back.is_some() {
+            self.settle_sections(None);
         }
         if looked.keep {
             self.keep_prefs();
         }
     }
 
-    /// What the strip says to somebody who has come back to something.
-    pub(super) fn away_offer(&self) -> Option<String> {
-        let now = unix_now();
-        let offer = self.offer.as_ref().filter(|offer| now < offer.until)?;
-        let state = self.client.state();
-        let moved = state.herd.panes.iter().filter(|p| {
-            let at = p.updated_at.as_deref().and_then(stamps::unix);
-            p.agent.is_some() && at.is_some_and(|at| at > offer.since)
-        });
-        let said = match moved.count() {
-            0 => return None,
-            1 => "1 agent has news".to_string(),
-            n => format!("{n} agents have news"),
-        };
-        let keys = self.router.keys.hint(" · {away} says what happened");
-        Some(format!("{said}{}", keys.unwrap_or_default()))
-    }
-
     pub(super) fn away_item(&self) -> Item {
         Item {
             to: Pick::Run(Bind::Do(Action::Away)),
-            name: "While you were away".into(),
-            place: "what every agent did".into(),
+            name: "What happened".into(),
+            place: "while you were away, and what needs you".into(),
             mark: Mark::Command,
             hidden: false,
         }
     }
 
     pub(super) fn open_away(&mut self) {
-        self.offer = None;
-        let left = self.prefs.away.since(&self.origin(), unix_now());
-        self.ask_away(Away::new(left));
+        let herd = self.origin();
+        let left = self.prefs.away.since(&herd, unix_now());
+        self.ask_away(Box::new(Away::new(left, self.kept.of(&herd))));
     }
 
-    fn ask_away(&mut self, mut away: Away) {
+    fn ask_away(&mut self, mut away: Box<Away>) {
         let since = away.since(unix_now());
         let (able, unable): (Vec<_>, Vec<_>) = {
             let state = self.client.state();
@@ -90,20 +58,69 @@ impl App {
         };
         away.asking(able.len(), unable.into_iter().map(|(_, name, _)| name).collect());
         for (node, machine, _) in able {
-            let op = json!({ "op": "away.digest", "node": node, "since": since.to_string() });
-            self.spawn_manage(op, Asker::Away { since, machine }, None);
+            let op = json!({ "op": "away.digest", "node": &node, "since": since.to_string() });
+            self.spawn_manage(op, Asker::Away { since, node, machine }, None);
         }
         self.overlay = Some(Overlay::Away(away));
     }
 
-    pub(super) fn away_told(&mut self, since: i64, machine: &str, ack: Managed) {
+    pub(super) fn away_told(&mut self, since: i64, node: &str, machine: &str, ack: Managed) {
         let now = unix_now();
-        if let Some(Overlay::Away(away)) = self.overlay.as_mut()
-            // An answer to a window since changed. One counted back from now has moved by seconds.
-            && (away.since(now) - since).abs() < 600
-        {
-            away.told(machine, ack);
+        let herd = self.origin();
+        let Some(Overlay::Away(away)) = self.overlay.as_mut() else {
+            return;
+        };
+        // An answer to a window since changed. One counted back from now has moved by seconds.
+        if (away.since(now) - since).abs() >= 600 {
+            return;
         }
+        away.told(node, machine, ack);
+        if away.settled() {
+            self.kept.keep(&herd, away.agents().to_vec());
+            if let Some(Err(e)) = self.remembered.as_deref().map(|dir| self.kept.save(dir)) {
+                self.note(format!("could not keep what happened · {e}"));
+            }
+        }
+    }
+
+    /// The questions and how every agent stands, as they are and not as a machine last told them.
+    pub(super) fn settle_away(&mut self) {
+        let Some(Overlay::Away(mut away)) = self.overlay.take_if(|o| matches!(o, Overlay::Away(_))) else {
+            return;
+        };
+        {
+            let state = self.client.state();
+            let name = |id: &str| {
+                state
+                    .herd
+                    .node(id)
+                    .map_or_else(|| id.to_string(), |n| n.name.clone())
+            };
+            let asks = super::approvals::outstanding(&state.approvals, unix_now())
+                .map(|a| Asked {
+                    id: a.id.clone(),
+                    asker: a.asker(),
+                    summary: a.summary.clone(),
+                    place: name(&a.node),
+                })
+                .collect();
+            let agents = state.herd.panes.iter().filter(|p| p.agent.is_some());
+            let standing = agents
+                .map(|p| {
+                    let pending = self.convo.pending(&p.id);
+                    let options = pending.into_iter().flat_map(|q| &q.options);
+                    let standing = Standing {
+                        agent: p.agent.clone().unwrap_or_default(),
+                        status: p.agent_status,
+                        question: pending.and_then(|q| q.question.clone()),
+                        options: options.map(|o| (o.key.clone(), o.label.clone())).collect(),
+                    };
+                    (p.id.clone(), standing)
+                })
+                .collect();
+            away.live(asks, standing);
+        }
+        self.overlay = Some(Overlay::Away(away));
     }
 
     pub(super) fn away_summarised(&mut self, pane: &str, ack: Managed) {
@@ -112,7 +129,7 @@ impl App {
         }
     }
 
-    pub(super) fn away_took(&mut self, mut away: Away, took: Took) {
+    pub(super) fn away_took(&mut self, mut away: Box<Away>, took: Took) {
         match took {
             Took::Stay => {}
             Took::Back => return,
@@ -129,9 +146,26 @@ impl App {
             }
             Took::Summarise(pane) => self.summarise(&mut away, pane),
             Took::Window => return self.ask_away(away),
-            Took::Offer => {
-                self.prefs.away.offer = !self.prefs.away.offer;
-                self.keep_prefs();
+            Took::Decide { id, key } => {
+                if let Some(decision) = super::approvals::decision(key) {
+                    self.approve(&id, decision);
+                }
+            }
+            Took::Answer { pane, key } => {
+                let key = key.to_string();
+                let asked = self.convo.pending(&pane);
+                let id = asked.and_then(|q| q.id.clone());
+                // An answer in words, or a form, is written where the question is.
+                let written = asked
+                    .is_some_and(|q| q.form() || q.multi || q.options.iter().any(|o| o.key == key && o.text));
+                if written {
+                    self.views.insert(pane.clone(), super::View::Conversation);
+                    self.go_to(Pick::Pane(pane.clone()));
+                }
+                self.press(&pane, &key, id);
+                if written {
+                    return;
+                }
             }
         }
         self.overlay = Some(Overlay::Away(away));

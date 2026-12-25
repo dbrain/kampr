@@ -3,6 +3,7 @@
 
 use super::{App, Asker};
 use crate::filter::{Clause, Is, Subject, Term};
+use crate::sections::Heat;
 use crate::sidebar::Row;
 use kampr_client::{Herd, HistoryEntry};
 use kampr_core::provider::AgentStatus;
@@ -149,6 +150,8 @@ fn ended_row(machine: &str, entry: &HistoryEntry) -> Row {
     Row::Pane {
         name: title(entry),
         status: AgentStatus::Unknown,
+        heat: Heat::Cold,
+        age: None,
         pane: entry.id.clone(),
         place: Some(machine.to_string()),
         dir: None,

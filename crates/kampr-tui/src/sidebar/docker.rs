@@ -1,5 +1,6 @@
-use super::{Area, Hosts, Row, Spot, Tab, host, push_pane, spread};
+use super::{Area, DAY, Hosts, Row, Spot, Tab, host, push_pane, spread};
 use crate::kind::{grant, has_terminal, on_desk};
+use crate::sections::Sections;
 use crate::theme::Theme;
 use kampr_client::NodeGroup;
 use kampr_core::wire::{ContainerEntry, NodeEntry, PaneEntry};
@@ -7,13 +8,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-const DAY: i64 = 86_400;
 const ALIVE: [&str; 3] = ["running", "restarting", "paused"];
 
-pub(super) struct Look<'a, Q> {
+pub(super) struct Look<'a> {
     pub hosts: &'a Hosts,
     pub now: i64,
-    pub questions: &'a Q,
+    pub sections: &'a Sections,
 }
 
 pub(super) struct Branch<'a> {
@@ -130,11 +130,7 @@ pub(super) fn tabs(branch: &Branch<'_>) -> Vec<Tab> {
     }
 }
 
-pub(super) fn background<Q: Fn(&str) -> Option<String>>(
-    rows: &mut Vec<Row>,
-    branch: &Branch<'_>,
-    look: &Look<'_, Q>,
-) {
+pub(super) fn background(rows: &mut Vec<Row>, branch: &Branch<'_>, look: &Look<'_>) {
     let (agents, conversations): (Vec<&PaneEntry>, Vec<&PaneEntry>) = branch
         .group
         .panes
@@ -143,7 +139,7 @@ pub(super) fn background<Q: Fn(&str) -> Option<String>>(
         .filter(|p| !on_desk(p))
         .partition(|p| grant(p).is_some());
     for pane in conversations {
-        push_pane(rows, pane, Spot::default(), look.questions);
+        push_pane(rows, pane, Spot::default(), look);
     }
     type Agent<'a> = ((&'a str, Option<&'a str>), Vec<&'a PaneEntry>);
     let mut by_agent: Vec<Agent<'_>> = Vec::new();
@@ -175,18 +171,14 @@ pub(super) fn background<Q: Fn(&str) -> Option<String>>(
         if open {
             let mut under = Vec::new();
             for pane in runs {
-                push_pane(&mut under, pane, Spot::default(), look.questions);
+                push_pane(&mut under, pane, Spot::default(), look);
             }
             rows.extend(under.into_iter().map(|r| Row::Nested(Box::new(r))));
         }
     }
 }
 
-pub(super) fn containers<Q: Fn(&str) -> Option<String>>(
-    rows: &mut Vec<Row>,
-    branch: &Branch<'_>,
-    look: &Look<'_, Q>,
-) {
+pub(super) fn containers(rows: &mut Vec<Row>, branch: &Branch<'_>, look: &Look<'_>) {
     let node = branch.group.node;
     let stopped_open = look.hosts.stopped(&node.id);
     if node.docker == Some(false) {
@@ -212,7 +204,7 @@ pub(super) fn containers<Q: Fn(&str) -> Option<String>>(
             rows.push(Row::Note(phrase(container, look.now)));
             let mut under = Vec::new();
             for pane in shells(branch, container) {
-                push_pane(&mut under, pane, Spot::default(), look.questions);
+                push_pane(&mut under, pane, Spot::default(), look);
             }
             if let Some(child) = child(branch, container) {
                 host(&mut under, child, look, true);
@@ -232,12 +224,7 @@ pub(super) fn containers<Q: Fn(&str) -> Option<String>>(
 /// An adopted node's row: every one of them in the terminals list, which lists every terminal
 /// the host can open, and in the other lists only the strays — the container went, or the host is
 /// too old to say which one it is. A host that is not serving draws no containers, so all of them.
-pub(super) fn strays<Q: Fn(&str) -> Option<String>>(
-    rows: &mut Vec<Row>,
-    branch: &Branch<'_>,
-    look: &Look<'_, Q>,
-    all: bool,
-) {
+pub(super) fn strays(rows: &mut Vec<Row>, branch: &Branch<'_>, look: &Look<'_>, all: bool) {
     let node = branch.group.node;
     for child in &branch.children {
         let id = child.group.node.id.as_str();

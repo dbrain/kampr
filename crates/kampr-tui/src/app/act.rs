@@ -888,8 +888,8 @@ impl App {
                         .answered(generation, place, ack, std::time::Instant::now());
                     continue;
                 }
-                Asker::Away { since, machine } => {
-                    self.away_told(since, &machine, ack);
+                Asker::Away { since, node, machine } => {
+                    self.away_told(since, &node, &machine, ack);
                     continue;
                 }
                 Asker::Summary { pane } => {
@@ -934,7 +934,12 @@ impl App {
     pub(super) fn act(&mut self, action: Action) {
         use Action::*;
         match action {
-            Detach => self.quit = true,
+            Detach => {
+                if let Some(pane) = self.focus.clone() {
+                    self.visit(&pane);
+                }
+                self.quit = true;
+            }
             Keybinds => self.keybinds = true,
             ToggleSidebar => self.toggle_sidebar(),
             HerdView => self.open(match self.screen {
@@ -994,7 +999,7 @@ impl App {
                 self.walk(action);
             }
             OpenWorkspace => self.open_pick(),
-            ToggleOrder => self.flip_order(),
+            ToggleOrder => self.list(self.prefs.list.flip()),
             Switcher => self.open_goto(),
             Commands => self.switcher.open_commands(),
             PairDevice => self.open_pair_device(),
@@ -1513,11 +1518,11 @@ impl App {
         let narrowed = (!in_force.is_empty()).then(|| crate::filter::narrow(&state.herd, &in_force));
         let mut rows = sidebar::rows(
             narrowed.as_ref().unwrap_or(&state.herd),
-            self.prefs.order,
+            self.prefs.list,
             self.hub_row(),
             &self.prefs.hosts,
             super::unix_now(),
-            |pane| self.convo.pending(pane).and_then(|p| p.question.clone()),
+            &self.sections,
         );
         self.ended_rows(&mut rows, &state.herd, &in_force);
         if !state.caps().manage || !state.role.writes() {

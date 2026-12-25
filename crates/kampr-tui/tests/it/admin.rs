@@ -233,6 +233,7 @@ pub(crate) async fn hub(role: &'static str, gate: Option<&str>) -> Hub {
     .await
     .expect("greeted");
     let mut app = App::new(client, Options::default(), Images::default());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.refocus();
     Hub {
         app,

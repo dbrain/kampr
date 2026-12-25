@@ -1560,7 +1560,7 @@ async fn the_ladder_does_not_ask_the_terminal_to_grow_while_a_claim_is_out() {
 /// Rows and columns kept back from the pane are ones nothing draws in.
 #[tokio::test]
 async fn a_desk_asks_for_every_cell_it_draws_the_pane_in() {
-    for (panes, border) in [(1, 0), (2, 2)] {
+    for (panes, border) in [(1, 0), (2, 1)] {
         let mut fake = Fake::start().await;
         let (_client, mut events, mut conn, mut app) = desk(&mut fake).await;
         if panes == 2 {

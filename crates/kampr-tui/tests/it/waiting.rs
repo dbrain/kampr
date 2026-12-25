@@ -73,7 +73,7 @@ async fn the_row_says_why_it_leads_and_nothing_leads_when_nothing_waits() {
         .clicked(kampr_tui::mouse::Click::Focus("01JOTHER/w1:new".into()));
     desk.prefix('g');
     let screen = desk.screen();
-    let first = screen.lines().find(|l| l.contains(" 1 ⚑")).expect("a first row");
+    let first = screen.lines().find(|l| l.contains(" 1 ━")).expect("a first row");
     assert!(
         first.contains("old") && first.contains("needs you · alpha · comingclean"),
         "{screen}"

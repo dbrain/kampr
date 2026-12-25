@@ -4,6 +4,7 @@
 //! methods on the same type, and a child module can still see its parent's fields. The seam is
 //! state and input on one side, paint on the other.
 
+use super::strip::Title;
 use super::{App, Screen, View};
 use crate::convo::box_of;
 use crate::keymap::Mode;
@@ -20,7 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 
 /// Below this a box's grid is a column or two of every line, which reads as nothing; the tab is
-/// one session at a time instead, with a strip naming the others.
+/// one session at a time instead, with the others named on its title.
 const LEAST_BOX: (u16, u16) = (24, 6);
 
 /// One pane as the last frame drew it: the box it was given, and where its live grid landed
@@ -30,7 +31,8 @@ const LEAST_BOX: (u16, u16) = (24, 6);
 pub struct Placed {
     pub pane: String,
     pub rect: Rect,
-    /// Inside the border, when there is one: the cells the pane's own grid has to fit.
+    /// Under the title and beside the line that parts it from the next box: the cells the pane's own
+    /// grid has to fit.
     pub inner: Rect,
     /// How many rows of ring sit above the live grid, which is where the surface's row numbering
     /// starts from.
@@ -65,6 +67,9 @@ pub struct Layout {
     /// Every sidebar line in the order it was drawn, and the pane it opens when it opens one.
     pub rows: Vec<(Option<String>, Rect)>,
     pub order: Option<Rect>,
+    pub goto: Option<Rect>,
+    /// The line at the foot of the sidebar that says what has changed.
+    pub news: Option<Rect>,
     pub pair: Option<Rect>,
     /// The `prefix g` box while it is up, and the row each of its panes is on.
     pub switcher: Option<(Rect, Vec<(Rect, crate::switcher::Pick)>)>,
@@ -73,6 +78,8 @@ pub struct Layout {
     /// The settings panel is up, and no pane under it hears the mouse.
     pub admin: bool,
     pub tabs: Vec<(String, Rect)>,
+    /// The rest of a tab too big to tile, on the title of the pane that is shown.
+    pub beside: Vec<(String, Rect)>,
     /// The strip's `+`, which opens the New menu.
     pub add: Option<Rect>,
     pub panes: Vec<Placed>,
@@ -131,6 +138,7 @@ impl App {
         self.follow_route();
         self.tick_docker();
         self.settle_media();
+        self.settle_away();
         self.tick_files();
         self.graphics.begin();
         let area = frame.area();
@@ -167,17 +175,22 @@ impl App {
         };
         layout.status = borrowed;
         layout.footer = borrowed;
+        let mut titles = Vec::new();
         match self.screen {
             _ if self.viewer.is_some() => self.draw_viewer(frame, panes),
             _ if self.drawer() => self.draw_sidebar(frame, panes, &mut layout),
             _ if self.files.is_some() => self.draw_files(frame, panes, &mut layout),
-            Screen::Panes => self.draw_panes(frame, panes, &mut layout),
+            Screen::Panes => titles = self.draw_panes(frame, body, &mut layout),
             Screen::Herd => self.draw_herd(frame, panes, &mut layout),
             Screen::Fleet => self.draw_fleet(frame, panes, &mut layout),
         }
         // After the panes: drawing one is what finishes a drag or finds a link, and says so.
-        self.draw_strip(frame, strip, &mut layout);
-        self.draw_borrowed(frame, self.copy_dodge(borrowed, panes));
+        let passing = match titles.is_empty() {
+            true => self.draw_title(frame, strip, None, &mut layout),
+            false => self.draw_titles(frame, body, &titles, &mut layout),
+        };
+        self.draw_rules(frame.buffer_mut(), body, &titles, &layout);
+        self.draw_borrowed(frame, self.copy_dodge(borrowed, panes), passing);
         let modal = Rect {
             height: panes.height.saturating_sub(1),
             ..panes
@@ -189,7 +202,7 @@ impl App {
         if self.keybinds {
             self.draw_keybinds(frame, area);
         }
-        let overlay = self.draw_overlay(modal, frame.buffer_mut());
+        let overlay = self.draw_overlay(modal, body, frame.buffer_mut());
         let admin = self.draw_admin(area, frame.buffer_mut());
         layout.admin = admin.is_some();
         layout.menu = self
@@ -228,8 +241,17 @@ impl App {
     }
 
     fn draw_sidebar(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
-        let area = self.draw_filters(frame, area, &mut layout.filters);
+        // The line down the edge of a sidebar beside the panes is theirs too.
         layout.sidebar = area;
+        let area = match layout.edge {
+            Some(edge) => Rect {
+                width: area.width - edge.width,
+                ..area
+            },
+            None => area,
+        };
+        let area = self.draw_filters(frame, area, &mut layout.filters);
+        let area = self.draw_news(frame, area, &mut layout.news);
         let rows = self.rows();
         let height = area.height as usize;
         let selected = matches!(self.router.mode(), Mode::Navigate).then_some(self.pick);
@@ -251,6 +273,12 @@ impl App {
                         width: at.end - at.start,
                         ..rect
                     });
+                    let find = sidebar::FIND.len() as u16;
+                    layout.goto = Some(Rect {
+                        x: rect.right().saturating_sub(find),
+                        width: find.min(rect.width),
+                        ..rect
+                    });
                 }
                 sidebar::Row::Pair(_) => layout.pair = Some(rect),
                 _ => {}
@@ -263,7 +291,13 @@ impl App {
         }
     }
 
-    fn draw_panes(&mut self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
+    /// Answers each box's title: whose it is, and the row it is on.
+    fn draw_panes(&mut self, frame: &mut Frame, body: Rect, layout: &mut Layout) -> Vec<Title> {
+        let under = |rect: Rect| Rect {
+            y: rect.y + rect.height.min(1),
+            height: rect.height.saturating_sub(1),
+            ..rect
+        };
         let (mosaic, shape) = self.shape();
         if mosaic.is_empty() {
             let t = self.options.theme;
@@ -274,72 +308,69 @@ impl App {
             };
             Paragraph::new(why)
                 .style(Style::default().fg(t.mute).bg(t.bg))
-                .render(area, frame.buffer_mut());
-            return;
+                .render(under(body), frame.buffer_mut());
+            return Vec::new();
         }
-        if self.tiling.cramped(area, &shape, LEAST_BOX) {
-            self.draw_flat(frame, area, &mosaic, layout);
-            return;
-        }
-        let tiles = self.tiling.lay(area, &shape);
-        // #375: herdr's box appears only once there are two panes to separate. A lone pane is
-        // flush, and the 2 rows and 2 columns the border was costing go to the fit ladder.
-        let bordered = mosaic.len() > 1;
-        layout.dividers = tiles.dividers;
+        let boxes = match self.tiling.cramped(body, &shape, LEAST_BOX) {
+            true => {
+                let shown = self
+                    .focus
+                    .clone()
+                    .filter(|f| mosaic.contains(f))
+                    .unwrap_or_else(|| mosaic[0].clone());
+                vec![(shown, body)]
+            }
+            false => {
+                let tiles = self.tiling.lay(body, &shape);
+                layout.dividers = tiles.dividers;
+                mosaic.iter().cloned().zip(tiles.boxes).collect()
+            }
+        };
+        let flat = boxes.len() < mosaic.len();
         let mut caret = None;
-        for (pane, rect) in mosaic.iter().zip(tiles.boxes.iter()) {
-            if let Some(at) = self.draw_pane(frame, *rect, pane, bordered, layout) {
+        let mut titles = Vec::new();
+        for (pane, rect) in boxes {
+            // #375: herdr's box appears only once there are two panes to separate, and here it is a
+            // title and one line between neighbours, so no cell is spent twice.
+            let inner = under(Rect {
+                width: match rect.right() < body.right() {
+                    true => rect.width.saturating_sub(1),
+                    false => rect.width,
+                },
+                ..rect
+            });
+            let whole = if mosaic.len() == 1 || flat { inner } else { rect };
+            if let Some(at) = self.draw_pane(frame, whole, inner, &pane, layout) {
                 caret = Some(at);
             }
+            titles.push(Title {
+                beside: match flat {
+                    true => mosaic.iter().filter(|p| **p != pane).cloned().collect(),
+                    false => Vec::new(),
+                },
+                pane,
+                row: Rect {
+                    y: rect.y,
+                    height: 1,
+                    ..inner
+                },
+                rect,
+            });
         }
         if let Some(at) = caret
             && !self.router.modal()
         {
             frame.set_cursor_position(at);
         }
-    }
-
-    fn draw_flat(&mut self, frame: &mut Frame, area: Rect, mosaic: &[String], layout: &mut Layout) {
-        let t = self.options.theme;
-        let shown = self
-            .focus
-            .clone()
-            .filter(|f| mosaic.contains(f))
-            .unwrap_or_else(|| mosaic[0].clone());
-        let spans: Vec<Span> = {
-            let state = self.client.state();
-            mosaic
-                .iter()
-                .flat_map(|pane| {
-                    let name = state.herd.pane(pane).map(label).unwrap_or_else(|| pane.clone());
-                    let style = match *pane == shown {
-                        true => Style::default()
-                            .fg(t.on_accent)
-                            .bg(t.accent)
-                            .add_modifier(Modifier::BOLD),
-                        false => Style::default().fg(t.dim).bg(t.bar),
-                    };
-                    [Span::styled(format!(" {name} "), style), Span::raw(" ")]
-                })
-                .collect()
-        };
-        let [strip, body] = Split::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        Paragraph::new(Line::from(spans))
-            .style(Style::default().bg(t.bar))
-            .render(strip, frame.buffer_mut());
-        if let Some(at) = self.draw_pane(frame, body, &shown, false, layout)
-            && !self.router.modal()
-        {
-            frame.set_cursor_position(at);
-        }
+        titles
     }
 
     fn draw_pane(
         &mut self,
         frame: &mut Frame,
         area: Rect,
+        inner: Rect,
         pane: &str,
-        bordered: bool,
         layout: &mut Layout,
     ) -> Option<ratatui::layout::Position> {
         let t = self.options.theme;
@@ -347,54 +378,24 @@ impl App {
         let mut placed = Placed {
             pane: pane.to_string(),
             rect: area,
-            inner: area,
+            inner,
             ring: 0,
             placement: None,
         };
         let absent = self.absence(pane);
-        let (title, detail, stale, painted) = {
+        let (detail, painted) = {
             let state = self.client.state();
-            let entry = state.herd.pane(pane).cloned();
-            let held = state.pane(pane);
+            let entry = state.herd.pane(pane);
             (
                 entry
-                    .as_ref()
-                    .map(label)
-                    .or_else(|| self.archived.get(pane).map(|title| format!("{title} · ended")))
-                    .or_else(|| absent.as_ref().map(|(called, _)| called.clone()))
-                    .unwrap_or_else(|| pane.to_string()),
-                entry
-                    .as_ref()
                     .and_then(|e| e.detail.clone())
                     .or(absent.map(|(_, why)| why)),
-                held.is_some_and(|p| p.stale()),
-                held.is_some_and(|p| p.painted()),
+                state.pane(pane).is_some_and(|p| p.painted()),
             )
         };
-        let border = match focused {
-            true => Style::default().fg(t.accent),
-            false => Style::default().fg(t.line),
-        };
-        let head = match stale {
-            true => format!(" {title} · stale "),
-            false => format!(" {title} "),
-        };
-        let block = match bordered {
-            true => Block::default()
-                .borders(Borders::ALL)
-                .border_style(border)
-                .title(Span::styled(
-                    head,
-                    Style::default()
-                        .fg(if focused { t.accent_hi } else { t.dim })
-                        .add_modifier(Modifier::BOLD),
-                ))
-                .style(Style::default().bg(t.bg)),
-            false => Block::default().style(Style::default().bg(t.bg)),
-        };
-        let inner = block.inner(area);
-        placed.inner = inner;
-        block.render(area, frame.buffer_mut());
+        Block::default()
+            .style(Style::default().bg(t.bg))
+            .render(inner, frame.buffer_mut());
         if inner.width == 0 || inner.height == 0 {
             layout.panes.push(placed);
             return None;
@@ -644,13 +645,19 @@ impl App {
 
     /// The row the pane lends back, and only to a keymap that has taken the keyboard: herdr's own
     /// habit (#374), and the one thing the operator cannot discover by looking. Everything else
-    /// this client has to say is on the strip, where it covers nothing.
-    fn draw_borrowed(&self, frame: &mut Frame, area: Rect) {
+    /// this client has to say is on the pane's title, where it covers nothing, unless `passing` had
+    /// no room there.
+    fn draw_borrowed(&self, frame: &mut Frame, area: Rect, passing: Option<Line<'static>>) {
         if area.height == 0 {
             return;
         }
         let modal = self.manage.footer().or_else(|| self.reading_footer());
         let Some(text) = modal.or_else(|| self.router.footer()) else {
+            if let Some(passing) = passing {
+                Paragraph::new(passing)
+                    .style(Style::default().bg(self.options.theme.bar))
+                    .render(area, frame.buffer_mut());
+            }
             return;
         };
         let t = self.options.theme;

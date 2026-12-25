@@ -226,7 +226,7 @@ fn saving_what_this_desk_remembers_leaves_the_keys_as_they_were_written() {
     let later = "[later]\nkampr = \"newer\"\n";
     std::fs::write(
         &path,
-        format!("order = \"priority\"\nsidebar = 31\n\n{mine}\n{later}"),
+        format!("list = \"machines\"\nsidebar = 31\n\n{mine}\n{later}"),
     )
     .expect("written");
     let mut prefs = Prefs::load(dir.path());

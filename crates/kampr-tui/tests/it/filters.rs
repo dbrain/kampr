@@ -46,7 +46,9 @@ impl Desk {
             named("01JNODE/w1:p2", "alpha", "notebook", &["scratch"]),
             named("01JOTHER/w2:p3", "beta", "watcher", &[]),
         ]);
-        Self::start(nodes, panes, dir).await
+        let mut desk = Self::start(nodes, panes, dir).await;
+        desk.app.list(kampr_tui::sidebar::Listing::Machines);
+        desk
     }
 
     pub(crate) async fn start(nodes: Value, panes: Value, dir: Option<&std::path::Path>) -> Self {

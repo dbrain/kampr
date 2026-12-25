@@ -22,6 +22,7 @@ mod searches;
 mod strip;
 mod themes;
 mod tiles;
+mod visits;
 mod waiting;
 mod worker;
 
@@ -197,6 +198,7 @@ pub(super) enum Asker {
     },
     Away {
         since: i64,
+        node: String,
         machine: String,
     },
     Summary {
@@ -286,6 +288,14 @@ pub struct App {
     pick: usize,
     screen: Screen,
     board: board::Board,
+    /// When each session was last looked at, from any device or, without a hub that says, this one.
+    visits: HashMap<String, i64>,
+    rests: crate::sections::Rests,
+    /// The hub has said what it keeps, on this connection.
+    told_visits: bool,
+    /// When the session being opened had been looked at before that.
+    unread: Option<i64>,
+    sections: crate::sections::Sections,
     zoomed: bool,
     /// Kampr's own mosaic, when the operator has assembled one: independent `observe` streams
     /// that may come from different sessions on different hosts. Empty means the focused pane's
@@ -305,7 +315,7 @@ pub struct App {
     /// attacker-influenceable, so nothing here is navigated on a click.
     offered: Option<Offered>,
     port: Option<ports::Opening>,
-    offer: Option<away::Offer>,
+    kept: crate::away::Kept,
     opener: fn(&str) -> bool,
     /// This terminal is at the far end of an ssh, where a browser would open for nobody.
     remote: bool,
@@ -421,6 +431,11 @@ impl App {
             pick: 1,
             screen: Screen::Panes,
             board: board::Board::default(),
+            visits: HashMap::new(),
+            rests: Default::default(),
+            told_visits: false,
+            unread: None,
+            sections: crate::sections::Sections::default(),
             zoomed: false,
             pinned: Vec::new(),
             tiling: crate::mosaic::Tiling::default(),
@@ -433,7 +448,7 @@ impl App {
             noted: std::time::Instant::now(),
             offered: None,
             port: None,
-            offer: None,
+            kept: crate::away::Kept::default(),
             opener: open_url,
             remote: crate::sound::over_ssh(),
             copying: None,
@@ -478,9 +493,13 @@ impl App {
 
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
+        self.kept = crate::away::Kept::load(&config_dir);
         self.read_standing();
         self.read_focus();
         self.read_theme();
+        if self.client.state().connected {
+            self.adopt_visits();
+        }
         self.resuming = self.prefs.mosaic.get(&self.origin()).cloned();
         self.router = Router::with(self.options.keys(self.prefs.keys.as_ref()));
         self.convo.launch_keys = self.router.keys.keys("open-launched");
@@ -510,8 +529,8 @@ impl App {
         }
     }
 
-    pub(super) fn flip_order(&mut self) {
-        self.prefs.order = self.prefs.order.flip();
+    pub fn list(&mut self, listing: sidebar::Listing) {
+        self.prefs.list = listing;
         self.keep_prefs();
     }
 
@@ -722,7 +741,7 @@ impl App {
         }
         drop(state);
         if asked.is_none() {
-            match self.switcher.query().is_empty() && self.away_offer().is_some() {
+            match self.switcher.query().is_empty() && self.news().is_some() {
                 true => items.insert(usize::from(next.is_some()).min(items.len()), self.away_item()),
                 false => items.push(self.away_item()),
             }
@@ -773,6 +792,7 @@ impl App {
         match event {
             Event::Prefs { greeting: true } => {
                 self.adopt_prefs();
+                self.adopt_visits();
                 self.refocus();
                 self.sync_watches();
                 self.watch_alerts();
@@ -784,11 +804,13 @@ impl App {
                 self.hidden.counted(&self.client.state().herd.panes);
                 self.follow_moved();
                 self.prune_mosaic();
+                self.follow_sections();
                 self.refocus();
                 self.sync_watches();
                 self.watch_alerts();
                 self.ask_resumes();
             }
+            Event::Visits => self.visits_told(),
             Event::Refused { origin } => self.refused(origin),
             Event::HoldLost { pane } => {
                 if self.matching.as_ref().is_some_and(|(held, _, _)| held == pane) {
@@ -808,6 +830,7 @@ impl App {
                 // offering to stop a hold nobody had.
                 self.matching = None;
                 self.told.clear();
+                self.told_visits = false;
                 self.asked_resumes.clear();
                 self.spent_resumes.clear();
                 self.asking = None;
@@ -997,7 +1020,9 @@ impl App {
                 self.open(Screen::Panes);
             }
             Click::Tab(tab) => self.open_tab(&tab),
-            Click::Order => self.flip_order(),
+            Click::Order => self.list(self.prefs.list.flip()),
+            Click::Goto => self.open_goto(),
+            Click::News => self.open_away(),
             Click::Go(crate::switcher::Pick::Everywhere) => self.toggle_everywhere(),
             Click::Go(to) => {
                 self.switcher.close();
@@ -1408,6 +1433,8 @@ impl App {
             if self.prefs.viewed(&origin, &pane) {
                 self.keep_prefs();
             }
+            let last = self.last.clone();
+            self.opened(last.as_deref(), &pane);
             self.focus = Some(pane);
             self.zoomed = false;
         }

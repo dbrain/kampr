@@ -434,6 +434,7 @@ async fn a_list_to_resume_folds_to_its_count_stays_folded_and_goes_all_at_once_w
     let mut app = ready(&conn, &mut events, &client, offers, json!([])).await;
     let dir = tempfile::tempdir().expect("a config dir");
     app.remember_in(dir.path().to_path_buf());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     offering(&mut conn, &mut app, 4).await;
 
     host_menu(&mut app);

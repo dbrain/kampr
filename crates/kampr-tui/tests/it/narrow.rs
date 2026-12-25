@@ -27,6 +27,7 @@ async fn desk() -> (Arc<Client>, Conn, App) {
     );
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.refocus();
     app.absorb(&Event::Herd);
     let asked = conn
@@ -48,7 +49,7 @@ fn press(app: &mut App, code: KeyCode) {
 }
 
 fn covered(app: &mut App) -> bool {
-    painted(app, 60, 30).contains("grouped")
+    painted(app, 60, 30).contains("sessions")
 }
 
 fn host_menu(app: &mut App) {

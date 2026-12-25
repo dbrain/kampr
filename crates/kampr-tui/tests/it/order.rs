@@ -42,6 +42,7 @@ async fn desk(role: &str, offered: bool) -> (App, Arc<Client>, Conn) {
     conn.send(json!({ "t": "prefs", "panes": {} }));
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     (app, client, conn)

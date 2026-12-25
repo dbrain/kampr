@@ -5,6 +5,7 @@ mod heading;
 pub use area::{Area, Hosts, Tab, step};
 pub use docker::{ago, phrase};
 
+use crate::sections::{Heat, Sections};
 use crate::theme::Theme;
 use kampr_client::Herd;
 use kampr_core::naming::{Fields, Template};
@@ -16,53 +17,58 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
-/// The web's 296 dp in cells.
+/// The web's 296 dp in cells, and the line down its right edge.
 pub const WIDTH: u16 = 38;
+/// The most of a row a machine's name may take.
+const PLACE: usize = 14;
 /// The narrowest screen with room for the sidebar beside a pane.
 pub const BESIDE: u16 = 80;
+
+const DAY: i64 = 86_400;
 
 /// The most of a row its pane's tags may take, so the name keeps the rest.
 const TAGS: usize = 14;
 
-/// The header's switch, drawn right-aligned: both words, the live one lit.
-const SWITCH: [Order; 2] = [Order::Grouped, Order::Priority];
+const SWITCH: [Listing; 2] = [Listing::Sessions, Listing::Machines];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Order {
-    /// Node, then workspace, then pane: the herd's own shape.
+pub enum Listing {
+    /// Every session once, by when it was last looked at (docs/36 §2).
     #[default]
-    Grouped,
-    /// Every pane in herdr's rollup order, blocked first — what the `agents` section was, without
-    /// listing each agent a second time.
-    Priority,
+    Sessions,
+    /// The herd's own shape: machine, then workspace, then session.
+    Machines,
 }
 
-impl Order {
+impl Listing {
     pub fn flip(self) -> Self {
         match self {
-            Self::Grouped => Self::Priority,
-            Self::Priority => Self::Grouped,
+            Self::Sessions => Self::Machines,
+            Self::Machines => Self::Sessions,
         }
     }
 
     fn word(self) -> &'static str {
         match self {
-            Self::Grouped => "grouped",
-            Self::Priority => "priority",
+            Self::Sessions => "sessions",
+            Self::Machines => "machines",
         }
     }
 }
 
-/// The columns the header's switch takes at the right edge of a sidebar `width` wide.
+/// The header's way into the go-to box, flush right.
+pub const FIND: &str = " / ";
+
+/// The columns the header's switch takes at the left edge of a sidebar `width` wide.
 pub fn switch(width: u16) -> std::ops::Range<u16> {
-    let words: u16 = SWITCH.iter().map(|o| o.word().len() as u16 + 2).sum();
-    width.saturating_sub(words + 1)..width.saturating_sub(1)
+    let words: u16 = SWITCH.iter().map(|l| l.word().len() as u16 + 2).sum();
+    0..words.min(width)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
-    Header(Order),
+    Header(Listing),
     /// This machine's node is a mesh peer and this client has no device on its hub, so the herd on
     /// screen is one machine of several.
     Pair(String),
@@ -104,8 +110,19 @@ pub enum Row {
         program: Option<String>,
         /// `#deploy #ci`, or empty.
         tags: String,
+        heat: Heat,
+        /// How long since it last changed.
+        age: Option<String>,
     },
-    Question(String),
+    /// One of the three sections' names.
+    Section(&'static str),
+    /// What nobody has looked at and has not moved, folded until opened: one machine's, or every
+    /// machine's where `node` is none.
+    Quiet {
+        node: Option<String>,
+        open: bool,
+        count: usize,
+    },
     Stopped {
         node: String,
         open: bool,
@@ -148,6 +165,9 @@ pub enum Hit {
         node: String,
         area: Area,
     },
+    Quiet {
+        node: Option<String>,
+    },
     Stopped {
         node: String,
     },
@@ -185,6 +205,7 @@ impl Row {
     pub fn hit(&self) -> Option<Hit> {
         match self {
             Self::Node { id, .. } => Some(Hit::Host { node: id.clone() }),
+            Self::Quiet { node, .. } => Some(Hit::Quiet { node: node.clone() }),
             Self::Stopped { node, .. } => Some(Hit::Stopped { node: node.clone() }),
             Self::Agents {
                 node, grant, label, ..
@@ -267,11 +288,21 @@ pub fn host_of(rows: &[Row], at: usize) -> Option<(String, Vec<Tab>, Area, usize
 
 pub fn glyph(status: AgentStatus) -> &'static str {
     match status {
-        AgentStatus::Blocked => "⚑",
+        AgentStatus::Blocked => "━",
         AgentStatus::Working => "◐",
-        AgentStatus::Done => "✓",
+        AgentStatus::Done => "●",
         AgentStatus::Idle => "○",
         AgentStatus::Unknown => "·",
+    }
+}
+
+/// At rest, the mark says how lately somebody looked instead of what it is doing.
+fn mark(status: AgentStatus, heat: Heat) -> &'static str {
+    match (status, heat) {
+        (AgentStatus::Idle | AgentStatus::Unknown, Heat::Hot) => "●",
+        (AgentStatus::Idle | AgentStatus::Unknown, Heat::Warm) => "○",
+        (AgentStatus::Idle | AgentStatus::Unknown, Heat::Cold) => "·",
+        _ => glyph(status),
     }
 }
 
@@ -291,6 +322,20 @@ fn rank(status: AgentStatus) -> u8 {
 
 fn clock(entry: &PaneEntry) -> Option<&str> {
     entry.updated_at.as_deref().and_then(|at| at.get(11..16))
+}
+
+/// When it last did anything: made, or moved since.
+pub fn changed(entry: &PaneEntry) -> Option<i64> {
+    let moved = entry.updated_at.as_deref().and_then(crate::convo::stamps::unix);
+    moved.max(entry.created_unix)
+}
+
+fn age(entry: &PaneEntry, now: i64) -> Option<String> {
+    Some(match (now - changed(entry)?).max(0) {
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < DAY => format!("{}h", s / 3600),
+        s => format!("{}d", s / DAY),
+    })
 }
 
 /// **The shared engine, not a fourth spelling of it.** This file used to fall back to the pane's
@@ -366,52 +411,43 @@ pub enum Hub<'a> {
 }
 
 /// The whole sidebar: the header and its switch, the hub this machine could be showing instead,
-/// and the panes in whichever order the switch says.
+/// and the sessions in whichever view the switch says.
 pub fn rows(
     herd: &Herd,
-    order: Order,
+    listing: Listing,
     hub: Option<Hub<'_>>,
     hosts: &Hosts,
     now: i64,
-    questions: impl Fn(&str) -> Option<String>,
+    sections: &Sections,
 ) -> Vec<Row> {
-    let mut rows = vec![Row::Header(order)];
+    let mut rows = vec![Row::Header(listing)];
     match hub {
         Some(Hub::Pair(hub)) => rows.push(Row::Pair(hub.to_string())),
         Some(Hub::Away(hub)) => rows.push(Row::Away(hub.to_string())),
         None => {}
     }
-    match order {
-        Order::Grouped => rows.extend(spaces(herd, hosts, now, &questions)),
-        Order::Priority => rows.extend(priority(herd, &questions)),
+    let look = docker::Look { hosts, now, sections };
+    match listing {
+        Listing::Machines => rows.extend(machines(herd, &look)),
+        Listing::Sessions => rows.extend(sessions(herd, &look)),
     }
     rows
 }
 
 /// Grouped by node — the structural change from herdr's own sidebar, and the thing a herdr at one
 /// desk structurally cannot draw.
-pub fn spaces(herd: &Herd, hosts: &Hosts, now: i64, questions: &impl Fn(&str) -> Option<String>) -> Vec<Row> {
-    let look = docker::Look {
-        hosts,
-        now,
-        questions,
-    };
+fn machines(herd: &Herd, look: &docker::Look<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
     for branch in docker::tree(herd.groups()) {
         if !rows.is_empty() {
             rows.push(Row::Blank);
         }
-        host(&mut rows, &branch, &look, false);
+        host(&mut rows, &branch, look, false);
     }
     rows
 }
 
-fn host<Q: Fn(&str) -> Option<String>>(
-    rows: &mut Vec<Row>,
-    branch: &docker::Branch<'_>,
-    look: &docker::Look<'_, Q>,
-    adopted: bool,
-) {
+fn host(rows: &mut Vec<Row>, branch: &docker::Branch<'_>, look: &docker::Look<'_>, adopted: bool) {
     let node = branch.group.node;
     let serving = node.is_serving();
     let tabs = match serving {
@@ -449,12 +485,7 @@ fn host<Q: Fn(&str) -> Option<String>>(
     docker::strays(rows, branch, look, area == Area::Terminals);
 }
 
-fn terminals<Q: Fn(&str) -> Option<String>>(
-    rows: &mut Vec<Row>,
-    branch: &docker::Branch<'_>,
-    look: &docker::Look<'_, Q>,
-    switched: bool,
-) {
+fn terminals(rows: &mut Vec<Row>, branch: &docker::Branch<'_>, look: &docker::Look<'_>, switched: bool) {
     let node = branch.group.node;
     let terminals: Vec<&PaneEntry> = branch
         .group
@@ -466,24 +497,16 @@ fn terminals<Q: Fn(&str) -> Option<String>>(
     let (mut live, remembered): (Vec<&PaneEntry>, Vec<&PaneEntry>) = terminals
         .into_iter()
         .partition(|p| node.online || !crate::manage::herdr_on(node) || p.provider.is_some());
-    // `groups()` ranks by status first, and a workspace whose panes are not all in one state
-    // was drawn as a header per run of them. Priority is the other order; this one is shape.
-    live.sort_by(|a, b| {
-        a.workspace
-            .cmp(&b.workspace)
-            .then_with(|| match a.workspace {
-                Some(_) => a.tab.is_some().cmp(&b.tab.is_some()),
-                None => a.cwd.cmp(&b.cwd),
-            })
-            .then_with(|| a.tab_id.cmp(&b.tab_id))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let quiet: Vec<&PaneEntry>;
+    (quiet, live) = live
+        .into_iter()
+        .partition(|p| look.sections.quiet.contains(&p.id));
     if !remembered.is_empty() {
         rows.push(Row::Absence(absence(&remembered)));
     }
-    let sections = sections(&live);
-    let headed = sections.len() > 1;
-    for (heading, panes) in sections {
+    let spaces = spaces(&live);
+    let headed = spaces.len() > 1;
+    for (heading, panes) in spaces {
         let heading = heading.filter(|_| headed);
         if let Some(name) = &heading {
             rows.push(Row::Workspace {
@@ -492,32 +515,54 @@ fn terminals<Q: Fn(&str) -> Option<String>>(
             });
         }
         for pane in panes {
-            let dir = pane
-                .workspace
-                .is_none()
-                .then(|| pane.cwd.as_deref().map(short))
-                .flatten();
-            push_pane(
-                rows,
-                pane,
-                Spot {
-                    docker: docker::shell(node, pane),
-                    headed: heading.is_some(),
-                    dir: dir.map(str::to_string),
-                    place: None,
-                },
-                look.questions,
-            );
+            let spot = Spot {
+                docker: docker::shell(node, pane),
+                headed: heading.is_some(),
+                dir: dir(pane),
+                place: None,
+            };
+            push_pane(rows, pane, spot, look);
         }
     }
-    if switched && live.is_empty() && remembered.is_empty() {
+    fold(rows, Some(&node.id), &quiet, look, |pane| Spot {
+        docker: docker::shell(node, pane),
+        dir: dir(pane),
+        ..Spot::default()
+    });
+    if switched && live.is_empty() && quiet.is_empty() && remembered.is_empty() {
         rows.push(Row::Note("no terminals here".into()));
     }
 }
 
-/// The Compose client's `sections`: the sessions in no workspace first and under no heading, then a
-/// heading per workspace, or per tab of one with several. The panes arrive sorted that way.
-fn sections<'a>(live: &[&'a PaneEntry]) -> Vec<(Option<String>, Vec<&'a PaneEntry>)> {
+fn dir(pane: &PaneEntry) -> Option<String> {
+    let cwd = pane.cwd.as_deref().filter(|_| pane.workspace.is_none())?;
+    Some(short(cwd).to_string())
+}
+
+fn fold(
+    rows: &mut Vec<Row>,
+    node: Option<&str>,
+    quiet: &[&PaneEntry],
+    look: &docker::Look<'_>,
+    spot: impl Fn(&PaneEntry) -> Spot,
+) {
+    if quiet.is_empty() {
+        return;
+    }
+    let open = look.hosts.quiet_open(node);
+    rows.push(Row::Quiet {
+        node: node.map(str::to_string),
+        open,
+        count: quiet.len(),
+    });
+    for pane in quiet.iter().filter(|_| open) {
+        push_pane(rows, pane, spot(pane), look);
+    }
+}
+
+/// The Compose client's `spaces`: the sessions in no workspace first and under no heading, then a
+/// heading per workspace, or per tab of one with several, by the oldest session each holds.
+fn spaces<'a>(live: &[&'a PaneEntry]) -> Vec<(Option<String>, Vec<&'a PaneEntry>)> {
     let mut out: Vec<(Option<String>, Vec<&PaneEntry>)> = Vec::new();
     for pane in live.iter().copied() {
         let heading = pane.workspace.as_deref().map(|space| {
@@ -529,11 +574,12 @@ fn sections<'a>(live: &[&'a PaneEntry]) -> Vec<(Option<String>, Vec<&'a PaneEntr
                 None => space.to_string(),
             }
         });
-        match out.last_mut() {
-            Some((last, panes)) if *last == heading => panes.push(pane),
-            _ => out.push((heading, vec![pane])),
+        match out.iter_mut().find(|(had, _)| *had == heading) {
+            Some((_, panes)) => panes.push(pane),
+            None => out.push((heading, vec![pane])),
         }
     }
+    out.sort_by_key(|(heading, _)| heading.is_some());
     out
 }
 
@@ -545,35 +591,54 @@ struct Spot {
     headed: bool,
 }
 
-fn priority(herd: &Herd, questions: &impl Fn(&str) -> Option<String>) -> Vec<Row> {
-    let mut panes: Vec<&PaneEntry> = herd
-        .panes
+/// The sessions the three sections are of: what a machine that is serving has open, less the runs a
+/// board or an agent started.
+pub fn listed(herd: &Herd) -> impl Iterator<Item = &PaneEntry> {
+    herd.panes
         .iter()
-        .filter(|p| herd.node(&p.node_id).is_none_or(|n| n.is_serving()))
-        .collect();
-    sort(&mut panes);
+        .filter(|p| p.fleet.is_none() && herd.node(&p.node_id).is_none_or(|n| n.is_serving()))
+}
+
+fn sessions(herd: &Herd, look: &docker::Look<'_>) -> Vec<Row> {
     // The machine is worth its columns only when there is more than one to tell apart.
     let several = herd.nodes.iter().filter(|n| n.is_serving()).count() > 1;
-    let mut rows = Vec::new();
-    for pane in panes {
-        let place = herd
+    let spot = |pane: &PaneEntry| Spot {
+        place: herd
             .node(&pane.node_id)
             .filter(|_| several)
-            .map(|n| n.name.clone());
-        push_pane(
-            &mut rows,
-            pane,
-            Spot {
-                place,
-                ..Spot::default()
-            },
-            questions,
-        );
+            .map(|n| n.name.clone()),
+        ..Spot::default()
+    };
+    let here = |ids: &[String]| -> Vec<&PaneEntry> {
+        let held = ids.iter().filter_map(|id| herd.pane(id));
+        held.filter(|p| listed(herd).any(|l| l.id == p.id)).collect()
+    };
+    let mut rows = Vec::new();
+    for (title, ids) in [
+        ("Regulars", &look.sections.regulars),
+        ("Moved since you looked", &look.sections.moved),
+    ] {
+        let panes = here(ids);
+        if panes.is_empty() {
+            continue;
+        }
+        if !rows.is_empty() {
+            rows.push(Row::Blank);
+        }
+        rows.push(Row::Section(title));
+        for pane in panes {
+            push_pane(&mut rows, pane, spot(pane), look);
+        }
     }
+    let quiet = here(&look.sections.quiet);
+    if !rows.is_empty() && !quiet.is_empty() {
+        rows.push(Row::Blank);
+    }
+    fold(&mut rows, None, &quiet, look, spot);
     rows
 }
 
-fn push_pane(rows: &mut Vec<Row>, pane: &PaneEntry, spot: Spot, questions: &impl Fn(&str) -> Option<String>) {
+fn push_pane(rows: &mut Vec<Row>, pane: &PaneEntry, spot: Spot, look: &docker::Look<'_>) {
     let name = row_name(pane, spot.headed);
     rows.push(Row::Pane {
         dir: spot.dir.filter(|dir| !name.contains(dir.as_str())),
@@ -589,10 +654,9 @@ fn push_pane(rows: &mut Vec<Row>, pane: &PaneEntry, spot: Spot, questions: &impl
             .map(|tag| format!("#{tag}"))
             .collect::<Vec<_>>()
             .join(" "),
+        heat: look.sections.heat(&pane.id),
+        age: age(pane, look.now),
     });
-    if let Some(question) = questions(&pane.id) {
-        rows.push(Row::Question(question));
-    }
 }
 
 fn absence(panes: &[&PaneEntry]) -> String {
@@ -701,24 +765,21 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
         false => style,
     };
     match row {
-        Row::Header(order) => {
-            let head = base.fg(t.accent).add_modifier(Modifier::BOLD);
-            let at = switch(width);
-            let lead = " spaces";
-            let mut spans = vec![
-                Span::styled(lead, head),
-                Span::styled(" ".repeat(at.start.saturating_sub(len(lead)) as usize), base),
-            ];
-            for each in SWITCH {
-                let style = match each == *order {
-                    true => Style::default()
-                        .fg(t.on_accent)
-                        .bg(t.accent)
-                        .add_modifier(Modifier::BOLD),
+        Row::Header(listing) => {
+            let words = SWITCH.map(|each| {
+                let style = match each == *listing {
+                    true => base.fg(t.text).bg(t.raise).add_modifier(Modifier::BOLD),
                     false => base.fg(t.mute),
                 };
-                spans.push(Span::styled(format!(" {} ", each.word()), style));
-            }
+                Span::styled(format!(" {} ", each.word()), style)
+            });
+            let mut spans = words.to_vec();
+            let taken = switch(width).end + len(FIND);
+            spans.push(Span::styled(
+                " ".repeat(width.saturating_sub(taken) as usize),
+                base,
+            ));
+            spans.push(Span::styled(FIND, base.fg(t.accent)));
             Line::from(spans).style(base)
         }
         Row::Pair(hub) => Line::from(Span::styled(
@@ -762,9 +823,14 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             base.fg(t.mute).add_modifier(Modifier::ITALIC),
         ))
         .style(base),
-        Row::Question(text) => Line::from(Span::styled(
-            format!("   {}", elide(text, width.saturating_sub(4) as usize)),
-            base.fg(t.blocked).add_modifier(Modifier::ITALIC),
+        Row::Section(title) => Line::from(Span::styled(
+            format!(" {title}"),
+            base.fg(t.mute).add_modifier(Modifier::BOLD),
+        ))
+        .style(base),
+        Row::Quiet { open, count, .. } => Line::from(Span::styled(
+            format!(" {} Gone quiet {count}", if *open { "▾" } else { "▸" }),
+            lift(base.fg(t.mute)),
         ))
         .style(base),
         Row::Workspace { name, .. } => Line::from(Span::styled(
@@ -780,16 +846,23 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             docker,
             program,
             tags,
+            heat,
+            age,
             ..
         } => {
-            let body = match here {
-                true => base.fg(t.accent_hi).add_modifier(Modifier::BOLD),
-                false => lift(base.fg(t.dim)),
+            let quiet = matches!(status, AgentStatus::Idle | AgentStatus::Unknown);
+            let body = match (here, quiet) {
+                (true, _) => base.fg(t.accent_hi).add_modifier(Modifier::BOLD),
+                (false, true) => lift(base.fg(t.dim)),
+                (false, false) => base.fg(t.text).add_modifier(Modifier::BOLD),
             };
             let lead = if here { "▌" } else { " " };
             let mark = match program.as_deref() {
                 Some("✗") => Span::styled("✗ ", base.fg(t.blocked).add_modifier(Modifier::BOLD)),
-                _ => Span::styled(format!("{} ", glyph(*status)), base.fg(t.status(*status))),
+                _ => {
+                    let colour = if quiet { t.idle } else { t.status(*status) };
+                    Span::styled(format!("{} ", self::mark(*status, *heat)), base.fg(colour))
+                }
             };
             let named = match program.as_deref().filter(|p| *p != "✗") {
                 Some(progress) => format!("{name} {progress}"),
@@ -799,17 +872,22 @@ fn line<'a>(row: &'a Row, t: &Theme, picked: bool, here: bool, width: u16) -> Li
             let mut spans = vec![Span::styled(lead, base.fg(t.accent)), mark];
             let right = place
                 .as_deref()
-                .map(|p| format!("{} ", clip(p, 9)))
+                .map(|p| format!("{} ", clip(p, PLACE)))
                 .or_else(|| docker.then(|| "▣ ".to_string()))
                 .or_else(|| {
                     dir.as_deref()
                         .map(|d| format!("{d} "))
-                        .filter(|d| len(&named) + len(d) + 2 <= room)
+                        .filter(|d| len(&named) + len(d) + 6 <= room)
                 });
             let right = match (tags.is_empty(), right) {
                 (true, right) => right,
                 (false, None) => Some(format!("{} ", clip(tags, TAGS))),
                 (false, Some(right)) => Some(format!("{} {right}", clip(tags, TAGS))),
+            };
+            let right = match (right, age) {
+                (right, None) => right,
+                (None, Some(age)) => Some(format!("{age:>3} ")),
+                (Some(right), Some(age)) => Some(format!("{right}{age:>3} ")),
             };
             spans.extend(spread(
                 (named, body),
@@ -881,10 +959,18 @@ mod tests {
     }
 
     fn node_rows(herd: &Herd) -> Vec<Row> {
-        spaces(herd, &Hosts::default(), 0, &|_| None)
-            .into_iter()
-            .filter(|r| !matches!(r, Row::Workspace { .. }))
-            .collect()
+        rows(
+            herd,
+            Listing::Machines,
+            None,
+            &Hosts::default(),
+            0,
+            &Sections::default(),
+        )
+        .into_iter()
+        .skip(1)
+        .filter(|r| !matches!(r, Row::Workspace { .. }))
+        .collect()
     }
 
     /// A machine with no herdr and native sessions is a machine serving its sessions. The herdr panes
@@ -919,6 +1005,8 @@ mod tests {
                     docker: false,
                     program: None,
                     tags: String::new(),
+                    heat: Heat::Cold,
+                    age: None,
                 },
             ]
         );

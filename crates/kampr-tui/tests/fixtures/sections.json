@@ -1,0 +1,628 @@
+[
+ {
+  "name": "ten opened in one stretch are all regulars, however long ago that was",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/s0",
+    "created": 1,
+    "changed": 888400,
+    "visited": 892000,
+    "status": "idle"
+   },
+   {
+    "id": "n/s1",
+    "created": 2,
+    "changed": 888400,
+    "visited": 890920,
+    "status": "idle"
+   },
+   {
+    "id": "n/s2",
+    "created": 3,
+    "changed": 888400,
+    "visited": 889840,
+    "status": "idle"
+   },
+   {
+    "id": "n/s3",
+    "created": 4,
+    "changed": 888400,
+    "visited": 888760,
+    "status": "idle"
+   },
+   {
+    "id": "n/s4",
+    "created": 5,
+    "changed": 888400,
+    "visited": 887680,
+    "status": "idle"
+   },
+   {
+    "id": "n/s5",
+    "created": 6,
+    "changed": 888400,
+    "visited": 886600,
+    "status": "idle"
+   },
+   {
+    "id": "n/s6",
+    "created": 7,
+    "changed": 888400,
+    "visited": 885520,
+    "status": "idle"
+   },
+   {
+    "id": "n/s7",
+    "created": 8,
+    "changed": 888400,
+    "visited": 884440,
+    "status": "idle"
+   },
+   {
+    "id": "n/s8",
+    "created": 9,
+    "changed": 888400,
+    "visited": 883360,
+    "status": "idle"
+   },
+   {
+    "id": "n/s9",
+    "created": 10,
+    "changed": 888400,
+    "visited": 882280,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/s0",
+   "n/s1",
+   "n/s2",
+   "n/s3",
+   "n/s4",
+   "n/s5",
+   "n/s6",
+   "n/s7",
+   "n/s8",
+   "n/s9"
+  ],
+  "moved": [],
+  "quiet": []
+ },
+ {
+  "name": "past the stretch the most recently opened fill it to eight, in creation order",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/s0",
+    "created": 10,
+    "changed": 928000,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/s1",
+    "created": 9,
+    "changed": 928000,
+    "visited": 996400,
+    "status": "idle"
+   },
+   {
+    "id": "n/s2",
+    "created": 8,
+    "changed": 928000,
+    "visited": 982000,
+    "status": "idle"
+   },
+   {
+    "id": "n/s3",
+    "created": 7,
+    "changed": 928000,
+    "visited": 980200,
+    "status": "idle"
+   },
+   {
+    "id": "n/s4",
+    "created": 6,
+    "changed": 928000,
+    "visited": 978400,
+    "status": "idle"
+   },
+   {
+    "id": "n/s5",
+    "created": 5,
+    "changed": 928000,
+    "visited": 976600,
+    "status": "idle"
+   },
+   {
+    "id": "n/s6",
+    "created": 4,
+    "changed": 928000,
+    "visited": 974800,
+    "status": "idle"
+   },
+   {
+    "id": "n/s7",
+    "created": 3,
+    "changed": 928000,
+    "visited": 973000,
+    "status": "idle"
+   },
+   {
+    "id": "n/s8",
+    "created": 2,
+    "changed": 928000,
+    "visited": 971200,
+    "status": "idle"
+   },
+   {
+    "id": "n/s9",
+    "created": 1,
+    "changed": 928000,
+    "visited": 969400,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/s7",
+   "n/s6",
+   "n/s5",
+   "n/s4",
+   "n/s3",
+   "n/s2",
+   "n/s1",
+   "n/s0"
+  ],
+  "moved": [],
+  "quiet": [
+   "n/s9",
+   "n/s8"
+  ]
+ },
+ {
+  "name": "one not opened for twelve hours takes no place among the regulars",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 998200,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 928000,
+    "visited": 949600,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [],
+  "quiet": [
+   "n/b"
+  ]
+ },
+ {
+  "name": "a status moves nothing among the regulars",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 998200,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 999640,
+    "visited": 997840,
+    "status": "blocked"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 999280,
+    "visited": 997480,
+    "status": "done"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a",
+   "n/b",
+   "n/c"
+  ],
+  "moved": [],
+  "quiet": []
+ },
+ {
+  "name": "one that changed after it was last opened has moved, and one that did not is quiet",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 989200,
+    "visited": 928000,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 924400,
+    "visited": 928000,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [
+   "n/b"
+  ],
+  "quiet": [
+   "n/c"
+  ]
+ },
+ {
+  "name": "a change older than the window is quiet, and one never opened counts from nothing",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 953200,
+    "visited": 928000,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 992800,
+    "visited": null,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [
+   "n/c"
+  ],
+  "quiet": [
+   "n/b"
+  ]
+ },
+ {
+  "name": "working, blocked and finished are never quiet",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 676000,
+    "visited": 643600,
+    "status": "working"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 676000,
+    "visited": 643600,
+    "status": "blocked"
+   },
+   {
+    "id": "n/d",
+    "created": 4,
+    "changed": 676000,
+    "visited": 643600,
+    "status": "done"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [
+   "n/b",
+   "n/c",
+   "n/d"
+  ],
+  "quiet": []
+ },
+ {
+  "name": "those already in moved keep the order they came in, and a new one joins the end",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 996400,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 996400,
+    "visited": 928000,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 992800,
+    "visited": 928000,
+    "status": "idle"
+   },
+   {
+    "id": "n/d",
+    "created": 4,
+    "changed": 989200,
+    "visited": 928000,
+    "status": "idle"
+   }
+  ],
+  "held": [
+   "n/d",
+   "n/c"
+  ],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [
+   "n/d",
+   "n/c",
+   "n/b"
+  ],
+  "quiet": []
+ },
+ {
+  "name": "with nothing ever opened, twelve hours are counted from the newest change",
+  "rests": [],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 820000,
+    "visited": null,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 780400,
+    "visited": null,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 773200,
+    "visited": null,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [],
+  "moved": [
+   "n/a",
+   "n/b"
+  ],
+  "quiet": [
+   "n/c"
+  ]
+ },
+ {
+  "name": "a night away and one opened since, and the ten from before it are all still regulars",
+  "rests": [
+   [
+    956800,
+    1000000
+   ]
+  ],
+  "sessions": [
+   {
+    "id": "n/s0",
+    "created": 1,
+    "changed": 928000,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/s1",
+    "created": 2,
+    "changed": 928000,
+    "visited": 955720,
+    "status": "idle"
+   },
+   {
+    "id": "n/s2",
+    "created": 3,
+    "changed": 928000,
+    "visited": 954640,
+    "status": "idle"
+   },
+   {
+    "id": "n/s3",
+    "created": 4,
+    "changed": 928000,
+    "visited": 953560,
+    "status": "idle"
+   },
+   {
+    "id": "n/s4",
+    "created": 5,
+    "changed": 928000,
+    "visited": 952480,
+    "status": "idle"
+   },
+   {
+    "id": "n/s5",
+    "created": 6,
+    "changed": 928000,
+    "visited": 951400,
+    "status": "idle"
+   },
+   {
+    "id": "n/s6",
+    "created": 7,
+    "changed": 928000,
+    "visited": 950320,
+    "status": "idle"
+   },
+   {
+    "id": "n/s7",
+    "created": 8,
+    "changed": 928000,
+    "visited": 949240,
+    "status": "idle"
+   },
+   {
+    "id": "n/s8",
+    "created": 9,
+    "changed": 928000,
+    "visited": 948160,
+    "status": "idle"
+   },
+   {
+    "id": "n/s9",
+    "created": 10,
+    "changed": 928000,
+    "visited": 947080,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/s0",
+   "n/s1",
+   "n/s2",
+   "n/s3",
+   "n/s4",
+   "n/s5",
+   "n/s6",
+   "n/s7",
+   "n/s8",
+   "n/s9"
+  ],
+  "moved": [],
+  "quiet": []
+ },
+ {
+  "name": "the hours are those kampr was in use, so a night between them does not count",
+  "rests": [
+   [
+    964000,
+    992800
+   ]
+  ],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 892000,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 892000,
+    "visited": 946000,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 892000,
+    "visited": 924400,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a",
+   "n/b"
+  ],
+  "moved": [],
+  "quiet": [
+   "n/c"
+  ]
+ },
+ {
+  "name": "what changed while nobody was here has moved",
+  "rests": [
+   [
+    892000,
+    1000000
+   ]
+  ],
+  "sessions": [
+   {
+    "id": "n/a",
+    "created": 1,
+    "changed": 856000,
+    "visited": 1000000,
+    "status": "idle"
+   },
+   {
+    "id": "n/b",
+    "created": 2,
+    "changed": 928000,
+    "visited": 830800,
+    "status": "idle"
+   },
+   {
+    "id": "n/c",
+    "created": 3,
+    "changed": 827200,
+    "visited": 830800,
+    "status": "idle"
+   }
+  ],
+  "held": [],
+  "regulars": [
+   "n/a"
+  ],
+  "moved": [
+   "n/b"
+  ],
+  "quiet": [
+   "n/c"
+  ]
+ }
+]

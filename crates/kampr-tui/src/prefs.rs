@@ -1,5 +1,5 @@
 use crate::layouts::Layout;
-use crate::sidebar::{Hosts, Order};
+use crate::sidebar::{Hosts, Listing};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ const RECENT: usize = 20;
 /// `prefs` follow the operator between machines, and these are about this desk.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Prefs {
-    pub order: Order,
+    pub list: Listing,
     pub sidebar: Option<u16>,
     /// Most recent first, keyed by the herd's origin: a pane id means nothing on another herd.
     pub recent: BTreeMap<String, Vec<String>>,
@@ -40,6 +40,12 @@ pub struct Prefs {
     pub files: crate::files::Ways,
     #[serde(skip_serializing_if = "is_default")]
     pub away: crate::away::Seen,
+    /// When each session was looked at here, by the herd's origin, where its hub does not keep it
+    /// (docs/36 §3).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub visited: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rests: BTreeMap<String, Vec<(i64, i64)>>,
     /// The operator's own tables, read as they stand and never written: `save` leaves them, and
     /// anything else in the file that is not kampr's, exactly as they are.
     #[serde(skip)]
@@ -67,9 +73,9 @@ pub struct Prefs {
     settled: toml::Table,
 }
 
-const OWN: [&str; 12] = [
-    "order", "sidebar", "recent", "hosts", "filters", "focus", "theme", "skin", "layouts", "mosaic", "files",
-    "away",
+const OWN: [&str; 14] = [
+    "list", "sidebar", "recent", "hosts", "filters", "focus", "theme", "skin", "layouts", "mosaic", "files",
+    "away", "visited", "rests",
 ];
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -94,7 +100,7 @@ impl Prefs {
             Err(e) => return Self::unreadable(not_toml(&text, &e)),
         };
         let mut prefs = Self::default();
-        prefs.order = prefs.field(&mut table, "order").unwrap_or_default();
+        prefs.list = prefs.field(&mut table, "list").unwrap_or_default();
         prefs.sidebar = prefs.field(&mut table, "sidebar");
         prefs.recent = prefs.field(&mut table, "recent").unwrap_or_default();
         prefs.hosts = prefs.field(&mut table, "hosts").unwrap_or_default();
@@ -106,6 +112,8 @@ impl Prefs {
         prefs.mosaic = prefs.field(&mut table, "mosaic").unwrap_or_default();
         prefs.files = prefs.field(&mut table, "files").unwrap_or_default();
         prefs.away = prefs.field(&mut table, "away").unwrap_or_default();
+        prefs.visited = prefs.field(&mut table, "visited").unwrap_or_default();
+        prefs.rests = prefs.field(&mut table, "rests").unwrap_or_default();
         prefs.toast = prefs.field(&mut table, "toast");
         prefs.output_search = prefs.field(&mut table, "output_search");
         prefs.search_everywhere = prefs.field(&mut table, "search_everywhere");

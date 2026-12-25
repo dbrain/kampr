@@ -1,4 +1,4 @@
-//! docs/35 at this desk: the offer on coming back, what every machine says its agents did, and a
+//! docs/35 at this desk: what every machine says its agents did, and a
 //! summary asked for by hand.
 
 use crate::filters::Desk;
@@ -32,10 +32,12 @@ async fn desk(dir: Option<&std::path::Path>) -> Desk {
         machine("01JOTHER", "threnody", &["away.digest"]),
         machine("01JOLD", "attic", &[]),
     ]);
+    let mut busy = agent("01JOTHER/w1:p1", "harbour");
+    busy["agent_status"] = json!("working");
     let panes = json!([
         agent("01JNODE/w1:p1", "tides"),
         agent("01JNODE/w1:p2", "maps"),
-        agent("01JOTHER/w1:p1", "harbour"),
+        busy,
         agent("01JOLD/w1:p1", "lofts"),
     ]);
     Desk::start(nodes, panes, dir).await
@@ -66,16 +68,13 @@ async fn answered(desk: &mut Desk) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn coming_back_offers_what_happened_and_one_key_opens_it_from_when_they_left() {
+async fn coming_back_one_key_opens_what_happened_from_when_they_left() {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = desk(Some(dir.path())).await;
     let left = now() - 2 * HOUR;
     desk.app.present(left);
-    assert!(!desk.screen().contains("have news"), "nobody has been away yet");
     desk.reopen(dir.path());
     desk.app.present(now());
-    let offered = desk.screen();
-    assert!(offered.contains("4 agents have news"), "{offered}");
 
     desk.prefix('B');
     let asked = answered(&mut desk).await;
@@ -83,8 +82,10 @@ async fn coming_back_offers_what_happened_and_one_key_opens_it_from_when_they_le
     let from = json!(left.to_string());
     assert!(asked.iter().all(|a| a["since"] == from), "{asked:?}");
     let screen = desk.screen();
-    assert!(!screen.contains("have news"), "taken:\n{screen}");
-    assert!(screen.contains("while you were away · 2h 00m"), "{screen}");
+    assert!(
+        screen.contains("What happened · the last 2h 00m, since you left"),
+        "{screen}"
+    );
     assert!(screen.contains("attic runs a Kampr too old to say"), "{screen}");
     let at = |what: &str| {
         screen
@@ -102,19 +103,33 @@ async fn coming_back_offers_what_happened_and_one_key_opens_it_from_when_they_le
 }
 
 #[tokio::test]
-async fn the_offer_can_be_turned_off_and_stays_off() {
+async fn what_it_said_last_time_is_there_before_any_machine_answers() {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = desk(Some(dir.path())).await;
-    desk.app.present(now() - 2 * HOUR);
-    desk.goto("while away");
-    desk.hit(KeyCode::Enter, KeyModifiers::NONE);
-    desk.shows("offer on").await;
-    desk.hit(KeyCode::Char('o'), KeyModifiers::NONE);
-    desk.shows("offer off").await;
+    desk.prefix('B');
+    answered(&mut desk).await;
     desk.reopen(dir.path());
-    desk.app.present(now());
+    desk.prefix('B');
     let screen = desk.screen();
-    assert!(!screen.contains("have news"), "{screen}");
+    assert!(screen.contains("The tide tables load again."), "{screen}");
+    assert!(screen.contains("harbour charts"), "{screen}");
+
+    let asked = desk.asked("away.digest").await;
+    assert_eq!(asked.len(), 2, "and it asks again: {asked:?}");
+    let here = asked.iter().find(|a| a["node"] == "01JNODE").unwrap();
+    desk.answer(
+        here,
+        json!({ "agents": [told("01JNODE/w1:p1", "finished", "And the harbour lights.")] }),
+    );
+    let screen = desk.shows("harbour lights").await;
+    assert!(
+        !screen.contains("The tide tables load again."),
+        "replaced:\n{screen}"
+    );
+    assert!(
+        screen.contains("harbour charts"),
+        "the other machine's stands:\n{screen}"
+    );
 }
 
 #[tokio::test]

@@ -1,10 +1,12 @@
-//! The top row: which machine the operator is typing into, and everything this client has to say.
-//! It is spent already, so nothing said here covers a pane.
+//! A pane's title, which is its only header, and the lines between panes. The focused one's carries
+//! the controls and everything this client has to say, so nothing said here covers a pane.
 
 use super::chrome::{Layout, label};
 use super::{App, Screen, View};
 use crate::sidebar;
+use kampr_core::provider::AgentStatus;
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -19,20 +21,112 @@ fn cols(text: &str) -> u16 {
     Span::raw(text).width() as u16
 }
 
+/// One box's title as the last frame laid it out.
+pub(super) struct Title {
+    pub pane: String,
+    pub row: Rect,
+    pub rect: Rect,
+    /// The panes this one stands in front of, on a screen with no room to tile them.
+    pub beside: Vec<String>,
+}
+
+/// A title too short for the other view's name beside the pane's own.
+const SHORT: u16 = 70;
+
+type Parts = Vec<(String, Style)>;
+
+fn said(parts: Parts, between: Style) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (i, (text, style)) in parts.into_iter().enumerate() {
+        spans.push(Span::styled(if i == 0 { " " } else { " \u{b7} " }, between));
+        spans.push(Span::styled(text, style));
+    }
+    if !spans.is_empty() {
+        spans.push(Span::styled(" ", between));
+    }
+    Line::from(spans)
+}
+
 impl App {
-    pub(super) fn draw_strip(&self, frame: &mut Frame, area: Rect, layout: &mut Layout) {
+    /// Answers what had no room on the focused title and is over in a moment.
+    pub(super) fn draw_titles(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        titles: &[Title],
+        layout: &mut Layout,
+    ) -> Option<Line<'static>> {
+        let mut passing = None;
+        for title in titles {
+            if self.focus.as_deref() == Some(title.pane.as_str()) {
+                passing = self.draw_title(frame, title.row, Some(title), layout);
+                continue;
+            }
+            let mut row = title.row;
+            if (row.x, row.y) == (body.x, body.y) {
+                let drawer = self.drawer_button(row, layout);
+                row.x += drawer.width() as u16;
+                row.width = row.width.saturating_sub(drawer.width() as u16);
+                Paragraph::new(drawer).render(title.row, frame.buffer_mut());
+            }
+            Paragraph::new(self.ruled(self.place(&title.pane, row.width), row.width, false))
+                .style(Style::default().bg(self.options.theme.bar))
+                .render(row, frame.buffer_mut());
+        }
+        passing
+    }
+
+    fn drawer_button(&self, area: Rect, layout: &mut Layout) -> Line<'static> {
+        let t = self.options.theme;
+        if layout.sidebar.width > 0 && !self.drawer() {
+            return Line::default();
+        }
+        let text = match self.news() {
+            Some(news) => format!("{DRAWER}{} ", news.count),
+            None => DRAWER.to_string(),
+        };
+        layout.drawer = Some(Rect {
+            width: cols(&text).min(area.width),
+            ..area
+        });
+        Line::from(Span::styled(
+            text,
+            Style::default()
+                .bg(t.bar)
+                .fg(t.accent)
+                .add_modifier(Modifier::BOLD),
+        ))
+    }
+
+    /// `spans`, then the pane's top edge for whatever is left of `width`.
+    fn ruled(&self, mut spans: Vec<Span<'static>>, width: u16, focused: bool) -> Line<'static> {
+        let t = self.options.theme;
+        let taken: usize = spans.iter().map(Span::width).sum();
+        let line = if focused { t.accent } else { t.line };
+        spans.push(Span::styled(
+            "─".repeat((width as usize).saturating_sub(taken)),
+            Style::default().fg(line).bg(t.bar),
+        ));
+        Line::from(spans)
+    }
+
+    /// The title in hand, or without one the header of whatever stands where the panes do.
+    pub(super) fn draw_title(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        title: Option<&Title>,
+        layout: &mut Layout,
+    ) -> Option<Line<'static>> {
         let t = self.options.theme;
         let bar = Style::default().bg(t.bar);
         let mut spans = Vec::new();
         let mut x = area.x;
-        if layout.sidebar.width == 0 || self.drawer() {
-            let width = cols(DRAWER);
-            layout.drawer = Some(Rect { x, width, ..area });
-            x = x.saturating_add(width);
-            spans.push(Span::styled(
-                DRAWER,
-                bar.fg(t.accent).add_modifier(Modifier::BOLD),
-            ));
+        // Only the top left box's title is where a list that opens over the panes is asked for.
+        if title.is_none_or(|title| title.rect.y == 0 && title.rect.x == 0) {
+            let drawer = self.drawer_button(area, layout);
+            x = x.saturating_add(drawer.width() as u16);
+            spans.extend(drawer.spans);
         }
         // One tab is the workspace, and the sidebar already says that.
         let tabs = Some(self.tabs())
@@ -42,30 +136,37 @@ impl App {
             .focus
             .as_ref()
             .and_then(|f| self.client.state().herd.pane(f).and_then(|p| p.tab_id.clone()));
-        for (id, name) in tabs {
-            let on = Some(id.as_str()) == here.as_deref();
-            let text = format!(" {} ", sidebar::elide(&name, TAB_MOST));
+        let mut chip = |name: &str, on: bool, x: &mut u16| {
+            let text = format!(" {} ", sidebar::elide(name, TAB_MOST));
             let width = cols(&text);
-            layout.tabs.push((
-                id,
-                Rect {
-                    x,
-                    y: area.y,
-                    width,
-                    height: 1,
-                },
-            ));
-            x = x.saturating_add(width);
+            let rect = Rect {
+                x: *x,
+                y: area.y,
+                width,
+                height: 1,
+            };
+            *x = x.saturating_add(width);
             spans.push(Span::styled(
                 text,
                 match on {
-                    true => Style::default()
-                        .fg(t.on_accent)
-                        .bg(t.accent)
-                        .add_modifier(Modifier::BOLD),
+                    true => bar.fg(t.text).bg(t.raise).add_modifier(Modifier::BOLD),
                     false => bar.fg(t.dim),
                 },
             ));
+            rect
+        };
+        for (id, name) in tabs {
+            let on = Some(id.as_str()) == here.as_deref();
+            let rect = chip(&name, on, &mut x);
+            layout.tabs.push((id, rect));
+        }
+        for pane in title.iter().flat_map(|title| &title.beside) {
+            let name = {
+                let state = self.client.state();
+                state.herd.pane(pane).map_or_else(|| pane.clone(), label)
+            };
+            let rect = chip(&name, false, &mut x);
+            layout.beside.push((pane.clone(), rect));
         }
         let mut right = area.right();
         // A write affordance a read-only device cannot use is absent, not disabled.
@@ -79,7 +180,7 @@ impl App {
                 height: 1,
             });
         }
-        let swap = self.swap(layout.narrow);
+        let swap = self.swap(layout.narrow || area.width < SHORT);
         let swap_to = right;
         if let Some(swap) = &swap {
             right = right.saturating_sub(cols(swap)).max(area.x);
@@ -89,26 +190,46 @@ impl App {
                 ..area
             });
         }
-        let said = self.standing(layout);
-        let said_at = right.saturating_sub(said.width() as u16).max(area.x);
-        let place = self.place(said_at.saturating_sub(x));
-        x += place.iter().map(Span::width).sum::<usize>() as u16;
-        spans.extend(place);
+        let mute = bar.fg(t.dim);
+        let (lasting, passing) = self.standing(layout);
+        let together = said(lasting.iter().chain(&passing).cloned().collect(), mute);
+        let room = right.saturating_sub(x + NAME_LEAST + 4) as usize;
+        let (told, left_over) = match together.width() <= room || passing.is_empty() {
+            true => (together, None),
+            // The last row is the footer's while there is one, so what just happened leads here.
+            false if self.router.modal() || self.router.footer().is_some() => {
+                (said(passing.into_iter().chain(lasting).collect(), mute), None)
+            }
+            false => (said(lasting, mute), Some(said(passing, mute))),
+        };
+        let told_at = right.saturating_sub(told.width() as u16).max(area.x);
+        layout.tabs.retain(|(_, rect)| rect.right() <= told_at);
+        layout.beside.retain(|(_, rect)| rect.right() <= told_at);
+        let named = match title {
+            Some(title) => self.place(&title.pane, told_at.saturating_sub(x)),
+            None => self.board(),
+        };
+        x += named.iter().map(Span::width).sum::<usize>() as u16;
+        spans.extend(named);
         for (node, port) in self.serving() {
             let text = format!(" :{port}");
             let width = cols(&text);
-            if x + width >= said_at {
+            if x + width >= told_at {
                 break;
             }
             layout.ports.push((node, port, Rect { x, width, ..area }));
             x += width;
             spans.push(Span::styled(text, bar.fg(t.accent)));
         }
-        Paragraph::new(Line::from(spans))
+        if x < told_at && title.is_some() {
+            spans.push(Span::styled(" ", bar));
+        }
+        let many = layout.panes.len() > 1;
+        Paragraph::new(self.ruled(spans, area.width, many))
             .style(bar)
             .render(area, frame.buffer_mut());
         for (line, from, to) in [
-            (said, said_at, right),
+            (told, told_at, right),
             (
                 Line::from(Span::styled(swap.unwrap_or_default(), bar.fg(t.accent))),
                 right,
@@ -130,6 +251,111 @@ impl App {
                     frame.buffer_mut(),
                 );
             }
+        }
+        left_over
+    }
+
+    /// One line between neighbours, the sidebar's edge among them, joined where a title meets it.
+    pub(super) fn draw_rules(&self, buf: &mut Buffer, body: Rect, titles: &[Title], layout: &Layout) {
+        let t = self.options.theme;
+        let mut lines: Vec<Rect> = titles
+            .iter()
+            .filter(|title| title.rect.right() < body.right())
+            .map(|title| Rect {
+                x: title.rect.right() - 1,
+                width: 1,
+                ..title.rect
+            })
+            .collect();
+        lines.extend(layout.edge);
+        let tops: Vec<Rect> = match titles.is_empty() {
+            true => vec![Rect { height: 1, ..body }],
+            false => titles.iter().map(|title| title.row).collect(),
+        };
+        let within = |rects: &[Rect], x: Option<u16>, y: Option<u16>| {
+            x.zip(y).is_some_and(|(x, y)| {
+                rects
+                    .iter()
+                    .any(|r| r.contains(ratatui::layout::Position { x, y }))
+            })
+        };
+        let focused = titles
+            .iter()
+            .find(|title| titles.len() > 1 && self.focus.as_deref() == Some(title.pane.as_str()))
+            .map(|title| title.rect);
+        for line in &lines {
+            for y in line.top()..line.bottom() {
+                let x = line.x;
+                let joint = match (
+                    within(&lines, Some(x), y.checked_sub(1)),
+                    within(&lines, Some(x), y.checked_add(1)),
+                    within(&tops, x.checked_sub(1), Some(y)),
+                    within(&tops, x.checked_add(1), Some(y)),
+                ) {
+                    (true, true, true, true) => "┼",
+                    (true, true, true, false) => "┤",
+                    (true, true, false, true) => "├",
+                    (true, true, false, false) => "│",
+                    (false, _, true, true) => "┬",
+                    (false, _, true, false) => "┐",
+                    (false, _, false, true) => "┌",
+                    (true, false, true, true) => "┴",
+                    (true, false, true, false) => "┘",
+                    (true, false, false, true) => "└",
+                    _ => "│",
+                };
+                let lit = focused.is_some_and(|f| {
+                    (x + 1 == f.x || x + 1 == f.right()) && (f.top()..f.bottom()).contains(&y)
+                });
+                buf[(x, y)]
+                    .set_symbol(joint)
+                    .set_style(Style::default().fg(if lit { t.accent } else { t.line }).bg(t.bar));
+            }
+        }
+    }
+
+    /// The foot of the sidebar: the newest change, and how many more there are.
+    pub(super) fn draw_news(&self, frame: &mut Frame, area: Rect, at: &mut Option<Rect>) -> Rect {
+        if area.height < 3 {
+            return area;
+        }
+        let t = self.options.theme;
+        let bar = Style::default().bg(t.bar);
+        let row = Rect {
+            y: area.bottom() - 1,
+            height: 1,
+            ..area
+        };
+        let width = row.width as usize;
+        let line = match self.news() {
+            Some(news) => {
+                let more = match news.count {
+                    1 => " ".to_string(),
+                    n => format!("  +{} ", n - 1),
+                };
+                let room = width.saturating_sub(more.chars().count() + 3);
+                let text = sidebar::elide(&news.said, room);
+                vec![
+                    Span::styled(
+                        format!(" {} ", sidebar::glyph(news.status)),
+                        bar.fg(match news.status {
+                            AgentStatus::Blocked => t.blocked,
+                            _ => t.done,
+                        }),
+                    ),
+                    Span::styled(format!("{text:<room$}"), bar.fg(t.text)),
+                    Span::styled(more, bar.fg(t.mute)),
+                ]
+            }
+            None => vec![Span::styled(" nothing new", bar.fg(t.mute))],
+        };
+        Paragraph::new(Line::from(line))
+            .style(bar)
+            .render(row, frame.buffer_mut());
+        *at = Some(row);
+        Rect {
+            height: area.height - 1,
+            ..area
         }
     }
 
@@ -161,34 +387,43 @@ impl App {
         })
     }
 
-    /// The pane, its machine and its directory, giving up the directory and then the machine where
-    /// there is no room: the name, with whatever OSC 7501 says of it, is the half worth keeping.
-    fn place(&self, room: u16) -> Vec<Span<'static>> {
+    /// What a screen that is not a pane's is called.
+    fn board(&self) -> Vec<Span<'static>> {
         let t = self.options.theme;
         let mute = Style::default().fg(t.mute).bg(t.bar);
         let board = match self.screen {
-            Screen::Panes => None,
-            Screen::Herd => Some(" the herd"),
-            Screen::Fleet => Some(" fleet runs"),
+            Screen::Panes => return Vec::new(),
+            Screen::Herd => " the herd",
+            Screen::Fleet => " fleet runs",
         };
-        if let Some(board) = board {
-            return vec![
-                Span::styled(board, mute.fg(t.accent).add_modifier(Modifier::BOLD)),
-                Span::styled(
-                    match self.screen == Screen::Fleet && self.manages() {
-                        true => " · enter opens or runs · n run · x stop, forget · s keep · esc back",
-                        false => " · ↑↓ enter opens · esc back",
-                    },
-                    mute,
-                ),
-            ];
-        }
+        vec![
+            Span::styled(board, mute.fg(t.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                match self.screen == Screen::Fleet && self.manages() {
+                    true => " · enter opens or runs · n run · x stop, forget · s keep · esc back ",
+                    false => " · ↑↓ enter opens · esc back ",
+                },
+                mute,
+            ),
+        ]
+    }
+
+    /// The pane, its machine and its directory, giving up the directory and then the machine where
+    /// there is no room: the name, with whatever OSC 7501 says of it, is the half worth keeping.
+    fn place(&self, pane: &str, room: u16) -> Vec<Span<'static>> {
+        let t = self.options.theme;
+        let mute = Style::default().fg(t.mute).bg(t.bar);
+        let absent = self.absence(pane);
         let state = self.client.state();
-        let Some(entry) = self.focus.as_ref().and_then(|pane| state.herd.pane(pane)) else {
-            let ended = self.focus.as_ref().and_then(|pane| self.archived.get(pane));
-            return ended
-                .map(|title| vec![Span::styled(format!(" {title} · ended, read-only"), mute)])
-                .unwrap_or_default();
+        let Some(entry) = state.herd.pane(pane) else {
+            let called = match self.archived.get(pane) {
+                Some(title) => format!(" {title} · ended, read-only "),
+                None => format!(
+                    " {} ",
+                    absent.map_or_else(|| pane.to_string(), |(called, _)| called)
+                ),
+            };
+            return vec![Span::styled(sidebar::elide(&called, room as usize), mute)];
         };
         let glyph = format!(" {} ", sidebar::glyph(entry.agent_status));
         let name = label(entry);
@@ -202,6 +437,9 @@ impl App {
             .as_deref()
             .map(|cwd| format!(" · {}", kampr_core::naming::home_relative(cwd)))
             .unwrap_or_default();
+        let stale = state.pane(pane).is_some_and(|p| p.stale());
+        let node = if stale { format!(" · stale{node}") } else { node };
+        let focused = self.focus.as_deref() == Some(pane);
         let left = room.saturating_sub(cols(&glyph) + 1);
         if left < NAME_LEAST {
             return Vec::new();
@@ -212,14 +450,21 @@ impl App {
             .unwrap_or_default();
         vec![
             Span::styled(glyph, mute.fg(t.status(entry.agent_status))),
-            Span::styled(sidebar::elide(&name, left as usize), mute.fg(t.text)),
-            Span::styled(rest, mute),
+            Span::styled(
+                sidebar::elide(&name, left as usize),
+                match focused {
+                    true => mute.fg(t.text).add_modifier(Modifier::BOLD),
+                    false => mute.fg(t.dim).add_modifier(Modifier::BOLD),
+                },
+            ),
+            Span::styled(format!("{rest} "), mute),
         ]
     }
 
-    /// What has just happened, then every departure from steady state. Something passing never
-    /// replaces what is standing: "sent" must not be why the operator stops seeing `disconnected`.
-    fn standing(&self, layout: &Layout) -> Line<'static> {
+    /// Every departure from steady state, and apart from it what has just happened. Something passing
+    /// never replaces what is standing: "sent" must not be why the operator stops seeing
+    /// `disconnected`.
+    fn standing(&self, layout: &Layout) -> (Parts, Parts) {
         let t = self.options.theme;
         let mute = Style::default().fg(t.dim).bg(t.bar);
         let alarm = Style::default()
@@ -227,9 +472,8 @@ impl App {
             .bg(t.bar)
             .add_modifier(Modifier::BOLD);
         let fresh = Style::default().fg(t.accent_hi).bg(t.bar);
-        let mut parts: Vec<(String, Style)> = Vec::new();
-        // Reads the state for itself, which the guard below would hold it out of.
-        let offer = self.away_offer();
+        let mut parts = Parts::new();
+        let mut passing = Parts::new();
         let state = self.client.state();
         if !state.connected {
             parts.push(("disconnected".into(), alarm));
@@ -276,7 +520,7 @@ impl App {
                 .keys
                 .hint(" \u{b7} {open-link} opens it")
                 .unwrap_or_default();
-            parts.push((format!("link {url}{opens}"), fresh));
+            passing.push((format!("link {url}{opens}"), fresh));
         }
         let managed = self.manage.notice().filter(|_| !self.manage.active());
         // A refusal reaches both the panel and the note, and the panel's names the op.
@@ -284,22 +528,11 @@ impl App {
             && self.noted.elapsed() < super::NOTE_LIFETIME
             && !managed.as_ref().is_some_and(|m| m.contains(&self.note))
         {
-            parts.push((self.note.clone(), fresh));
+            passing.push((self.note.clone(), fresh));
         }
         if let Some(managed) = managed {
-            parts.push((managed, fresh));
+            passing.push((managed, fresh));
         }
-        if let Some(offer) = offer {
-            parts.push((offer, fresh));
-        }
-        let mut spans = Vec::new();
-        for (i, (text, style)) in parts.into_iter().enumerate() {
-            spans.push(Span::styled(if i == 0 { " " } else { " \u{b7} " }, mute));
-            spans.push(Span::styled(text, style));
-        }
-        if !spans.is_empty() {
-            spans.push(Span::styled(" ", mute));
-        }
-        Line::from(spans)
+        (parts, passing)
     }
 }

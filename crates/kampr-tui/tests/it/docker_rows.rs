@@ -3,7 +3,8 @@
 
 use kampr_client::Herd;
 use kampr_core::wire::{NodeEntry, PaneEntry};
-use kampr_tui::sidebar::{self, Area, Hosts, Order, Row, Tab};
+use kampr_tui::sections::Sections;
+use kampr_tui::sidebar::{self, Area, Hosts, Listing, Row, Tab};
 use ratatui::style::Color;
 use serde_json::{Value, json};
 
@@ -47,7 +48,7 @@ fn herd(nodes: Value, panes: Value) -> Herd {
 }
 
 fn drawn(herd: &Herd, hosts: &Hosts) -> Vec<String> {
-    sidebar::rows(herd, Order::Grouped, None, hosts, NOW, |_| None)
+    sidebar::rows(herd, Listing::Machines, None, hosts, NOW, &Sections::default())
         .iter()
         .skip(1)
         .map(text)
@@ -82,7 +83,7 @@ fn text(row: &Row) -> String {
 }
 
 fn tabs(herd: &Herd, hosts: &Hosts) -> (Vec<Tab>, Area) {
-    sidebar::rows(herd, Order::Grouped, None, hosts, NOW, |_| None)
+    sidebar::rows(herd, Listing::Machines, None, hosts, NOW, &Sections::default())
         .into_iter()
         .find_map(|r| match r {
             Row::Node { tabs, area, .. } => Some((tabs, area)),
@@ -250,7 +251,14 @@ fn a_shell_into_a_container_sits_in_the_terminals_list_marked_as_docker() {
         json!([n]),
         json!([term("01JA/w1:p1"), native("01JA/n1", "native", Some("web"))]),
     );
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
 
     assert!(
         rows.iter()
@@ -457,7 +465,14 @@ fn a_machine_run_over_ssh_hangs_under_its_host_and_is_not_marked_as_a_container(
     far["kind"] = json!("peer");
     far["detail"] = json!("dan@shed refused the login");
     let herd = herd(json!([host("01JA", "front"), boxed, far]), json!([]));
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
     let screen = painted(&rows, 40);
     let line = |name: &str| screen.lines().find(|l| l.contains(name)).expect(name).to_string();
     assert!(line("db-node").contains('▣'), "{screen}");
@@ -486,11 +501,11 @@ fn a_row_belongs_to_the_host_above_it_and_not_to_a_child_drawn_under_an_earlier_
     );
     let rows = sidebar::rows(
         &herd,
-        Order::Grouped,
+        Listing::Machines,
         None,
         &showing(&[("01JA", Area::Containers)]),
         NOW,
-        |_| None,
+        &Sections::default(),
     );
     let at = |want: &str| {
         rows.iter()
@@ -580,7 +595,14 @@ fn the_switch_is_drawn_on_the_host_line_with_its_counts_two_cells_wide() {
         json!([n]),
         json!([term("01JA/w1:p1"), native("01JA/m1", "muffit", None)]),
     );
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
     let screen = painted(&rows, 40);
     let line = screen.lines().find(|l| l.contains("front")).unwrap_or_default();
     assert!(
@@ -613,7 +635,14 @@ fn a_host_that_is_not_this_machine_keeps_its_name_in_the_plain_colour() {
     n["kind"] = json!("peer");
     n["rtt_ms"] = json!(12.0);
     let herd = herd(json!([n]), json!([term("01JA/w1:p1")]));
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
     let screen = painted(&rows, 30);
     let y = screen.lines().position(|l| l.contains("far")).unwrap();
     let line = screen.lines().nth(y).unwrap();
@@ -636,7 +665,7 @@ fn a_container_row_carries_its_restarts_health_and_a_plus_while_it_runs() {
     let herd = herd(json!([n]), json!([]));
     let mut hosts = showing(&[("01JA", Area::Containers)]);
     hosts.flip_stopped("01JA");
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &hosts, NOW, |_| None);
+    let rows = sidebar::rows(&herd, Listing::Machines, None, &hosts, NOW, &Sections::default());
     let row = rows
         .iter()
         .find(|r| matches!(r, Row::Container { .. }))
@@ -681,7 +710,7 @@ fn a_failing_adoption_is_listed_whatever_its_state_and_says_so() {
         ]
     );
 
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &open, NOW, |_| None);
+    let rows = sidebar::rows(&herd, Listing::Machines, None, &open, NOW, &Sections::default());
     let screen = painted(&rows, 40);
     assert_eq!(screen.matches("adoption failing").count(), 2, "{screen}");
 }
@@ -695,7 +724,14 @@ fn host_line(running: usize) -> String {
             .collect::<Vec<_>>()
     );
     let herd = herd(json!([n]), json!([term("01JA/w1:p1")]));
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
     let screen = painted(&rows, 40);
     screen
         .lines()
@@ -752,7 +788,14 @@ fn sessions_in_no_workspace_are_rows_of_the_host_and_never_a_level_per_directory
         drawn(&herd, &Hosts::default()),
         ["host front", "pane 01JA/n:1", "pane 01JA/n:2", "pane 01JA/n:3"]
     );
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &Hosts::default(), NOW, |_| None);
+    let rows = sidebar::rows(
+        &herd,
+        Listing::Machines,
+        None,
+        &Hosts::default(),
+        NOW,
+        &Sections::default(),
+    );
     let screen = painted(&rows, 40);
     assert!(!screen.contains("01M82"), "{screen}");
     assert!(
@@ -820,7 +863,7 @@ fn an_idle_agent_shell_is_neither_running_nor_asking() {
         ["host front", "agents shut Claude on dev · ~/dev/kampr 0/1"]
     );
     hosts.flip_agents("01JA", "Claude on dev", Some("~/dev/kampr"));
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &hosts, NOW, |_| None);
+    let rows = sidebar::rows(&herd, Listing::Machines, None, &hosts, NOW, &Sections::default());
     let status = rows.iter().find_map(|r| match r {
         Row::Nested(inner) => match inner.as_ref() {
             Row::Pane { status, .. } => Some(*status),
@@ -890,7 +933,7 @@ fn an_agents_runs_are_one_folded_row_in_the_background_list() {
             "agents shut Claude on dev 1/1",
         ]
     );
-    let rows = sidebar::rows(&herd, Order::Grouped, None, &hosts, NOW, |_| None);
+    let rows = sidebar::rows(&herd, Listing::Machines, None, &hosts, NOW, &Sections::default());
     assert!(
         rows.iter()
             .any(|r| matches!(r, Row::Agents { .. }) && r.selectable()),

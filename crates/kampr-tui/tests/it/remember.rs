@@ -8,7 +8,7 @@ use kampr_tui::app::{App, Options};
 use kampr_tui::image::Images;
 use kampr_tui::mouse::Click;
 use kampr_tui::prefs::Prefs;
-use kampr_tui::sidebar::Order;
+use kampr_tui::sidebar::Listing;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -79,7 +79,7 @@ async fn a_relaunch_opens_on_the_pane_last_looked_at_and_the_sidebar_order_last_
     drop(first);
 
     let kept = Prefs::load(dir.path());
-    assert_eq!(kept.order, Order::Priority);
+    assert_eq!(kept.list, Listing::Machines);
     let again = launched(&client, dir.path());
     assert_eq!(again.focused(), Some("01JNODE/w1:p2"), "{kept:?}");
 

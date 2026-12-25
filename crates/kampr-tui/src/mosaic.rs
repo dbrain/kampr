@@ -210,12 +210,12 @@ impl Tiling {
                 let grip = match axis {
                     Axis::Across => Rect {
                         x: edge.saturating_sub(1),
-                        width: 2.min(area.right() - edge.saturating_sub(1)),
+                        width: 1,
                         ..area
                     },
                     Axis::Down => Rect {
-                        y: edge.saturating_sub(1),
-                        height: 2.min(area.bottom() - edge.saturating_sub(1)),
+                        y: edge,
+                        height: 1.min(area.bottom() - edge),
                         ..area
                     },
                 };

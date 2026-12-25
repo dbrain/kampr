@@ -42,6 +42,7 @@ pub mod resume;
 pub mod review;
 pub mod route;
 pub mod searches;
+pub mod sections;
 pub mod sidebar;
 pub mod sound;
 pub mod switcher;
@@ -406,8 +407,8 @@ static SECTIONS: &[Section] = &[
             ),
             ("enter on +N stopped", "show or hide a host's stopped containers"),
             (
-                "click grouped/priority",
-                "the sidebar's order; {toggle-order} in the sidebar",
+                "click sessions/machines",
+                "every session by when you last looked at it, or each machine's; {toggle-order} in the sidebar",
             ),
             (
                 "in the sidebar: {machine-up/machine-down}",
@@ -427,7 +428,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "{toggle-sidebar}",
-                "show or hide the sidebar · ≡ on the top row; it fills a narrow screen",
+                "show or hide the sidebar · ≡ on the first title; it fills a narrow screen",
             ),
             ("{next-pane/previous-pane}", "cycle the panes on screen"),
             ("{last-pane}", "back to the last pane"),
@@ -437,7 +438,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "{away}",
-                "what every agent did while you were away: enter opens it, d its diff, l its link, s a summary by a small Claude model · in the go-to box too",
+                "what needs you, answered by the key it names, then what every agent did while you were away: enter opens it, d its diff, l its link, s a summary by a small Claude model · in the go-to box too",
             ),
             (
                 "{previous-machine/next-machine}",
@@ -486,7 +487,7 @@ static SECTIONS: &[Section] = &[
             ("{zoom-pane}", "zoom this pane to fill the mosaic"),
             (
                 "{direct-toggle-view}, or {toggle-view}",
-                "terminal ⇄ conversation, for an agent's pane · click it on the top row",
+                "terminal ⇄ conversation, for an agent's pane · click it on its title",
             ),
             (
                 "ctrl+v",

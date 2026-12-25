@@ -19,6 +19,10 @@ impl App {
             Hit::Quick { node } => self.quick_session(&node),
             Hit::Make { node } => self.make_menu(&node),
             Hit::Area { node, area } => self.show_area(&node, area),
+            Hit::Quiet { node } => {
+                self.prefs.hosts.flip_quiet(node.as_deref());
+                self.keep_prefs();
+            }
             Hit::Stopped { node } => {
                 self.prefs.hosts.flip_stopped(&node);
                 self.keep_prefs();

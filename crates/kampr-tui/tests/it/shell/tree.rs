@@ -97,9 +97,9 @@ fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) {
 
 #[tokio::test]
 async fn a_herdr_tab_is_laid_out_as_herdr_has_it_and_follows_it_when_herdr_moves() {
-    // The body is 100x22 at (30, 1): 60 columns for p1, and p2 over p3 at three tenths.
+    // The body is 100x23 at (30, 0): 60 columns for p1, and p2 over p3 at three tenths.
     let (mut app, conn) = open(herdr_tab(600)).await;
-    let herdrs = vec![(30, 1, 60, 22), (90, 1, 40, 7), (90, 8, 40, 15)];
+    let herdrs = vec![(30, 0, 60, 23), (90, 0, 40, 7), (90, 7, 40, 16)];
     assert_eq!(boxes(&mut app), herdrs);
 
     prefixed(&mut app, 'r');
@@ -115,7 +115,7 @@ async fn a_herdr_tab_is_laid_out_as_herdr_has_it_and_follows_it_when_herdr_moves
     drag(&mut app, (89, 10), (79, 10));
     assert_eq!(
         boxes(&mut app),
-        vec![(30, 1, 50, 22), (80, 1, 50, 7), (80, 8, 50, 15)],
+        vec![(30, 0, 50, 23), (80, 0, 50, 7), (80, 7, 50, 16)],
         "a divider moves on this screen alone"
     );
 
@@ -124,7 +124,7 @@ async fn a_herdr_tab_is_laid_out_as_herdr_has_it_and_follows_it_when_herdr_moves
     );
     becomes(
         &mut app,
-        &vec![(30, 1, 70, 22), (100, 1, 30, 7), (100, 8, 30, 15)],
+        &vec![(30, 0, 70, 23), (100, 0, 30, 7), (100, 7, 30, 16)],
         "herdr moving that divider has the last word",
     )
     .await;
@@ -162,10 +162,10 @@ async fn every_pane_of_a_tree_is_on_screen_however_many() {
     assert_eq!(
         boxes(&mut app),
         vec![
-            (30, 1, 50, 11),
+            (30, 0, 50, 12),
             (30, 12, 50, 11),
-            (80, 1, 25, 11),
-            (105, 1, 25, 11),
+            (80, 0, 25, 12),
+            (105, 0, 25, 12),
             (80, 12, 50, 11),
         ]
     );
@@ -234,7 +234,7 @@ async fn native_sessions_split_from_one_another_share_the_screen() {
     );
     becomes(
         &mut app,
-        &vec![(30, 1, 100, 11), (30, 12, 100, 11)],
+        &vec![(30, 0, 100, 12), (30, 12, 100, 11)],
         "the two sessions are one mosaic",
     )
     .await;

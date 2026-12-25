@@ -38,6 +38,7 @@ async fn herd(role: &str) -> (Arc<Client>, Conn, App) {
     );
     until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
     let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.refocus();
     (client, conn, app)
 }

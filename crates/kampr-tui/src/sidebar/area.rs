@@ -44,6 +44,7 @@ pub struct Host {
     #[serde(deserialize_with = "lenient")]
     pub area: Area,
     pub stopped: bool,
+    pub quiet: bool,
     pub resumes_folded: bool,
     /// The agents opened here (docs/28), each its grant and session label.
     pub agents: BTreeSet<String>,
@@ -52,6 +53,9 @@ pub struct Host {
 fn agent_key(grant: &str, label: Option<&str>) -> String {
     format!("{grant}\u{1f}{}", label.unwrap_or_default())
 }
+
+/// Where the fold of every machine's quiet sessions is kept, beside the machines' own.
+const EVERY: &str = "*";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -73,6 +77,15 @@ impl Hosts {
     pub fn flip_stopped(&mut self, node: &str) {
         let host = self.0.entry(node.to_string()).or_default();
         host.stopped = !host.stopped;
+    }
+
+    pub fn quiet_open(&self, node: Option<&str>) -> bool {
+        self.0.get(node.unwrap_or(EVERY)).is_some_and(|h| h.quiet)
+    }
+
+    pub fn flip_quiet(&mut self, node: Option<&str>) {
+        let host = self.0.entry(node.unwrap_or(EVERY).to_string()).or_default();
+        host.quiet = !host.quiet;
     }
 
     pub fn agents_open(&self, node: &str, grant: &str, label: Option<&str>) -> bool {

@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph, Widget};
 use std::ops::Range;
 
 const WIDTH: u16 = 72;
@@ -35,6 +35,11 @@ pub fn inside(area: Rect) -> (usize, usize) {
         area.width.min(WIDTH).saturating_sub(2).into(),
         area.height.saturating_sub(2).into(),
     )
+}
+
+/// The cells there are across a [`page`] filling `area`.
+pub fn across(area: Rect) -> usize {
+    area.width.saturating_sub(2).into()
 }
 
 /// The lines a list `room` tall shows when it last began at `top` and has to show `at`. A key whose
@@ -95,4 +100,33 @@ pub fn draw(
         .style(Style::default().bg(t.surface))
         .render(rect, buf);
     (rect, top)
+}
+
+/// All of `area`, headed as a pane is. Its rows are where a box's are, so [`rects`] finds them too.
+pub fn page(
+    title: &str,
+    keys: &str,
+    mut lines: Vec<Line<'static>>,
+    at: usize,
+    area: Rect,
+    buf: &mut Buffer,
+    t: &Theme,
+) -> (Rect, usize) {
+    let top = shown(0, at, area.height.saturating_sub(2).into()).start;
+    Clear.render(area, buf);
+    Paragraph::new(lines.split_off(top.min(lines.len())))
+        .block(
+            Block::default()
+                .borders(Borders::TOP | Borders::BOTTOM)
+                .padding(Padding::horizontal(1))
+                .border_style(Style::default().fg(t.line))
+                .title(Span::styled(
+                    format!(" {title} "),
+                    Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+                ))
+                .title_bottom(Span::styled(keys.to_string(), Style::default().fg(t.mute))),
+        )
+        .style(Style::default().bg(t.bg))
+        .render(area, buf);
+    (area, top)
 }

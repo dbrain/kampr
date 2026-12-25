@@ -96,25 +96,26 @@ async fn quiet(conn: &mut super::Conn) {
 
 #[tokio::test]
 async fn a_tabs_panes_tile_by_count_and_stack_on_request() {
-    // The sidebar takes 30 columns and the tab strip a row, which leaves a 100x22 body at (30, 1).
+    // The sidebar takes 30 columns, which leaves a 100x23 body at (30, 0). One pane is under its
+    // title; several have theirs inside their boxes.
     let cases: &[(usize, &str, Boxes)] = &[
         (1, "", &[(30, 1, 100, 22)]),
-        (2, "", &[(30, 1, 50, 22), (80, 1, 50, 22)]),
-        (3, "", &[(30, 1, 50, 22), (80, 1, 50, 11), (80, 12, 50, 11)]),
+        (2, "", &[(30, 0, 50, 23), (80, 0, 50, 23)]),
+        (3, "", &[(30, 0, 50, 23), (80, 0, 50, 12), (80, 12, 50, 11)]),
         (
             4,
             "",
             &[
-                (30, 1, 50, 11),
-                (80, 1, 50, 11),
+                (30, 0, 50, 12),
+                (80, 0, 50, 12),
                 (30, 12, 50, 11),
                 (80, 12, 50, 11),
             ],
         ),
-        (2, " ", &[(30, 1, 50, 22), (80, 1, 50, 22)]),
-        (2, "  ", &[(30, 1, 100, 11), (30, 12, 100, 11)]),
-        (3, "  ", &[(30, 1, 100, 7), (30, 8, 100, 8), (30, 16, 100, 7)]),
-        (2, "   ", &[(30, 1, 50, 22), (80, 1, 50, 22)]),
+        (2, " ", &[(30, 0, 50, 23), (80, 0, 50, 23)]),
+        (2, "  ", &[(30, 0, 100, 12), (30, 12, 100, 11)]),
+        (3, "  ", &[(30, 0, 100, 8), (30, 8, 100, 8), (30, 16, 100, 7)]),
+        (2, "   ", &[(30, 0, 50, 23), (80, 0, 50, 23)]),
     ];
     for (count, cycle, want) in cases {
         let (mut app, mut conn) = tab_of(*count).await;
@@ -127,6 +128,19 @@ async fn a_tabs_panes_tile_by_count_and_stack_on_request() {
         );
         quiet(&mut conn).await;
     }
+}
+
+#[tokio::test]
+async fn boxes_share_one_line_joined_where_a_title_meets_it() {
+    let (mut app, _conn) = tab_of(4).await;
+    let screen = painted(&mut app, WIDTH, HEIGHT);
+    let cell = |x: usize, y: usize| screen.lines().nth(y).and_then(|l| l.chars().nth(x)).unwrap();
+    let joints = [(29, 0), (79, 0), (29, 12), (79, 12), (29, 5), (79, 5), (79, 22)];
+    let drawn: String = joints.into_iter().map(|(x, y)| cell(x, y)).collect();
+    assert_eq!(drawn, "┌┬├┼│││", "{screen}");
+    let top: Vec<char> = screen.lines().next().unwrap().chars().collect();
+    assert_eq!(top[76..79], [' ', '+', ' '], "whole beside the line:\n{screen}");
+    assert_ne!(cell(129, 5), '│', "none down the outer edge:\n{screen}");
 }
 
 #[tokio::test]
@@ -151,10 +165,10 @@ async fn focus_moves_to_the_pane_on_that_side() {
 async fn resize_mode_j_and_k_move_the_focused_panes_height() {
     // Three panes: p1 on the left, p2 over p3 on the right. p2 is focused for every case.
     let cases: &[(&str, Boxes)] = &[
-        ("k", &[(30, 1, 50, 22), (80, 1, 50, 12), (80, 13, 50, 10)]),
-        ("kk", &[(30, 1, 50, 22), (80, 1, 50, 13), (80, 14, 50, 9)]),
-        ("j", &[(30, 1, 50, 22), (80, 1, 50, 10), (80, 11, 50, 12)]),
-        ("h", &[(30, 1, 55, 22), (85, 1, 45, 11), (85, 12, 45, 11)]),
+        ("k", &[(30, 0, 50, 23), (80, 0, 50, 13), (80, 13, 50, 10)]),
+        ("kk", &[(30, 0, 50, 23), (80, 0, 50, 14), (80, 14, 50, 9)]),
+        ("j", &[(30, 0, 50, 23), (80, 0, 50, 10), (80, 10, 50, 13)]),
+        ("h", &[(30, 0, 55, 23), (85, 0, 45, 12), (85, 12, 45, 11)]),
     ];
     for (keys, want) in cases {
         let (mut app, mut conn) = tab_of(3).await;
@@ -183,18 +197,18 @@ async fn a_pane_with_nothing_above_or_below_says_so_rather_than_moving() {
 
 #[tokio::test]
 async fn dragging_a_divider_moves_it() {
-    // (layout, from, to, the boxes after). The grip is the two border cells either side of the
-    // boundary: the left box's right edge and the right box's left edge.
+    // (layout, from, to, the boxes after). The grip is the line between two boxes, or the
+    // title of the lower one.
     let cases: &[(usize, Cell, Cell, Boxes)] = &[
-        (2, (79, 10), (89, 10), &[(30, 1, 60, 22), (90, 1, 40, 22)]),
-        (2, (80, 10), (69, 10), &[(30, 1, 39, 22), (69, 1, 61, 22)]),
+        (2, (79, 10), (89, 10), &[(30, 0, 60, 23), (90, 0, 40, 23)]),
+        (2, (79, 10), (68, 10), &[(30, 0, 39, 23), (69, 0, 61, 23)]),
         (
             3,
-            (100, 11),
+            (100, 12),
             (100, 6),
-            &[(30, 1, 50, 22), (80, 1, 50, 6), (80, 7, 50, 16)],
+            &[(30, 0, 50, 23), (80, 0, 50, 6), (80, 6, 50, 17)],
         ),
-        (2, (79, 10), (31, 10), &[(30, 1, 10, 22), (40, 1, 90, 22)]),
+        (2, (79, 10), (31, 10), &[(30, 0, 10, 23), (40, 0, 90, 23)]),
     ];
     for (count, from, to, want) in cases {
         let (mut app, mut conn) = tab_of(*count).await;

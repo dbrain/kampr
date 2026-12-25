@@ -39,6 +39,7 @@ mod render_alloc;
 mod restore;
 mod route;
 mod searches;
+mod sections;
 mod settings;
 mod shell;
 mod surface;

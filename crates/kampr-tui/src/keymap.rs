@@ -96,7 +96,7 @@ pub enum Action {
     SelectLine,
     Copy,
     OpenWorkspace,
-    /// The sidebar's grouped/priority switch, from the navigator.
+    /// The sidebar's sessions/machines switch, from the navigator.
     ToggleOrder,
     /// herdr's `goto`: type a few letters of any pane on any node and go there.
     Switcher,

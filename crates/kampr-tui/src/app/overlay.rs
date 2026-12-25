@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 pub(super) enum Overlay {
     Theme(ThemePicker),
     Layouts(Sheet),
-    Away(Away),
+    Away(Box<Away>),
 }
 
 impl App {
@@ -64,14 +64,16 @@ impl App {
         self.overlay.is_some()
     }
 
-    pub(super) fn draw_overlay(&self, area: Rect, buf: &mut Buffer) -> Option<(Rect, Vec<Rect>)> {
+    /// A box over `area`, or a page that takes all of `page`.
+    pub(super) fn draw_overlay(&self, area: Rect, page: Rect, buf: &mut Buffer) -> Option<(Rect, Vec<Rect>)> {
         let t = &self.options.theme;
         match self.overlay.as_ref()? {
             Overlay::Theme(picker) => Some(picker.render(area, buf, t)),
             Overlay::Layouts(sheet) => Some(sheet.render(&self.layout_rows(), area, buf, t)),
             Overlay::Away(away) => {
                 let names = self.away_names();
-                Some(away.render(&names, self.prefs.away.offer, super::unix_now(), area, buf, t))
+                let decides = self.answers_approvals();
+                Some(away.render(&names, decides, super::unix_now(), page, buf, t))
             }
         }
     }

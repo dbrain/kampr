@@ -12,7 +12,7 @@ use kampr_core::Backoff;
 use kampr_tui::app::{App, Options};
 use kampr_tui::image::Images;
 use kampr_tui::mouse::Click;
-use kampr_tui::sidebar;
+use kampr_tui::sidebar::{self, Listing};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::{Value, json};
@@ -258,6 +258,7 @@ pub(crate) fn painted(app: &mut App, width: u16, height: u16) -> String {
 
 pub(crate) fn app(client: &Arc<Client>) -> App {
     let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.list(Listing::Machines);
     app.refocus();
     app
 }
@@ -345,7 +346,7 @@ async fn the_sidebar_groups_spaces_by_node_and_keeps_an_offline_nodes_row() {
     let mut app = app(&client);
 
     let screen = painted(&mut app, 110, 22);
-    assert!(screen.contains("spaces"), "{screen}");
+    assert!(screen.contains("machines"), "{screen}");
     assert!(screen.contains("comingclean"), "{screen}");
     // Panes are not dropped for an outage (#70): the row stays, with the count and the last-seen.
     assert!(
@@ -385,7 +386,7 @@ async fn a_machine_with_no_herdr_serving_native_sessions_is_not_drawn_offline() 
     let spaces = sidebar_of(&screen);
     assert!(!spaces.contains("offline"), "{screen}");
     assert!(!spaces.contains("herdr"), "{screen}");
-    assert!(spaces.contains("○ kept"), "{screen}");
+    assert!(spaces.contains("● kept"), "{screen}");
 
     app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
@@ -450,7 +451,7 @@ async fn a_machine_with_herdr_off_never_says_herdr() {
     let spaces = sidebar_of(&screen);
     assert!(!spaces.contains("herdr"), "{screen}");
     assert!(!spaces.contains("offline"), "{screen}");
-    assert!(spaces.contains("○ kept"), "{screen}");
+    assert!(spaces.contains("● kept"), "{screen}");
 }
 
 #[tokio::test]
@@ -530,9 +531,10 @@ async fn two_panes_from_two_hosts_stand_side_by_side() {
     );
     press(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let screen = painted(&mut app, 140, 20);
-    // The border title, not the sidebar row, which carries the same words.
-    assert!(screen.contains("┌ herdr · claude"), "{screen}");
-    assert!(screen.contains("┌ data-pipeline · codex"), "{screen}");
+    // The titles, not the sidebar rows, which carry the same words.
+    let titles = screen.lines().next().expect("a row of titles");
+    assert!(titles.contains("herdr · claude"), "{screen}");
+    assert!(titles.contains("┬ ◐ data-pipe"), "{screen}");
 }
 
 #[tokio::test]
@@ -559,9 +561,9 @@ async fn resize_mode_moves_kamprs_own_split_and_never_the_pane() {
     let border = |frame: &str| {
         frame
             .lines()
-            .nth(1)
-            .expect("a border row")
-            .rfind("\u{250c} herdr \u{b7} bash ")
+            .next()
+            .expect("a row of titles")
+            .rfind("\u{252c} \u{25cb} herdr \u{b7} bash ")
             .expect("a second pane")
     };
     let before = border(&even);
@@ -584,7 +586,7 @@ async fn resize_mode_moves_kamprs_own_split_and_never_the_pane() {
 }
 
 #[tokio::test]
-async fn the_herd_view_is_one_binding_away_and_puts_blocked_first() {
+async fn the_herd_view_is_one_binding_away_and_lists_each_session_once() {
     // Every node, every workspace, every pane, one screen. It is the triage screen you cannot
     // get at a desk, because a herdr TUI attaches to exactly one server.
     let mut fake = Fake::start().await;
@@ -610,19 +612,19 @@ async fn the_herd_view_is_one_binding_away_and_puts_blocked_first() {
     app.press(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT));
     let screen = painted(&mut app, 120, 20);
 
-    let flagged = screen
+    let board: Vec<String> = screen
         .lines()
-        .position(|l| l.contains('\u{2691}'))
-        .expect("a flag");
-    let local = screen
-        .lines()
-        .position(|l| {
-            l.contains("◆ comingclean") && !l.contains("priority") && l.chars().skip(30).any(|c| c == '◆')
-        })
-        .expect("the local node's heading");
+        .map(|l| l.chars().skip(sidebar::WIDTH as usize).collect())
+        .collect();
+    let at = |what: &str| board.iter().position(|l| l.contains(what)).expect("a row");
     assert!(
-        flagged < local,
-        "the blocked agent on the other host sorts to the top:\n{screen}"
+        at("◆ comingclean") < at("◆ workbox") && at("◆ workbox") < at("data-pipeline"),
+        "a blocked agent is marked where it stands:\n{screen}"
+    );
+    assert_eq!(
+        board.iter().filter(|l| l.contains("data-pipeline")).count(),
+        1,
+        "{screen}"
     );
     assert!(screen.contains("workbox"), "{screen}");
 }
@@ -757,7 +759,7 @@ async fn the_sidebar_says_which_pane_the_frame_is_showing() {
         1,
         "one row names the pane the client opened on: {opened:?}"
     );
-    assert!(opened[0].contains('\u{25cb}'), "the idle agent: {opened:?}");
+    assert!(opened[0].contains('\u{25cf}'), "the idle agent: {opened:?}");
 
     app.clicked(Click::Focus("01JNODE/w1:p2".into()));
     let moved = marked(&painted(&mut app, 120, 20));
@@ -860,13 +862,13 @@ async fn the_navigator_brings_the_sidebar_back_rather_than_walking_one_nobody_ca
     app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
     let hidden = painted(&mut app, 120, 20);
-    assert!(!hidden.contains("spaces"), "the sidebar is away:\n{hidden}");
+    assert!(!hidden.contains("machines"), "the sidebar is away:\n{hidden}");
 
     app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     let opened = painted(&mut app, 120, 20);
     assert!(
-        opened.contains("spaces"),
+        opened.contains("machines"),
         "asking to walk the sidebar brings it back:\n{opened}"
     );
 }
@@ -1082,8 +1084,8 @@ async fn a_lone_pane_has_no_border_and_a_second_pane_brings_one_back() {
 
     let split = painted(&mut app, 60, 12);
     assert!(
-        split.contains('┌') && split.contains('└'),
-        "two panes are boxed:\n{split}"
+        split.contains('┬') && split.contains('│'),
+        "one line between them:\n{split}"
     );
 }
 
@@ -1494,12 +1496,10 @@ fn sidebar_of(screen: &str) -> String {
         .join("\n")
 }
 
-/// **One list, two orders, and the order is a control.** The sidebar drew `spaces` and then an
-/// `agents` section that listed every agent pane a second time, under a `priority` label nothing
-/// could press. Now each pane is one row; the header's `grouped`/`priority` is the switch, by click
-/// or by `o` in the navigator, and priority is herdr's own rollup order.
+/// **Each pane is one row, and which list it is in is a control**: machines and sessions, by click or
+/// by `o` in the navigator. Neither puts a blocked pane first.
 #[tokio::test]
-async fn the_sidebar_lists_each_pane_once_and_its_order_is_a_control() {
+async fn the_sidebar_lists_each_pane_once_and_which_list_is_a_control() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());
     let mut events = client.events();
@@ -1564,7 +1564,7 @@ async fn the_sidebar_lists_each_pane_once_and_its_order_is_a_control() {
         (at("tidy the docs"), at("fix the wheel"))
     };
     let (quiet_at, stuck_at) = order(&grouped);
-    assert!(quiet_at < stuck_at, "grouped keeps the herd's order:\n{grouped}");
+    assert!(quiet_at < stuck_at, "the herd's order:\n{grouped}");
 
     let toggle = app.layout.order.expect("the order switch is drawn");
     let click = app.mouse.hit(
@@ -1578,21 +1578,18 @@ async fn the_sidebar_lists_each_pane_once_and_its_order_is_a_control() {
         kampr_client::Role::Full,
     );
     app.clicked(click);
-    let priority = sidebar_of(&painted(&mut app, 120, 24));
-    let (quiet_at, stuck_at) = order(&priority);
-    assert!(
-        stuck_at < quiet_at,
-        "priority puts the blocked pane first:\n{priority}"
-    );
-    assert_eq!(priority.matches("fix the wheel").count(), 1, "{priority}");
+    let sessions = sidebar_of(&painted(&mut app, 120, 24));
+    assert!(!sessions.contains("◆ comingclean"), "{sessions}");
+    for name in ["tidy the docs", "fix the wheel", "cargo test"] {
+        assert_eq!(sessions.matches(name).count(), 1, "{name}:\n{sessions}");
+    }
 
     app.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     app.press(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE));
     app.press(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let back = sidebar_of(&painted(&mut app, 120, 24));
-    let (quiet_at, stuck_at) = order(&back);
     assert!(
-        quiet_at < stuck_at,
+        back.contains("◆ comingclean"),
         "`o` in the navigator switches it back:\n{back}"
     );
 }
@@ -1713,9 +1710,9 @@ async fn a_kampr_workspace_groups_its_sessions_and_names_its_tabs() {
 }
 
 /// A tree too big for the terminal is not drawn as boxes too small to read: the focused session
-/// takes the room, and a strip names the rest of the tab.
+/// takes the room, and its title names the rest of the tab.
 #[tokio::test]
-async fn a_tab_too_big_for_a_small_terminal_is_flattened_to_a_strip() {
+async fn a_tab_too_big_for_a_small_terminal_shows_one_and_names_the_rest() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());
     let mut events = client.events();
@@ -1741,15 +1738,15 @@ async fn a_tab_too_big_for_a_small_terminal_is_flattened_to_a_strip() {
     ));
 
     let wide = painted(&mut app, 120, 20);
-    assert!(wide.contains("┐┌"), "two boxes side by side:\n{wide}");
+    assert!(wide.contains("┬"), "two boxes side by side:\n{wide}");
 
     let narrow = painted(&mut app, 40, 12);
-    assert!(!narrow.contains("┐┌"), "boxes too narrow to read:\n{narrow}");
+    assert!(!narrow.contains("┬"), "boxes too narrow to read:\n{narrow}");
     assert!(
         narrow
             .lines()
             .any(|l| l.contains("server") && l.contains("tests")),
-        "a strip names both:\n{narrow}"
+        "the title names both:\n{narrow}"
     );
 }
 

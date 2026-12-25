@@ -1123,6 +1123,7 @@ fn painted(app: &mut App, width: u16, height: u16) -> String {
 
 fn app(client: &Arc<Client>) -> App {
     let mut app = App::new(client.clone(), Options::default(), Images::default());
+    app.list(kampr_tui::sidebar::Listing::Machines);
     app.refocus();
     app
 }
