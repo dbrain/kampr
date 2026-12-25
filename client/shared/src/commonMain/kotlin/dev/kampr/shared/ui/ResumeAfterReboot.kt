@@ -32,20 +32,20 @@ private const val SURE_FOR = 4_000L
 // docs/25, under `[native] resume = "ask"`: what a boot left on this machine. Nothing at all where
 // the machine has none, keeps no sessions, or predates the op.
 @Composable
-fun ResumeAfterReboot(node: NodeInfo, ctx: HerdRowsCtx) {
+fun ResumeAfterReboot(node: NodeInfo, ctx: HerdRowsCtx, machine: String? = null) {
     val manage = LocalManage.current
     if (!manage.enabled) return
     val records = manage.resumable(node.id)
     if (records.isEmpty()) return
     val open = ctx.folds.open(node.id, Fold.Resume)
     Column(Modifier.fillMaxWidth().padding(bottom = if (open) 4.dp else 0.dp)) {
-        ResumeHeading(node, records, open, ctx)
+        ResumeHeading(node, records, open, ctx, machine)
         if (open) ResumeRows(node, records, ctx)
     }
 }
 
 @Composable
-private fun ResumeHeading(node: NodeInfo, records: List<ResumeRecord>, open: Boolean, ctx: HerdRowsCtx) {
+private fun ResumeHeading(node: NodeInfo, records: List<ResumeRecord>, open: Boolean, ctx: HerdRowsCtx, machine: String?) {
     val tokens = Kampr.tokens
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -63,7 +63,7 @@ private fun ResumeHeading(node: NodeInfo, records: List<ResumeRecord>, open: Boo
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconGlyph(if (open) KamprIcons.chevronDown else KamprIcons.chevronRight, 10.dp, tokens.color.mute)
-            LabelText("After reboot", tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f, fill = false))
+            LabelText(listOfNotNull("After reboot", machine).joinToString(" · "), tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f, fill = false))
             KText("${records.size}", tokens.type.captionSmall, tokens.color.dim)
         }
         if (records.size > 1) {

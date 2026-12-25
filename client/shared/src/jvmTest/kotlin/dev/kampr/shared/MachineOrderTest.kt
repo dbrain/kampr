@@ -167,7 +167,7 @@ class MachineOrderTest {
     private fun ComposeUiTest.herd(app: AppState) = setContent {
         val herd by app.store.herd.collectAsState()
         CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides AppManage(app)) {
-            Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(herd, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) }
+            Box(Modifier.size(420.dp, 900.dp)) { HerdPortrait(herd, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {}) }
         }
     }
 

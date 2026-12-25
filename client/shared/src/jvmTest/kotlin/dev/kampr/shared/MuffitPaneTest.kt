@@ -31,7 +31,6 @@ import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.MenuAnchor
 import dev.kampr.shared.ui.PaneActionsSheet
-import dev.kampr.shared.ui.PaneCard
 import dev.kampr.shared.ui.PaneMenu
 import dev.kampr.shared.ui.PaneRow
 import dev.kampr.shared.ui.PaneScreenDesktop
@@ -195,14 +194,13 @@ class MuffitPaneTest {
                 Box(Modifier.size(420.dp, 200.dp)) {
                     Column {
                         PaneRow(muffit(), 0.0, false) {}
-                        PaneCard(muffit(), 0.0, {})
                     }
                 }
             }
         }
         waitForIdle()
-        assertEquals(2, onAllNodesWithText("muffit", useUnmergedTree = true).fetchSemanticsNodes().size, "the row and the card are not marked: ${texts()}")
-        assertEquals(2, count("Muffit session"), "the mark is not spoken")
+        assertEquals(1, onAllNodesWithText("muffit", useUnmergedTree = true).fetchSemanticsNodes().size, "the row is not marked: ${texts()}")
+        assertEquals(1, count("Muffit session"), "the mark is not spoken")
     }
 
     @Test

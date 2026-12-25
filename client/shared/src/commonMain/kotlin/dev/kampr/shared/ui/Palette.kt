@@ -61,7 +61,7 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
     val containers = nodes.flatMap { node -> node.containers.map { containerItem(it, node).copy(hidden = (node.id to it.id) !in shownContainers) } }
     val places = buildList {
         add(place("Fleet", "one command across the herd", Screen.Fleet, "fleet run broadcast"))
-        add(place("While you were away", "what every agent did", Screen.Away, "digest summary news done changed"))
+        add(place("What happened", "questions, and what every agent did", Screen.Away, "while you were away digest summary news done changed"))
         if (mosaic) add(place("Mosaic", "several panes at once", Screen.Mosaic, "grid tile split"))
         add(place("Settings", "address, pairing, machines", Screen.Setup, "setup nodes machines pair"))
         add(place("Devices", "paired devices", Screen.Devices, "tokens revoke"))

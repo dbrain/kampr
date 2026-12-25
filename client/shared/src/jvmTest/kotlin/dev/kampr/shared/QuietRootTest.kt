@@ -59,7 +59,7 @@ private val HERD_FRAME = run {
 }
 
 private val ABOVE_THE_ROW = setOf("AppScaffold", "ScaffoldBody", "HerdPortrait", "HerdSidebar", "GroupBody", "NodeHeader")
-private val ABOVE_THE_HEADER = ABOVE_THE_ROW - "NodeHeader" + setOf("PaneItem", "PaneCard", "PaneRow")
+private val ABOVE_THE_HEADER = ABOVE_THE_ROW - "NodeHeader" + setOf("PaneItem", "PaneRow")
 
 private val QUIET_AUTH = AuthSurface(null, emptyList(), null, null, null, {}, {}, {}, {})
 
@@ -93,7 +93,7 @@ class QuietRootTest {
             val store = KamprStore()
             store.accept(Wire.decode(GREETING) ?: error("undecodable hello"))
             store.accept(Wire.decode(HERD_FRAME) ?: error("undecodable herd"))
-            val app = AppState(scope, store, MemoryPrefs(), null, NoPush()).apply { go(Screen.Herd) }
+            val app = AppState(scope, store, MemoryPrefs().apply { set("sessions.view", "machines") }, null, NoPush()).apply { go(Screen.Herd) }
             val entries = Entries()
             var now by mutableStateOf(T0)
             val size = if (breakpoint == Breakpoint.Desktop) 1400.dp to 900.dp else 411.dp to 914.dp

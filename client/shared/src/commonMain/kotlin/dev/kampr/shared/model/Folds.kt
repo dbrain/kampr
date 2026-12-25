@@ -7,6 +7,7 @@ data class Fold(val key: String, val openByDefault: Boolean) {
     companion object {
         val Stopped = Fold("stopped", false)
         val Resume = Fold("resume", true)
+        val Quiet = Fold("quiet", false)
 
         // One agent's runs on a machine (docs/28). Folded until opened: an agent that runs a
         // command a minute would otherwise bury the machine's list under one row each.
@@ -18,7 +19,7 @@ data class Fold(val key: String, val openByDefault: Boolean) {
         // A tab or a newline is the encoding's own separator, and a label is a path anybody named.
         private fun clean(text: String) = text.replace('\t', ' ').replace('\n', ' ')
 
-        fun known(key: String): Boolean = key == Stopped.key || key == Resume.key || key.startsWith(AGENTS)
+        fun known(key: String): Boolean = key == Stopped.key || key == Resume.key || key == Quiet.key || key.startsWith(AGENTS)
     }
 }
 

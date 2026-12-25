@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
@@ -97,9 +99,9 @@ fun containerColor(container: ContainerInfo): Color {
 }
 
 fun containerShape(container: ContainerInfo): MarkShape = when {
-    container.health == "unhealthy" || container.adoptError != null -> MarkShape.Square
-    container.state == "running" -> MarkShape.Bar
-    container.state == "restarting" -> MarkShape.Circle
+    container.health == "unhealthy" || container.adoptError != null -> MarkShape.Bar
+    container.state == "running" -> MarkShape.Circle
+    container.state == "restarting" -> MarkShape.Half
     else -> MarkShape.Ring
 }
 
@@ -112,22 +114,20 @@ fun ContainerRow(nodeId: String, container: ContainerInfo, ctx: HerdRowsCtx) {
     Row(
         Modifier
             .fillMaxWidth()
-            .touchable(if (ctx.look.rows) LANDSCAPE_TOUCH else TOUCH)
+            .height(ctx.look.row)
             .let { if (manage.enabled) it.action(spoken, { manage.openContainer(nodeId, container.id) }, shape) else it.named(spoken) }
-            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Mark(containerColor(container), containerShape(container), 7.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            KText(container.name, tokens.type.cardTitleQuiet, tokens.color.text, overflow = ELIDE_MIDDLE)
-            KText(containerPhrase(container, ctx.now()), tokens.type.micro, tokens.color.mute)
-        }
+        Mark(containerColor(container), containerShape(container), 8.dp)
+        KText(container.name, tokens.type.cardTitleQuiet, tokens.color.text, Modifier.weight(1f), overflow = ELIDE_MIDDLE)
+        KText(containerPhrase(container, ctx.now()), tokens.type.micro, tokens.color.mute, Modifier.widthIn(max = 120.dp))
         if (container.restarts > 0) KText("↻${container.restarts}", tokens.type.micro, tokens.color.working)
         if (container.health == "unhealthy") KText("unhealthy", tokens.type.micro, tokens.color.blocked)
         if (container.adoptError != null) KText(ADOPTION_FAILING, tokens.type.micro, tokens.color.blocked)
         if (manage.enabled && container.state == "running") {
-            GlyphAction(KamprIcons.plus, "Shell into ${container.name}", tokens.color.accent, ctx.look.control, chip = 22.dp) {
+            GlyphAction(KamprIcons.plus, "Shell into ${container.name}", tokens.color.accent, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth) {
                 manage.containerShell(nodeId, container.id)
             }
         }

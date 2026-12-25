@@ -109,7 +109,7 @@ class ResumeAfterRebootTest {
     private fun Portrait(manage: ManageIo, now: Double = 0.0, folds: Folds = Folds(), onFold: OnFold = NO_FOLD) {
         CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
             Box(Modifier.size(420.dp, 3000.dp)) {
-                HerdPortrait(HERD, ConnectionStatus.Live("full"), { now }, { 12.0 }, emptyList(), {}, null, folds = folds, onFold = onFold)
+                HerdPortrait(HERD, ConnectionStatus.Live("full"), { now }, { 12.0 }, {}, folds = folds, onFold = onFold)
             }
         }
     }

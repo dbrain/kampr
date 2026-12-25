@@ -51,7 +51,7 @@ class HerdBackgroundTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides phoneTokens()) {
                 Box(Modifier.size(420.dp, 1200.dp)) {
-                    HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null)
+                    HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {})
                 }
             }
         }

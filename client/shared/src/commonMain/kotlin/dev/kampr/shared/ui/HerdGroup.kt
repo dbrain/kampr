@@ -22,18 +22,16 @@ import dev.kampr.shared.model.strayChildren
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.PaneInfo
 
-// How one machine's list is drawn on each of the three herd layouts. The sidebar's rows are the
-// compact ones and know which pane is open beside them; its controls are a pointer's.
-enum class HerdLook(val rows: Boolean, val gap: Dp, val inset: Dp, val headingTop: Dp, val headingBottom: Dp, val control: Dp, val controlWidth: Dp) {
-    Portrait(false, 8.dp, 6.dp, 6.dp, 0.dp, HEADING_TOUCH, HEADING_WIDTH),
-    Landscape(false, 6.dp, 8.dp, 6.dp, 0.dp, HEADING_TOUCH, HEADING_WIDTH),
-    Sidebar(true, 2.dp, 8.dp, 8.dp, 2.dp, POINTER_TOUCH, POINTER_TOUCH),
+// How the list is drawn on each of the three herd layouts: the same rows, as tall as what presses them.
+enum class HerdLook(val row: Dp, val gap: Dp, val inset: Dp, val headingTop: Dp, val headingBottom: Dp, val control: Dp, val controlWidth: Dp) {
+    Portrait(46.dp, 0.dp, 10.dp, 6.dp, 2.dp, HEADING_TOUCH, HEADING_WIDTH),
+    Landscape(42.dp, 0.dp, 10.dp, 6.dp, 2.dp, HEADING_TOUCH, HEADING_WIDTH),
+    Sidebar(30.dp, 0.dp, 10.dp, 8.dp, 2.dp, POINTER_TOUCH, POINTER_TOUCH),
 }
 
-// Five controls share a machine's line with its name on a 360 dp phone, so each is under TOUCH, and
-// narrower still than it is tall: the ink is 22 dp and wider boxes read as gaps between buttons.
+// Five controls share a machine's line with its name on a 360 dp phone, so each is under TOUCH.
 private val HEADING_TOUCH: Dp = 40.dp
-private val HEADING_WIDTH: Dp = 32.dp
+private val HEADING_WIDTH: Dp = 36.dp
 
 typealias OnFold = (node: String, fold: Fold, open: Boolean) -> Unit
 
@@ -56,6 +54,7 @@ class HerdRowsCtx(
     val onOpenPane: (String) -> Unit,
     val activePaneId: String? = null,
     val onArea: OnArea = NO_AREA,
+    val listing: HerdListing = HerdListing(),
 )
 
 @Composable
@@ -72,11 +71,19 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
                 } else if (group.terminals.isEmpty()) {
                     KText("no terminals here", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(start = look.inset, bottom = 2.dp))
                 }
+                val quiet = group.quiet(ctx)
                 for (section in group.sections) {
+                    val shown = section.panes.filterNot { it in quiet }
+                    if (shown.isEmpty()) continue
                     section.heading?.let {
                         WorkspaceHeading(it, Modifier.padding(start = look.inset, top = look.headingTop, bottom = look.headingBottom))
                     }
-                    for (pane in section.panes) PaneItem(pane, ctx)
+                    for (pane in shown) PaneItem(pane, ctx)
+                }
+                if (quiet.isNotEmpty()) {
+                    val open = ctx.folds.open(group.node.id, Fold.Quiet)
+                    QuietFold("Quiet", quiet.size, agesOf(quiet, ctx.now()), open, ctx) { ctx.onFold(group.node.id, Fold.Quiet, !open) }
+                    if (open) for (pane in quiet) PaneItem(pane, ctx)
                 }
             }
 
@@ -94,13 +101,18 @@ fun GroupBody(group: NodeGroup, ctx: HerdRowsCtx, modifier: Modifier = Modifier)
     }
 }
 
+// A machine's quiet sessions, where there are enough of them for a fold to save anything. The one on
+// screen is never folded away, and a filter's matches are not either.
 @Composable
-fun PaneItem(pane: PaneInfo, ctx: HerdRowsCtx) {
-    if (ctx.look.rows) {
-        PaneRow(pane, ctx.now(), pane.id == ctx.activePaneId) { ctx.onOpenPane(pane.id) }
-    } else {
-        PaneCard(pane, ctx.now(), { ctx.onOpenPane(pane.id) }, Modifier.fillMaxWidth())
-    }
+fun NodeGroup.quiet(ctx: HerdRowsCtx): List<PaneInfo> {
+    if (LocalHerdFilters.current.filters.any || ctx.listing.sections.onlyQuiet) return emptyList()
+    val ids = ctx.listing.sections.quiet.toSet()
+    return terminals.filter { it.id in ids && it.id != ctx.activePaneId }.takeIf { it.size > 1 }.orEmpty()
+}
+
+@Composable
+fun PaneItem(pane: PaneInfo, ctx: HerdRowsCtx, place: String? = folderOf(pane)) {
+    PaneRow(pane, ctx.now(), pane.id == ctx.activePaneId, place, ctx.listing.heat(pane.id), ctx.look.row) { ctx.onOpenPane(pane.id) }
 }
 
 @Composable

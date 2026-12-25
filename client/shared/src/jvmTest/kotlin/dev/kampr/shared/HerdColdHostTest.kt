@@ -29,7 +29,7 @@ class HerdColdHostTest {
         setContent {
             Themed {
                 Box(Modifier.size(420.dp, 900.dp)) {
-                    HerdPortrait(herdOf(COLD), ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null)
+                    HerdPortrait(herdOf(COLD), ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {})
                 }
             }
         }
@@ -41,7 +41,7 @@ class HerdColdHostTest {
         setContent {
             Themed {
                 Box(Modifier.size(420.dp, 900.dp)) {
-                    HerdPortrait(herdOf(LIVE), ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null)
+                    HerdPortrait(herdOf(LIVE), ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {})
                 }
             }
         }

@@ -131,7 +131,7 @@ fun BoxScope.Hint(text: String, byTouch: Boolean = true) {
                         .widthIn(max = 280.dp)
                         .background(tokens.color.text, shape)
                         .padding(horizontal = 9.dp, vertical = 5.dp),
-                    maxLines = 2,
+                    maxLines = 6,
                 )
             }
         }

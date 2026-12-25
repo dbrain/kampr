@@ -67,7 +67,7 @@ class NodeReachTest {
         setContent {
             Themed {
                 Box(Modifier.size(420.dp, 900.dp)) {
-                    HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null)
+                    HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {})
                 }
             }
         }

@@ -71,7 +71,7 @@ private const val DESK_HERD =
 
 private const val BEHIND = "something being written"
 
-private class Herding(readOnly: Boolean = false) {
+private class Herding(readOnly: Boolean = false, byMachine: Boolean = true) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val store = KamprStore()
     val app: AppState
@@ -82,6 +82,7 @@ private class Herding(readOnly: Boolean = false) {
         val prefs = MemoryPrefs().apply {
             set("endpoint", "http://127.0.0.1:8790")
             set("token", "tok")
+            if (byMachine) set("sessions.view", "machines")
         }
         app = AppState(scope, store, prefs, null)
         deck = CommandDeck(app, mosaic = true)
@@ -147,6 +148,19 @@ class CommandKeysTest {
             assertEquals(A1, herd.pane, "last pane")
             modShift(Key.L)
             assertEquals(B1, herd.pane, "last pane, back again")
+        }
+    }
+
+    @Test
+    fun steppingFollowsTheSectionsWhileTheyAreTheListOnScreen() = Herding(byMachine = false).use { herd ->
+        runComposeUiTest {
+            show(herd.deck)
+            for (pane in listOf(B1, A2, A1)) herd.app.openPane(pane, PaneView.Terminal)
+            assertEquals(listOf(A2, B1), herd.app.sessions.sections.regulars)
+            modShift(Key.Period)
+            assertEquals(A2, herd.pane)
+            modShift(Key.Period)
+            assertEquals(B1, herd.pane)
         }
     }
 

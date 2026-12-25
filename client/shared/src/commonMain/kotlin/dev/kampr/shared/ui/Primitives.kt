@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,11 +20,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -145,10 +148,9 @@ fun Pill(
     )
 }
 
-// Four silhouettes, not four colours. A 7 dp square, disc, bar and ring stay apart from each
-// other with the hue removed, which is what a status indicator has to do to mean anything to a
-// third of colour-blind readers.
-enum class MarkShape { Square, Circle, Bar, Ring }
+// Silhouettes, not only colours: they stay apart from each other with the hue removed, which is
+// what a status indicator has to do to mean anything to a colour-blind reader.
+enum class MarkShape { Square, Circle, Bar, Ring, Half, Speck }
 
 @Composable
 fun Mark(color: Color, shape: MarkShape, size: Dp = 8.dp, modifier: Modifier = Modifier) {
@@ -160,6 +162,12 @@ fun Mark(color: Color, shape: MarkShape, size: Dp = 8.dp, modifier: Modifier = M
         MarkShape.Circle -> Box(box.background(color, round))
 
         MarkShape.Ring -> Box(box.border(size * 0.18f, color, round))
+
+        MarkShape.Half -> Box(box.border(size * 0.18f, color, round).clip(round)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(0.5f).background(color))
+        }
+
+        MarkShape.Speck -> Box(box, contentAlignment = Alignment.Center) { Box(Modifier.size(size * 0.5f).background(color, round)) }
 
         MarkShape.Bar -> Box(box, contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxWidth().height(size * 0.38f).background(color, round))
@@ -337,17 +345,26 @@ fun GlyphAction(
     modifier: Modifier = Modifier,
     chip: Dp = 28.dp,
     width: Dp = target,
+    ground: Color = Kampr.tokens.color.raise,
+    hint: String = label,
     onClick: () -> Unit,
 ) {
     val tokens = Kampr.tokens
+    if (joined()) {
+        Box(modifier.size(width, target).background(ground).action(label, onClick, RectangleShape), contentAlignment = Alignment.Center) {
+            IconGlyph(icon, chip * 0.54f, tint)
+            Hint(hint)
+        }
+        return
+    }
     val shape = RoundedCornerShape(tokens.radii.sm)
     Box(modifier.size(width, target).action(label, onClick), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(chip).background(tokens.color.raise, shape).edge(tokens.card, shape),
+            Modifier.size(chip).background(ground, shape).edge(tokens.card, shape),
             contentAlignment = Alignment.Center,
         ) {
             IconGlyph(icon, chip * 0.54f, tint)
         }
-        Hint(label)
+        Hint(hint)
     }
 }

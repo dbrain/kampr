@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,9 +31,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AwayBook
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.KamprTokens
+import dev.kampr.shared.util.relativeSeconds
+import dev.kampr.shared.util.relativeTime
 import dev.kampr.shared.wire.AwayAgent
 import dev.kampr.shared.wire.AwaySummary
 
@@ -39,85 +44,150 @@ private val WINDOWS = listOf(null to "Since you left", 1 to "1 h", 8 to "8 h", 2
 private const val FILES = 12
 
 class AwayActions(
-    val onBack: () -> Unit,
-    val onOpen: (AwayAgent) -> Unit,
+    val onClose: () -> Unit,
+    val onOpen: (String) -> Unit,
+    val onDismiss: (TriageItem) -> Unit,
+    // Null on a device that may not type into a pane.
+    val onApprove: ((TriageItem) -> Unit)?,
     // Null on a device that may not read files.
     val onDiff: ((AwayAgent, String) -> Unit)?,
     // Null on a device that may not spend a machine's plan.
     val onSummarise: ((AwayAgent) -> Unit)?,
 )
 
-// docs/35: what every agent did since this device was last looked at, what wants somebody first.
+private val EDGE = 16.dp
+
+// What the notification slot opens (docs/36 §4, §5): what is waiting on somebody and its answers,
+// then what every agent did since this device was last looked at.
 @Composable
-fun AwayScreen(book: AwayBook, herd: Herd, now: Double, actions: AwayActions, modifier: Modifier = Modifier) {
+fun AwayScreen(
+    book: AwayBook,
+    herd: Herd,
+    triage: List<TriageItem>,
+    asks: Asks,
+    now: Double,
+    actions: AwayActions,
+    wide: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val tokens = Kampr.tokens
     val names = herd.nodes.associate { it.id to it.name }
-    val agents = book.agents
+    val asking = triage.mapTo(HashSet()) { it.pane.id }
+    val agents = book.agents.filter { it.pane !in asking }
     val summarises = actions.onSummarise != null && agents.any(book::canSummarise)
     Column(modifier.fillMaxSize().background(tokens.color.bg)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 20.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().padding(start = EDGE, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            BackAction("Back", actions.onBack)
-            KText("While you were away", tokens.type.screenTitle, tokens.color.text, Modifier.weight(1f).asHeading())
+            KText("What happened", if (wide) tokens.type.bodyStrong else tokens.type.paneTitle, tokens.color.text, Modifier.asHeading())
+            KText(book.freshness(now), tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f))
+            CloseAction("Close what happened", actions.onClose, target = if (wide) LANDSCAPE_TOUCH else TOUCH)
         }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 720.dp).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            Joined(Modifier.fillMaxWidth()) {
-                for ((hours, words) in WINDOWS) {
-                    val said = if (hours == null) "Since you left" else "The last $words"
-                    Choice(words, said, hours == book.hours, Modifier.weight(if (hours == null) 2f else 1f)) { book.open(now, hours) }
+        Rule()
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+                Joined(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    for ((hours, words) in WINDOWS) {
+                        val said = if (hours == null) "Since you left" else "The last $words"
+                        Choice(words, said, hours == book.hours, Modifier.weight(if (hours == null) 2f else 1f)) { book.open(now, hours) }
+                    }
                 }
+                Rule()
+                for (item in triage) key(item.pane.id) { Asked(item, names[item.pane.nodeId].orEmpty(), now, actions) }
+                for (approval in asks.waiting) {
+                    key(approval.id) {
+                        Box(Modifier.padding(horizontal = EDGE, vertical = 13.dp)) { ApprovalNotice(approval, asks.nodes) { asks.decide(approval.id, it) } }
+                        Rule()
+                    }
+                }
+                for (agent in agents) key(agent.pane) { AwayEntry(agent, book, herd, names[agent.pane.substringBefore('/')].orEmpty(), now, actions) }
+                Column(Modifier.padding(horizontal = EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (agents.isEmpty()) {
+                        val who = book.waiting.map { names[it] ?: it }.sorted().joinToString(", ")
+                        KText(if (who.isEmpty()) "No agent did anything." else "Asking $who…", tokens.type.caption, tokens.color.mute, maxLines = 3)
+                    }
+                    for ((node, why) in book.failed) {
+                        KText("${names[node] ?: node} · $why", tokens.type.captionSmall, tokens.color.mute, maxLines = 3)
+                    }
+                    if (summarises) {
+                        KText(
+                            "Summarise asks a small Claude model on that agent's own machine, and uses its plan. Nothing is asked until you press it.",
+                            tokens.type.captionSmall,
+                            tokens.color.mute,
+                            maxLines = 4,
+                        )
+                    }
+                }
+                Box(Modifier.height(LocalSafeArea.current.bottom + 12.dp))
             }
-            if (book.hours == null) {
-                KText("The last ${spanWords((now / 1000).toLong() - book.since)}", tokens.type.captionSmall, tokens.color.mute)
+        }
+    }
+}
+
+private fun AwayBook.freshness(now: Double): String {
+    val at = toldAt ?: return ""
+    val age = relativeSeconds(at, now)
+    val updated = if (age == "now") "Updated just now" else "Updated $age ago"
+    return if (waiting.isEmpty()) updated else "$updated, asking again"
+}
+
+@Composable
+private fun Rule() = Box(Modifier.fillMaxWidth().height(1.dp).background(Kampr.tokens.color.line))
+
+@Composable
+private fun Entry(title: String, tone: Color, shape: MarkShape, aside: String, content: @Composable ColumnScope.() -> Unit) {
+    val tokens = Kampr.tokens
+    Column(Modifier.fillMaxWidth().padding(horizontal = EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Mark(tone, shape, 8.dp)
+            KText(title, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f).asHeading())
+            KText(aside, tokens.type.captionSmall, tokens.color.mute)
+        }
+        content()
+    }
+    Rule()
+}
+
+// Where it happened on the left and what can be done about it on the right, on one line while they
+// fit and under each other when they do not.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Foot(where: String, actions: @Composable RowScope.() -> Unit) {
+    val tokens = Kampr.tokens
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        KText(where, tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f), maxLines = 2)
+        Joined(content = actions)
+    }
+}
+
+@Composable
+private fun Asked(item: TriageItem, machine: String, now: Double, actions: AwayActions) {
+    val tokens = Kampr.tokens
+    val title = paneTitle(item.pane)
+    Entry(title, tokens.color.blocked, MarkShape.Bar, relativeTime(item.pane.updatedAt, now)) {
+        KText(item.question ?: "Waiting on you.", tokens.type.body, tokens.color.text, maxLines = 6)
+        Foot(machine) {
+            QuietAction("Open", { actions.onOpen(item.pane.id) }, label = "Open $title")
+            if (actions.onApprove != null && item.approvable && item.question != null) {
+                QuietAction("Approve", { actions.onApprove(item) }, label = "Approve, and answer $title with option 1")
             }
-            for (agent in agents) {
-                key(agent.pane) { AwayCard(agent, book, herd, names[agent.pane.substringBefore('/')].orEmpty(), actions) }
-            }
-            if (book.waiting.isNotEmpty()) {
-                val who = book.waiting.map { names[it] ?: it }.sorted().joinToString(", ")
-                KText("Asking $who…", tokens.type.caption, tokens.color.mute, maxLines = 3)
-            } else if (agents.isEmpty()) {
-                KText("No agent did anything.", tokens.type.caption, tokens.color.mute)
-            }
-            for ((node, why) in book.failed) {
-                KText("${names[node] ?: node} · $why", tokens.type.captionSmall, tokens.color.mute, maxLines = 3)
-            }
-            if (summarises) {
-                KText(
-                    "Summarise asks a small Claude model on that agent's own machine, and uses its plan. Nothing is asked until you press it.",
-                    tokens.type.captionSmall,
-                    tokens.color.mute,
-                    maxLines = 4,
-                )
-            }
-            Toggle(book.offers, "Offer this when I come back", "After half an hour or more away, when an agent has news.", book::offer)
-            Box(Modifier.height(20.dp))
+            GlyphAction(KamprIcons.cross, "Dismiss $title", tokens.color.dim, TOUCH, chip = 24.dp) { actions.onDismiss(item) }
         }
     }
 }
 
 @Composable
-private fun AwayCard(agent: AwayAgent, book: AwayBook, herd: Herd, machine: String, actions: AwayActions) {
+private fun AwayEntry(agent: AwayAgent, book: AwayBook, herd: Herd, machine: String, now: Double, actions: AwayActions) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.lg)
     val title = herd.panes.firstOrNull { it.id == agent.pane }?.let(::paneTitle) ?: agent.agent
-    Column(
-        Modifier.fillMaxWidth().background(tokens.color.surface, shape).edge(tokens.card, shape).padding(horizontal = 15.dp, vertical = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Mark(agent.tone(tokens), if (agent.wantsYou) MarkShape.Square else MarkShape.Circle)
-            KText(title, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f).asHeading())
-            KText(agent.standing(), tokens.type.captionSmall, agent.tone(tokens))
-        }
-        val worked = agent.busy.takeIf { it >= 60 }?.let { "worked ${spanWords(it)}" }
-        KText(listOfNotNull(machine, agent.agent.takeIf { it !in title }, worked).joinToString(" · "), tokens.type.captionSmall, tokens.color.mute)
+    Entry(title, agent.tone(tokens), agent.shape(), listOfNotNull(agent.standing(), agent.ended.takeIf { it > 0 }?.let { relativeSeconds(it, now) }).joinToString(" · ")) {
         agent.asked?.let {
             val more = if (agent.asks > 1) "  +${agent.asks - 1} more" else ""
             KText("“$it”$more", tokens.type.caption.copy(fontStyle = FontStyle.Italic), tokens.color.dim, maxLines = 3)
@@ -133,7 +203,39 @@ private fun AwayCard(agent: AwayAgent, book: AwayBook, herd: Herd, machine: Stri
         agent.trouble?.let { Told(it, tokens.color.blocked, tokens.color.blockedBg) }
         Changed(agent)
         book.refused[agent.pane]?.let { KText("No summary · $it", tokens.type.captionSmall, tokens.color.blocked, maxLines = 4) }
-        AwayButtons(agent, title, book, actions)
+        Links(agent)
+        val worked = agent.busy.takeIf { it >= 60 }?.let { "worked ${spanWords(it)}" }
+        Foot(listOfNotNull(machine, agent.agent.takeIf { it !in title }, worked).joinToString(", ")) {
+            QuietAction("Open", { actions.onOpen(agent.pane) }, label = "Open $title")
+            val root = agent.repo?.root
+            if (actions.onDiff != null && root != null) QuietAction("Diff", { actions.onDiff(agent, root) }, label = "What changed in $title")
+            if (actions.onSummarise != null && agent.summary == null && book.canSummarise(agent)) {
+                val waiting = agent.pane in book.summarising
+                QuietAction(
+                    if (waiting) "Summarising…" else "Summarise",
+                    { actions.onSummarise(agent) },
+                    enabled = !waiting,
+                    label = "Summarise $title, using that machine's Claude plan",
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Links(agent: AwayAgent) {
+    if (agent.links.isEmpty()) return
+    val forwards = LocalForwards.current
+    val browser = LocalUriHandler.current
+    val node = agent.pane.substringBefore('/')
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (link in agent.links) {
+            QuietAction(link.short(), {
+                val target = forwards.targetOf(node, link.url)
+                if (target != null) forwards.open(target.nodeId, target.port, browser) else browser.openUri(link.url)
+            }, label = "Open ${link.url}")
+        }
     }
 }
 
@@ -168,41 +270,18 @@ private fun Changed(agent: AwayAgent) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AwayButtons(agent: AwayAgent, title: String, book: AwayBook, actions: AwayActions) {
-    val forwards = LocalForwards.current
-    val browser = LocalUriHandler.current
-    val node = agent.pane.substringBefore('/')
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrimaryAction("Open", { actions.onOpen(agent) }, style = Kampr.tokens.type.buttonSmall, vertical = 10.dp, label = "Open $title")
-        val root = agent.repo?.root
-        if (actions.onDiff != null && root != null) QuietAction("Diff", { actions.onDiff(agent, root) }, label = "What changed in $title")
-        for (link in agent.links) {
-            QuietAction(link.short(), {
-                val target = forwards.targetOf(node, link.url)
-                if (target != null) forwards.open(target.nodeId, target.port, browser) else browser.openUri(link.url)
-            }, label = "Open ${link.url}")
-        }
-        if (actions.onSummarise != null && agent.summary == null && book.canSummarise(agent)) {
-            val asking = agent.pane in book.summarising
-            QuietAction(
-                if (asking) "Summarising…" else "Summarise",
-                { actions.onSummarise(agent) },
-                enabled = !asking,
-                label = "Summarise $title, using that machine's Claude plan",
-            )
-        }
-    }
-}
-
-private val AwayAgent.wantsYou: Boolean get() = state == "asking" || state == "stuck"
-
 private fun AwayAgent.tone(tokens: KamprTokens): Color = when (state) {
     "asking", "stuck" -> tokens.color.blocked
     "working" -> tokens.color.working
     "finished" -> tokens.color.done
     else -> tokens.color.idle
+}
+
+private fun AwayAgent.shape(): MarkShape = when (state) {
+    "asking", "stuck" -> MarkShape.Bar
+    "working" -> MarkShape.Half
+    "finished" -> MarkShape.Circle
+    else -> MarkShape.Ring
 }
 
 private fun AwayAgent.standing(): String = when (state) {

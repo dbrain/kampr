@@ -73,7 +73,7 @@ fun AgentsScreen(board: AgentsBoard, now: Double, actions: AgentsActions, modifi
         ) {
             board.failure?.let { KText(it, tokens.type.captionSmall, tokens.color.blocked, maxLines = 3) }
             for (approval in strays) {
-                ApprovalNotice(approval, board.nodes, compact = true) { actions.onDecide(approval.id, it) }
+                ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) }
             }
             when {
                 grants == null -> if (board.failure == null) KText("Asking the node…", tokens.type.caption, tokens.color.mute)
@@ -147,7 +147,7 @@ private fun GrantCard(grant: AgentGrant, board: AgentsBoard, now: Double, action
                 }
             }
             for (approval in board.waiting.filter { it.grant == device.name }) {
-                ApprovalNotice(approval, board.nodes, compact = true) { actions.onDecide(approval.id, it) }
+                ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) }
             }
             Section("How far it goes")
             for (mode in GrantMode.entries) {

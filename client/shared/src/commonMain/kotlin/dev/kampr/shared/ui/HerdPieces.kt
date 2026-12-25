@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,14 +26,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.TriageItem
+import dev.kampr.shared.model.homeRelative
+import dev.kampr.shared.model.nativeFacts
 import dev.kampr.shared.model.nativeSpoken
 import dev.kampr.shared.model.othersWatching
 import dev.kampr.shared.model.paneTitle
@@ -70,9 +75,9 @@ fun statusIcon(status: AgentStatus): Icon = when (status) {
 }
 
 fun statusShape(status: AgentStatus): MarkShape = when (status) {
-    AgentStatus.Blocked -> MarkShape.Square
-    AgentStatus.Working -> MarkShape.Circle
-    AgentStatus.Done -> MarkShape.Bar
+    AgentStatus.Blocked -> MarkShape.Bar
+    AgentStatus.Working -> MarkShape.Half
+    AgentStatus.Done -> MarkShape.Circle
     AgentStatus.Idle, AgentStatus.Unknown -> MarkShape.Ring
 }
 
@@ -87,13 +92,30 @@ fun statusWord(status: AgentStatus): String = when (status) {
 // Colour, shape and — wherever a row is spoken — the word. The dot on its own was the whole of
 // the encoding, and it is the one channel a colour-blind reader does not have.
 @Composable
-fun StatusMark(status: AgentStatus, size: Dp = 8.dp, modifier: Modifier = Modifier) {
-    Mark(statusColor(status), statusShape(status), size, modifier.named(statusWord(status)))
+fun StatusMark(status: AgentStatus, size: Dp = 8.dp, modifier: Modifier = Modifier, heat: Heat = Heat.Recent) {
+    Mark(statusColor(status), markShape(status, heat), size, modifier.named(listOfNotNull(statusWord(status), heatWord(status, heat)).joinToString(", ")))
 }
 
-fun paneSpoken(pane: PaneInfo, now: Double): String = listOfNotNull(
+private fun quiet(status: AgentStatus) = status == AgentStatus.Idle || status == AgentStatus.Unknown
+
+// An idle session's mark fades with how long ago it was opened.
+fun markShape(status: AgentStatus, heat: Heat): MarkShape = when {
+    !quiet(status) -> statusShape(status)
+    heat == Heat.Now -> MarkShape.Circle
+    heat == Heat.Recent -> MarkShape.Ring
+    else -> MarkShape.Speck
+}
+
+private fun heatWord(status: AgentStatus, heat: Heat): String? = when {
+    !quiet(status) || heat == Heat.Recent -> null
+    heat == Heat.Now -> "opened lately"
+    else -> "gone quiet"
+}
+
+fun paneSpoken(pane: PaneInfo, now: Double, heat: Heat = Heat.Recent): String = listOfNotNull(
     paneTitle(pane),
     statusWord(statusOf(pane)),
+    heatWord(statusOf(pane), heat),
     programFailure(pane),
     pane.container?.let { "container $it" },
     pane.cwd,
@@ -129,28 +151,25 @@ fun connectionColor(status: ConnectionStatus): Color {
 
 fun connectionShape(status: ConnectionStatus): MarkShape = if (status is ConnectionStatus.Live) MarkShape.Bar else MarkShape.Ring
 
-// The count is the door to the list behind it: a pill that only ever said a number was a control
-// with nothing under it, and "1 nodes" is what an unconditional plural reads as on a herd of one.
-// The mark is the socket rather than the herd, because an unconditionally green dot told a device
-// with no network at all that it was healthy and owned nothing.
+// The app's name, and the door to the machines behind it. The mark is the socket rather than the
+// herd, because an unconditionally green dot told a device with no network at all that it was
+// healthy and owned nothing.
 @Composable
-fun NodeCountPill(online: Int, connection: ConnectionStatus, compact: Boolean, onClick: () -> Unit) {
+fun HerdTitle(online: Int, connection: ConnectionStatus, style: TextStyle, target: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tokens = Kampr.tokens
     val counted = if (online == 1) "1 node" else "$online nodes"
     val word = connectionWord(connection)
     val tone = connectionColor(connection)
-    Box(
-        Modifier
-            .touchable(if (compact) LANDSCAPE_TOUCH else TOUCH)
-            .action(listOfNotNull("Machines — $counted online", word).joinToString(", "), onClick),
-        contentAlignment = Alignment.Center,
+    val spoken = listOfNotNull("Machines — $counted online", word).joinToString(", ")
+    Row(
+        modifier.touchable(target).asHeading().action(spoken, onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Pill(
-            horizontal = if (compact) 11.dp else 13.dp,
-            vertical = if (compact) 5.dp else 7.dp,
-        ) {
-            Mark(tone, connectionShape(connection), 7.dp)
-            DisableSelection { KText(counted, tokens.type.pill, if (word == null) tokens.color.dim else tone) }
+        DisableSelection {
+            KText("Kampr", style, tokens.color.text)
+            Mark(tone, connectionShape(connection), 8.dp)
+            word?.let { KText(it, tokens.type.captionSmall, tone, Modifier.weight(1f, fill = false)) }
         }
     }
 }
@@ -343,7 +362,7 @@ fun NodeHeader(group: NodeGroup, ctx: HerdRowsCtx, padding: PaddingValues) {
             if (node.kind == "local") tokens.color.accent else tokens.color.text,
             Modifier.weight(1f, fill = false),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Joined {
             AreaTabs(group, ctx)
             QuickSessionAction(node, ctx.look.control, width = ctx.look.controlWidth)
             NodeOverflow(group, ctx)
@@ -351,92 +370,70 @@ fun NodeHeader(group: NodeGroup, ctx: HerdRowsCtx, padding: PaddingValues) {
     }
 }
 
-@Composable
-fun PaneCard(pane: PaneInfo, now: Double, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val tokens = Kampr.tokens
-    val status = statusOf(pane)
-    val quiet = status == AgentStatus.Idle || status == AgentStatus.Unknown
-    val shape = RoundedCornerShape(tokens.radii.lg)
-    val manage = LocalManage.current
-    Surface(
-        modifier
-            .progressEdge(pane.programProgress, tokens.color.working, tokens.radii.lg)
-            .paneMenu(pane.id)
-            .action(
-                "Open ${paneSpoken(pane, now)}",
-                onClick,
-                shape,
-                onLongClick = if (manage.enabled) ({ manage.openMenu(pane.id) }) else null,
-            ),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ProgramMarked(pane, badge = true) { Badge(36.dp, 16.dp, statusIcon(status), statusColor(status), statusWord(status)) }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                KText(
-                    paneTitle(pane),
-                    if (quiet) tokens.type.cardTitleQuiet else tokens.type.cardTitle,
-                    if (quiet) tokens.color.dim else tokens.color.text,
-                    overflow = ELIDE_MIDDLE,
-                )
-                PaneSubline(pane)
-            }
-            WatchersTag(othersWatching(pane))
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!quiet) StatusMark(status, 8.dp)
-                KText(relativeTime(pane.updatedAt, now), tokens.type.micro, tokens.color.mute)
-            }
-            // The gesture is the shortcut and this is the way in. Without it the herd list was the
-            // one surface with a pane menu on it and nothing a finger could press to reach it.
-            PaneMenuAction(pane.id, LANDSCAPE_TOUCH)
-        }
-    }
-}
+// The last folder of a path, which is all a row has room for: the whole of it is a hover away.
+internal fun folderOf(pane: PaneInfo): String? = pane.cwd?.let(::homeRelative)?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { "/" }
 
+internal fun rowHint(pane: PaneInfo): String = listOfNotNull(
+    paneTitle(pane),
+    programFailure(pane),
+    pane.cwd?.let(::homeRelative),
+    pane.container?.let { "container $it" },
+    nativeSpoken(pane),
+    pane.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
+    watchersPhrase(othersWatching(pane))?.replaceFirstChar(Char::uppercase),
+).joinToString("\n")
+
+// One line a session, on every layout. `place` is what the list around it does not already say: the
+// machine where it is listed by section, the folder where it is under its machine.
 @Composable
-fun PaneRow(pane: PaneInfo, now: Double, active: Boolean, onClick: () -> Unit) {
+fun PaneRow(
+    pane: PaneInfo,
+    now: Double,
+    active: Boolean,
+    place: String? = folderOf(pane),
+    heat: Heat = Heat.Recent,
+    height: Dp = 30.dp,
+    onClick: () -> Unit,
+) {
     val tokens = Kampr.tokens
     val status = statusOf(pane)
-    val quiet = status == AgentStatus.Idle || status == AgentStatus.Unknown
+    val dim = quiet(status) && !active
     val shape = RoundedCornerShape(tokens.radii.sm)
     val manage = LocalManage.current
-    Row(
+    val tall = height > LANDSCAPE_TOUCH
+    val title = (if (dim) tokens.type.cardTitleQuiet else tokens.type.cardTitle)
+    val aside = if (tall) tokens.type.captionSmall else tokens.type.micro
+    Box(
         Modifier
             .fillMaxWidth()
             .let { if (active) it.background(tokens.color.raise, shape) else it }
-            .touchable(LANDSCAPE_TOUCH)
+            .height(height)
             .progressEdge(pane.programProgress, tokens.color.working, tokens.radii.sm)
             .paneMenu(pane.id)
             .action(
-                "Open ${paneSpoken(pane, now)}",
+                "Open ${paneSpoken(pane, now, heat)}",
                 onClick,
                 shape,
                 role = Role.Tab,
                 selected = active,
                 onLongClick = if (manage.enabled) ({ manage.openMenu(pane.id) }) else null,
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        ProgramMarked(pane) { StatusMark(status, 7.dp) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            KText(
-                paneTitle(pane),
-                if (quiet) tokens.type.cardTitleQuiet else tokens.type.cardTitle,
-                if (quiet) tokens.color.dim else tokens.color.text,
-                overflow = ELIDE_MIDDLE,
-            )
-            PaneSubline(pane)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            ProgramMarked(pane) { StatusMark(status, 8.dp, heat = heat) }
+            KText(paneTitle(pane), title, if (dim) tokens.color.dim else tokens.color.text, Modifier.weight(1f), overflow = ELIDE_MIDDLE)
+            if (pane.container != null) IconGlyph(KamprIcons.docker, 10.dp, tokens.color.mute)
+            nativeFacts(pane).firstOrNull()?.let { KText(it, aside, if (pane.exited != null) tokens.color.dim else tokens.color.accent) }
+            WatchersTag(othersWatching(pane))
+            place?.let { KText(it, aside, tokens.color.mute, Modifier.widthIn(max = if (tall) 130.dp else 96.dp)) }
+            KText(relativeTime(pane.updatedAt, now), aside, tokens.color.mute)
         }
-        WatchersTag(othersWatching(pane))
-        KText(relativeTime(pane.updatedAt, now), tokens.type.micro, tokens.color.mute)
-        // A pointer's target: the sidebar is 296 dp wide and every dp this takes comes off the
-        // pane's own name.
-        PaneMenuAction(pane.id, POINTER_TOUCH)
+        Hint(rowHint(pane), byTouch = !manage.enabled)
     }
 }
 
@@ -480,167 +477,6 @@ fun StatusBadge(text: String, tone: Color, background: Color, label: String? = n
     ) {
         if (icon != null) IconGlyph(icon, 11.dp, tone)
         KText(text, tokens.type.badge, tone)
-    }
-}
-
-// The triage list. "NEEDS YOU" first, above the herd and before anything else on the screen —
-// a blocked agent is the only thing on this surface with a deadline attached to it.
-@Composable
-fun TriageList(
-    items: List<TriageItem>,
-    compact: Boolean,
-    onOpen: (String) -> Unit,
-    onApprove: ((String, String?) -> Unit)?,
-    onDismiss: (TriageItem) -> Unit,
-    modifier: Modifier = Modifier,
-    asks: Asks = NO_ASKS,
-) {
-    val approvals = asks.waiting
-    if (items.isEmpty() && approvals.isEmpty()) return
-    val total = items.size + approvals.size
-    val tokens = Kampr.tokens
-    // It arrives without the reader asking — an agent blocks while they are somewhere else on the
-    // screen — and it is the one thing on this surface with a deadline attached to it.
-    Column(
-        modifier
-            .fillMaxWidth()
-            .announce(
-                when {
-                    total > 1 -> "Needs you: $total agents are waiting"
-                    approvals.isNotEmpty() -> "Needs you: ${approvals.first().asker} asks to ${approvals.first().summary}"
-                    else -> "Needs you: ${paneTitle(items.first().pane)} is blocked"
-                },
-                urgent = true,
-            ),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp),
-    ) {
-        if (total > 1) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Mark(tokens.color.blocked, MarkShape.Square, 8.dp)
-                LabelText(
-                    "Needs you · $total",
-                    tokens.type.caption.copy(
-                        fontWeight = tokens.label.weight,
-                        letterSpacing = tokens.label.tracking,
-                    ),
-                    tokens.color.blocked,
-                )
-            }
-        }
-        for (approval in approvals.take(TRIAGE_SHOWN)) {
-            ApprovalNotice(approval, asks.nodes, compact) { asks.decide(approval.id, it) }
-        }
-        if (approvals.size > TRIAGE_SHOWN) {
-            KText("and ${approvals.size - TRIAGE_SHOWN} more on the Agents screen", tokens.type.micro, tokens.color.mute)
-        }
-        // Bounded, because a herd that has gone badly wrong must not push the herd itself off the
-        // screen. The rest are still in the list below, with their own blocked dots.
-        for (item in items.take(TRIAGE_SHOWN)) {
-            BlockedNotice(
-                pane = item.pane,
-                question = item.question,
-                compact = compact,
-                label = if (total > 1) {
-                    null
-                } else if (compact) {
-                    "Needs you · 1"
-                } else {
-                    "Needs you"
-                },
-                onOpen = { onOpen(item.pane.id) },
-                onDismiss = { onDismiss(item) },
-                onApprove = onApprove?.takeIf { item.approvable }?.let { approve -> { approve(item.pane.id, item.questionId) } },
-            )
-        }
-        if (items.size > TRIAGE_SHOWN) {
-            KText(
-                "and ${items.size - TRIAGE_SHOWN} more below",
-                tokens.type.micro,
-                tokens.color.mute,
-            )
-        }
-    }
-}
-
-private const val TRIAGE_SHOWN = 3
-
-// What agent devices are waiting on, and the answer. Empty for a device that may not give one.
-class Asks(val waiting: List<Approval>, val nodes: List<NodeInfo>, val decide: (String, Decision) -> Unit)
-
-val NO_ASKS = Asks(emptyList(), emptyList()) { _, _ -> }
-
-@Composable
-fun BlockedNotice(
-    pane: PaneInfo,
-    question: String?,
-    compact: Boolean,
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-    onApprove: (() -> Unit)?,
-    label: String? = if (compact) "Needs you · 1" else "Needs you",
-) {
-    val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(if (compact) tokens.radii.md else tokens.radii.lg)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(tokens.color.blockedBg, shape)
-            .border(1.dp, tokens.color.blocked, shape)
-            .padding(horizontal = if (compact) 13.dp else 16.dp, vertical = if (compact) 11.dp else 14.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp),
-    ) {
-        if (label != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!compact) Mark(tokens.color.blocked, MarkShape.Square, 8.dp)
-                LabelText(
-                    label,
-                    tokens.type.caption.copy(fontWeight = tokens.label.weight, letterSpacing = tokens.label.tracking),
-                    tokens.color.blocked,
-                )
-            }
-        }
-        val dismiss = "Dismiss, until ${paneTitle(pane)} asks something else"
-        if (compact) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                KText(paneTitle(pane), tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f), overflow = ELIDE_MIDDLE)
-                GlyphAction(KamprIcons.cross, dismiss, tokens.color.mute, POINTER_TOUCH, chip = 22.dp, onClick = onDismiss)
-            }
-            KText(question ?: "Waiting for an answer", tokens.type.captionSmall, tokens.color.dim)
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp),
-            ) {
-                Badge(40.dp, 19.dp, KamprIcons.blockedAgent, tokens.color.blocked)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    KText(paneTitle(pane), tokens.type.paneTitle, tokens.color.text, overflow = ELIDE_MIDDLE)
-                    KText(question ?: "Waiting for an answer", tokens.type.caption, tokens.color.dim)
-                }
-                GlyphAction(KamprIcons.cross, dismiss, tokens.color.mute, LANDSCAPE_TOUCH, onClick = onDismiss)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                PrimaryAction(
-                    "Open",
-                    onOpen,
-                    Modifier.weight(1f),
-                    tokens.type.buttonSmall,
-                    10.dp,
-                    label = "Open ${paneTitle(pane)}",
-                )
-                if (onApprove != null) {
-                    QuietAction(
-                        "Approve",
-                        onApprove,
-                        Modifier.weight(1f),
-                        label = "Approve, and answer ${paneTitle(pane)} with option 1",
-                    )
-                }
-            }
-        }
     }
 }
 

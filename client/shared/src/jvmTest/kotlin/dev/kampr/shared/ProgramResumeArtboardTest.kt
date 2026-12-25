@@ -107,7 +107,7 @@ class ProgramResumeArtboardTest {
 
     @Test
     fun herd() = board("program-resume-herd", 411, 900) {
-        HerdPortrait(HERD, ConnectionStatus.Live("full"), { 1_796_000_000_000.0 }, { 12.0 }, emptyList(), {}, null)
+        HerdPortrait(HERD, ConnectionStatus.Live("full"), { 1_796_000_000_000.0 }, { 12.0 }, {})
     }
 
     @Test

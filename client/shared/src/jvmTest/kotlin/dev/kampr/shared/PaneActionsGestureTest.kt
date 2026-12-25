@@ -10,7 +10,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
@@ -22,7 +21,6 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.ManageIo
 import dev.kampr.shared.ui.MenuAnchor
-import dev.kampr.shared.ui.PaneCard
 import dev.kampr.shared.ui.PaneRow
 import dev.kampr.shared.wire.PaneInfo
 import kotlin.test.Test
@@ -45,8 +43,6 @@ private val LISTED = PaneInfo(
 
 private const val NOW = 1_700_000_000.0
 
-private const val ELLIPSIS = "Show the pane menu"
-
 // Two menus, and which one a listed pane reaches is the whole point: a row is a pane you cannot
 // see, so it gets the list menu and never the in-session sheet.
 private class ManageSpy(override val enabled: Boolean = true) : ManageIo {
@@ -65,17 +61,13 @@ private class ManageSpy(override val enabled: Boolean = true) : ManageIo {
     val anchors = mutableListOf<MenuAnchor?>()
 }
 
-private enum class Listing { Card, Row }
-
-private data class Place(val listing: Listing, val selecting: Boolean, val said: String)
+private data class Place(val selecting: Boolean, val said: String)
 
 // The sidebar sits under a SelectionContainer on the desk, and a container that eats the press is
 // exactly the shape of defect that hid this one.
 private val PLACES = listOf(
-    Place(Listing.Card, false, "a herd-list card"),
-    Place(Listing.Card, true, "a herd-list card inside a SelectionContainer"),
-    Place(Listing.Row, false, "a sidebar row"),
-    Place(Listing.Row, true, "a sidebar row inside a SelectionContainer"),
+    Place(false, "a sidebar row"),
+    Place(true, "a sidebar row inside a SelectionContainer"),
 )
 
 @Composable
@@ -83,10 +75,7 @@ private fun Listed(manage: ManageIo, place: Place, onClick: () -> Unit) {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
         val body: @Composable () -> Unit = {
             Box(Modifier.size(320.dp, 120.dp)) {
-                when (place.listing) {
-                    Listing.Card -> PaneCard(LISTED, NOW, onClick)
-                    Listing.Row -> PaneRow(LISTED, NOW, active = false, onClick = onClick)
-                }
+                PaneRow(LISTED, NOW, active = false, onClick = onClick)
             }
         }
         if (place.selecting) SelectionContainer { body() } else body()
@@ -164,26 +153,6 @@ class PaneActionsGestureTest {
         }
     }
 
-    // The gesture is a shortcut, never the only way in — which was a promise the herd list and the
-    // sidebar did not keep, on the two surfaces where a finger has nothing else to press.
-    @Test
-    fun everySurfaceThatCarriesTheGestureAlsoCarriesTheEllipsis() {
-        for (place in PLACES) {
-            val manage = ManageSpy()
-            runComposeUiTest {
-                setContent { Listed(manage, place) {} }
-                waitForIdle()
-                onNodeWithContentDescription(ELLIPSIS).performClick()
-                waitForIdle()
-                assertEquals(
-                    listOf(LISTED.id),
-                    manage.opened,
-                    "the ellipsis on ${place.said} opened ${manage.opened}",
-                )
-            }
-        }
-    }
-
     // The list menu is the sidebar's, and the in-session sheet is the pane screen's and the mosaic
     // cell's. A row that opened the sheet would be offering "fill the tab" about a tab nobody is
     // looking at, which is the thing the rework is for.
@@ -195,17 +164,6 @@ class PaneActionsGestureTest {
                 right.sheeted.isEmpty(),
                 "a right-click on ${place.said} opened the in-session sheet: ${right.sheeted}",
             )
-            val manage = ManageSpy()
-            runComposeUiTest {
-                setContent { Listed(manage, place) {} }
-                waitForIdle()
-                onNodeWithContentDescription(ELLIPSIS).performClick()
-                waitForIdle()
-                assertTrue(
-                    manage.sheeted.isEmpty(),
-                    "the ellipsis on ${place.said} opened the in-session sheet: ${manage.sheeted}",
-                )
-            }
         }
     }
 
@@ -233,18 +191,13 @@ class PaneActionsGestureTest {
     // `caps.manage` false means absent rather than present-and-failing, and a right-click that
     // silently swallows itself on a read-only device is the second of those.
     @Test
-    fun aReadOnlyDeviceGetsNeitherTheGestureNorTheEllipsis() {
+    fun aReadOnlyDeviceGetsNoGesture() {
         for (place in PLACES) {
             val manage = ManageSpy(enabled = false)
             var clicked = 0
             runComposeUiTest {
                 setContent { Listed(manage, place) { clicked++ } }
                 waitForIdle()
-                assertEquals(
-                    0,
-                    onAllNodesWithContentDescription(ELLIPSIS).fetchSemanticsNodes().size,
-                    "a read-only ${place.said} still painted the ellipsis",
-                )
                 onNodeWithContentDescription("Open ", substring = true)
                     .performMouseInput { rightClick() }
                 onNodeWithContentDescription("Open ", substring = true)

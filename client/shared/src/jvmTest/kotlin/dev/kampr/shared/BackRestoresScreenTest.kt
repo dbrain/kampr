@@ -103,6 +103,7 @@ class BackRestoresScreenTest {
         val prefs = MemoryPrefs()
         prefs.set("endpoint", "http://127.0.0.1:8790")
         prefs.set("token", "tok")
+        prefs.set("sessions.view", "machines")
         val app = AppState(scope, store, prefs, null)
         try {
             runComposeUiTest {

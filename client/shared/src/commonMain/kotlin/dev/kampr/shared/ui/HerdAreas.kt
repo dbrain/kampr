@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -20,12 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -43,9 +38,6 @@ import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.areas
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.NodeInfo
-
-// The height of the + and … chips on the same line.
-private val TAB_INK = 22.dp
 
 fun shortCount(n: Int): String = if (n > 99) "9+" else n.toString()
 
@@ -67,59 +59,36 @@ private fun areaSpoken(area: Area, count: Int?): String = when (area) {
     Area.Background -> "Background sessions, ${count ?: 0}"
 }
 
-// Which of a host's lists is under it. Nothing is drawn for a host that only has terminals: a
-// switch with one position is a label.
+// Which of a host's lists is under it, as the first cells of the machine's one control. Nothing is
+// drawn for a host that only has terminals: a switch with one position is a label.
 @Composable
 fun AreaTabs(group: NodeGroup, ctx: HerdRowsCtx) {
     val areas = group.areas()
     if (areas.size < 2) return
     val tokens = Kampr.tokens
     val shown = ctx.folds.area(group)
-    val least = if (ctx.look.rows) 0.dp else ctx.look.controlWidth
-    val shape = RoundedCornerShape(TAB_INK / 2)
-    val ground = tokens.color.surface
-    val line = tokens.card
-    Row(
-        Modifier
-            .padding(end = 4.dp)
-            .height(ctx.look.control)
-            .group()
-            .drawBehind {
-                val ink = TAB_INK.toPx() + 4.dp.toPx()
-                val top = (size.height - ink) / 2
-                val radius = CornerRadius(ink / 2)
-                drawRoundRect(ground, Offset(0f, top), Size(size.width, ink), radius)
-                if (line.visible) drawRoundRect(line.color, Offset(0f, top), Size(size.width, ink), radius, style = Stroke(line.width.toPx()))
-            }
-            .padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (area in areas) {
-            val active = area == shown
-            val count = group.count(area)
-            val spoken = areaSpoken(area, count)
-            Box(
-                Modifier
-                    .height(ctx.look.control)
-                    .widthIn(min = least)
-                    .action(spoken, { ctx.onArea(group.node.id, area) }, shape, role = Role.Tab, selected = active),
-                contentAlignment = Alignment.Center,
+    for (area in areas) {
+        val active = area == shown
+        val count = group.count(area)
+        val spoken = areaSpoken(area, count)
+        val tint = if (active) tokens.color.text else tokens.color.mute
+        Box(
+            Modifier
+                .height(ctx.look.control)
+                .widthIn(min = ctx.look.controlWidth)
+                .background(if (active) tokens.color.raise else tokens.color.surface)
+                .action(spoken, { ctx.onArea(group.node.id, area) }, RectangleShape, role = Role.Tab, selected = active),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Row(
-                    Modifier
-                        .height(TAB_INK)
-                        .widthIn(min = least)
-                        .let { if (active) it.background(tokens.color.raise, shape) else it }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                ) {
-                    val tint = if (active) tokens.color.text else tokens.color.mute
-                    IconGlyph(areaIcon(area), 12.dp, tint)
-                    if (count != null && count > 0) DisableSelection { TwoCells(shortCount(count), tint) }
-                }
-                Hint(spoken)
+                IconGlyph(areaIcon(area), 13.dp, tint)
+                if (count != null && count > 0) DisableSelection { TwoCells(shortCount(count), tint) }
             }
+            Hint(spoken)
         }
     }
 }
@@ -147,7 +116,7 @@ fun NodeOverflow(group: NodeGroup, ctx: HerdRowsCtx) {
     var page by remember(node.id) { mutableStateOf(NodePage.Menu) }
     val manage = LocalManage.current
     Box {
-        GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth) { open = true }
+        GlyphAction(KamprIcons.ellipsis, "More for ${node.name}", tokens.color.dim, ctx.look.control, chip = 22.dp, width = ctx.look.controlWidth, ground = tokens.color.surface) { open = true }
         if (open) {
             val latency = nodeLatency(node, keystrokes, node.rttMs ?: ctx.localRtt())
             val close = {

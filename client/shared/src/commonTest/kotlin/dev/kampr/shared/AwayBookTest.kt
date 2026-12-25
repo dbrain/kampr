@@ -14,7 +14,6 @@ import dev.kampr.shared.wire.Wire
 import dev.kampr.shared.wire.fields
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val NOON = 1_766_491_200L
@@ -43,31 +42,42 @@ class AwayBookTest {
     private fun answer(ask: ClientMsg.Manage, vararg agents: AwayAgent) = ServerMsg.Managed("away.digest", true, null, rid = ask.rid, agents = agents.toList())
 
     @Test
-    fun comingBackAfterALongAbsenceOffersWhatMovedSinceTheyLeft() {
+    fun theWindowOpensWhereTheyLeftOff() {
         val left = NOON - 2 * HOUR
-        val before = book()
-        before.look(ms(left))
-        before.look(ms(left + 60))
-        assertNull(before.back, "a minute is not an absence")
+        book().look(ms(left))
         val book = book()
         book.look(ms(NOON))
-        assertEquals(left + 60, book.back)
-        assertEquals(1, book.news(), "only what moved after they left")
         book.look(ms(NOON + 5))
         book.open(ms(NOON + 5))
-        assertNull(book.back, "taken")
-        assertEquals(left + 60, book.since)
+        assertEquals(left, book.since)
     }
 
     @Test
-    fun theOfferCanBeTurnedOffForGood() {
-        book().look(ms(NOON - 2 * HOUR))
-        book().offer(false)
+    fun theLastAnswerIsThereBeforeTheNextAndEachMachineReplacesItsOwn() {
+        val first = book()
+        first.open(ms(NOON - HOUR), hours = 8)
+        first.acked(answer(sent.last(), AwayAgent("A/old", state = "finished", ended = NOON - 8 * HOUR - 60), AwayAgent("A/kept", state = "finished", ended = NOON - 2 * HOUR)))
         val book = book()
-        book.look(ms(NOON))
-        assertNull(book.back)
-        book.open(ms(NOON))
-        assertEquals(NOON - 2 * HOUR, book.since, "the window is still theirs to open")
+        book.open(ms(NOON), hours = 1)
+        assertEquals(emptyList(), book.agents, "another window's answer")
+        book.open(ms(NOON), hours = 8)
+        assertEquals(listOf("A/kept"), book.agents.map { it.pane }, "what the window has moved past is gone")
+        assertEquals(NOON - HOUR, book.toldAt)
+        assertEquals(setOf("A"), book.waiting)
+        book.acked(answer(sent.last(), AwayAgent("A/new", state = "finished", ended = NOON)))
+        assertEquals(listOf("A/new"), book.agents.map { it.pane })
+        assertEquals(NOON, book.toldAt)
+    }
+
+    @Test
+    fun aMachineThatRefusesLeavesItsLastAnswerStanding() {
+        val book = book()
+        book.open(ms(NOON), hours = 8)
+        book.acked(answer(sent.last(), AwayAgent("A/kept", state = "finished", ended = NOON)))
+        book.open(ms(NOON + 60), hours = 8)
+        book.acked(ServerMsg.Managed("away.digest", false, null, rid = sent.last().rid, message = "busy"))
+        assertEquals(listOf("A/kept"), book.agents.map { it.pane })
+        assertEquals("busy", book.failed["A"])
     }
 
     @Test

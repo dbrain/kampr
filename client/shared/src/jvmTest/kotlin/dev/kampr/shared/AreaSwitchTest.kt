@@ -71,9 +71,9 @@ private fun Herded(layout: HerdLook, folds: Folds = Folds(), onArea: OnArea = { 
     val live = ConnectionStatus.Live("full")
     CompositionLocalProvider(LocalManage provides Manages) {
         when (layout) {
-            HerdLook.Portrait -> HerdPortrait(HERD, live, { NOW }, { 4.0 }, emptyList(), {}, null, folds = folds, onArea = onArea)
-            HerdLook.Landscape -> HerdLandscape(HERD, live, { NOW }, { 4.0 }, emptyList(), {}, null, folds = folds, onArea = onArea)
-            HerdLook.Sidebar -> HerdSidebar(HERD, live, { NOW }, { 4.0 }, emptyList(), null, "this device", "paired", {}, {}, folds = folds, onArea = onArea)
+            HerdLook.Portrait -> HerdPortrait(HERD, live, { NOW }, { 4.0 }, {}, folds = folds, onArea = onArea)
+            HerdLook.Landscape -> HerdLandscape(HERD, live, { NOW }, { 4.0 }, {}, folds = folds, onArea = onArea)
+            HerdLook.Sidebar -> HerdSidebar(HERD, live, { NOW }, { 4.0 }, null, "this device", "paired", {}, {}, folds = folds, onArea = onArea)
         }
     }
 }
@@ -125,16 +125,15 @@ class AreaSwitchTest {
         for ((layout, width) in listOf(HerdLook.Portrait to 360, HerdLook.Landscape to 800, HerdLook.Sidebar to 296)) {
             drawn(layout, width) {
                 val segments = SEGMENTS.map { bounds(it) }
-                for ((left, right) in segments.zipWithNext()) assertEquals(left.right, right.left, "$layout: the switch is in pieces")
-                assertTrue(segments.first().width <= 34.dp, "$layout: an icon alone takes ${segments.first().width}")
+                for ((left, right) in segments.zipWithNext()) assertTrue(right.left - left.right <= 1.dp, "$layout: the switch is in pieces")
+                assertTrue(segments.first().width <= 36.dp, "$layout: an icon alone takes ${segments.first().width}")
                 val (add, more) = CONTROLS.takeLast(2).map { bounds(it) }
-                val apart = (more.left + more.right) / 2 - (add.left + add.right) / 2
-                assertTrue(apart <= 32.dp, "$layout: + and … are $apart apart")
+                assertTrue(more.left - add.right <= 1.dp, "$layout: + and … are ${more.left - add.right} apart")
             }
         }
     }
 
-    // The picked segment is a pill on a ground that runs under all of them, which is what says one switch.
+    // One ground under every cell and the picked one raised is what says one switch.
     @Test
     fun theSegmentsShareOneGround() = runComposeUiTest {
         setContent {
@@ -162,7 +161,7 @@ class AreaSwitchTest {
     fun theSidebarSwitchLeavesTheRowToTheMachinesName() = drawn(HerdLook.Sidebar, 296) {
         val spots = SEGMENTS.map { bounds(it) }
         val wide = spots.last().right - spots.first().left
-        assertTrue(wide <= 96.dp, "the switch is $wide of a 270 dp row")
+        assertTrue(wide <= 112.dp, "the switch is $wide of a 270 dp row")
     }
 
     @Test

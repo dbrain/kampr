@@ -97,6 +97,7 @@ class ForwardUiTest {
         val prefs = MemoryPrefs()
         prefs.set("endpoint", node.base)
         prefs.set("token", "tok")
+        prefs.set("sessions.view", "machines")
         val app = AppState(scope, store, prefs, null, NoPush())
         val browser = Browser()
         val size = if (breakpoint == Breakpoint.Desktop) 1400.dp to 900.dp else 411.dp to 914.dp

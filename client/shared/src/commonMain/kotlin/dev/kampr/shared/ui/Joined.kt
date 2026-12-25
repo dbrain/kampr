@@ -37,6 +37,9 @@ fun Joined(modifier: Modifier = Modifier, radius: Dp = Kampr.tokens.radii.md, co
 }
 
 @Composable
+internal fun joined(): Boolean = LocalJoined.current
+
+@Composable
 fun buttonShape(radius: Dp): Shape = if (LocalJoined.current) RectangleShape else RoundedCornerShape(radius)
 
 @Composable

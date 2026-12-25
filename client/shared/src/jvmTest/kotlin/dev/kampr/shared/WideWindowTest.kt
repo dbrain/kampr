@@ -103,7 +103,7 @@ private fun List<DpRect>.lefts(): List<Dp> = map { it.left }.distinct().sorted()
 @Composable
 private fun Herd(herd: Herd) {
     Box(Modifier.fillMaxSize()) {
-        HerdLandscape(herd, ConnectionStatus.Live("full"), { 0.0 }, { 4.0 }, emptyList(), {}, null)
+        HerdLandscape(herd, ConnectionStatus.Live("full"), { 0.0 }, { 4.0 }, {})
     }
 }
 
@@ -135,7 +135,7 @@ private fun Setup() {
 @OptIn(ExperimentalTestApi::class)
 class WideWindowTest {
     @Test
-    fun aPaneCardStopsGrowingAtTheWidthItsOwnContentNeeds() {
+    fun aPaneRowStopsGrowingAtTheWidthItsOwnContentNeeds() {
         for (width in listOf(1280.dp, 1920.dp, 3440.dp)) {
             window(width, 560.dp) {
                 setContent { Themed { Herd(HERD) } }

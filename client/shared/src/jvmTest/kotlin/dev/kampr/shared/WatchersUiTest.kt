@@ -108,9 +108,7 @@ class WatchersUiTest {
                     ConnectionStatus.Live("full"),
                     { 0.0 },
                     { 12.0 },
-                    emptyList(),
                     {},
-                    null,
                 )
             }
         }

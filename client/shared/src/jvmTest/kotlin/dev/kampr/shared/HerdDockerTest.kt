@@ -131,7 +131,7 @@ class HerdDockerTest {
     ) {
         CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
             Box(Modifier.size(420.dp, 3000.dp)) {
-                HerdPortrait(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), {}, null, folds = folds, onFold = onFold, onArea = onArea)
+                HerdPortrait(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, {}, folds = folds, onFold = onFold, onArea = onArea)
             }
         }
     }
@@ -173,7 +173,7 @@ class HerdDockerTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides Opened()) {
                 Box(Modifier.size(420.dp, 3000.dp)) {
-                    HerdPortrait(failing, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), {}, null, folds = OPEN, onFold = { _, _, _ -> })
+                    HerdPortrait(failing, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, {}, folds = OPEN, onFold = { _, _, _ -> })
                 }
             }
         }
@@ -283,7 +283,7 @@ class HerdDockerTest {
                 ) as ServerMsg.Herd
                 ).let { Herd(it.nodes, it.panes, known = true) }
             CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides Opened()) {
-                Box(Modifier.size(420.dp, 1200.dp)) { HerdPortrait(herd, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), {}, null) }
+                Box(Modifier.size(420.dp, 1200.dp)) { HerdPortrait(herd, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, {}) }
             }
         }
         val widths = listOf(1, 8, 42, 99, 250).map { n ->
@@ -309,7 +309,7 @@ class HerdDockerTest {
             .let { Herd(it.nodes, it.panes, known = true) }
         setContent {
             CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides Opened()) {
-                Box(Modifier.size(420.dp, 1200.dp)) { HerdPortrait(plain, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), {}, null) }
+                Box(Modifier.size(420.dp, 1200.dp)) { HerdPortrait(plain, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, {}) }
             }
         }
         assertEquals(0, count("Terminals"))
@@ -340,9 +340,9 @@ class HerdDockerTest {
             CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides Opened()) {
                 Box(Modifier.size(1200.dp, 3000.dp)) {
                     if (wide) {
-                        HerdLandscape(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), {}, null, folds = OPEN)
+                        HerdLandscape(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, {}, folds = OPEN)
                     } else {
-                        HerdSidebar(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, emptyList(), null, "d", "full", {}, {}, folds = OPEN)
+                        HerdSidebar(HERD, ConnectionStatus.Live("full"), { NOW }, { 12.0 }, null, "d", "full", {}, {}, folds = OPEN)
                     }
                 }
             }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import dev.kampr.shared.model.Area
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Folds
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.ListView
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.isAgents
@@ -44,70 +46,81 @@ fun HerdPortrait(
     connection: ConnectionStatus,
     now: () -> Double,
     localRtt: () -> Double?,
-    triage: List<TriageItem>,
     onOpenPane: (String) -> Unit,
-    onApprove: ((String, String?) -> Unit)?,
-    onDismiss: (TriageItem) -> Unit = NO_DISMISS,
     onResync: () -> Unit = {},
     scroll: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier,
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
-    asks: Asks = NO_ASKS,
+    listing: HerdListing = HerdListing(),
+    news: News? = null,
+    onNews: () -> Unit = {},
 ) {
     val tokens = Kampr.tokens
-    val groups = LocalHerdFilters.current.listed(herd).tree()
-    var listing by remember { mutableStateOf(false) }
+    val listed = LocalHerdFilters.current.listed(herd)
+    var machines by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(tokens.color.bg)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 11.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KText("Kampr", tokens.type.screenTitle, tokens.color.text, Modifier.asHeading())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    NodeCountPill(herd.nodes.count { it.isServing }, connection, compact = true) { listing = true }
-                    MosaicAction(LANDSCAPE_TOUCH)
-                    NewAction(target = LANDSCAPE_TOUCH)
+                HerdTitle(herd.nodes.count { it.isServing }, connection, tokens.type.screenTitle, TOUCH, Modifier.weight(1f, fill = false)) { machines = true }
+                Joined {
+                    PaletteAction(TOUCH)
+                    MosaicAction(TOUCH)
+                    NewAction(target = TOUCH)
                 }
             }
-            PaletteBar(hint = false, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+            ViewSwitch(listing, herd.nodes.count { it.isServing }, 40.dp, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             FilterLine(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-            AwayNotice(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-            if (herd.stale && groups.isNotEmpty()) {
-                StaleHerdNote(connection, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 11.dp))
-            }
-            if (triage.isNotEmpty() || asks.waiting.isNotEmpty()) {
-                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                    TriageList(triage, compact = false, onOpen = onOpenPane, onApprove = onApprove, onDismiss = onDismiss, asks = asks)
-                }
-            }
-            if (groups.isEmpty()) {
-                Box(
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = false) else NothingMatches()
-                }
-            } else {
-                Column(Modifier.weight(1f).verticalScroll(scroll)) {
-                    groups.forEachIndexed { index, group ->
-                        val ctx = HerdRowsCtx(HerdLook.Portrait, now, localRtt, folds, onFold, onOpenPane, onArea = onArea)
-                        NodeHeader(
-                            group,
-                            ctx,
-                            PaddingValues(start = 22.dp, end = 12.dp, top = if (index == 0) 0.dp else 8.dp, bottom = 2.dp),
-                        )
-                        GroupBody(group, ctx, Modifier.padding(horizontal = 16.dp))
-                    }
-                    Box(Modifier.height(16.dp))
-                }
-            }
+            val ctx = HerdRowsCtx(HerdLook.Portrait, now, localRtt, folds, onFold, onOpenPane, onArea = onArea, listing = listing.shown())
+            HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
+            NewsSlot(news, 50.dp, false, onNews, Modifier.fillMaxWidth().edgeTop())
         }
-        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Portrait, onResync) { listing = false }
+        if (machines) NodeListSheet(herd.orderedNodes(), Breakpoint.Portrait, onResync) { machines = false }
     }
+}
+
+// The list under whichever header: what a dropped socket or a filter has to say, then one of the two
+// views.
+@Composable
+private fun HerdList(
+    herd: Herd,
+    listed: Herd,
+    connection: ConnectionStatus,
+    ctx: HerdRowsCtx,
+    scroll: ScrollState,
+    modifier: Modifier,
+    inset: PaddingValues,
+) {
+    val groups = listed.tree()
+    if (groups.isEmpty()) {
+        Box(modifier.fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+            if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = ctx.look != HerdLook.Portrait) else NothingMatches()
+        }
+        return
+    }
+    Column(modifier.verticalScroll(scroll).padding(inset)) {
+        if (herd.stale) StaleHerdNote(connection, Modifier.padding(start = ctx.look.inset, top = 6.dp, bottom = 4.dp))
+        if (ctx.listing.view == ListView.Sessions) {
+            SessionSections(listed, ctx.listing, ctx)
+            if (listed.panes.none { it.fleet == null } && listed.ended.isEmpty()) {
+                if (herd.panes.isEmpty()) HerdEmpty(connection, compact = true, Modifier.padding(top = 24.dp)) else NothingMatches(Modifier.padding(ctx.look.inset))
+            }
+        } else {
+            for (group in groups) MachineGroup(group, ctx)
+        }
+        Box(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun MachineGroup(group: NodeGroup, ctx: HerdRowsCtx) {
+    NodeHeader(group, ctx, PaddingValues(start = ctx.look.inset, end = 2.dp, top = 8.dp, bottom = 3.dp))
+    GroupBody(group, ctx)
 }
 
 @Composable
@@ -116,91 +129,63 @@ fun HerdLandscape(
     connection: ConnectionStatus,
     now: () -> Double,
     localRtt: () -> Double?,
-    triage: List<TriageItem>,
     onOpenPane: (String) -> Unit,
-    onApprove: ((String, String?) -> Unit)?,
-    onDismiss: (TriageItem) -> Unit = NO_DISMISS,
     onResync: () -> Unit = {},
     scroll: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier,
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
-    asks: Asks = NO_ASKS,
+    listing: HerdListing = HerdListing(),
+    news: News? = null,
+    onNews: () -> Unit = {},
 ) {
     val tokens = Kampr.tokens
-    val groups = LocalHerdFilters.current.listed(herd).tree()
-    var listing by remember { mutableStateOf(false) }
+    val listed = LocalHerdFilters.current.listed(herd)
+    var machines by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(tokens.color.bg)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().padding(start = 18.dp, top = 6.dp, end = 18.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KText("Kampr", tokens.type.paneTitle, tokens.color.text, Modifier.asHeading())
-                NodeCountPill(herd.nodes.count { it.isServing }, connection, compact = true) { listing = true }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                HerdTitle(herd.nodes.count { it.isServing }, connection, tokens.type.paneTitle, LANDSCAPE_TOUCH) { machines = true }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    ViewSwitch(listing, herd.nodes.count { it.isServing }, LANDSCAPE_TOUCH, Modifier.widthIn(max = 320.dp))
+                }
+                Joined {
+                    PaletteAction(LANDSCAPE_TOUCH)
                     MosaicAction(LANDSCAPE_TOUCH)
                     NewAction(target = LANDSCAPE_TOUCH)
-                    PaletteAction(LANDSCAPE_TOUCH)
-                }
-                Box(Modifier.weight(1f))
-                val waiting = triage.size + asks.waiting.size
-                if (waiting > 0) {
-                    StatusBadge(
-                        if (waiting > 1) "Needs you · $waiting" else "Needs you",
-                        tokens.color.blocked,
-                        tokens.color.blockedBg,
-                        label = if (waiting > 1) "$waiting agents need you" else "One agent needs you",
-                    )
                 }
             }
             FilterLine(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
-            if (herd.stale && groups.isNotEmpty()) {
-                StaleHerdNote(connection, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
-            }
-            if (groups.isEmpty()) {
-                Box(
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = true) else NothingMatches()
-                }
+            val ctx = HerdRowsCtx(HerdLook.Landscape, now, localRtt, folds, onFold, onOpenPane, onArea = onArea, listing = listing.shown())
+            val groups = listed.tree()
+            if (listing.view == ListView.Sessions || groups.isEmpty()) {
+                HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 10.dp))
             } else {
+                if (herd.stale) StaleHerdNote(connection, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val plan = columnPlan(maxWidth - 20.dp, COLUMN_GAP, wanted = groups.size)
-                    val columns = groups.balancedColumns(plan.count, folds)
-                    val ctx = HerdRowsCtx(HerdLook.Landscape, now, localRtt, folds, onFold, onOpenPane, onArea = onArea)
                     Row(
                         Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP, Alignment.CenterHorizontally),
                     ) {
-                        for (column in columns) {
-                            Column(Modifier.width(plan.width)) {
-                                if (column === columns.first()) AwayNotice(Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                                if (column === columns.first() && (triage.isNotEmpty() || asks.waiting.isNotEmpty())) {
-                                    Box(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
-                                        TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss, asks = asks)
-                                    }
-                                }
-                                for (group in column) {
-                                    NodeHeader(group, ctx, PaddingValues(start = 8.dp, end = 0.dp, top = 6.dp, bottom = 2.dp))
-                                    GroupBody(group, ctx)
-                                }
-                            }
+                        for (column in groups.balancedColumns(plan.count, folds)) {
+                            Column(Modifier.width(plan.width)) { for (group in column) MachineGroup(group, ctx) }
                         }
                     }
                 }
             }
+            NewsSlot(news, LANDSCAPE_TOUCH, false, onNews, Modifier.fillMaxWidth().edgeTop())
         }
-        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Landscape, onResync) { listing = false }
+        if (machines) NodeListSheet(herd.orderedNodes(), Breakpoint.Landscape, onResync) { machines = false }
     }
 }
 
 private val COLUMN_GAP = 10.dp
-
-private val NO_DISMISS: (TriageItem) -> Unit = {}
 
 private fun List<NodeGroup>.balancedColumns(count: Int, folds: Folds): List<List<NodeGroup>> {
     val columns = List(count) { mutableListOf<NodeGroup>() }
@@ -228,13 +213,11 @@ fun HerdSidebar(
     connection: ConnectionStatus,
     now: () -> Double,
     localRtt: () -> Double?,
-    triage: List<TriageItem>,
     activePaneId: String?,
     deviceName: String,
     deviceDetail: String,
     onOpenPane: (String) -> Unit,
     onSettings: () -> Unit,
-    onDismiss: (TriageItem) -> Unit = NO_DISMISS,
     onResync: () -> Unit = {},
     collapsed: Boolean = false,
     onCollapsed: (Boolean) -> Unit = {},
@@ -243,11 +226,12 @@ fun HerdSidebar(
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
     onArea: OnArea = NO_AREA,
-    asks: Asks = NO_ASKS,
+    listing: HerdListing = HerdListing(),
+    news: News? = null,
+    onNews: () -> Unit = {},
+    newsOpen: Boolean = false,
 ) {
     val tokens = Kampr.tokens
-    val groups = LocalHerdFilters.current.listed(herd).tree()
-    var listing by remember { mutableStateOf(false) }
     if (collapsed) {
         HerdRail(
             herd = herd,
@@ -262,9 +246,15 @@ fun HerdSidebar(
             modifier = modifier,
             folds = folds,
             onFold = onFold,
+            listing = listing,
+            news = news,
+            onNews = onNews,
+            newsOpen = newsOpen,
         )
         return
     }
+    val listed = LocalHerdFilters.current.listed(herd)
+    var machines by remember { mutableStateOf(false) }
     Box(modifier.width(SIDEBAR_WIDTH).fillMaxHeight()) {
         Column(
             Modifier
@@ -273,97 +263,34 @@ fun HerdSidebar(
                 .readingOrder(-1f)
                 .edgeEnd(),
         ) {
-            // Two rows, because one will not hold them. The title, the machine pill and four
-            // 36 dp controls measure ~279 dp against the 260 this sidebar has inside its own
-            // padding, and `GlyphAction`'s `Modifier.size` coerces to the constraint it is
-            // handed — so the row did not overflow visibly, it silently gave the whole deficit
-            // to the last child and the + measured 0 x 0.
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, top = 14.dp, end = 12.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KText("Kampr", tokens.type.screenTitle, tokens.color.text, Modifier.asHeading())
-                GlyphAction(
-                    KamprIcons.chevronLeft,
-                    "Collapse the sidebar",
-                    tokens.color.dim,
-                    POINTER_TOUCH,
-                    chip = 24.dp,
-                ) { onCollapsed(true) }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NodeCountPill(herd.nodes.count { it.isServing }, connection, compact = true) { listing = true }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MosaicAction(POINTER_TOUCH)
-                    FleetAction(POINTER_TOUCH)
-                    NewAction(target = POINTER_TOUCH)
+                HerdTitle(herd.nodes.count { it.isServing }, connection, tokens.type.paneTitle, HEADER, Modifier.weight(1f, fill = false)) { machines = true }
+                Joined {
+                    PaletteAction(HEADER)
+                    MosaicAction(HEADER)
+                    FleetAction(HEADER)
+                    GlyphAction(KamprIcons.chevronLeft, "Collapse the sidebar", tokens.color.dim, HEADER) { onCollapsed(true) }
+                    NewAction(target = HEADER)
                 }
             }
-            PaletteBar(hint = true, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
-            FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
-            AwayNotice(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
-            if (herd.stale && groups.isNotEmpty()) {
-                StaleHerdNote(connection, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
-            }
-            if (triage.isNotEmpty() || asks.waiting.isNotEmpty()) {
-                Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
-                    TriageList(triage, compact = true, onOpen = onOpenPane, onApprove = null, onDismiss = onDismiss, asks = asks)
-                }
-            }
-            if (groups.isEmpty()) {
-                Box(
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (herd.nodes.isEmpty()) HerdEmpty(connection, compact = true) else NothingMatches()
-                }
-            } else {
-                Column(Modifier.weight(1f).verticalScroll(scroll)) {
-                    groups.forEachIndexed { index, group ->
-                        val ctx = HerdRowsCtx(HerdLook.Sidebar, now, localRtt, folds, onFold, onOpenPane, activePaneId, onArea)
-                        NodeHeader(
-                            group,
-                            ctx,
-                            PaddingValues(start = 18.dp, end = 8.dp, top = if (index == 0) 0.dp else 12.dp, bottom = 3.dp),
-                        )
-                        GroupBody(group, ctx, Modifier.padding(horizontal = 10.dp))
-                    }
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .edgeTop()
-                    .touchable()
-                    .action("Settings — $deviceName, $deviceDetail", onSettings)
-                    .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp + LocalSafeArea.current.bottom),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                Box(
-                    Modifier.size(26.dp).background(tokens.color.raise, RoundedCornerShape(tokens.radii.sm)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    IconGlyph(KamprIcons.lockSmall, 13.dp, tokens.color.dim)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    KText(deviceName, tokens.type.captionSmall.copy(fontWeight = tokens.label.weight), tokens.color.text)
-                    KText(deviceDetail, tokens.type.micro, tokens.color.mute)
-                }
-                IconGlyph(KamprIcons.gear, 14.dp, tokens.color.mute)
+            ViewSwitch(listing, herd.nodes.count { it.isServing }, HEADER, Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+            FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, localRtt, folds, onFold, onOpenPane, activePaneId, onArea, listing.shown())
+            HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
+            Row(Modifier.fillMaxWidth().edgeTop().padding(bottom = LocalSafeArea.current.bottom).height(SLOT), verticalAlignment = Alignment.CenterVertically) {
+                NewsSlot(news, SLOT, newsOpen, onNews, Modifier.weight(1f))
+                SettingsAction("Settings — $deviceName, $deviceDetail", SLOT, onSettings)
             }
         }
-        if (listing) NodeListSheet(herd.orderedNodes(), Breakpoint.Desktop, onResync) { listing = false }
+        if (machines) NodeListSheet(herd.orderedNodes(), Breakpoint.Desktop, onResync) { machines = false }
     }
 }
+
+private val HEADER = 30.dp
+private val SLOT = 46.dp
 
 val SIDEBAR_WIDTH: Dp = 296.dp

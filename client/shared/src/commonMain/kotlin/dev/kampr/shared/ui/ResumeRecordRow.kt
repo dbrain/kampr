@@ -60,14 +60,14 @@ fun ResumeRecordRow(node: NodeInfo, record: ResumeRecord, ctx: HerdRowsCtx, open
     val drawn = elidedMiddle(line, style, room)
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.padding(start = 12.dp).heightIn(min = if (ctx.look.rows) LANDSCAPE_TOUCH else ctx.look.control),
+            Modifier.padding(start = 12.dp).heightIn(min = maxOf(LANDSCAPE_TOUCH, ctx.look.control)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 Modifier
                     .weight(1f)
                     .action(resumeSpoken(record, now), onRead, state = if (open) "expanded" else "collapsed")
-                    .heightIn(min = if (ctx.look.rows) LANDSCAPE_TOUCH else ctx.look.control)
+                    .heightIn(min = maxOf(LANDSCAPE_TOUCH, ctx.look.control))
                     .padding(vertical = 5.dp)
                     .onSizeChanged { room = it.width },
                 verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),

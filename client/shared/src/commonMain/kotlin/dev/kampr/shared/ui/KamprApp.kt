@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.orderedNodes
@@ -159,7 +160,6 @@ fun KamprApp(
                 LocalKeystrokeMs provides state.store.keystrokeMs.collectAsState().value,
                 LocalCovered provides (state.sheet != null || state.files.isNotEmpty() || state.map.open),
                 LocalHerdFilters provides state.filtering,
-                LocalAwayOffer provides remember(state) { AwayOffer(state.away) { state.openAway(now()) } },
             ) {
                 PaletteHost(
                     items = {
@@ -273,7 +273,7 @@ private fun ScaffoldBody(
 ) {
     val tokens = Kampr.tokens
     val served = state.store.herd.collectAsState()
-    // One place, so the mark, the spoken status, the triage list and `paneOrder`'s rank all agree
+    // One place, so the mark, the spoken status and the sections all agree
     // about a pane whose `done` the operator has already read.
     val herd by remember(state) { derivedStateOf { served.value.withoutReadDone(state.seenDone) } }
     // A pane id is never reissued, so a pane the herd has dropped is only growth in the set.
@@ -292,8 +292,6 @@ private fun ScaffoldBody(
     // A stored token the node will not have. Not a frame — the socket never opened to carry one —
     // so it rides on the connection status, and it leads somewhere rather than only saying so.
     val refused = connectionStatus as? ConnectionStatus.Refused
-    // The triage list, at last wired: `KamprStore.blocked()` had no callers, and this is what the
-    // roadmap called the one Collie product idea worth stealing wholesale.
     // `served` is read only to depend on it: the store's own herd is a flow, which no snapshot sees.
     val triage by remember(state) {
         derivedStateOf {
@@ -304,6 +302,9 @@ private fun ScaffoldBody(
     val approvals = state.store.approvals.collectAsState()
     val waiting by remember(state, now) { derivedStateOf { approvals.value.waiting(now()) } }
     val asks = if (state.store.decides) Asks(waiting, herd.nodes, state::decide) else NO_ASKS
+    val listing = with(state.sessions) { HerdListing(view, sections, ::heat, quietOpen, ::show, ::unfoldQuiet) }
+    val news = newsOf(herd, triage, asks)
+    val openNews = { state.openAway(now()) }
     // Two independent answers, both required: this origin can carry a WebAuthn RP ID, and this
     // platform has an authenticator at all. Absent rather than present-and-failing.
     val offersPasskeys = (security.passkeys || auth.setup?.passkeys == true) && state.passkeysUsable
@@ -441,13 +442,18 @@ private fun ScaffoldBody(
                 Screen.Away -> AwayScreen(
                     state.away,
                     herd,
+                    triage,
+                    asks,
                     now(),
                     AwayActions(
-                        onBack = { state.go(Screen.Herd) },
-                        onOpen = { state.openPane(it.pane) },
+                        onClose = state::closeAway,
+                        onOpen = state::openPane,
+                        onDismiss = state::dismiss,
+                        onApprove = { item: TriageItem -> answer(item.pane.id, "1", item.questionId) }.takeIf { !readOnly },
                         onDiff = { agent: AwayAgent, root: String -> state.open(FilesPlace.Repo(nodeOfPane(agent.pane), agent.pane, root)) }.takeIf { !readOnly },
                         onSummarise = state.away::summarise.takeIf { !readOnly },
                     ),
+                    wide,
                 )
 
                 Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
@@ -485,27 +491,27 @@ private fun ScaffoldBody(
         ) {
             if (landscape) {
                 HerdLandscape(
-                    herd, connectionStatus, now, localRtt, triage, state::openPane, null,
-                    onDismiss = state::dismiss,
+                    herd, connectionStatus, now, localRtt, state::openPane,
                     onResync = { state.connection.send(ClientMsg.Resync) },
                     scroll = state.herdScroll,
                     folds = state.folds,
                     onFold = state::fold,
                     onArea = state::showArea,
-                    asks = asks,
+                    listing = listing,
+                    news = news,
+                    onNews = openNews,
                 )
             } else {
                 HerdPortrait(
-                    herd, connectionStatus, now, localRtt, triage,
-                    state::openPane,
-                    if (readOnly) null else { paneId: String, id: String? -> answer(paneId, "1", id) },
-                    onDismiss = state::dismiss,
+                    herd, connectionStatus, now, localRtt, state::openPane,
                     onResync = { state.connection.send(ClientMsg.Resync) },
                     scroll = state.herdScroll,
                     folds = state.folds,
                     onFold = state::fold,
                     onArea = state::showArea,
-                    asks = asks,
+                    listing = listing,
+                    news = news,
+                    onNews = openNews,
                 )
             }
         }
@@ -556,7 +562,6 @@ private fun ScaffoldBody(
                             connection = connectionStatus,
                             now = now,
                             localRtt = localRtt,
-                            triage = triage,
                             activePaneId = (state.screen as? Screen.Pane)?.paneId,
                             deviceName = auth.devices.firstOrNull { it.id == auth.currentDeviceId }?.name ?: "this device",
                             // The role off the store, not off the greeting: this caption is the
@@ -564,7 +569,6 @@ private fun ScaffoldBody(
                             deviceDetail = hello?.let { "${state.store.role} access · ${it.build}" } ?: "not connected",
                             onOpenPane = { state.openPane(it) },
                             onSettings = { state.go(Screen.Setup) },
-                            onDismiss = state::dismiss,
                             onResync = { state.connection.send(ClientMsg.Resync) },
                             collapsed = state.sidebarCollapsed,
                             onCollapsed = state::collapseSidebar,
@@ -572,7 +576,10 @@ private fun ScaffoldBody(
                             folds = state.folds,
                             onFold = state::fold,
                             onArea = state::showArea,
-                            asks = asks,
+                            listing = listing,
+                            news = news,
+                            onNews = openNews,
+                            newsOpen = state.screen == Screen.Away,
                         )
                         ScreenBody(
                             Modifier.weight(1f).fillMaxSize(),

@@ -67,10 +67,10 @@ private val LIVE = ConnectionStatus.Live("admin")
 // Every herd list a person can be looking at without a keyboard: the phone's two, the desk's
 // sidebar open and folded.
 private val HERD_LISTS: Map<String, @Composable () -> Unit> = mapOf(
-    "portrait" to { HerdPortrait(KEY_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
-    "landscape" to { HerdLandscape(KEY_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
-    "sidebar" to { HerdSidebar(KEY_HERD, LIVE, { 0.0 }, { null }, emptyList(), null, "desk", "admin", {}, {}) },
-    "rail" to { HerdSidebar(KEY_HERD, LIVE, { 0.0 }, { null }, emptyList(), null, "desk", "admin", {}, {}, collapsed = true) },
+    "portrait" to { HerdPortrait(KEY_HERD, LIVE, { 0.0 }, { null }, {}) },
+    "landscape" to { HerdLandscape(KEY_HERD, LIVE, { 0.0 }, { null }, {}) },
+    "sidebar" to { HerdSidebar(KEY_HERD, LIVE, { 0.0 }, { null }, null, "desk", "admin", {}, {}) },
+    "rail" to { HerdSidebar(KEY_HERD, LIVE, { 0.0 }, { null }, null, "desk", "admin", {}, {}, collapsed = true) },
 )
 
 @OptIn(ExperimentalTestApi::class)

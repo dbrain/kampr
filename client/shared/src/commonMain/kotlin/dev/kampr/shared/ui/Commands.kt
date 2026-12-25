@@ -1,5 +1,6 @@
 package dev.kampr.shared.ui
 
+import dev.kampr.shared.model.ListView
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.isNative
 import dev.kampr.shared.model.orderedNodes
@@ -46,7 +47,14 @@ private fun CommandDeck.palette(prefill: String): () -> Unit = { palette = if (p
 
 private fun CommandDeck.go(screen: Screen): (() -> Unit)? = app?.let { { it.go(screen) } }
 
-private fun AppState.listed(): List<PaneInfo> = store.herd.value.groups().flatMap { it.panes }
+// The order on screen, so a step never lands somewhere the list does not show next.
+private fun AppState.listed(): List<PaneInfo> {
+    val herd = store.herd.value
+    if (sessions.view == ListView.Machines) return herd.groups().flatMap { it.panes }
+    val panes = herd.panes.associateBy { it.id }
+    val shown = sessions.sections.let { it.regulars + it.moved + if (sessions.quietOpen) it.quiet else emptyList() }
+    return shown.mapNotNull(panes::get)
+}
 
 private fun <T> List<T>.step(at: Int, by: Int): T? = if (isEmpty()) null else this[if (at < 0) (if (by > 0) 0 else lastIndex) else (at + by).mod(size)]
 

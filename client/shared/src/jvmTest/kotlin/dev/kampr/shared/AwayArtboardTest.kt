@@ -1,23 +1,15 @@
 package dev.kampr.shared
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AwayBook
-import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.ui.AwayActions
-import dev.kampr.shared.ui.AwayOffer
 import dev.kampr.shared.ui.AwayScreen
-import dev.kampr.shared.ui.HerdPortrait
-import dev.kampr.shared.ui.HerdSidebar
-import dev.kampr.shared.ui.LocalAwayOffer
+import dev.kampr.shared.ui.NO_ASKS
 import dev.kampr.shared.wire.AwayAgent
 import dev.kampr.shared.wire.AwayFile
 import dev.kampr.shared.wire.AwayLink
@@ -68,6 +60,8 @@ private val TOLD = mapOf(
     "B" to listOf(AwayAgent("B/1", "muffit", "stuck", trouble = "Rate limited until 14:00", asked = "import the 2024 charts", asks = 1, ended = NOW - 6_000, busy = 240)),
 )
 
+private val ASKED = listOf(TriageItem(HERD.panes[3], "Overwrite level-3.json?", "q1"))
+
 @OptIn(ExperimentalTestApi::class)
 class AwayArtboardTest {
     private val sent = mutableListOf<ClientMsg.Manage>()
@@ -87,8 +81,8 @@ class AwayArtboardTest {
         for (ground in Ground.entries) {
             for (frame in listOf(Frame.Portrait, Frame.Desktop)) {
                 val book = make()
-                val actions = AwayActions({}, { pressed += "open ${it.pane}" }, { it, root -> pressed += "diff ${it.pane} $root" }, book::summarise)
-                val file = shoot("away-$name", frame, ground, act) { AwayScreen(book, HERD, NOW * 1000.0, actions) }
+                val actions = AwayActions({}, { pressed += "open $it" }, {}, {}, { it, root -> pressed += "diff ${it.pane} $root" }, book::summarise)
+                val file = shoot("away-$name", frame, ground, act) { AwayScreen(book, HERD, ASKED, NO_ASKS, NOW * 1000.0, actions, frame == Frame.Desktop) }
                 assertTrue(file.length() > 0)
             }
         }
@@ -116,25 +110,4 @@ class AwayArtboardTest {
 
     @Test
     fun nothingToldYet() = screen("waiting", { book().apply { open(NOW * 1000.0) } })
-
-    @Test
-    fun theOfferAboveTheHerd() {
-        val now = NOW * 1000.0
-        val live = ConnectionStatus.Live("full")
-        for (frame in listOf(Frame.Portrait, Frame.Desktop)) {
-            var opened = 0
-            val _ = shoot("away-offer", frame, act = { tap("While you were away, 5 agents have news") }) {
-                CompositionLocalProvider(LocalAwayOffer provides AwayOffer(book()) { opened++ }) {
-                    if (frame == Frame.Portrait) {
-                        HerdPortrait(HERD, live, { now }, { 12.0 }, emptyList(), {}, null)
-                    } else {
-                        Box(Modifier.size(296.dp, 800.dp)) {
-                            HerdSidebar(HERD, live, { now }, { 12.0 }, emptyList(), null, "desk", "full access", {}, {})
-                        }
-                    }
-                }
-            }
-            assertEquals(1, opened)
-        }
-    }
 }

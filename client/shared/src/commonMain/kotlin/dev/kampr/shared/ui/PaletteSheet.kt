@@ -89,33 +89,19 @@ fun PaletteHost(
 
 private const val SEARCH_LABEL = "Search every pane and place"
 
-// Shaped like the field it opens, so it reads as search on a phone where nobody presses ctrl+K.
-@Composable
-fun PaletteBar(hint: Boolean, modifier: Modifier = Modifier) {
-    val tokens = Kampr.tokens
-    val deck = LocalCommandDeck.current
-    val open = deck.openPalette
-    val shape = RoundedCornerShape(tokens.radii.sm)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(tokens.color.surface2, shape)
-            .edge(tokens.card, shape)
-            .touchable(LANDSCAPE_TOUCH)
-            .action(SEARCH_LABEL, open, shape)
-            .padding(horizontal = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        IconGlyph(KamprIcons.search, 13.dp, tokens.color.mute)
-        KText("Search", tokens.type.captionSmall, tokens.color.mute, Modifier.weight(1f))
-        commandOf(GO_TO_ANYTHING)?.let(deck.keys::label)?.takeIf { hint }?.let { KText(it, tokens.type.micro, tokens.color.mute) }
-    }
-}
-
 @Composable
 fun PaletteAction(target: Dp = TOUCH, modifier: Modifier = Modifier) {
-    GlyphAction(KamprIcons.search, SEARCH_LABEL, Kampr.tokens.color.dim, target, modifier, onClick = LocalCommandDeck.current.openPalette)
+    val deck = LocalCommandDeck.current
+    val keys = commandOf(GO_TO_ANYTHING)?.let(deck.keys::label)?.takeIf { LocalHardKeyboard.current }
+    GlyphAction(
+        KamprIcons.search,
+        SEARCH_LABEL,
+        Kampr.tokens.color.dim,
+        target,
+        modifier,
+        hint = listOfNotNull(SEARCH_LABEL, keys).joinToString(", "),
+        onClick = deck.openPalette,
+    )
 }
 
 @Composable

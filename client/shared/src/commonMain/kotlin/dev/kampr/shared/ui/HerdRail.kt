@@ -24,7 +24,9 @@ import dev.kampr.shared.model.Area
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Fold
 import dev.kampr.shared.model.Folds
+import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.ListView
 import dev.kampr.shared.model.NodeGroup
 import dev.kampr.shared.model.childOf
 import dev.kampr.shared.model.containerSpoken
@@ -77,6 +79,10 @@ fun HerdRail(
     modifier: Modifier = Modifier,
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
+    listing: HerdListing = HerdListing(),
+    news: News? = null,
+    onNews: () -> Unit = {},
+    newsOpen: Boolean = false,
 ) {
     val tokens = Kampr.tokens
     val settings = "Settings — $deviceName, $deviceDetail"
@@ -118,13 +124,14 @@ fun HerdRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, { null }, folds, onFold, onOpenPane, activePaneId)
-            for (group in LocalHerdFilters.current.listed(herd).tree()) RailGroup(group, ctx)
+            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, { null }, folds, onFold, onOpenPane, activePaneId, listing = listing.shown())
+            val listed = LocalHerdFilters.current.listed(herd)
+            if (listing.view == ListView.Sessions) RailSections(listed, ctx) else for (group in listed.tree()) RailGroup(group, ctx)
         }
+        Box(Modifier.edgeTop()) { NewsTile(news, TILE, newsOpen, onNews) }
         Box(
             Modifier
                 .fillMaxWidth()
-                .edgeTop()
                 .padding(bottom = LocalSafeArea.current.bottom)
                 .height(TILE)
                 .action(settings, onSettings),
@@ -136,12 +143,43 @@ fun HerdRail(
     }
 }
 
+// The sections in order with a rule between them, and the quiet ones as the count that opens them.
+@Composable
+private fun RailSections(listed: Herd, ctx: HerdRowsCtx) {
+    val tokens = Kampr.tokens
+    val listing = ctx.listing
+    val panes = listed.panes.associateBy { it.id }
+    val pane: @Composable (PaneInfo) -> Unit = { RailPane(it, ctx.now(), it.id == ctx.activePaneId, listing.heat(it.id)) { ctx.onOpenPane(it.id) } }
+    val regulars = listing.sections.regulars.mapNotNull(panes::get)
+    val moved = listing.sections.moved.mapNotNull(panes::get)
+    val quiet = listing.sections.quiet.mapNotNull(panes::get) + listed.ended
+    regulars.forEach { pane(it) }
+    if (regulars.isNotEmpty() && moved.isNotEmpty()) RailRule("Moved since you looked")
+    moved.forEach { pane(it) }
+    if (quiet.isEmpty()) return
+    RailRule("Gone quiet")
+    val spoken = "Gone quiet, ${quiet.size}"
+    Box(
+        Modifier.fillMaxWidth().height(TILE).action(spoken, { listing.onQuiet(!listing.quietOpen) }, state = if (listing.quietOpen) "expanded" else "collapsed"),
+        contentAlignment = Alignment.Center,
+    ) {
+        KText("${quiet.size}", tokens.type.pill, tokens.color.mute)
+        Hint(spoken)
+    }
+    for (p in if (listing.quietOpen) quiet else quiet.filter { it.id == ctx.activePaneId }) pane(p)
+}
+
+@Composable
+private fun RailRule(name: String) {
+    Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Kampr.tokens.color.line).named(name))
+}
+
 // The folds and the picked list are the sidebar's, read here and never set: a rail has no room for
 // the switch.
 @Composable
 private fun RailGroup(group: NodeGroup, ctx: HerdRowsCtx) {
     val node = group.node.id
-    val pane: @Composable (PaneInfo) -> Unit = { RailPane(it, ctx.now(), it.id == ctx.activePaneId) { ctx.onOpenPane(it.id) } }
+    val pane: @Composable (PaneInfo) -> Unit = { RailPane(it, ctx.now(), it.id == ctx.activePaneId, ctx.listing.heat(it.id)) { ctx.onOpenPane(it.id) } }
     val area = ctx.folds.area(group)
     RailNodeMark(group.node)
     when (area) {
@@ -216,13 +254,13 @@ private fun RailNodeMark(node: NodeInfo, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun RailPane(pane: PaneInfo, now: Double, active: Boolean, onClick: () -> Unit) {
+private fun RailPane(pane: PaneInfo, now: Double, active: Boolean, heat: Heat, onClick: () -> Unit) {
     val tokens = Kampr.tokens
     val status = statusOf(pane)
     val quiet = status == AgentStatus.Idle || status == AgentStatus.Unknown
     val shape = RoundedCornerShape(tokens.radii.sm)
     val manage = LocalManage.current
-    val spoken = "Open ${paneSpoken(pane, now)}"
+    val spoken = "Open ${paneSpoken(pane, now, heat)}"
     Box(
         Modifier
             .padding(horizontal = 5.dp)
@@ -251,7 +289,7 @@ private fun RailPane(pane: PaneInfo, now: Double, active: Boolean, onClick: () -
                 maxLines = 1,
             )
             Box(Modifier.size(7.dp), contentAlignment = Alignment.Center) {
-                StatusMark(status, 7.dp)
+                StatusMark(status, 7.dp, heat = heat)
             }
         }
         Hint(spoken, byTouch = !manage.enabled)

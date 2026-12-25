@@ -76,10 +76,10 @@ class ResumeListArtboardTest {
         val now = NOW * 1000.0
         val live = ConnectionStatus.Live("full")
         if (frame == Frame.Portrait) {
-            HerdPortrait(HERD, live, { now }, { 12.0 }, emptyList(), {}, null, folds = folds)
+            HerdPortrait(HERD, live, { now }, { 12.0 }, {}, folds = folds)
         } else {
             Box(Modifier.size(296.dp, 800.dp)) {
-                HerdSidebar(HERD, live, { now }, { 12.0 }, emptyList(), null, "desk", "full access", {}, {}, folds = folds)
+                HerdSidebar(HERD, live, { now }, { 12.0 }, null, "desk", "full access", {}, {}, folds = folds)
             }
         }
     }

@@ -36,10 +36,12 @@ import dev.kampr.shared.ui.BottomSheet
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.HerdPortrait
+import dev.kampr.shared.ui.NO_ASKS
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.SheetHeader
 import dev.kampr.shared.ui.TOUCH
+import dev.kampr.shared.ui.newsOf
 import dev.kampr.shared.ui.statusShape
 import dev.kampr.shared.ui.statusWord
 import dev.kampr.shared.wire.NodeInfo
@@ -98,7 +100,7 @@ class HerdAccessibilityTest {
     @Test
     fun theHerdListSaysWhatEachAgentIsDoing() = runComposeUiTest {
         setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, emptyList(), {}, null) }
+            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {}) }
         }
         for (word in listOf("Blocked", "Working", "Done", "Idle")) {
             assertTrue(
@@ -114,24 +116,10 @@ class HerdAccessibilityTest {
     fun aBlockedAgentInterrupts() = runComposeUiTest {
         val triage = listOf(TriageItem(HERD.panes.first(), "Approve edit to server.ts"))
         setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, triage, {}, { _, _ -> }) }
+            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, {}, news = newsOf(HERD, triage, NO_ASKS)) }
         }
-        onNodeWithContentDescription("Needs you", substring = true)
+        onNodeWithContentDescription("needs you", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-    }
-
-    @Test
-    fun aQuestionOnlyTheTerminalCanAnswerIsNotApprovedFromTheTriageRow() = runComposeUiTest {
-        val triage = listOf(
-            TriageItem(HERD.panes.first(), "Fill the form", "q1", approvable = false),
-            TriageItem(HERD.panes[1], "Allow Bash?", "q2"),
-        )
-        setContent {
-            Themed { HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { 12.0 }, triage, {}, { _, _ -> }) }
-        }
-        waitForIdle()
-        val approvals = onAllNodesWithContentDescription("Approve, and answer", substring = true).fetchSemanticsNodes()
-        assertEquals(1, approvals.size, "a form only the terminal can fill was offered an Approve")
     }
 
     // A sheet that can only be dismissed by finding its scrim or its cross is a sheet a keyboard

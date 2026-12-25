@@ -39,13 +39,14 @@ import dev.kampr.shared.ui.HerdLandscape
 import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.HerdSidebar
 import dev.kampr.shared.ui.LocalHerdFilters
+import dev.kampr.shared.ui.PaletteAction
 import dev.kampr.shared.ui.PaletteHost
 import dev.kampr.shared.ui.PaletteSearch
 import dev.kampr.shared.ui.PaletteTarget
 import dev.kampr.shared.ui.PaneMenu
-import dev.kampr.shared.ui.PaneSubline
 import dev.kampr.shared.ui.SearchRow
 import dev.kampr.shared.ui.SearchSettings
+import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.filterOffers
 import dev.kampr.shared.ui.paletteItems
 import dev.kampr.shared.wire.ManageOp
@@ -85,9 +86,9 @@ private class FakeFilters(start: Filters) : HerdFilterIo {
 }
 
 private val LISTS: Map<String, @Composable () -> Unit> = mapOf(
-    "portrait" to { HerdPortrait(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
-    "landscape" to { HerdLandscape(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), {}, null) },
-    "sidebar" to { HerdSidebar(UI_HERD, LIVE, { 0.0 }, { null }, emptyList(), null, "desk", "full", {}, {}) },
+    "portrait" to { HerdPortrait(UI_HERD, LIVE, { 0.0 }, { null }, {}) },
+    "landscape" to { HerdLandscape(UI_HERD, LIVE, { 0.0 }, { null }, {}) },
+    "sidebar" to { HerdSidebar(UI_HERD, LIVE, { 0.0 }, { null }, null, "desk", "full", {}, {}) },
 )
 
 private fun term(text: String) = parseTerm(text)!!
@@ -143,7 +144,6 @@ class FilterUiTest {
     @Test
     fun theRowSaysItsTags() = runComposeUiTest {
         setContent { Shown(FakeFilters(Filters()), LISTS.getValue("sidebar")) }
-        onNodeWithText("#deploy", useUnmergedTree = true).assertExists()
         onNodeWithContentDescription("tagged deploy", substring = true).assertExists()
     }
 
@@ -175,7 +175,7 @@ class FilterUiTest {
                 offers = ::filterOffers,
                 search = search,
             ) {
-                Box(Modifier.size(900.dp, 900.dp)) { dev.kampr.shared.ui.PaletteBar(hint = false) }
+                Box(Modifier.size(900.dp, 900.dp)) { PaletteAction(TOUCH) }
             }
         }
     }

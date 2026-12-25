@@ -207,7 +207,7 @@ internal fun PaneBehind(frame: Frame, info: PaneInfo = G_CLAUDE, pane: PaneState
 private fun HerdBehindSidebar(modifier: Modifier) {
     Box(modifier) {
         HerdSidebar(
-            GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, emptyList(), G_CLAUDE.id,
+            GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, G_CLAUDE.id,
             "pixel-6", "full access", {}, {},
         )
     }
@@ -216,7 +216,7 @@ private fun HerdBehindSidebar(modifier: Modifier) {
 @Composable
 internal fun HerdBehind(frame: Frame) {
     when (frame) {
-        Frame.Portrait -> HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, emptyList(), {}, null)
+        Frame.Portrait -> HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, {})
         Frame.Desktop -> PaneBehind(frame)
     }
 }

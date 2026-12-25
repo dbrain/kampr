@@ -50,30 +50,17 @@ private fun always(approval: Approval, nodes: List<NodeInfo>): String {
     return "Always allow ${approval.grant} $what"
 }
 
-// An agent's ask, beside the blocked panes but not one of them: there is no pane to open, only an
-// answer to give, so the answer is the card.
+// An agent's ask: there is no pane to open, only an answer to give, so the answer is the row.
 @Composable
-fun ApprovalNotice(approval: Approval, nodes: List<NodeInfo>, compact: Boolean, onDecide: (Decision) -> Unit) {
+fun ApprovalNotice(approval: Approval, nodes: List<NodeInfo>, onDecide: (Decision) -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(if (compact) tokens.radii.md else tokens.radii.lg)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(tokens.color.blockedBg, shape)
-            .border(1.dp, tokens.color.blocked, shape)
-            .padding(horizontal = if (compact) 13.dp else 16.dp, vertical = if (compact) 11.dp else 14.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!compact) Mark(tokens.color.blocked, MarkShape.Square, 8.dp)
-            LabelText(
-                "${approval.asker} asks",
-                tokens.type.caption.copy(fontWeight = tokens.label.weight, letterSpacing = tokens.label.tracking),
-                tokens.color.blocked,
-            )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Mark(tokens.color.blocked, MarkShape.Bar, 8.dp)
+            KText("${approval.asker} asks", tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f))
         }
-        KText(approval.summary.ifBlank { approvalWhat(approval) }, if (compact) tokens.type.bodyStrong else tokens.type.paneTitle, tokens.color.text, maxLines = 3, overflow = ELIDE_MIDDLE)
-        KText(approvalLine(approval, nodes), if (compact) tokens.type.captionSmall else tokens.type.caption, tokens.color.dim, maxLines = 3)
+        KText(approval.summary.ifBlank { approvalWhat(approval) }, tokens.type.body, tokens.color.text, maxLines = 3, overflow = ELIDE_MIDDLE)
+        KText(approvalLine(approval, nodes), tokens.type.captionSmall, tokens.color.mute, maxLines = 3)
         DecisionRow(approval, nodes, onDecide)
     }
 }
@@ -82,7 +69,7 @@ fun ApprovalNotice(approval: Approval, nodes: List<NodeInfo>, compact: Boolean, 
 fun DecisionRow(approval: Approval, nodes: List<NodeInfo>, onDecide: (Decision) -> Unit) {
     val tokens = Kampr.tokens
     val ask = "${approval.asker}: ${approval.summary}"
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Joined(Modifier.fillMaxWidth()) {
         PrimaryAction("Allow", { onDecide(Decision.Allow) }, Modifier.weight(1f), tokens.type.buttonSmall, 10.dp, label = "Allow $ask")
         QuietAction(
             "Always",

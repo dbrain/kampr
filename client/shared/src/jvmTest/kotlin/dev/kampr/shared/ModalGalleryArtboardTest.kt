@@ -336,7 +336,7 @@ class ModalGalleryArtboardTest {
         for (frame in BOTH) {
             shoot("node-overflow-popup", frame, act = { tap("More for comingclean") }) {
                 if (it == Frame.Portrait) {
-                    HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, emptyList(), {}, null)
+                    HerdPortrait(GALLERY_HERD, ConnectionStatus.Live("full"), { GALLERY_NOW_SEC * 1000.0 }, { 0.4 }, {})
                 } else {
                     PaneBehind(it)
                 }

@@ -167,9 +167,10 @@ fun NewAction(paneId: String? = null, target: Dp = TOUCH, modifier: Modifier = M
     GlyphAction(
         KamprIcons.plus,
         if (paneId == null) "Start a new workspace or session" else "Start something new from this pane",
-        Kampr.tokens.color.accent,
+        if (joined()) Kampr.tokens.color.onAccent else Kampr.tokens.color.accent,
         target,
         modifier,
+        ground = if (joined()) Kampr.tokens.color.accent else Kampr.tokens.color.raise,
     ) { manage.openNew(paneId) }
 }
 
@@ -192,6 +193,7 @@ fun QuickSessionAction(node: NodeInfo, target: Dp = TOUCH, modifier: Modifier = 
         modifier,
         chip = 22.dp,
         width = width,
+        ground = if (joined()) Kampr.tokens.color.surface else Kampr.tokens.color.raise,
     ) { manage.quickSession(node.id) }
 }
 
@@ -201,29 +203,6 @@ fun PaneManageAction(paneId: String, target: Dp = TOUCH, modifier: Modifier = Mo
     if (!manage.enabled) return
     GlyphAction(KamprIcons.ellipsis, "Show pane actions", Kampr.tokens.color.dim, target, modifier) {
         manage.openActions(paneId)
-    }
-}
-
-// The list menu's own way in. Herdr anchors a context menu at the pointer's cell (#426) and a
-// glyph has no pointer, so it hangs off the glyph's own bottom-left instead — the same corner, from
-// the thing that was pressed.
-@Composable
-fun PaneMenuAction(paneId: String, target: Dp = TOUCH, modifier: Modifier = Modifier) {
-    val manage = LocalManage.current
-    if (!manage.enabled) return
-    val density = LocalDensity.current
-    var anchor by remember(paneId) { mutableStateOf<MenuAnchor?>(null) }
-    GlyphAction(
-        KamprIcons.ellipsis,
-        "Show the pane menu",
-        Kampr.tokens.color.dim,
-        target,
-        modifier.onGloballyPositioned {
-            val box = it.boundsInRoot()
-            anchor = with(density) { MenuAnchor(box.left.toDp(), box.bottom.toDp()) }
-        },
-    ) {
-        manage.openMenu(paneId, anchor)
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.AwayBook
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
@@ -34,10 +35,10 @@ import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.ApprovalNotice
 import dev.kampr.shared.ui.Asks
 import dev.kampr.shared.ui.AuthSurface
+import dev.kampr.shared.ui.AwayActions
+import dev.kampr.shared.ui.AwayScreen
 import dev.kampr.shared.ui.Breakpoint
-import dev.kampr.shared.ui.HerdLandscape
 import dev.kampr.shared.ui.HerdPortrait
-import dev.kampr.shared.ui.HerdSidebar
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.MCP_ADD
@@ -97,30 +98,25 @@ class AgentsUiTest {
     private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test
-    fun everyNeedsYouListCarriesTheAskAndItsThreeAnswers() {
-        for (layout in listOf("portrait", "landscape", "sidebar")) {
+    fun whatHappenedCarriesTheAskAndItsThreeAnswers() {
+        for (wide in listOf(false, true)) {
             runComposeUiTest {
                 val said = mutableListOf<Pair<String, Decision>>()
                 val asks = Asks(ASK, HERD.nodes) { id, decision -> said += id to decision }
                 setContent {
                     CompositionLocalProvider(LocalTokens provides phoneTokens()) {
                         Box(Modifier.size(900.dp, 1400.dp)) {
-                            val live = ConnectionStatus.Live("full")
-                            when (layout) {
-                                "portrait" -> HerdPortrait(HERD, live, { 0.0 }, { null }, emptyList(), {}, null, asks = asks)
-                                "landscape" -> HerdLandscape(HERD, live, { 0.0 }, { null }, emptyList(), {}, null, asks = asks)
-                                else -> HerdSidebar(HERD, live, { 0.0 }, { null }, emptyList(), null, "d", "d", {}, {}, asks = asks)
-                            }
+                            AwayScreen(AwayBook(MemoryPrefs(), { HERD }) {}, HERD, emptyList(), asks, 0.0, AwayActions({}, {}, {}, null, null, null), wide)
                         }
                     }
                 }
-                assertTrue(shows("Claude on dev"), layout)
-                assertTrue(shows("cargo test"), layout)
-                assertTrue(shows("comingclean · ~/dev"), "$layout names the machine, not its id")
+                assertTrue(shows("Claude on dev"))
+                assertTrue(shows("cargo test"))
+                assertTrue(shows("comingclean · ~/dev"), "it names the machine, not its id")
                 onNodeWithContentDescription("Allow Claude on dev: cargo test").performClick()
                 onNodeWithContentDescription("Always allow", substring = true).performClick()
                 onNodeWithContentDescription("Deny Claude on dev: cargo test").performClick()
-                assertEquals(listOf("01A" to Decision.Allow, "01A" to Decision.Always, "01A" to Decision.Deny), said, layout)
+                assertEquals(listOf("01A" to Decision.Allow, "01A" to Decision.Always, "01A" to Decision.Deny), said)
             }
         }
     }
@@ -133,7 +129,7 @@ class AgentsUiTest {
         val ask = (Wire.decode(approvalsFrame(copy)) as ServerMsg.Approvals).items.single()
         val nodes = HERD.nodes + HERD.nodes.single().copy(id = "01JPEER", name = "pleader")
         setContent {
-            CompositionLocalProvider(LocalTokens provides phoneTokens()) { ApprovalNotice(ask, nodes, compact = false) {} }
+            CompositionLocalProvider(LocalTokens provides phoneTokens()) { ApprovalNotice(ask, nodes) {} }
         }
         assertTrue(shows(summary))
         assertTrue(shows("Write files · pleader · ~/site, and read comingclean · ~/logs"))
@@ -163,7 +159,9 @@ class AgentsUiTest {
                             }
                         }
                     }
-                    assertEquals(shown, shows("cargo test"), role)
+                    assertEquals(shown, shows("Claude on dev asks to cargo test"), role)
+                    onNodeWithContentDescription("What happened", substring = true).performClick()
+                    waitForIdle()
                     assertEquals(shown, onAllNodesWithContentDescription("Allow Claude on dev: cargo test").fetchSemanticsNodes().isNotEmpty(), role)
                 }
             } finally {
@@ -229,7 +227,7 @@ class AgentsUiTest {
                 setContent {
                     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides manage) {
                         Box(Modifier.size(411.dp, 914.dp)) {
-                            HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { null }, emptyList(), {}, null)
+                            HerdPortrait(HERD, ConnectionStatus.Live("full"), { 0.0 }, { null }, {})
                         }
                     }
                 }

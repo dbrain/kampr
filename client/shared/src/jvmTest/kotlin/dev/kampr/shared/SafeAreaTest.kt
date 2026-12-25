@@ -107,7 +107,7 @@ class SafeAreaTest {
                 setContent {
                     Bars(bars) {
                         Box(Modifier.fillMaxSize().screenInset(Screen.Herd)) {
-                            HerdLandscape(Herd(), ConnectionStatus.Live("full"), now = { 0.0 }, localRtt = { null }, triage = emptyList(), onOpenPane = {}, onApprove = null)
+                            HerdLandscape(Herd(), ConnectionStatus.Live("full"), now = { 0.0 }, localRtt = { null }, onOpenPane = {})
                         }
                     }
                 }
@@ -145,7 +145,7 @@ class SafeAreaTest {
                 Bars(bars) {
                     Box(Modifier.fillMaxSize().screenInset(Screen.Herd)) {
                         HerdSidebar(
-                            Herd(), ConnectionStatus.Live("full"), { 0.0 }, { null }, emptyList(), null,
+                            Herd(), ConnectionStatus.Live("full"), { 0.0 }, { null }, null,
                             "this device", "full access", {}, {},
                         )
                     }

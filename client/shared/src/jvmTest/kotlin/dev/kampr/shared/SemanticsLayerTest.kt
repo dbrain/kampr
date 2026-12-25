@@ -82,7 +82,7 @@ class SemanticsLayerTest {
             .filter { it.isFile && it.name.endsWith("Screen.kt") }
             .toList()
         assertTrue(screens.size >= 4, "expected to find the client's screens, found ${screens.size}")
-        val silent = screens.filterNot { "asHeading()" in it.readText() }
+        val silent = screens.filterNot { file -> file.readText().let { "asHeading()" in it || "HerdTitle(" in it } }
         assertTrue(silent.isEmpty(), "no heading on: " + silent.joinToString { it.name })
     }
 }

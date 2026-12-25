@@ -72,17 +72,17 @@ private val REFUSED = ConnectionStatus.Refused("This node does not know this dev
 private fun layouts(herd: Herd, connection: ConnectionStatus): List<Pair<String, @Composable () -> Unit>> = listOf(
     "portrait" to {
         Box(Modifier.size(420.dp, 900.dp)) {
-            HerdPortrait(herd, connection, { 0.0 }, { 12.0 }, emptyList(), {}, null)
+            HerdPortrait(herd, connection, { 0.0 }, { 12.0 }, {})
         }
     },
     "landscape" to {
         Box(Modifier.size(900.dp, 420.dp)) {
-            HerdLandscape(herd, connection, { 0.0 }, { 12.0 }, emptyList(), {}, null)
+            HerdLandscape(herd, connection, { 0.0 }, { 12.0 }, {})
         }
     },
     "sidebar" to {
         Box(Modifier.size(300.dp, 900.dp)) {
-            HerdSidebar(herd, connection, { 0.0 }, { 12.0 }, emptyList(), null, "this device", "full access", {}, {})
+            HerdSidebar(herd, connection, { 0.0 }, { 12.0 }, null, "this device", "full access", {}, {})
         }
     },
 )
@@ -199,7 +199,7 @@ class HerdOfflineTest {
                 TypeScale.Phone,
                 File("build/artboards/herd-$name.png"),
             ) {
-                HerdPortrait(REMEMBERED.copy(stale = false), connection, { 0.0 }, { 12.0 }, emptyList(), {}, null)
+                HerdPortrait(REMEMBERED.copy(stale = false), connection, { 0.0 }, { 12.0 }, {})
             }
             val bitmap = Bitmap.makeFromImage(image)
             var hits = 0

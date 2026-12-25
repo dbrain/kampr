@@ -105,7 +105,7 @@ fun PaneMenu(
         val back = { step = MenuStep.Verbs }
         when (step) {
             MenuStep.Verbs -> {
-                SheetHeader(title, null, null, onDismiss, compact, dismiss = "Close the menu")
+                SheetHeader(title, rowHint(pane), null, onDismiss, compact, dismiss = "Close the menu")
                 Column(Modifier.padding(bottom = 12.dp), content = verbs)
             }
 

@@ -120,7 +120,6 @@ class HerdQuickSessionTest {
                         connection = ConnectionStatus.Live("full"),
                         now = { 0.0 },
                         localRtt = { 12.0 },
-                        triage = emptyList(),
                         activePaneId = null,
                         deviceName = "this desk",
                         deviceDetail = "paired",
@@ -144,9 +143,7 @@ class HerdQuickSessionTest {
                         ConnectionStatus.Live("full"),
                         { 0.0 },
                         { 12.0 },
-                        emptyList(),
                         {},
-                        null,
                     )
                 }
             }

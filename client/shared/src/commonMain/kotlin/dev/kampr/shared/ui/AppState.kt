@@ -17,6 +17,7 @@ import dev.kampr.shared.model.Landing
 import dev.kampr.shared.model.ResumeOffers
 import dev.kampr.shared.model.SearchKind
 import dev.kampr.shared.model.SeenDone
+import dev.kampr.shared.model.SessionBook
 import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.anyAdoptionFailing
 import dev.kampr.shared.model.closed
@@ -28,6 +29,7 @@ import dev.kampr.shared.model.paints
 import dev.kampr.shared.model.readDone
 import dev.kampr.shared.model.tabOf
 import dev.kampr.shared.model.unreadDone
+import dev.kampr.shared.model.withoutReadDone
 import dev.kampr.shared.net.AnswerApi
 import dev.kampr.shared.net.AttachmentApi
 import dev.kampr.shared.net.AuthApi
@@ -280,10 +282,22 @@ class AppState(
 
     val away = AwayBook(prefs, { store.herd.value }) { connection.send(it) }
 
+    private var beforeAway: Screen = Screen.Herd
+
     fun openAway(now: Double) {
         away.open(now)
+        when (val here = screen) {
+            Screen.Away -> Unit
+
+            // Opened from the page, so closing the page must not lead back into it.
+            is Screen.Pane if here.from == Screen.Away -> beforeAway = here.copy(from = Screen.Herd)
+
+            else -> beforeAway = here
+        }
         go(Screen.Away)
     }
+
+    fun closeAway() = go(beforeAway)
 
     private fun askResumes(herd: Herd) {
         if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
@@ -919,7 +933,39 @@ class AppState(
             visited = target.paneId
         }
         screen = target
+        if (target != Screen.Mosaic) mosaicFocus = null
+        looksAt(paneInHand)
         leaveClosedPane(store.herd.value)
+    }
+
+    private var lookingAt: String? = null
+
+    // Every way onto a session and off one passes here, so each is a visit (docs/36 §3).
+    private fun looksAt(pane: String?) {
+        val was = lookingAt
+        if (was == pane) return
+        lookingAt = pane
+        if (was != null) {
+            sessions.left(was)
+            tellVisit(was)
+        }
+        if (pane != null) {
+            sessions.opened(pane)
+            tellVisit(pane)
+        }
+    }
+
+    private fun tellVisit(pane: String) {
+        val caps = store.hello.value?.caps
+        if (store.status.value !is ConnectionStatus.Live || caps?.herdVisits != true || store.readOnly) return
+        connection.send(ClientMsg.Manage(ManageOp.HerdVisit(pane)))
+    }
+
+    private fun looked(shown: Boolean) {
+        if (shown) return sessions.cameBack()
+        val pane = lookingAt ?: return
+        sessions.away(pane)
+        tellVisit(pane)
     }
 
     // True while the pane on screen is showing a default nobody asked for. `prefs` is the third
@@ -944,6 +990,8 @@ class AppState(
     // clearing it would take a focus op, which is the operator's press; the node is told instead,
     // and it is what takes the finish off every other device.
     val seenDone = SeenDone(prefs)
+
+    val sessions = SessionBook(prefs, { store.herd.value.withoutReadDone(seenDone) }) { ((wallClockMillis() + clockOffsetMs) / 1000).toLong() }
 
     fun openPane(paneId: String, prefer: PaneView? = null) {
         prefs.set(KEY_LAST_PANE, paneId)
@@ -1174,6 +1222,7 @@ class AppState(
     fun showing(panes: List<String>, focused: String? = null) {
         mosaicShowing = panes
         mosaicFocus = focused
+        if (screen == Screen.Mosaic) looksAt(focused)
         reconcileNotifications(store.herd.value)
     }
 
@@ -1225,7 +1274,13 @@ class AppState(
                 copies.arrived(machine, it.text, it.bytes, store.looking.value.shown)
             }
         }
-        scope.launch { store.looking.collect { if (!it.shown) matches.hidden() } }
+        scope.launch {
+            store.looking.collect {
+                if (!it.shown) matches.hidden()
+                looked(it.shown)
+            }
+        }
+        scope.launch { store.visits.collect(sessions::told) }
         scope.launch { store.prefs.collect { adoptRememberedView() } }
         scope.launch {
             store.herd.collect {
@@ -1237,6 +1292,7 @@ class AppState(
                 keepDismissed(dismissed.prune(it))
                 askResumes(it)
                 filtering.herd(it)
+                sessions.moved(it.withoutReadDone(seenDone))
             }
         }
         scope.launch { store.managed.collect { ack -> ack?.let(::quickSessionAcked) } }

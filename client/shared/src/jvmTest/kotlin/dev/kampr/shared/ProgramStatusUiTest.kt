@@ -23,7 +23,6 @@ import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalManage
-import dev.kampr.shared.ui.PaneCard
 import dev.kampr.shared.ui.PaneRow
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -99,7 +98,6 @@ private fun ComposeUiTest.header(info: PaneInfo, layout: Chrome, view: PaneView 
 private fun ComposeUiTest.rows(info: PaneInfo) = setContent {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides AllowManage) {
         androidx.compose.foundation.layout.Column {
-            PaneCard(info, 0.0, {})
             PaneRow(info, 0.0, false) {}
         }
     }
@@ -118,10 +116,10 @@ private fun ComposeUiTest.progress(): List<Float> = onAllNodes(SemanticsMatcher.
 @OptIn(ExperimentalTestApi::class)
 class ProgramStatusUiTest {
     @Test
-    fun aFailedProgramIsMarkedOnBothHerdRowsAndSaysWhy() = runComposeUiTest {
+    fun aFailedProgramIsMarkedOnItsRowAndSaysWhy() = runComposeUiTest {
         rows(pane(error = true))
-        assertEquals(2, count("Idle, Failed: boom"), "each row says it failed, and the program's words")
-        assertEquals(4, onAllNodesWithContentDescription("Failed: boom", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size, "each row's mark carries the words too")
+        assertEquals(1, count("Idle, Failed: boom"), "the row says it failed, and the program's words")
+        assertEquals(2, onAllNodesWithContentDescription("Failed: boom", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size, "the mark carries the words too")
     }
 
     @Test
@@ -148,7 +146,7 @@ class ProgramStatusUiTest {
     fun aWorkingRowAndHeaderCarryTheProgressTheyWereGiven() {
         runComposeUiTest {
             rows(pane(status = "working", progress = 40))
-            assertEquals(listOf(0.4f, 0.4f), progress())
+            assertEquals(listOf(0.4f), progress())
         }
         runComposeUiTest {
             rows(pane(status = "working"))

@@ -34,10 +34,12 @@ import dev.kampr.shared.ui.HerdPortrait
 import dev.kampr.shared.ui.HerdSidebar
 import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.NO_ASKS
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.SetupScreen
+import dev.kampr.shared.ui.newsOf
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.Security
@@ -142,7 +144,7 @@ class ThemeMatrixTest {
     @Test
     fun herdSheet() = eachGround { ground ->
         sheet(phone.first, phone.second, ground, TypeScale.Phone, "herd") {
-            HerdPortrait(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, triage, {}, { _, _ -> })
+            HerdPortrait(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, {}, news = newsOf(herd, triage, NO_ASKS))
         }
     }
 
@@ -211,7 +213,7 @@ class ThemeMatrixTest {
         sheet(desk.first, desk.second, ground, TypeScale.Desk, "desktop") {
             val (_, pane) = demoPane(RICH_CONVO)
             Row(Modifier.fillMaxSize()) {
-                HerdSidebar(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, triage, PANE_ID, "studio", "local · 4 ms", {}, {})
+                HerdSidebar(herd, ConnectionStatus.Live("full"), { NOW }, { 4.0 }, PANE_ID, "studio", "local · 4 ms", {}, {}, news = newsOf(herd, triage, NO_ASKS))
                 Column(Modifier.fillMaxSize()) {
                     PaneScreenDesktop(
                         pane = pane,

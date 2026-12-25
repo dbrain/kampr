@@ -11,10 +11,10 @@ import androidx.compose.ui.Modifier
 // fact that decides who owes the gesture handle, and on a phone is also whether the tab bar is
 // drawn at all.
 //
-// Only a phone's tabs, and never under a pane: every row of height there is the pane's, and
-// `onBack` already leads out to them. The desk has nothing down there — the sidebar says what a
+// Only a phone's tabs, and never under a pane or what happened: every row of height there is
+// theirs, and their own header already leads out. The desk has nothing down there — the sidebar says what a
 // status strip used to, and a held pane says so in its own header.
-internal fun bottomChrome(breakpoint: Breakpoint, screen: Screen): Boolean = breakpoint != Breakpoint.Desktop && screen !is Screen.Pane
+internal fun bottomChrome(breakpoint: Breakpoint, screen: Screen): Boolean = breakpoint != Breakpoint.Desktop && screen !is Screen.Pane && screen != Screen.Away
 
 // Every screen but one. A pane hosts the terminal, which draws its grid on a canvas and carries
 // its own selection — anchor, head, block mode, a copy of the logical line — off gestures a

@@ -57,11 +57,12 @@ private val HEADER_CONTROLS = listOf(
     "Machines",
     "Show several panes at once",
     "Run one command across the herd",
+    "Collapse the sidebar",
     "Start a new workspace or session",
 )
 
-// The one thing in the sidebar that spans its whole width, so its bounds are the sidebar's own.
 private const val FOOT = "Settings —"
+private const val SLOT = "What happened"
 
 @OptIn(ExperimentalTestApi::class)
 @Composable
@@ -85,7 +86,6 @@ private fun Sidebar(
                 connection = ConnectionStatus.Live("full"),
                 now = { 0.0 },
                 localRtt = { 12.0 },
-                triage = emptyList(),
                 activePaneId = activePaneId,
                 deviceName = "this device",
                 deviceDetail = "full access",
@@ -133,7 +133,7 @@ class SidebarRoomTest {
         val boxes = HEADER_CONTROLS.drop(1).map { onNodeWithContentDescription(it, substring = true).getUnclippedBoundsInRoot() }
         for ((left, right) in boxes.zipWithNext()) {
             assertTrue(right.left - left.right <= 2.dp, "${right.left - left.right} between two controls")
-            assertTrue(left.right - left.left <= POINTER_TOUCH, "a control ${left.right - left.left} wide")
+            assertTrue(left.right - left.left <= 30.dp, "a control ${left.right - left.left} wide")
         }
     }
 
@@ -158,8 +158,9 @@ class SidebarRoomTest {
         var collapsed by mutableStateOf(false)
         setContent { Sidebar(collapsed = collapsed, onCollapsed = { collapsed = it }) }
         waitForIdle()
-        val wide = onNodeWithContentDescription(FOOT, substring = true).getUnclippedBoundsInRoot()
-        assertEquals(SIDEBAR_WIDTH, wide.right - wide.left, "the expanded sidebar is not $SIDEBAR_WIDTH wide")
+        val left = onNodeWithContentDescription(SLOT, substring = true).getUnclippedBoundsInRoot().left
+        val right = onNodeWithContentDescription(FOOT, substring = true).getUnclippedBoundsInRoot().right
+        assertEquals(SIDEBAR_WIDTH, right - left, "the expanded sidebar is not $SIDEBAR_WIDTH wide")
         collapsed = true
         waitForIdle()
         val narrow = onNodeWithContentDescription(FOOT, substring = true).getUnclippedBoundsInRoot()
