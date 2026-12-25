@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,23 +71,18 @@ fun FleetScreen(
     var staged by remember { mutableStateOf<FleetCommand?>(null) }
 
     Column(modifier.fillMaxSize().background(tokens.color.bg)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 11.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KText("Fleet", tokens.type.screenTitle, tokens.color.text, Modifier.asHeading())
-            Joined(radius = tokens.radii.sm) {
-                val finished = cohorts.flatMap { it.finishedPanes }
-                if (canRun && finished.isNotEmpty()) {
-                    FleetChip("Clear", isDefault = false, said = "Clear every finished run") {
-                        finished.forEach(onForget)
-                    }
-                }
-                if (canRun && targets.isNotEmpty()) {
-                    FleetChip("Run", isDefault = true) {
-                        staged = null
-                        composing = true
+        PageBar("Fleet") {
+            val finished = cohorts.flatMap { it.finishedPanes }
+            val clears = canRun && finished.isNotEmpty()
+            val runs = canRun && targets.isNotEmpty()
+            if (clears || runs) {
+                Joined(Modifier.padding(vertical = 3.dp).padding(end = 8.dp), tokens.radii.sm) {
+                    if (clears) FleetChip("Clear", isDefault = false, said = "Clear every finished run") { finished.forEach(onForget) }
+                    if (runs) {
+                        FleetChip("Run", isDefault = true) {
+                            staged = null
+                            composing = true
+                        }
                     }
                 }
             }
@@ -105,8 +101,8 @@ fun FleetScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = PaddingValues(bottom = LocalSafeArea.current.bottom + 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 items(cohorts, key = { it.id }) { cohort ->
                     CohortBlock(cohort, herd, onOpenPane, onAnswer, onStop, onForget.takeIf { canRun }) { confirming = it }
@@ -178,7 +174,7 @@ private fun EmptyBoard(
 ) {
     val tokens = Kampr.tokens
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier.fillMaxSize().padding(vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -191,6 +187,7 @@ private fun EmptyBoard(
             },
             tokens.type.caption,
             tokens.color.mute,
+            Modifier.padding(horizontal = PAGE_EDGE),
             maxLines = 2,
         )
         // **The board with nothing on it is the only screen with room to spare**, and the operator
@@ -202,9 +199,9 @@ private fun EmptyBoard(
         // it reaches. `RunSheet` is where that rule is written down.
         if (quick.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 12.dp).widthIn(max = PAGE_MAX).fillMaxWidth(),
             ) {
+                Rule()
                 quick.forEach { QuickRun(it, hosts, onStage, onRun) }
             }
         }
@@ -219,12 +216,8 @@ private fun QuickRun(
     onRun: (String) -> Unit,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(tokens.color.surface2, shape)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().ruled().padding(horizontal = PAGE_EDGE, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -254,31 +247,22 @@ private fun CohortBlock(
     onBroadcast: (PendingBroadcast) -> Unit,
 ) {
     val tokens = Kampr.tokens
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KText(cohort.command, tokens.type.cardTitle, tokens.color.accent)
+    Column(Modifier.widthIn(max = PAGE_MAX).fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().ruled().padding(start = PAGE_EDGE, top = 16.dp, end = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Tally(cohort)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                KText(cohort.command, tokens.type.cardTitle, tokens.color.accent, Modifier.asHeading(), maxLines = 2)
+                Tally(cohort)
+            }
             if (onForget != null && cohort.finished) {
-                KText(
-                    "Clear",
-                    tokens.type.captionSmall,
-                    tokens.color.mute,
-                    Modifier.action("Clear ${cohort.command}", { cohort.finishedPanes.forEach(onForget) }),
-                )
+                QuietAction("Clear", { cohort.finishedPanes.forEach(onForget) }, label = "Clear ${cohort.command}")
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(tokens.color.surface2, RoundedCornerShape(tokens.radii.md)),
-        ) {
-            cohort.panes.forEach { pane ->
-                HostRow(pane, herd, onOpenPane, onAnswer, onStop, onBroadcast)
-            }
+        cohort.panes.forEach { pane ->
+            HostRow(pane, herd, onOpenPane, onAnswer, onStop, onBroadcast)
         }
     }
 }
@@ -289,15 +273,18 @@ private fun Tally(cohort: Cohort) {
     // Order matters: what needs somebody reads first, and a success is the last thing anybody
     // needs to be told about.
     val parts = listOf(
-        cohort.waiting to ("need you" to tokens.color.blocked),
-        cohort.running to ("running" to tokens.color.working),
-        cohort.quiet to ("quiet" to tokens.color.idle),
-        cohort.failed to ("failed" to tokens.color.blocked),
-        cohort.succeeded to ("done" to tokens.color.done),
+        cohort.waiting to ("need you" to (tokens.color.blocked to MarkShape.Bar)),
+        cohort.running to ("running" to (tokens.color.working to MarkShape.Half)),
+        cohort.quiet to ("quiet" to (tokens.color.idle to MarkShape.Ring)),
+        cohort.failed to ("failed" to (tokens.color.blocked to MarkShape.Square)),
+        cohort.succeeded to ("done" to (tokens.color.done to MarkShape.Circle)),
     ).filter { it.first > 0 }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         parts.forEach { (count, said) ->
-            KText("$count ${said.first}", tokens.type.caption, said.second)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Mark(said.second.first, said.second.second, 7.dp)
+                KText("$count ${said.first}", tokens.type.caption, tokens.color.dim)
+            }
         }
     }
 }
@@ -319,16 +306,18 @@ private fun HostRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (fleet.isWaiting) tokens.color.blockedBg else tokens.color.surface2)
+            .ruled()
             .action("$host, ${said.first}. Open this run", { onOpenPane(pane.id) })
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(start = PAGE_EDGE, top = 7.dp, end = 12.dp, bottom = 7.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(120.dp)) {
-                KText(host, tokens.type.bodyStrong, tokens.color.text)
+        Row(Modifier.touchable(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Mark(said.second, fleetShape(fleet), 8.dp)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                KText(host, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f, fill = false))
+                KText(said.first, tokens.type.caption, tokens.color.dim)
             }
-            KText(said.first, tokens.type.caption, said.second)
+            if (!fleet.isFinished) QuietAction("Stop", { onStop(pane.id) }, label = "Stop this run on $host")
         }
         // The node cannot read this run at all, and a board that stayed silent would let a host
         // that is waiting look merely idle (probe #332).
@@ -342,14 +331,6 @@ private fun HostRow(
         }
         fleet.question?.let { question ->
             QuestionBlock(pane, herd, question, onAnswer, onOpenPane, onBroadcast)
-        }
-        if (!fleet.isFinished) {
-            KText(
-                "Stop",
-                tokens.type.captionSmall,
-                tokens.color.mute,
-                Modifier.action("Stop this run on $host", { onStop(pane.id) }),
-            )
         }
     }
 }
@@ -489,6 +470,14 @@ private fun BroadcastConfirm(
             confirmLabel = "Send \"${pending.label}\" to $n host${if (n == 1) "" else "s"}",
         )
     }
+}
+
+private fun fleetShape(fleet: FleetInfo): MarkShape = when {
+    fleet.isWaiting -> MarkShape.Bar
+    fleet.state == "running" -> MarkShape.Half
+    fleet.succeeded -> MarkShape.Circle
+    fleet.isFinished -> MarkShape.Square
+    else -> MarkShape.Ring
 }
 
 internal fun fleetWord(fleet: FleetInfo, color: Palette): Pair<String, androidx.compose.ui.graphics.Color> = when {

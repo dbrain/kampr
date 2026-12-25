@@ -46,9 +46,9 @@ internal fun <T> FontPicker(
             val columns = columnPlan(maxWidth, GAP, fonts.size, min = widest(titles) + 24.dp).count
             val lead = fonts.size % columns
             val rows = listOf(fonts.take(lead)).filter { it.isNotEmpty() } + fonts.drop(lead).chunked(columns)
-            Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+            JoinedColumn {
                 for (row in rows) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                         for (font in row) {
                             Choice(titleOf(font), "${titleOf(font)} $what font", font == chosen, Modifier.weight(1f)) { onPick(font) }
                         }

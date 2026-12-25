@@ -67,96 +67,88 @@ fun ConnectPanel(
         Unit
     }
 
-    Surface(modifier.fillMaxWidth()) {
-        Column(
-            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            LabelText("Point Kampr at a node", tokens.type.captionSmall, tokens.color.mute)
-            KText(
-                "The address the node printed when you ran `kampr init` — the machine's own name " +
-                    "or LAN address, and port 8790 unless you changed it.",
-                tokens.type.captionSmall,
-                tokens.color.dim,
-                maxLines = 3,
-            )
-            KField(
-                "192.168.1.24:8790",
-                address,
-                label = "Node address",
-                keyboard = ADDRESS_KEYS,
-                onSubmit = { dial() },
-            )
-            // The scheme is inferred from the shape of the host, so it is printed back rather
-            // than applied silently: a wrong guess has to be one the operator can see.
-            if (target != null && target.baseUrl != address.text.toString().trim()) {
-                KText("Connects to ${target.baseUrl}", tokens.type.meta, tokens.color.mute)
+    PageRow(modifier) {
+        KText(
+            "The address the node printed when you ran `kampr init` — the machine's own name " +
+                "or LAN address, and port 8790 unless you changed it.",
+            tokens.type.captionSmall,
+            tokens.color.dim,
+            maxLines = 3,
+        )
+        KField(
+            "192.168.1.24:8790",
+            address,
+            label = "Node address",
+            keyboard = ADDRESS_KEYS,
+            onSubmit = { dial() },
+        )
+        // The scheme is inferred from the shape of the host, so it is printed back rather
+        // than applied silently: a wrong guess has to be one the operator can see.
+        if (target != null && target.baseUrl != address.text.toString().trim()) {
+            KText("Connects to ${target.baseUrl}", tokens.type.meta, tokens.color.mute)
+        }
+        if (target?.gate != null) {
+            KText("Through its gate: this device holds the unlock link's secret", tokens.type.meta, tokens.color.mute)
+        }
+        RecentAddresses(recent) { address.setTextAndPlaceCursorAtEnd(it) }
+        // The code is eight characters and the node is what fixed the number, so a field
+        // holding a whole one has nothing left to ask: it dials. Edge-triggered on the edit,
+        // never on the value — a complete code that arrived off the camera is armed, not
+        // spent, and that is still the operator's tap to make.
+        KField(
+            "Pairing code",
+            code,
+            label = "Pairing code, only when pairing",
+            keyboard = CODE_KEYS,
+            onSubmit = { dial() },
+        )
+        OnTyped(code) { was, now -> if (!pairingCodeComplete(was) && pairingCodeComplete(now)) dial() }
+        if (error != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .announce(error, urgent = true),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked)
+                KText(error, tokens.type.captionSmall, tokens.color.text, maxLines = 4)
             }
-            if (target?.gate != null) {
-                KText("Through its gate: this device holds the unlock link's secret", tokens.type.meta, tokens.color.mute)
-            }
-            RecentAddresses(recent) { address.setTextAndPlaceCursorAtEnd(it) }
-            // The code is eight characters and the node is what fixed the number, so a field
-            // holding a whole one has nothing left to ask: it dials. Edge-triggered on the edit,
-            // never on the value — a complete code that arrived off the camera is armed, not
-            // spent, and that is still the operator's tap to make.
-            KField(
-                "Pairing code",
-                code,
-                label = "Pairing code, only when pairing",
-                keyboard = CODE_KEYS,
-                onSubmit = { dial() },
+        }
+        // The camera is offered above the buttons rather than instead of them: a phone whose
+        // owner refuses the camera has to be able to finish here, by typing.
+        if (onScan != null) {
+            QuietAction(
+                "Scan a pairing code",
+                onScan,
+                Modifier.fillMaxWidth(),
+                tokens.type.button,
+                vertical = 12.dp,
+                label = "Scan a pairing code with the camera",
             )
-            OnTyped(code) { was, now -> if (!pairingCodeComplete(was) && pairingCodeComplete(now)) dial() }
-            if (error != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(tokens.color.blockedBg, RoundedCornerShape(tokens.radii.sm))
-                        .announce(error, urgent = true)
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked)
-                    KText(error, tokens.type.captionSmall, tokens.color.text, maxLines = 4)
-                }
-            }
-            // The camera is offered above the buttons rather than instead of them: a phone whose
-            // owner refuses the camera has to be able to finish here, by typing.
-            if (onScan != null) {
+        }
+        Joined(Modifier.fillMaxWidth()) {
+            // The only enrolment path that does not need somebody at the console: a pairing
+            // code printed there is inert until it is armed there.
+            if (onPasskey != null) {
                 QuietAction(
-                    "Scan a pairing code",
-                    onScan,
-                    Modifier.fillMaxWidth(),
-                    tokens.type.button,
-                    vertical = 12.dp,
-                    label = "Scan a pairing code with the camera",
-                )
-            }
-            Joined(Modifier.fillMaxWidth()) {
-                // The only enrolment path that does not need somebody at the console: a pairing
-                // code printed there is inert until it is armed there.
-                if (onPasskey != null) {
-                    QuietAction(
-                        "Use a passkey",
-                        { aimed()?.let { onPasskey(it.copy(token = null)) } },
-                        Modifier.weight(1f),
-                        tokens.type.button,
-                        vertical = 12.dp,
-                        enabled = target != null,
-                        label = "Sign in to this node with a passkey",
-                    )
-                }
-                PrimaryAction(
-                    "Connect",
-                    dial,
+                    "Use a passkey",
+                    { aimed()?.let { onPasskey(it.copy(token = null)) } },
                     Modifier.weight(1f),
                     tokens.type.button,
-                    12.dp,
+                    vertical = 12.dp,
                     enabled = target != null,
-                    label = "Connect to this node",
+                    label = "Sign in to this node with a passkey",
                 )
             }
+            PrimaryAction(
+                "Connect",
+                dial,
+                Modifier.weight(1f),
+                tokens.type.button,
+                12.dp,
+                enabled = target != null,
+                label = "Connect to this node",
+            )
         }
     }
 }
@@ -168,10 +160,7 @@ private fun RecentAddresses(recent: List<String>, onPick: (String) -> Unit) {
     val tokens = Kampr.tokens
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         LabelText("Used before", tokens.type.micro, tokens.color.mute)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        JoinedFlow(radius = tokens.radii.sm) {
             for (url in recent) {
                 Chip(url, false, { onPick(url) }, quiet = true, label = "Use $url")
             }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,111 +74,86 @@ fun NotificationsScreen(
         }
     }
 
-    Column(modifier.fillMaxSize().background(tokens.color.bg)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 20.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            BackAction("Back", onBack)
-            KText("Notifications", tokens.type.screenTitle, tokens.color.text, Modifier.weight(1f).asHeading())
-        }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 620.dp)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            val blocker = blocker(capability, server)
-            val notices = state.notices
-            if (notices != null) {
-                Surface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Toggle(
-                            notices.on,
-                            "Notify on this computer",
-                            "An agent that needs you, one that finished, and one asking your approval, while Kampr runs.",
-                            notices::turn,
-                        )
-                        notices.shade.trouble?.let { KText(it, tokens.type.meta, tokens.color.blocked, Modifier.announce(it)) }
-                        if (notices.shade.trays) {
-                            Toggle(
-                                notices.trays,
-                                "Keep running when the window is closed",
-                                "Kampr stays behind an icon in the tray, so it can still notify you.",
-                                notices::tray,
-                            )
-                        }
-                    }
+    Page("Notifications", onBack, modifier) {
+        val blocker = blocker(capability, server)
+        val notices = state.notices
+        if (notices != null) {
+            PageRow(gap = 12.dp) {
+                Toggle(
+                    notices.on,
+                    "Notify on this computer",
+                    "An agent that needs you, one that finished, and one asking your approval, while Kampr runs.",
+                    notices::turn,
+                )
+                notices.shade.trouble?.let { KText(it, tokens.type.meta, tokens.color.blocked, Modifier.announce(it)) }
+                if (notices.shade.trays) {
+                    Toggle(
+                        notices.trays,
+                        "Keep running when the window is closed",
+                        "Kampr stays behind an icon in the tray, so it can still notify you.",
+                        notices::tray,
+                    )
                 }
-                Rules(server, panes, nodeClock, ::act)
-            } else if (blocker != null) {
-                Surface(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.padding(15.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        KText(blocker.first, tokens.type.bodyStrong, tokens.color.text)
-                        KText(blocker.second, tokens.type.caption, tokens.color.dim)
-                    }
-                }
-            } else {
-                val subscribed = server?.subscribed == true
-                Surface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KText(
-                            if (subscribed) "This device is notified" else "Get told without watching",
-                            tokens.type.bodyStrong,
-                            tokens.color.text,
-                        )
-                        KText(
-                            if (subscribed) {
-                                "An agent that needs you wakes this device with its question. One that " +
-                                    "finishes while you are away says so more quietly, in a notification of its own."
-                            } else {
-                                "A question comes with the notification, so you can decide before the app " +
-                                    "opens — and a finished agent tells you rather than being found."
-                            },
-                            tokens.type.caption,
-                            tokens.color.dim,
-                        )
-                        if (subscribed) {
-                            QuietAction("Stop notifying this device", {
-                                // Unsubscribing in the browser first, so a node that is unreachable
-                                // cannot leave a live subscription this device no longer wants.
-                                scope.launch {
-                                    val endpoint = state.push.unsubscribe()
-                                    if (endpoint != null) act { api -> api.unsubscribe(endpoint) } else reload()
-                                }
-                            }, Modifier.fillMaxWidth())
-                        } else {
-                            // Browsers only honour a permission request inside the gesture that
-                            // started it, which is why this is a button and never an effect.
-                            PrimaryAction("Turn on notifications", {
-                                val key = server?.key ?: return@PrimaryAction
-                                scope.launch {
-                                    val enrolment = state.push.subscribe(key)
-                                    if (enrolment == null) {
-                                        note = "The browser did not grant permission."
-                                        return@launch
-                                    }
-                                    act { api -> api.subscribe(enrolment) }
-                                }
-                            }, Modifier.fillMaxWidth())
-                        }
-                        note?.let { KText(it, tokens.type.meta, tokens.color.blocked, Modifier.announce(it)) }
-                    }
-                }
-
-                Rules(server, panes, nodeClock, ::act)
             }
-            Box(Modifier.padding(bottom = 18.dp))
+            Rules(server, panes, nodeClock, ::act)
+        } else if (blocker != null) {
+            PageRow(gap = 6.dp) {
+                KText(blocker.first, tokens.type.bodyStrong, tokens.color.text)
+                KText(blocker.second, tokens.type.caption, tokens.color.dim)
+            }
+        } else {
+            val subscribed = server?.subscribed == true
+            PageRow(gap = 10.dp) {
+                KText(
+                    if (subscribed) "This device is notified" else "Get told without watching",
+                    tokens.type.bodyStrong,
+                    tokens.color.text,
+                )
+                KText(
+                    if (subscribed) {
+                        "An agent that needs you wakes this device with its question. One that " +
+                            "finishes while you are away says so more quietly, in a notification of its own."
+                    } else {
+                        "A question comes with the notification, so you can decide before the app " +
+                            "opens — and a finished agent tells you rather than being found."
+                    },
+                    tokens.type.caption,
+                    tokens.color.dim,
+                )
+                if (subscribed) {
+                    QuietAction("Stop notifying this device", {
+                        // Unsubscribing in the browser first, so a node that is unreachable
+                        // cannot leave a live subscription this device no longer wants.
+                        scope.launch {
+                            val endpoint = state.push.unsubscribe()
+                            if (endpoint != null) act { api -> api.unsubscribe(endpoint) } else reload()
+                        }
+                    }, Modifier.widthIn(min = 200.dp))
+                } else {
+                    // Browsers only honour a permission request inside the gesture that
+                    // started it, which is why this is a button and never an effect.
+                    PrimaryAction("Turn on notifications", {
+                        val key = server?.key ?: return@PrimaryAction
+                        scope.launch {
+                            val enrolment = state.push.subscribe(key)
+                            if (enrolment == null) {
+                                note = "The browser did not grant permission."
+                                return@launch
+                            }
+                            act { api -> api.subscribe(enrolment) }
+                        }
+                    }, Modifier.fillMaxWidth())
+                }
+                note?.let { KText(it, tokens.type.meta, tokens.color.blocked, Modifier.announce(it)) }
+            }
+
+            Rules(server, panes, nodeClock, ::act)
         }
     }
 }
 
 @Composable
 private fun Rules(server: PushState?, panes: List<PaneInfo>, nodeClock: Double, act: (suspend (PushApi) -> Unit) -> Unit) {
-    val tokens = Kampr.tokens
     RuleRow(
         title = "Every agent",
         subtitle = "Mute or snooze the whole herd on this device — questions and finishes alike",
@@ -188,12 +164,7 @@ private fun Rules(server: PushState?, panes: List<PaneInfo>, nodeClock: Double, 
     )
     val agents = panes.filter { it.agent != null }
     if (agents.isNotEmpty()) {
-        LabelText(
-            "Per agent",
-            tokens.type.sectionLabel,
-            tokens.color.dim,
-            Modifier.padding(top = 6.dp),
-        )
+        PageSection("Per agent")
     }
     for (pane in agents) {
         RuleRow(
@@ -219,14 +190,15 @@ private fun RuleRow(
     val tokens = Kampr.tokens
     val muted = rule?.muted == true
     val snoozing = rule?.snoozeUntil?.let { it * 1000.0 > now } == true
-    Surface(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    PageRow {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                KText(title, tokens.type.bodyStrong, tokens.color.text)
+                KText(title, tokens.type.bodyStrong, tokens.color.text, maxLines = 2)
                 KText(
                     when {
                         muted -> "Muted"
@@ -235,6 +207,7 @@ private fun RuleRow(
                     },
                     tokens.type.meta,
                     if (muted || snoozing) tokens.color.working else tokens.color.mute,
+                    maxLines = 5,
                 )
             }
             Joined {

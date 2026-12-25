@@ -170,41 +170,43 @@ fun SetupScreen(
             // away, so the pair is sized to the measure and set down in the middle instead.
             val column = columnWidth(maxWidth, COLUMN_GAP, 2)
             val band = column * 2 + COLUMN_GAP
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                horizontalAlignment = if (twoColumn) Alignment.CenterHorizontally else Alignment.Start,
-            ) {
-                // The intro belongs to the left column, not to the window: centring the pair and
-                // leaving the greeting at the edge is the same canyon turned on its side.
-                Box(if (twoColumn) Modifier.width(band) else Modifier) { Intro(running) }
-                if (twoColumn) {
-                    Row(Modifier.width(band), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
-                        Column(Modifier.width(column)) {
-                            NodeBlock(
-                                status, security, running, endpoint, pairingCode, pairingError,
-                                scanned, offeredCode, recentAddresses, wide,
-                                onConnect, onPairingCode, onPasskeySignIn,
-                                onScan = { scanning = true },
-                            )
-                            LadderBlock(security, onPasskeys, onInstall)
+            Column(Modifier.fillMaxSize()) {
+                PageBar(if (running) "Settings" else "Point Kampr at a node.") { Standing(running) }
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (twoColumn) {
+                        Row(Modifier.width(band), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
+                            Column(Modifier.width(column)) {
+                                Intro(running)
+                                NodeBlock(
+                                    status, security, running, endpoint, pairingCode, pairingError,
+                                    scanned, offeredCode, recentAddresses, wide,
+                                    onConnect, onPairingCode, onPasskeySignIn,
+                                    onScan = { scanning = true },
+                                )
+                                LadderBlock(security, onPasskeys, onInstall)
+                            }
+                            Column(Modifier.width(column)) {
+                                MachinesBlock(nodes)
+                                DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                            }
                         }
-                        Column(Modifier.width(column)) {
-                            MachinesBlock(nodes)
-                            DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
-                        }
+                    } else {
+                        Intro(running)
+                        NodeBlock(
+                            status, security, running, endpoint, pairingCode, pairingError,
+                            scanned, offeredCode, recentAddresses, wide,
+                            onConnect, onPairingCode, onPasskeySignIn,
+                            onScan = { scanning = true },
+                        )
+                        LadderBlock(security, onPasskeys, onInstall)
+                        MachinesBlock(nodes)
+                        DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                     }
-                } else {
-                    NodeBlock(
-                        status, security, running, endpoint, pairingCode, pairingError,
-                        scanned, offeredCode, recentAddresses, wide,
-                        onConnect, onPairingCode, onPasskeySignIn,
-                        onScan = { scanning = true },
-                    )
-                    LadderBlock(security, onPasskeys, onInstall)
-                    MachinesBlock(nodes)
-                    DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                    Box(Modifier.size(18.dp))
                 }
-                Box(Modifier.size(18.dp))
             }
         }
         // Over everything, because a camera preview inside a scrolling column is a viewfinder
@@ -233,38 +235,33 @@ fun SetupScreen(
 }
 
 @Composable
+private fun Standing(running: Boolean) {
+    val tokens = Kampr.tokens
+    Row(
+        Modifier.padding(end = 12.dp).announce(if (running) "This node is running" else "This node is not reachable"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Mark(
+            if (running) tokens.color.done else tokens.color.blocked,
+            if (running) MarkShape.Bar else MarkShape.Square,
+            8.dp,
+        )
+        LabelText(if (running) "Running" else "Not reachable", tokens.type.captionSmall, tokens.color.dim)
+    }
+}
+
+@Composable
 private fun Intro(running: Boolean) {
     val tokens = Kampr.tokens
     Column(
-        Modifier.widthIn(max = COLUMN_MAX).padding(start = 22.dp, top = 22.dp, end = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+        Modifier.widthIn(max = COLUMN_MAX).fillMaxWidth().ruled().padding(horizontal = PAGE_EDGE, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Row(
-            Modifier.announce(if (running) "This node is running" else "This node is not reachable"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Mark(
-                if (running) tokens.color.done else tokens.color.blocked,
-                if (running) MarkShape.Bar else MarkShape.Square,
-                9.dp,
-            )
-            LabelText(
-                if (running) "Running" else "Not reachable",
-                tokens.type.caption.copy(fontWeight = tokens.label.weight, letterSpacing = tokens.label.tracking),
-                if (running) tokens.color.done else tokens.color.blocked,
-            )
-        }
-        KText(
-            if (running) "You're already in." else "Point Kampr at a node.",
-            tokens.type.screenTitle,
-            tokens.color.text,
-            Modifier.asHeading(),
-            maxLines = 2,
-        )
+        if (running) KText("You're already in.", tokens.type.bodyStrong, tokens.color.text, Modifier.asHeading())
         KText(
             "Nothing to configure. Everything below is optional, and each one says what it buys you.",
-            tokens.type.body,
+            tokens.type.caption,
             tokens.color.dim,
             maxLines = 3,
         )
@@ -272,19 +269,8 @@ private fun Intro(running: Boolean) {
 }
 
 @Composable
-private fun Block(top: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.widthIn(max = COLUMN_MAX).padding(start = 18.dp, top = top, end = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun BlockLabel(text: String) {
-    Box(Modifier.padding(start = 4.dp, top = 11.dp)) {
-        LabelText(text, Kampr.tokens.type.captionSmall, Kampr.tokens.color.mute)
-    }
+private fun Block(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.widthIn(max = COLUMN_MAX), content = content)
 }
 
 @Composable
@@ -317,79 +303,70 @@ private fun NodeBlock(
                 onScan = onScan.takeIf { pairingScanAvailable },
             )
         }
-        Surface(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        PageRow {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
-                ) {
-                    PairingMark()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        KText(
-                            status?.address ?: endpoint?.baseUrl ?: "no node yet",
-                            tokens.type.meta.copy(fontSize = tokens.type.cardTitle.fontSize),
-                            tokens.color.text,
-                            maxLines = 2,
-                        )
-                        KText(
-                            pairingCode?.let { "pair with $it" }
-                                ?: "type this address on the other device",
-                            tokens.type.captionSmall,
-                            if (pairingCode != null) tokens.color.done else tokens.color.mute,
-                        )
-                    }
-                    if (running) {
-                        QuietAction(
-                            if (pairingCode != null) "New code" else "Pair a device",
-                            onPairingCode,
-                            Modifier.widthIn(min = 104.dp),
-                            label = "Print a pairing code another device can redeem",
-                        )
-                    }
-                }
-                // The QR is for the *other* device: this one already has the address in
-                // its own address bar. A phone-width portrait layout is that other device,
-                // so it gets the code as text and no picture of where it already is.
-                val origin = status?.address ?: endpoint?.baseUrl
-                if (wide && origin != null) {
-                    PairingQr(joinLink(origin, pairingCode), pairingCode != null)
-                }
-                // A code this device asked for is armed by construction, unlike one
-                // printed at a console — which is the whole reason this is worth having.
-                if (pairingCode != null) {
+                PairingMark()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     KText(
-                        "Good for ten minutes and one device. It works as it stands: " +
-                            "you asked for it from a device that is already trusted.",
+                        status?.address ?: endpoint?.baseUrl ?: "no node yet",
+                        tokens.type.meta.copy(fontSize = tokens.type.cardTitle.fontSize),
+                        tokens.color.text,
+                        maxLines = 2,
+                    )
+                    KText(
+                        pairingCode?.let { "pair with $it" }
+                            ?: "type this address on the other device",
+                        tokens.type.captionSmall,
+                        if (pairingCode != null) tokens.color.done else tokens.color.mute,
+                    )
+                }
+                if (running) {
+                    QuietAction(
+                        if (pairingCode != null) "New code" else "Pair a device",
+                        onPairingCode,
+                        Modifier.widthIn(min = 104.dp),
+                        label = "Print a pairing code another device can redeem",
+                    )
+                }
+            }
+            // The QR is for the *other* device: this one already has the address in
+            // its own address bar. A phone-width portrait layout is that other device,
+            // so it gets the code as text and no picture of where it already is.
+            val origin = status?.address ?: endpoint?.baseUrl
+            if (wide && origin != null) {
+                PairingQr(joinLink(origin, pairingCode), pairingCode != null)
+            }
+            // A code this device asked for is armed by construction, unlike one
+            // printed at a console — which is the whole reason this is worth having.
+            if (pairingCode != null) {
+                KText(
+                    "Good for ten minutes and one device. It works as it stands: " +
+                        "you asked for it from a device that is already trusted.",
+                    tokens.type.captionSmall,
+                    tokens.color.dim,
+                    maxLines = 3,
+                )
+            }
+            if (security.unencryptedBanner) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .announce(
+                            "Warning: plain HTTP on your LAN. Fine to try; add a " +
+                                "certificate before you leave it running.",
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked)
+                    KText(
+                        "Plain HTTP on your LAN. Fine to try; add a certificate before you leave it running.",
                         tokens.type.captionSmall,
                         tokens.color.dim,
                         maxLines = 3,
                     )
-                }
-                if (security.unencryptedBanner) {
-                    val shape = RoundedCornerShape(tokens.radii.sm)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(tokens.color.blockedBg, shape)
-                            .border(1.dp, tokens.color.blocked, shape)
-                            .announce(
-                                "Warning: plain HTTP on your LAN. Fine to try; add a " +
-                                    "certificate before you leave it running.",
-                            )
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked)
-                        KText(
-                            "Plain HTTP on your LAN. Fine to try; add a certificate before you leave it running.",
-                            tokens.type.captionSmall,
-                            tokens.color.dim,
-                            maxLines = 3,
-                        )
-                    }
                 }
             }
         }
@@ -398,8 +375,8 @@ private fun NodeBlock(
 
 @Composable
 private fun LadderBlock(security: Security, onPasskeys: (() -> Unit)?, onInstall: (() -> Unit)?) {
-    Block(top = 20.dp) {
-        BlockLabel("Optional, in any order")
+    Block {
+        PageSection("Optional, in any order")
         for (rung in ladderFor(security, onPasskeys, onInstall)) RungCard(rung)
     }
 }
@@ -407,16 +384,10 @@ private fun LadderBlock(security: Security, onPasskeys: (() -> Unit)?, onInstall
 @Composable
 private fun MachinesBlock(nodes: List<NodeInfo>) {
     val tokens = Kampr.tokens
-    Block(top = 20.dp) {
-        BlockLabel("Machines in this herd")
+    Block {
+        PageSection("Machines in this herd")
         if (nodes.isEmpty()) {
-            KText(
-                "No machines yet. `kampr mesh invite` on this one, `kampr mesh join` on the other.",
-                tokens.type.captionSmall,
-                tokens.color.mute,
-                Modifier.padding(horizontal = 4.dp),
-                maxLines = 3,
-            )
+            PageNote("No machines yet. `kampr mesh invite` on this one, `kampr mesh join` on the other.")
         }
         for (machine in nodes) MachineCard(machine)
     }
@@ -434,105 +405,35 @@ private fun DeviceBlock(
     confirmRisky: Boolean,
     onConfirmRisky: ((Boolean) -> Unit)?,
 ) {
-    val tokens = Kampr.tokens
-    Block(top = 20.dp) {
-        BlockLabel("This device")
-        Surface(Modifier.fillMaxWidth().touchable().action("Devices paired with this node", onDevices)) {
-            Row(
-                Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Badge(34.dp, 17.dp, KamprIcons.lock, tokens.color.dim)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KText("Devices", tokens.type.bodyStrong, tokens.color.text)
-                    KText(
-                        status?.let { "${it.devices} paired · tier ${security.tier}" } ?: "tier ${security.tier}",
-                        tokens.type.captionSmall,
-                        tokens.color.dim,
-                    )
-                }
-                IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
-            }
-        }
+    Block {
+        PageSection("This device")
+        NavRow(
+            KamprIcons.lock,
+            "Devices",
+            status?.let { "${it.devices} paired · tier ${security.tier}" } ?: "tier ${security.tier}",
+            "Devices paired with this node",
+            onDevices,
+        )
         if (onAgents != null) {
-            Surface(Modifier.fillMaxWidth().touchable().action("Agents — what Claude may do on this herd", onAgents)) {
-                Row(
-                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Badge(34.dp, 17.dp, KamprIcons.fleet, tokens.color.dim)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        KText("Agents", tokens.type.bodyStrong, tokens.color.text)
-                        KText("What Claude may do here, and what it has asked", tokens.type.captionSmall, tokens.color.dim)
-                    }
-                    IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
-                }
-            }
+            NavRow(KamprIcons.fleet, "Agents", "What Claude may do here, and what it has asked", "Agents — what Claude may do on this herd", onAgents)
         }
-        Surface(Modifier.fillMaxWidth().touchable().action("Appearance — themes, ground and terminal font", onAppearance)) {
-            Row(
-                Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Badge(34.dp, 17.dp, KamprIcons.gear, tokens.color.dim)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KText("Appearance", tokens.type.bodyStrong, tokens.color.text)
-                    KText("Four skins, light or dark ground, terminal font", tokens.type.captionSmall, tokens.color.dim)
-                }
-                IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
-            }
-        }
+        NavRow(KamprIcons.gear, "Appearance", "Four skins, light or dark ground, terminal font", "Appearance — themes, ground and terminal font", onAppearance)
         if (LocalHardKeyboard.current) {
-            Surface(Modifier.fillMaxWidth().touchable().action("Keyboard — commands and their keys", onKeyboard)) {
-                Row(
-                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Badge(34.dp, 17.dp, KamprIcons.pencil, tokens.color.dim)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        KText("Keyboard", tokens.type.bodyStrong, tokens.color.text)
-                        KText("Every command, and the key it is on", tokens.type.captionSmall, tokens.color.dim)
-                    }
-                    IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
-                }
-            }
+            NavRow(KamprIcons.pencil, "Keyboard", "Every command, and the key it is on", "Keyboard — commands and their keys", onKeyboard)
         }
         // Hidden where it cannot work, rather than present and failing at the last step: push
         // needs a secure context and `hello.security` is what says whether this origin is one.
         if (security.push) {
-            Surface(Modifier.fillMaxWidth().touchable().action("Notifications on this device", onNotifications)) {
-                Row(
-                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Badge(34.dp, 17.dp, KamprIcons.blockedAgent, tokens.color.dim)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        KText("Notifications", tokens.type.bodyStrong, tokens.color.text)
-                        KText(
-                            "Be told when an agent needs you, or finishes",
-                            tokens.type.captionSmall,
-                            tokens.color.dim,
-                        )
-                    }
-                    IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
-                }
-            }
+            NavRow(KamprIcons.blockedAgent, "Notifications", "Be told when an agent needs you, or finishes", "Notifications on this device", onNotifications)
         }
         onConfirmRisky?.let { onChange ->
-            Surface(Modifier.fillMaxWidth()) {
-                Box(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
-                    Toggle(
-                        on = confirmRisky,
-                        title = "Check destructive commands",
-                        detail = "Holds Enter on rm -rf, sudo, force-push in shell panes. A pane's zoom sheet can override it.",
-                        onChange = onChange,
-                    )
-                }
+            PageRow {
+                Toggle(
+                    on = confirmRisky,
+                    title = "Check destructive commands",
+                    detail = "Holds Enter on rm -rf, sudo, force-push in shell panes. A pane's zoom sheet can override it.",
+                    onChange = onChange,
+                )
             }
         }
     }
@@ -543,12 +444,9 @@ private fun DeviceBlock(
 private fun RungCard(rung: Rung) {
     val tokens = Kampr.tokens
     val clickable = rung.onClick?.let { Modifier.touchable().action(rung.title, it) } ?: Modifier
-    Surface(Modifier.fillMaxWidth().then(clickable)) {
-        Row(
-            Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Badge(34.dp, 17.dp, rung.icon, if (rung.lead) tokens.color.accent else tokens.color.dim)
+    PageRow(clickable) {
+        Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            IconGlyph(rung.icon, 17.dp, if (rung.lead) tokens.color.accent else tokens.color.dim, Modifier.padding(top = 1.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 KText(rung.title, tokens.type.bodyStrong, tokens.color.text)
                 KText(rung.detail, tokens.type.captionSmall, tokens.color.dim, maxLines = 3)
@@ -576,14 +474,13 @@ private fun RungCard(rung: Rung) {
 private fun MachineCard(node: NodeInfo) {
     val tokens = Kampr.tokens
     val facts = nodeFacts(node)
-    Surface(Modifier.fillMaxWidth()) {
+    PageRow {
         Row(
             Modifier
                 // Spoken as one sentence, like every other status row: a name, then the facts
                 // about it. Not announced — a herd of forty machines announcing a daily release
                 // check is chatter, and the operator came to this screen to read it.
-                .named((listOf(node.name) + nodeFacts(node, withStatus = true)).joinToString(", "))
-                .padding(horizontal = 15.dp, vertical = 13.dp),
+                .named((listOf(node.name) + nodeFacts(node, withStatus = true)).joinToString(", ")),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

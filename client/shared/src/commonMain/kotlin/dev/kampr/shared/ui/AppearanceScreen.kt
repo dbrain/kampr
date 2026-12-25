@@ -70,32 +70,13 @@ fun AppearanceScreen(
         val card = columnWidth(available, GRID_GAP, columns)
         val grid = card * columns + GRID_GAP * (columns - 1)
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            // The header is given the grid's width rather than the window's, so that on a wide
-            // monitor it arrives with the thing it heads instead of staying at an edge 660 dp
-            // away — the same rule the setup screen's greeting was already given.
-            //
-            // Flowing rather than a Row: the caption is a whole sentence sharing a line with a
-            // back arrow and a screen title, and with a weight it was handed 87 dp on a 600 dp
-            // body and ellipsised mid-word. A sentence squeezed to nothing is not a sentence.
-            FlowRow(
-                Modifier.width(grid).padding(top = 18.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                BackAction("Back", onBack)
-                KText("One token layer, four skins", tokens.type.screenTitle, tokens.color.text, Modifier.asHeading())
-                KText(
-                    "Soft native ships. The rest stay one attribute away.",
-                    tokens.type.caption,
-                    tokens.color.dim,
-                )
-            }
+            PageBar("Appearance", onBack)
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                KText("One token layer, four skins. Soft native ships. The rest stay one attribute away.", tokens.type.caption, tokens.color.dim, Modifier.width(grid).padding(top = 13.dp), maxLines = 3)
                 GroundPicker(mode, onMode, Modifier.width(grid))
                 TerminalFontPicker(onTerminalFont, Modifier.width(grid))
                 CodeFontPicker(onCodeFont, Modifier.width(grid))
@@ -122,7 +103,7 @@ private fun GroundPicker(mode: ThemeMode, onMode: (ThemeMode) -> Unit, modifier:
     val tokens = Kampr.tokens
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LabelText("Ground", tokens.type.sectionLabel, tokens.color.mute)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             for (option in ThemeMode.entries) {
                 Choice(option.title, "${option.title} ground", option == mode, Modifier.weight(1f)) { onMode(option) }
             }

@@ -370,95 +370,97 @@ private fun ScaffoldBody(
     @Composable
     fun Screens(wide: Boolean, pane: @Composable (Screen.Pane) -> Unit, home: @Composable () -> Unit) {
         val screen = state.screen
-        kept.Keep(screen.takeUnless { it is Screen.Pane }?.toString()) {
-            when (screen) {
-                is Screen.Pane -> pane(screen)
+        CompositionLocalProvider(LocalPageWide provides wide) {
+            kept.Keep(screen.takeUnless { it is Screen.Pane }?.toString()) {
+                when (screen) {
+                    is Screen.Pane -> pane(screen)
 
-                Screen.Setup -> SetupScreen(
-                    status = auth.setup,
-                    security = security,
-                    running = connectionStatus is ConnectionStatus.Live,
-                    endpoint = state.endpoint,
-                    nodes = herd.orderedNodes(),
-                    pairingCode = auth.pairingCode,
-                    pairingError = state.pairingError,
-                    onConnect = state::useEndpoint,
-                    onPairingCode = auth.onPairingCode,
-                    onDevices = { state.go(Screen.Devices) },
-                    onAgents = { state.go(Screen.Agents) }.takeIf { state.store.decides },
-                    onAppearance = { state.go(Screen.Appearance) },
-                    onNotifications = { state.go(Screen.Notifications) },
-                    onKeyboard = { state.go(Screen.Keyboard) },
-                    confirmRisky = state.confirmRisky,
-                    onConfirmRisky = state::confirmRisky,
-                    onPasskeys = passkeys,
-                    onPasskeySignIn = passkeySignIn,
-                    onInstall = install,
-                    recentAddresses = state.recentAddresses,
-                    offeredCode = deepLink?.pair,
-                    wide = wide,
-                )
+                    Screen.Setup -> SetupScreen(
+                        status = auth.setup,
+                        security = security,
+                        running = connectionStatus is ConnectionStatus.Live,
+                        endpoint = state.endpoint,
+                        nodes = herd.orderedNodes(),
+                        pairingCode = auth.pairingCode,
+                        pairingError = state.pairingError,
+                        onConnect = state::useEndpoint,
+                        onPairingCode = auth.onPairingCode,
+                        onDevices = { state.go(Screen.Devices) },
+                        onAgents = { state.go(Screen.Agents) }.takeIf { state.store.decides },
+                        onAppearance = { state.go(Screen.Appearance) },
+                        onNotifications = { state.go(Screen.Notifications) },
+                        onKeyboard = { state.go(Screen.Keyboard) },
+                        confirmRisky = state.confirmRisky,
+                        onConfirmRisky = state::confirmRisky,
+                        onPasskeys = passkeys,
+                        onPasskeySignIn = passkeySignIn,
+                        onInstall = install,
+                        recentAddresses = state.recentAddresses,
+                        offeredCode = deepLink?.pair,
+                        wide = wide,
+                    )
 
-                Screen.Devices -> DevicesScreen(
-                    auth.devices,
-                    auth.currentDeviceId,
-                    now(),
-                    { state.go(Screen.Setup) },
-                    auth.onRevoke,
-                    auth.onRenew,
-                    onSignOut = auth.onSignOut,
-                )
+                    Screen.Devices -> DevicesScreen(
+                        auth.devices,
+                        auth.currentDeviceId,
+                        now(),
+                        { state.go(Screen.Setup) },
+                        auth.onRevoke,
+                        auth.onRenew,
+                        onSignOut = auth.onSignOut,
+                    )
 
-                Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now())
+                    Screen.Agents -> AgentsRoute(state, herd.orderedNodes(), now())
 
-                Screen.Appearance -> AppearanceScreen(
-                    state.theme.id,
-                    state.themeMode,
-                    state::selectTheme,
-                    state::selectMode,
-                    state::selectTerminalFont,
-                    state::selectCodeFont,
-                    onBack = { state.go(Screen.Setup) },
-                    search = state.filtering.search,
-                    onSearch = state.filtering::useSearch,
-                    copies = state.copies,
-                )
+                    Screen.Appearance -> AppearanceScreen(
+                        state.theme.id,
+                        state.themeMode,
+                        state::selectTheme,
+                        state::selectMode,
+                        state::selectTerminalFont,
+                        state::selectCodeFont,
+                        onBack = { state.go(Screen.Setup) },
+                        search = state.filtering.search,
+                        onSearch = state.filtering::useSearch,
+                        copies = state.copies,
+                    )
 
-                Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
+                    Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })
 
-                Screen.Fleet -> FleetScreen(
-                    herd = herd,
-                    breakpoint = breakpoint,
-                    onOpenPane = state::openPane,
-                    onAnswer = state::answerFleet,
-                    onStop = { state.manage(ManageOp.FleetStop(it)) },
-                    onRun = { state.runFleet(it) },
-                    canRun = !readOnly && state.store.canManage,
-                    book = book,
-                    onBook = state::manage,
-                    onForget = { state.manage(ManageOp.FleetForget(it)) },
-                )
+                    Screen.Fleet -> FleetScreen(
+                        herd = herd,
+                        breakpoint = breakpoint,
+                        onOpenPane = state::openPane,
+                        onAnswer = state::answerFleet,
+                        onStop = { state.manage(ManageOp.FleetStop(it)) },
+                        onRun = { state.runFleet(it) },
+                        canRun = !readOnly && state.store.canManage,
+                        book = book,
+                        onBook = state::manage,
+                        onForget = { state.manage(ManageOp.FleetForget(it)) },
+                    )
 
-                Screen.Away -> AwayScreen(
-                    state.away,
-                    herd,
-                    triage,
-                    asks,
-                    now(),
-                    AwayActions(
-                        onClose = state::closeAway,
-                        onOpen = state::openPane,
-                        onDismiss = state::dismiss,
-                        onApprove = { item: TriageItem -> answer(item.pane.id, "1", item.questionId) }.takeIf { !readOnly },
-                        onDiff = { agent: AwayAgent, root: String -> state.open(FilesPlace.Repo(nodeOfPane(agent.pane), agent.pane, root)) }.takeIf { !readOnly },
-                        onSummarise = state.away::summarise.takeIf { !readOnly },
-                    ),
-                    wide,
-                )
+                    Screen.Away -> AwayScreen(
+                        state.away,
+                        herd,
+                        triage,
+                        asks,
+                        now(),
+                        AwayActions(
+                            onClose = state::closeAway,
+                            onOpen = state::openPane,
+                            onDismiss = state::dismiss,
+                            onApprove = { item: TriageItem -> answer(item.pane.id, "1", item.questionId) }.takeIf { !readOnly },
+                            onDiff = { agent: AwayAgent, root: String -> state.open(FilesPlace.Repo(nodeOfPane(agent.pane), agent.pane, root)) }.takeIf { !readOnly },
+                            onSummarise = state.away::summarise.takeIf { !readOnly },
+                        ),
+                        wide,
+                    )
 
-                Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
+                    Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
 
-                Screen.Herd, Screen.Mosaic -> home()
+                    Screen.Herd, Screen.Mosaic -> home()
+                }
             }
         }
     }

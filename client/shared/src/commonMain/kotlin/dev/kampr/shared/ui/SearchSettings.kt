@@ -2,7 +2,7 @@ package dev.kampr.shared.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,13 +29,13 @@ fun SearchSettings(search: SearchPrefs, onSearch: (SearchPrefs) -> Unit, modifie
             "Ctrl+K opens looking through conversations, live and past, and the files of the repositories your panes are in. Off, it is one press away in the box.",
         ) { onSearch(search.copy(everywhere = it)) }
         KText("Pause before asking", tokens.type.captionSmall, tokens.color.dim)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             for (ms in PAUSES) {
                 Choice("$ms ms", "Ask after $ms milliseconds of no typing", ms == search.pauseMs, Modifier.weight(1f)) { onSearch(search.copy(pauseMs = ms)) }
             }
         }
         KText("Shortest query sent", tokens.type.captionSmall, tokens.color.dim)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             for (chars in SHORTEST) {
                 Choice("$chars", "Search from $chars characters", chars == search.minChars, Modifier.weight(1f)) { onSearch(search.copy(minChars = chars)) }
             }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -36,7 +37,7 @@ import kotlin.test.assertTrue
 private const val CARD = " theme — "
 
 // The sentence that says what the whole screen is for.
-private const val BLURB = "Soft native ships. The rest stay one attribute away."
+private const val BLURB = "One token layer, four skins. Soft native ships. The rest stay one attribute away."
 
 @OptIn(ExperimentalTestApi::class)
 private fun body(width: Dp, height: Dp = 1400.dp, block: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(Size(width.value, height.value), Density(1f)) {
@@ -144,7 +145,7 @@ class ThemeGridTest {
     @Test
     fun theHeaderTravelsWithTheGridItDescribesRatherThanStayingAtTheWindowsEdge() = body(3440.dp) {
         val grid = cards().minOf { it.left }
-        val header = onNodeWithContentDescription("Back").getUnclippedBoundsInRoot().left
+        val header = onNodeWithText(BLURB).getUnclippedBoundsInRoot().left
         assertTrue(
             abs((header - grid).value) <= 24f,
             "the header starts at $header and the grid it heads at $grid, so it was left behind at the window's edge",

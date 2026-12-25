@@ -58,33 +58,19 @@ fun AgentsScreen(board: AgentsBoard, now: Double, actions: AgentsActions, modifi
     val grants = board.grants
     val names = grants.orEmpty().map { it.device.name }.toSet()
     val strays = board.waiting.filter { it.grant !in names }
-    Column(modifier.fillMaxSize().background(tokens.color.bg)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 20.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            BackAction("Back", actions.onBack)
-            KText("Agents", tokens.type.screenTitle, tokens.color.text, Modifier.weight(1f).asHeading())
+    Page("Agents", actions.onBack, modifier) {
+        board.failure?.let { why -> PageRow { KText(why, tokens.type.captionSmall, tokens.color.blocked, maxLines = 3) } }
+        for (approval in strays) {
+            PageRow { ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) } }
         }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 620.dp).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            board.failure?.let { KText(it, tokens.type.captionSmall, tokens.color.blocked, maxLines = 3) }
-            for (approval in strays) {
-                ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) }
-            }
-            when {
-                grants == null -> if (board.failure == null) KText("Asking the node…", tokens.type.caption, tokens.color.mute)
+        when {
+            grants == null -> if (board.failure == null) PageNote("Asking the node…")
 
-                grants.isEmpty() -> NoGrants()
+            grants.isEmpty() -> NoGrants()
 
-                else -> for (grant in grants) {
-                    GrantCard(grant, board, now, actions)
-                }
+            else -> for (grant in grants) {
+                GrantCard(grant, board, now, actions)
             }
-            Box(Modifier.padding(bottom = 18.dp))
         }
     }
 }
@@ -92,18 +78,16 @@ fun AgentsScreen(board: AgentsBoard, now: Double, actions: AgentsActions, modifi
 @Composable
 private fun NoGrants() {
     val tokens = Kampr.tokens
-    Surface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            KText("No agent has been granted this herd yet.", tokens.type.bodyStrong, tokens.color.text, maxLines = 2)
-            KText(
-                "Install Kampr MCP into Claude from a machine's menu in the herd, or run this on the machine Claude is on:",
-                tokens.type.captionSmall,
-                tokens.color.dim,
-                maxLines = 3,
-            )
-            KText(MCP_ADD, tokens.type.meta, tokens.color.text, maxLines = 2)
-            KText("Claude asks for a grant the first time it uses Kampr, and it appears here.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
-        }
+    PageRow(gap = 8.dp) {
+        KText("No agent has been granted this herd yet.", tokens.type.bodyStrong, tokens.color.text, maxLines = 2)
+        KText(
+            "Install Kampr MCP into Claude from a machine's menu in the herd, or run this on the machine Claude is on:",
+            tokens.type.captionSmall,
+            tokens.color.dim,
+            maxLines = 3,
+        )
+        KText(MCP_ADD, tokens.type.meta, tokens.color.text, maxLines = 2)
+        KText("Claude asks for a grant the first time it uses Kampr, and it appears here.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
     }
 }
 
@@ -112,61 +96,63 @@ private fun GrantCard(grant: AgentGrant, board: AgentsBoard, now: Double, action
     val tokens = Kampr.tokens
     val device = grant.device
     var revoking by remember(device.id) { mutableStateOf(false) }
-    Surface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Badge(34.dp, 17.dp, KamprIcons.lock, tokens.color.accent, "Agent grant")
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    KText(device.name, tokens.type.bodyStrong, tokens.color.text)
-                    KText(
-                        listOfNotNull(device.lastSeenAt?.let { "seen ${relativeSeconds(it, now)}" }, device.origin).joinToString(" · ").ifEmpty { "never seen" },
-                        tokens.type.meta,
-                        tokens.color.mute,
+    PageRow {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconGlyph(KamprIcons.lock, 17.dp, tokens.color.accent, Modifier.named("Agent grant"))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                KText(device.name, tokens.type.bodyStrong, tokens.color.text)
+                KText(
+                    listOfNotNull(device.lastSeenAt?.let { "seen ${relativeSeconds(it, now)}" }, device.origin).joinToString(" · ").ifEmpty { "never seen" },
+                    tokens.type.meta,
+                    tokens.color.mute,
+                )
+            }
+            if (!revoking) QuietAction("Revoke", { revoking = true }, Modifier.widthIn(min = 92.dp), label = "Revoke ${device.name} — it loses access to this herd")
+        }
+        if (revoking) {
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                KText("Its token stops working at once, and every call it makes is refused.", tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f), maxLines = 2)
+                Joined {
+                    QuietAction("Keep", { revoking = false }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
+                    PrimaryAction(
+                        "Revoke it",
+                        {
+                            revoking = false
+                            actions.onRevoke(device.id)
+                        },
+                        Modifier.widthIn(min = 96.dp),
+                        tokens.type.buttonSmall,
+                        10.dp,
+                        label = "Revoke ${device.name} now",
+                        danger = true,
                     )
                 }
-                if (!revoking) QuietAction("Revoke", { revoking = true }, Modifier.widthIn(min = 92.dp), label = "Revoke ${device.name} — it loses access to this herd")
             }
-            if (revoking) {
-                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    KText("Its token stops working at once, and every call it makes is refused.", tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f), maxLines = 2)
-                    Joined {
-                        QuietAction("Keep", { revoking = false }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
-                        PrimaryAction(
-                            "Revoke it",
-                            {
-                                revoking = false
-                                actions.onRevoke(device.id)
-                            },
-                            Modifier.widthIn(min = 96.dp),
-                            tokens.type.buttonSmall,
-                            10.dp,
-                            label = "Revoke ${device.name} now",
-                            danger = true,
-                        )
-                    }
-                }
-            }
-            for (approval in board.waiting.filter { it.grant == device.name }) {
-                ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) }
-            }
-            Section("How far it goes")
-            for (mode in GrantMode.entries) {
-                ModeRow(mode, mode.wire == grant.mode) { actions.onMode(device.id, mode) }
-            }
-            Section("Allowed for good")
-            if (grant.rules.isEmpty()) KText("Nothing yet. Always on an ask adds one here.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
-            for (rule in grant.rules) {
-                RuleRow(rule, board.nodes, now) { actions.onRemoveRule(device.id, rule.id) }
-            }
-            Section("Recent")
-            val lines = board.audit[device.id]
-            when {
-                lines == null -> KText("—", tokens.type.captionSmall, tokens.color.mute)
+        }
+        for (approval in board.waiting.filter { it.grant == device.name }) {
+            ApprovalNotice(approval, board.nodes) { actions.onDecide(approval.id, it) }
+        }
+        Section("How far it goes")
+        for (mode in GrantMode.entries) {
+            ModeRow(mode, mode.wire == grant.mode) { actions.onMode(device.id, mode) }
+        }
+        Section("Allowed for good")
+        if (grant.rules.isEmpty()) KText("Nothing yet. Always on an ask adds one here.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
+        for (rule in grant.rules) {
+            RuleRow(rule, board.nodes, now) { actions.onRemoveRule(device.id, rule.id) }
+        }
+        Section("Recent")
+        val lines = board.audit[device.id]
+        when {
+            lines == null -> KText("—", tokens.type.captionSmall, tokens.color.mute)
 
-                lines.isEmpty() -> KText("Nothing done yet.", tokens.type.captionSmall, tokens.color.mute)
+            lines.isEmpty() -> KText("Nothing done yet.", tokens.type.captionSmall, tokens.color.mute)
 
-                else -> for (entry in lines) {
-                    KText(auditLine(entry, now), tokens.type.meta, if (entry.action == "refused") tokens.color.blocked else tokens.color.dim, maxLines = 1, overflow = ELIDE_MIDDLE)
+            else -> for (entry in lines) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    val refused = entry.action == "refused"
+                    Mark(if (refused) tokens.color.blocked else tokens.color.idle, if (refused) MarkShape.Bar else MarkShape.Speck, 8.dp)
+                    KText(auditLine(entry, now), tokens.type.meta, tokens.color.dim, maxLines = 1, overflow = ELIDE_MIDDLE)
                 }
             }
         }

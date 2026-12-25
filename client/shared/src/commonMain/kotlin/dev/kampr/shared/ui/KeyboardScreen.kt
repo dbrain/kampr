@@ -64,14 +64,11 @@ fun KeyboardScreen(deck: CommandDeck, onBack: () -> Unit, modifier: Modifier = M
     }
     DisposableEffect(deck) { onDispose { deck.recording = null } }
 
-    Column(modifier.fillMaxSize().background(tokens.color.bg)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 20.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            BackAction("Back", onBack)
-            KText("Keyboard", tokens.type.screenTitle, tokens.color.text, Modifier.weight(1f).asHeading())
+    Page(
+        "Keyboard",
+        onBack,
+        modifier,
+        actions = {
             if (keys.anyChanged) {
                 QuietAction(
                     "Reset all",
@@ -79,15 +76,13 @@ fun KeyboardScreen(deck: CommandDeck, onBack: () -> Unit, modifier: Modifier = M
                         record(null)
                         keys.resetAll()
                     },
-                    Modifier.widthIn(min = 92.dp),
+                    Modifier.padding(vertical = 3.dp).padding(end = 8.dp).widthIn(min = 92.dp),
                     label = "Put every key back to its default",
                 )
             }
-        }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 620.dp).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
+        },
+    ) {
+        PageRow(gap = 9.dp) {
             KField("Search commands and keys", query, label = "Search the commands", onText = { query = it })
             if (keys.platform.browser) {
                 KText(
@@ -98,17 +93,17 @@ fun KeyboardScreen(deck: CommandDeck, onBack: () -> Unit, modifier: Modifier = M
                     maxLines = 3,
                 )
             }
-            val found = COMMANDS.filter { command -> matches(query, command, keys.label(command)) }
-            if (found.isEmpty()) KText("Nothing matches.", tokens.type.caption, tokens.color.mute)
-            for (group in CommandGroup.entries) {
-                val mine = found.filter { it.group == group }
-                if (mine.isEmpty()) continue
-                LabelText(group.title, tokens.type.captionSmall, tokens.color.mute, Modifier.padding(start = 4.dp, top = 10.dp))
-                for (command in mine) {
-                    CommandRow(command, keys, recording == command, refusal, claim?.takeIf { it.command == command }, ::record) { claimed ->
-                        keys.bind(claimed.command, claimed.chord, take = true)
-                        claim = null
-                    }
+        }
+        val found = COMMANDS.filter { command -> matches(query, command, keys.label(command)) }
+        if (found.isEmpty()) PageNote("Nothing matches.")
+        for (group in CommandGroup.entries) {
+            val mine = found.filter { it.group == group }
+            if (mine.isEmpty()) continue
+            PageSection(group.title)
+            for (command in mine) {
+                CommandRow(command, keys, recording == command, refusal, claim?.takeIf { it.command == command }, ::record) { claimed ->
+                    keys.bind(claimed.command, claimed.chord, take = true)
+                    claim = null
                 }
             }
         }
@@ -121,7 +116,7 @@ private fun matches(query: String, command: Command, chord: String?): Boolean {
 }
 
 @Composable
-private fun ColumnScope.CommandRow(
+private fun CommandRow(
     command: Command,
     keys: KeyBindings,
     recording: Boolean,
@@ -132,29 +127,33 @@ private fun ColumnScope.CommandRow(
 ) {
     val tokens = Kampr.tokens
     val chord = keys.label(command)
-    Surface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KText(command.title, tokens.type.body, tokens.color.text, Modifier.weight(1f).named("${command.title}: ${chord ?: "no key"}"))
-                if (chord != null && !recording) ChordCap(chord)
-            }
-            if (recording) {
-                Recorder(refusal, command) { onRecord(null) }
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QuietAction(if (chord == null) "Set" else "Change", { onRecord(command) }, label = "Record a key for ${command.title}")
-                    if (chord != null) QuietAction("Clear", { keys.clear(command) }, label = "Leave ${command.title} with no key")
-                    if (keys.changed(command)) QuietAction("Reset", { keys.reset(command) }, label = "Put back the default key for ${command.title}")
+    PageRow(gap = 6.dp) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            KText(command.title, tokens.type.body, tokens.color.text, Modifier.weight(1f).named("${command.title}: ${chord ?: "no key"}"), maxLines = 3)
+            if (!recording) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (chord != null) ChordCap(chord)
+                    Joined {
+                        QuietAction(if (chord == null) "Set" else "Change", { onRecord(command) }, label = "Record a key for ${command.title}")
+                        if (chord != null) QuietAction("Clear", { keys.clear(command) }, label = "Leave ${command.title} with no key")
+                        if (keys.changed(command)) QuietAction("Reset", { keys.reset(command) }, label = "Put back the default key for ${command.title}")
+                    }
                 }
             }
-            if (claim != null) {
-                val said = "${claim.chord.label(keys.platform)} is already ${claim.by.title}."
-                KText(said, tokens.type.captionSmall, tokens.color.blocked, Modifier.announce(said, urgent = true))
-                QuietAction("Use it here instead", { onTake(claim) }, label = "Take the key from ${claim.by.title} for ${command.title}")
-            }
-            keys.conflicts(command).takeIf { it.isNotEmpty() }?.let { others ->
-                KText("The same key as ${others.joinToString { it.title }}.", tokens.type.captionSmall, tokens.color.blocked)
-            }
+        }
+        if (recording) Recorder(refusal, command) { onRecord(null) }
+        if (claim != null) {
+            val said = "${claim.chord.label(keys.platform)} is already ${claim.by.title}."
+            KText(said, tokens.type.captionSmall, tokens.color.blocked, Modifier.announce(said, urgent = true))
+            QuietAction("Use it here instead", { onTake(claim) }, label = "Take the key from ${claim.by.title} for ${command.title}")
+        }
+        keys.conflicts(command).takeIf { it.isNotEmpty() }?.let { others ->
+            KText("The same key as ${others.joinToString { it.title }}.", tokens.type.captionSmall, tokens.color.blocked)
         }
     }
 }

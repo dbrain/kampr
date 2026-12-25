@@ -132,7 +132,7 @@ private fun ImageComposeScene.longPressDrag(from: Offset, to: Offset) {
     render()
 }
 
-private val PANEL = Offset(60f, 180f) to Offset(720f, 1400f)
+private val PANEL = Offset(60f, 148f) to Offset(720f, 1400f)
 
 private fun highlightOn(screen: Screen): Int = scene(
     content = {
