@@ -136,38 +136,23 @@ impl App {
             .focus
             .as_ref()
             .and_then(|f| self.client.state().herd.pane(f).and_then(|p| p.tab_id.clone()));
-        let mut chip = |name: &str, on: bool, x: &mut u16| {
-            let text = format!(" {} ", sidebar::elide(name, TAB_MOST));
-            let width = cols(&text);
-            let rect = Rect {
-                x: *x,
-                y: area.y,
-                width,
-                height: 1,
-            };
-            *x = x.saturating_add(width);
-            spans.push(Span::styled(
-                text,
-                match on {
-                    true => bar.fg(t.text).bg(t.raise).add_modifier(Modifier::BOLD),
-                    false => bar.fg(t.dim),
-                },
-            ));
-            rect
-        };
-        for (id, name) in tabs {
-            let on = Some(id.as_str()) == here.as_deref();
-            let rect = chip(&name, on, &mut x);
-            layout.tabs.push((id, rect));
-        }
-        for pane in title.iter().flat_map(|title| &title.beside) {
-            let name = {
+        let beside: Vec<(String, String)> = title
+            .iter()
+            .flat_map(|title| &title.beside)
+            .map(|pane| {
                 let state = self.client.state();
-                state.herd.pane(pane).map_or_else(|| pane.clone(), label)
-            };
-            let rect = chip(&name, false, &mut x);
-            layout.beside.push((pane.clone(), rect));
-        }
+                (
+                    pane.clone(),
+                    state.herd.pane(pane).map_or_else(|| pane.clone(), label),
+                )
+            })
+            .collect();
+        let chip_text = |name: &str| format!(" {} ", sidebar::elide(name, TAB_MOST));
+        let chips: u16 = tabs
+            .iter()
+            .chain(&beside)
+            .map(|(_, name)| cols(&chip_text(name)))
+            .sum();
         let mut right = area.right();
         // A write affordance a read-only device cannot use is absent, not disabled.
         let adds = self.manages();
@@ -193,7 +178,7 @@ impl App {
         let mute = bar.fg(t.dim);
         let (lasting, passing) = self.standing(layout);
         let together = said(lasting.iter().chain(&passing).cloned().collect(), mute);
-        let room = right.saturating_sub(x + NAME_LEAST + 4) as usize;
+        let room = right.saturating_sub(x + chips + NAME_LEAST + 4) as usize;
         let (told, left_over) = match together.width() <= room || passing.is_empty() {
             true => (together, None),
             // The last row is the footer's while there is one, so what just happened leads here.
@@ -203,14 +188,52 @@ impl App {
             false => (said(lasting, mute), Some(said(passing, mute))),
         };
         let told_at = right.saturating_sub(told.width() as u16).max(area.x);
-        layout.tabs.retain(|(_, rect)| rect.right() <= told_at);
-        layout.beside.retain(|(_, rect)| rect.right() <= told_at);
+        let whole = told_at.saturating_sub(x);
         let named = match title {
-            Some(title) => self.place(&title.pane, told_at.saturating_sub(x)),
+            Some(title) => {
+                let beside_chips = whole.saturating_sub(chips);
+                let room = if beside_chips < 2 * NAME_LEAST {
+                    whole
+                } else {
+                    beside_chips
+                };
+                self.place(&title.pane, room)
+            }
             None => self.board(),
         };
         x += named.iter().map(Span::width).sum::<usize>() as u16;
         spans.extend(named);
+        let mut chip = |id: String, name: &str, on: bool, into: &mut Vec<(String, Rect)>| {
+            let text = chip_text(name);
+            let width = cols(&text);
+            if x + width > told_at {
+                return;
+            }
+            into.push((
+                id,
+                Rect {
+                    x,
+                    width,
+                    height: 1,
+                    ..area
+                },
+            ));
+            x += width;
+            spans.push(Span::styled(
+                text,
+                match on {
+                    true => bar.fg(t.text).bg(t.raise).add_modifier(Modifier::BOLD),
+                    false => bar.fg(t.dim),
+                },
+            ));
+        };
+        for (id, name) in tabs {
+            let on = Some(id.as_str()) == here.as_deref();
+            chip(id, &name, on, &mut layout.tabs);
+        }
+        for (pane, name) in beside {
+            chip(pane, &name, false, &mut layout.beside);
+        }
         for (node, port) in self.serving() {
             let text = format!(" :{port}");
             let width = cols(&text);

@@ -125,6 +125,19 @@ async fn a_change_of_status_changes_a_sessions_mark_and_never_its_place() {
 }
 
 #[tokio::test]
+async fn a_title_starts_with_the_session_and_its_tabs_come_after() {
+    let mut desk = Desk::start(nodes(), herd("idle"), None).await;
+    desk.click(" ash");
+    desk.screen();
+    let tabs = desk.app.layout.tabs.clone();
+    assert!(tabs.len() > 1, "{}", desk.screen());
+    let title = desk.screen().lines().next().unwrap().to_string();
+    let name = title.find("ash").expect("the session's name");
+    let name = title[..name].chars().count() as u16;
+    assert!(tabs.iter().all(|(_, rect)| rect.x > name), "{title}");
+}
+
+#[tokio::test]
 async fn the_quiet_ones_are_a_count_until_a_click_and_the_view_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let mut desk = Desk::start(nodes(), herd("idle"), Some(dir.path())).await;
