@@ -75,7 +75,6 @@ fun HerdRail(
     deviceDetail: String,
     onOpenPane: (String) -> Unit,
     onSettings: () -> Unit,
-    onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     folds: Folds = Folds(),
     onFold: OnFold = NO_FOLD,
@@ -91,7 +90,6 @@ fun HerdRail(
             .width(RAIL_WIDTH)
             .fillMaxHeight()
             .background(tokens.color.bar)
-            .readingOrder(-1f)
             .edgeEnd(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -101,12 +99,6 @@ fun HerdRail(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             JoinedColumn {
-                GlyphAction(
-                    KamprIcons.chevronRight,
-                    "Expand the sidebar",
-                    tokens.color.dim,
-                    LANDSCAPE_TOUCH,
-                ) { onExpand() }
                 PaletteAction(LANDSCAPE_TOUCH)
                 NewAction(target = LANDSCAPE_TOUCH)
                 MosaicAction(LANDSCAPE_TOUCH)

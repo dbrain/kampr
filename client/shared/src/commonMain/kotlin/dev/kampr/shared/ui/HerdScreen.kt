@@ -232,61 +232,58 @@ fun HerdSidebar(
     newsOpen: Boolean = false,
 ) {
     val tokens = Kampr.tokens
-    if (collapsed) {
-        HerdRail(
-            herd = herd,
-            connection = connection,
-            now = now,
-            activePaneId = activePaneId,
-            deviceName = deviceName,
-            deviceDetail = deviceDetail,
-            onOpenPane = onOpenPane,
-            onSettings = onSettings,
-            onExpand = { onCollapsed(false) },
-            modifier = modifier,
-            folds = folds,
-            onFold = onFold,
-            listing = listing,
-            news = news,
-            onNews = onNews,
-            newsOpen = newsOpen,
-        )
-        return
-    }
-    val listed = LocalHerdFilters.current.listed(herd)
-    var machines by remember { mutableStateOf(false) }
-    Box(modifier.width(SIDEBAR_WIDTH).fillMaxHeight()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(tokens.color.bar)
-                .readingOrder(-1f)
-                .edgeEnd(),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    Box(modifier.width(if (collapsed) RAIL_WIDTH else SIDEBAR_WIDTH).fillMaxHeight().readingOrder(-1f)) {
+        if (collapsed) {
+            HerdRail(
+                herd = herd,
+                connection = connection,
+                now = now,
+                activePaneId = activePaneId,
+                deviceName = deviceName,
+                deviceDetail = deviceDetail,
+                onOpenPane = onOpenPane,
+                onSettings = onSettings,
+                folds = folds,
+                onFold = onFold,
+                listing = listing,
+                news = news,
+                onNews = onNews,
+                newsOpen = newsOpen,
+            )
+        } else {
+            val listed = LocalHerdFilters.current.listed(herd)
+            var machines by remember { mutableStateOf(false) }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(tokens.color.bar)
+                    .edgeEnd(),
             ) {
-                HerdTitle(herd.nodes.count { it.isServing }, connection, tokens.type.paneTitle, HEADER, Modifier.weight(1f, fill = false)) { machines = true }
-                Joined {
-                    PaletteAction(HEADER)
-                    MosaicAction(HEADER)
-                    FleetAction(HEADER)
-                    GlyphAction(KamprIcons.chevronLeft, "Collapse the sidebar", tokens.color.dim, HEADER) { onCollapsed(true) }
-                    NewAction(target = HEADER)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HerdTitle(herd.nodes.count { it.isServing }, connection, tokens.type.paneTitle, HEADER, Modifier.weight(1f, fill = false)) { machines = true }
+                    Joined {
+                        PaletteAction(HEADER)
+                        MosaicAction(HEADER)
+                        FleetAction(HEADER)
+                        NewAction(target = HEADER)
+                    }
+                }
+                ViewSwitch(listing, herd.nodes.count { it.isServing }, HEADER, Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+                FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+                val ctx = HerdRowsCtx(HerdLook.Sidebar, now, localRtt, folds, onFold, onOpenPane, activePaneId, onArea, listing.shown())
+                HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
+                Row(Modifier.fillMaxWidth().edgeTop().padding(bottom = LocalSafeArea.current.bottom).height(SLOT), verticalAlignment = Alignment.CenterVertically) {
+                    NewsSlot(news, SLOT, newsOpen, onNews, Modifier.weight(1f))
+                    SettingsAction("Settings — $deviceName, $deviceDetail", SLOT, onSettings)
                 }
             }
-            ViewSwitch(listing, herd.nodes.count { it.isServing }, HEADER, Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-            FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
-            val ctx = HerdRowsCtx(HerdLook.Sidebar, now, localRtt, folds, onFold, onOpenPane, activePaneId, onArea, listing.shown())
-            HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
-            Row(Modifier.fillMaxWidth().edgeTop().padding(bottom = LocalSafeArea.current.bottom).height(SLOT), verticalAlignment = Alignment.CenterVertically) {
-                NewsSlot(news, SLOT, newsOpen, onNews, Modifier.weight(1f))
-                SettingsAction("Settings — $deviceName, $deviceDetail", SLOT, onSettings)
-            }
+            if (machines) NodeListSheet(herd.orderedNodes(), Breakpoint.Desktop, onResync) { machines = false }
         }
-        if (machines) NodeListSheet(herd.orderedNodes(), Breakpoint.Desktop, onResync) { machines = false }
+        SidebarHandle(collapsed, onCollapsed)
     }
 }
 

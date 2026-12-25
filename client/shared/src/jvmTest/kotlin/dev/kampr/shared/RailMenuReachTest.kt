@@ -62,7 +62,7 @@ private object CanManage : ManageIo {
 private fun Rail(connection: ConnectionStatus = ConnectionStatus.Live("full")) {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides CanManage) {
         Box(Modifier.size(RAIL_WIDTH, 700.dp)) {
-            HerdRail(HERD, connection, now = { 0.0 }, activePaneId = null, deviceName = "this phone", deviceDetail = "paired", {}, {}, {})
+            HerdRail(HERD, connection, now = { 0.0 }, activePaneId = null, deviceName = "this phone", deviceDetail = "paired", {}, {})
         }
     }
 }
@@ -108,13 +108,12 @@ class RailMenuReachTest {
     }
 
     @Test
-    fun aRailTileReachesItsMenuByLongPressAndTheRailExpands() = runComposeUiTest {
+    fun aRailTileReachesItsMenuByLongPress() = runComposeUiTest {
         setContent { Rail() }
         val tile = onNodeWithContentDescription("Open ", substring = true).fetchSemanticsNode()
         assertNotNull(
             tile.config.getOrNull(SemanticsActions.OnLongClick),
             "the rail tile's only reader-reachable way into the pane menu is gone",
         )
-        onNodeWithContentDescription("Expand the sidebar").assertExists()
     }
 }

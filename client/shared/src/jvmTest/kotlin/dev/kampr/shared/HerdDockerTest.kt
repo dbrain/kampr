@@ -362,7 +362,7 @@ class HerdDockerTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides Opened()) {
                 Box(Modifier.size(RAIL_WIDTH, 3000.dp)) {
-                    HerdRail(HERD, ConnectionStatus.Live("full"), { NOW }, null, "d", "full", {}, {}, {}, folds = folds)
+                    HerdRail(HERD, ConnectionStatus.Live("full"), { NOW }, null, "d", "full", {}, {}, folds = folds)
                 }
             }
         }

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -57,7 +58,6 @@ private val HEADER_CONTROLS = listOf(
     "Machines",
     "Show several panes at once",
     "Run one command across the herd",
-    "Collapse the sidebar",
     "Start a new workspace or session",
 )
 
@@ -213,6 +213,22 @@ class SidebarRoomTest {
         onNodeWithContentDescription("Expand", substring = true).assertIsDisplayed().performClick()
         waitForIdle()
         assertTrue(!collapsed, "a sidebar that cannot be brought back is a sidebar the operator lost")
+    }
+
+    // In the same place either way, so one spot opens and closes it. A terminal starts at the very
+    // edge, so a handle any further out hides the first character of the lines beside it.
+    @Test
+    fun theHandleSitsHalfwayDownJustInsideTheEdgeInBothShapes() = runComposeUiTest {
+        var collapsed by mutableStateOf(false)
+        setContent { Sidebar(collapsed = collapsed, onCollapsed = { collapsed = it }) }
+        for ((label, edge) in listOf("Collapse the sidebar" to SIDEBAR_WIDTH, "Expand the sidebar" to RAIL_WIDTH)) {
+            waitForIdle()
+            val box = onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+            assertTrue(box.right <= edge && box.right > edge - 4.dp, "\"$label\" ends at ${box.right}, not just inside $edge")
+            val window = onRoot().getUnclippedBoundsInRoot()
+            assertEquals(window.bottom / 2, (box.top + box.bottom) / 2, "\"$label\" is not halfway down")
+            onNodeWithContentDescription(label).performClick()
+        }
     }
 
     // The rail still has to be a way out of the herd, and the + still has to start something.
