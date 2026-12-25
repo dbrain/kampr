@@ -146,7 +146,7 @@ class SplitGalleryArtboardTest {
                         mosaic.focus(CLAUDE)
                     }
                     shoot("mosaic-$panes-$state-${ground.name.lowercase()}", 1440, 900, 1f, ground, TypeScale.Desk, act = act) {
-                        MosaicScreen(fixture.store, fixture.mosaic, fixture.store.herd.value, ConnectionStatus.Live("full"), "0.1.0", TerminalSurfaces(), {}, {})
+                        MosaicScreen(fixture.store, fixture.mosaic, fixture.store.herd.value, TerminalSurfaces(), {})
                     }
                 }
             }

@@ -115,7 +115,7 @@ class BrowserMosaicDropTest {
                     LocalConnectionStatus provides ConnectionStatus.Live("full"),
                     LocalCovered provides covered,
                 ) {
-                    if (mounted) MosaicScreen(store, mosaic, store.herd.value, ConnectionStatus.Live("full"), null, surfaces, {}, {})
+                    if (mounted) MosaicScreen(store, mosaic, store.herd.value, surfaces, {})
                 }
             }
             pause(400)

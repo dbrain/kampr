@@ -9,9 +9,9 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -50,10 +50,7 @@ private fun Screen(fixture: Fixture) {
                 store = fixture.store,
                 mosaic = fixture.mosaic,
                 herd = fixture.store.herd.value,
-                connectionStatus = ConnectionStatus.Live("full"),
-                build = "0.1.0",
                 surfaces = TerminalSurfaces(),
-                onHerd = {},
                 onAdd = {},
             )
         }
@@ -97,8 +94,6 @@ class MosaicReorderTest {
         assertEquals(CLAUDE, fixture.mosaic.panes[1], "the dragged cell took the place it was dropped on")
     }
 
-    // The phone has no Save control at all, so a layout rearranged with a thumb could never be
-    // kept. It gets one, and only when there is something to keep.
     @Test
     fun theSwitcherOffersMovesAndASaveOnlyWhenTheLayoutHasChanged() = runComposeUiTest {
         val fixture = Fixture().apply { fourPanes() }
@@ -118,7 +113,11 @@ class MosaicReorderTest {
                 }
             }
         }
-        onAllNodesWithContentDescription("Save this layout on this device").assertCountEquals(0)
+        onNodeWithContentDescription(WALL).performClick()
+        waitForIdle()
+        onNodeWithContentDescription("This layout is saved on this device").assertIsNotEnabled()
+        onNodeWithContentDescription("Close the menu").performClick()
+        waitForIdle()
 
         assertTrue(
             onNodeWithContentDescription("Show kampr", substring = true)
@@ -126,6 +125,9 @@ class MosaicReorderTest {
         )
         waitForIdle()
         assertEquals(CODEX, fixture.mosaic.panes.first())
-        onNodeWithContentDescription("Save this layout on this device").assertExists()
+        onNodeWithContentDescription(WALL).performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Save this layout on this device").performClick()
+        assertTrue(fixture.mosaic.saved)
     }
 }

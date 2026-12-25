@@ -20,7 +20,7 @@ internal fun bottomChrome(breakpoint: Breakpoint, screen: Screen): Boolean = bre
 // its own selection — anchor, head, block mode, a copy of the logical line — off gestures a
 // container above it would take first (TerminalView, SelectionLayer). The transcript a pane can
 // also show wraps its own.
-internal fun screenSelects(screen: Screen): Boolean = screen !is Screen.Pane
+internal fun screenSelects(screen: Screen): Boolean = screen !is Screen.Pane && screen !is Screen.Mosaic
 
 // Where a screen goes, and what it is told about the bottom of the window. The scaffold is the one
 // thing that can see whether its own chrome is under the screen, so it is the thing that says so.

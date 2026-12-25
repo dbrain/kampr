@@ -88,7 +88,7 @@ class MosaicDividerTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides tokensFor(SoftTheme, TypeScale.Desk, Ground.Dark), LocalPaneIo provides ArtboardIo) {
                 Box(Modifier.size(window)) {
-                    MosaicScreen(fixture.store, fixture.mosaic, fixture.store.herd.value, ConnectionStatus.Live("full"), "0.1.0", surfaces, {}, {})
+                    MosaicScreen(fixture.store, fixture.mosaic, fixture.store.herd.value, surfaces, {})
                 }
             }
         }

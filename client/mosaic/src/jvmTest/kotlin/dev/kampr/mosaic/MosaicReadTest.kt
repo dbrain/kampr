@@ -25,7 +25,7 @@ private const val FIRST = "01JNODE/w1:p1"
 private const val SECOND = "01JNODE/w2:p1"
 
 private fun finished(vararg ids: String) = """{"t":"herd","nodes":[{"id":"01JNODE","name":"box","kind":"local"}],"panes":[""" +
-    ids.joinToString(",") { """{"id":"$it","node_id":"01JNODE","agent":"claude","agent_status":"done","updated_at":"7"}""" } +
+    ids.joinToString(",") { """{"id":"$it","node_id":"01JNODE","agent":"claude","agent_status":"done","updated_at":"2026-09-03T10:00:00Z"}""" } +
     "]}"
 
 // A finish in a cell on the screen has been seen, and the phone's notification for it has to come

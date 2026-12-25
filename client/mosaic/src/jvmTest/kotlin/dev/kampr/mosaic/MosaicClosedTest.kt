@@ -61,7 +61,7 @@ class MosaicClosedTest {
             }
         }
         waitForIdle()
-        onNodeWithText("CLOSED").assertExists()
+        onNodeWithText("Closed").assertExists()
         assertEquals(
             0,
             onAllNodesWithText(PANE, substring = true).fetchSemanticsNodes().size,
@@ -87,7 +87,7 @@ class MosaicClosedTest {
             }
         }
         waitForIdle()
-        assertEquals(0, onAllNodesWithText("CLOSED").fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodesWithText("Closed").fetchSemanticsNodes().size)
         onNodeWithText("kampr · bash").assertExists()
     }
 }

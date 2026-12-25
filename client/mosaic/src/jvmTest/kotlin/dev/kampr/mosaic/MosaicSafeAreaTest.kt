@@ -75,8 +75,7 @@ private class ChromeProbe(private val inner: PaneSurfaces = TerminalSurfaces()) 
 // the pane chips at the bottom. Anything between the two clears a 32 dp bar either way.
 private val BAR_CONTROLS = listOf(
     "Back to the herd",
-    "Add a pane to the mosaic",
-    "Remove ",
+    WALL,
     "Show ",
 )
 
@@ -148,10 +147,11 @@ class MosaicSafeAreaTest {
         }
     }
 
-    // The desktop mosaic stacks its bars rather than floating them, and a tablet has the same two
-    // strips of system furniture a phone does.
+    // Nothing stands over or under the wall, so its outermost cells are what clears the system's bars,
+    // and none of them pays for the handle again.
     @Test
-    fun theDesktopMosaicBarsClearBothSystemBars() = runComposeUiTest {
+    fun theWallsCellsClearBothSystemBarsAndPayOnce() = runComposeUiTest {
+        val probe = ChromeProbe()
         val fixture = Fixture().apply { fourPanes() }
         setContent {
             CompositionLocalProvider(
@@ -164,10 +164,7 @@ class MosaicSafeAreaTest {
                         store = fixture.store,
                         mosaic = fixture.mosaic,
                         herd = fixture.store.herd.value,
-                        connectionStatus = ConnectionStatus.Live("full"),
-                        build = "0.1.0",
-                        surfaces = TerminalSurfaces(),
-                        onHerd = {},
+                        surfaces = probe,
                         onAdd = {},
                     )
                 }
@@ -175,59 +172,14 @@ class MosaicSafeAreaTest {
         }
         waitForIdle()
         val screen = onRoot().getUnclippedBoundsInRoot()
-        val top = with(density) { boundsOf(listOf("Add pane", "Save layout", "Saved on this device")).minOf { it.top }.toDp() }
-        assertTrue(top >= BARS.top, "the mosaic bar starts at $top, inside the ${BARS.top} status bar")
-        val bottom = with(density) {
-            boundsOf(listOf("observe streams open")).maxOf { it.bottom }.toDp()
-        }
-        assertTrue(
-            bottom <= screen.bottom - BARS.bottom,
-            "the mosaic status row reaches $bottom of ${screen.bottom}, inside the ${BARS.bottom} " +
-                "the system draws its gesture handle in",
-        )
+        val top = with(density) { probe.bounds.values.minOf { it.top }.toDp() }
+        val bottom = with(density) { probe.bounds.values.maxOf { it.bottom }.toDp() }
+        assertEquals(BARS.top, top, "the wall starts at $top")
+        assertEquals(screen.bottom - BARS.bottom, bottom, "the wall ends at $bottom of ${screen.bottom}")
+        assertEquals(0.dp, probe.bottom, "a cell was told to pay the handle the wall has paid")
     }
 
-    // A cell is not the bottom of the window — the status row is — so a terminal in one owes
-    // nothing at its own bottom edge, and the switcher, which has no status row, owes the handle.
-    // Both, or "the mosaic never pays" and "the mosaic always pays" would each pass half of it.
-    @Test
-    fun aDesktopCellLeavesTheHandleToTheStatusRowAndTheSwitcherPaysItItself() {
-        runComposeUiTest {
-            val probe = ChromeProbe()
-            val fixture = Fixture().apply { fourPanes() }
-            setContent {
-                CompositionLocalProvider(
-                    LocalTokens provides testTokens(),
-                    LocalPaneIo provides ArtboardIo,
-                    LocalSafeArea provides BARS,
-                ) {
-                    Box(Modifier.fillMaxSize()) {
-                        MosaicScreen(
-                            store = fixture.store,
-                            mosaic = fixture.mosaic,
-                            herd = fixture.store.herd.value,
-                            connectionStatus = ConnectionStatus.Live("full"),
-                            build = "0.1.0",
-                            surfaces = probe,
-                            onHerd = {},
-                            onAdd = {},
-                        )
-                    }
-                }
-            }
-            waitForIdle()
-            assertEquals(0.dp, probe.bottom, "a cell above the status row was told to pay the handle")
-        }
-        runComposeUiTest {
-            val probe = ChromeProbe()
-            switcher(landscape = false, probe = probe)
-            assertEquals(BARS.bottom, probe.bottom, "the switcher has nothing under it and must pay")
-        }
-    }
-
-    // The bar above the grid and the status row below it both paid for the side bars, and the grid
-    // between them spanned the whole window — so in landscape the outermost cell's Remove sat
-    // underneath the navigation buttons.
+    // In landscape the outermost cell's Remove once sat underneath the navigation buttons.
     @Test
     fun theMosaicGridKeepsItsCellControlsOutOfASideNavigationBar() = runComposeUiTest {
         val fixture = Fixture().apply { fourPanes() }
@@ -242,10 +194,7 @@ class MosaicSafeAreaTest {
                         store = fixture.store,
                         mosaic = fixture.mosaic,
                         herd = fixture.store.herd.value,
-                        connectionStatus = ConnectionStatus.Live("full"),
-                        build = "0.1.0",
                         surfaces = TerminalSurfaces(),
-                        onHerd = {},
                         onAdd = {},
                     )
                 }

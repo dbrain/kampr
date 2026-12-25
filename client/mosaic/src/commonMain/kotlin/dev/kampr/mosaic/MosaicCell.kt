@@ -6,25 +6,33 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.Key
@@ -46,6 +54,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.PaneGone
 import dev.kampr.shared.model.PaneState
@@ -59,27 +69,44 @@ import dev.kampr.shared.platform.dropArea
 import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.ActionsButton
+import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.GlyphAction
 import dev.kampr.shared.ui.IconGlyph
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
+import dev.kampr.shared.ui.LineButton
+import dev.kampr.shared.ui.LineExtra
+import dev.kampr.shared.ui.LineMark
+import dev.kampr.shared.ui.LineMenu
+import dev.kampr.shared.ui.LineRoom
 import dev.kampr.shared.ui.LocalMosaicCell
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.MenuRow
+import dev.kampr.shared.ui.PANE_LINE
 import dev.kampr.shared.ui.PaneChrome
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PaneManageAction
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.ui.PaneView
+import dev.kampr.shared.ui.ProgramsSheet
 import dev.kampr.shared.ui.StatusMark
 import dev.kampr.shared.ui.StreamNotice
 import dev.kampr.shared.ui.Surface
+import dev.kampr.shared.ui.ViewButtons
 import dev.kampr.shared.ui.WatchNotice
 import dev.kampr.shared.ui.WatchersTag
+import dev.kampr.shared.ui.WholeWindow
 import dev.kampr.shared.ui.announce
+import dev.kampr.shared.ui.asHeading
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.paneActions
+import dev.kampr.shared.ui.paneExtras
+import dev.kampr.shared.ui.portExtra
+import dev.kampr.shared.ui.progressEdge
 import dev.kampr.shared.ui.readingOrder
 import dev.kampr.shared.ui.rememberWatchPresence
 import dev.kampr.shared.ui.statusColor
@@ -89,8 +116,9 @@ import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
+import dev.kampr.shared.wire.talks
 
-val CELL_HEADER = 33.dp
+val CELL_HEADER = PANE_LINE
 private val FOCUS_EDGE = 2.dp
 
 // A peer this slow reads differently from a local pane whether or not you look at the number,
@@ -101,8 +129,9 @@ private fun cellStatusWord(status: AgentStatus): String? = if (status == AgentSt
 
 // Input reaches exactly one cell. Refusing it the way a read-only device is refused it means the
 // key row and the destructive-command guard both follow the focus without knowing about it.
-internal class CellIo(private val base: PaneIo, private val writable: Boolean) : PaneIo by base {
+internal class CellIo(private val base: PaneIo, private val writable: Boolean, private val onView: (PaneView) -> Unit = {}) : PaneIo by base {
     override val readOnly: Boolean get() = !writable || base.readOnly
+    override fun show(view: PaneView) = onView(view)
 }
 
 @Composable
@@ -146,14 +175,30 @@ fun MosaicCell(
     onDrop: (String) -> Unit = {},
     onMove: (Int) -> Unit = {},
     moving: () -> Boolean = { false },
+    view: PaneView = PaneView.Terminal,
+    onView: (PaneView) -> Unit = {},
+    menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
     val base = LocalPaneIo.current
-    val io = remember(base, focused) { CellIo(base, focused) }
+    val shows by rememberUpdatedState(onView)
+    val io = remember(base, focused) { CellIo(base, focused) { shows(it) } }
+    val shown = when {
+        !info.paints -> PaneView.Conversation
+        info.talks && view == PaneView.Conversation -> PaneView.Conversation
+        else -> PaneView.Terminal
+    }
+    var programsOpen by remember(pane.id) { mutableStateOf(false) }
     val offline = node != null && !node.serves(info)
     val held = drag?.held == pane.id
     val presence = rememberWatchPresence(pane.id, info)
     val dropped = rememberDropArea(onFocus)
+
+    val edge = when {
+        held -> tokens.color.accentHi
+        focused -> tokens.color.accent
+        else -> null
+    }
 
     DisposableEffect(drag, pane.id) { onDispose { drag?.forget(pane.id) } }
 
@@ -173,17 +218,11 @@ fun MosaicCell(
                 drag?.place(pane.id, rect.left, rect.top, rect.right, rect.bottom)
             }
             .background(tokens.color.surface2)
-            .edge(
-                BorderSpec(
-                    FOCUS_EDGE,
-                    when {
-                        held -> tokens.color.accentHi
-                        focused -> tokens.color.accent
-                        else -> tokens.color.surface2
-                    },
-                ),
-                RectangleShape,
-            )
+            // The focus is the top edge of the cell and nothing round it, so a wall is all panes.
+            .drawWithContent {
+                drawContent()
+                if (edge != null) drawRect(edge, size = Size(size.width, FOCUS_EDGE.toPx()))
+            }
             // Initial pass, unconsumed: focus follows the touch that the terminal underneath is
             // also entitled to act on.
             .pointerInput(Unit) {
@@ -203,7 +242,7 @@ fun MosaicCell(
             LocalDropArea provides dropped,
         ) {
             Box(Modifier.fillMaxSize().heldSize(moving)) {
-                if (info.paints) {
+                if (shown == PaneView.Terminal) {
                     surfaces.Terminal(pane, info, Modifier.fillMaxSize())
                 } else {
                     surfaces.Conversation(pane, info, Modifier.fillMaxSize().padding(top = header))
@@ -222,7 +261,7 @@ fun MosaicCell(
         }
 
         CellHeader(
-            pane, info, node, gone, presence, focused, onRemove, drag, place, onDrop, onMove,
+            pane, info, node, paneExtras(pane, info, base.readOnly, gone, shown) { programsOpen = true }, presence, focused, shown, onView, onRemove, menu, drag, place, onDrop, onMove,
             Modifier.align(Alignment.TopStart).height(header),
         )
 
@@ -235,17 +274,28 @@ fun MosaicCell(
             )
         }
     }
+    if (programsOpen) {
+        Popup(popupPositionProvider = WholeWindow, onDismissRequest = { programsOpen = false }, properties = PopupProperties(focusable = true)) {
+            ProgramsSheet(info?.let(::paneTitle) ?: pane.id.substringAfter('/'), info?.program.orEmpty(), Breakpoint.Desktop) { programsOpen = false }
+        }
+    }
 }
+
+// A cell this narrow keeps its name and folds the view switch into the wall's own menu.
+private val ROOM_FOR_VIEWS = 400.dp
 
 @Composable
 private fun CellHeader(
     pane: PaneState,
     info: PaneInfo?,
     node: NodeInfo?,
-    gone: PaneGone?,
+    extras: List<LineExtra>,
     presence: WatchPresence,
     focused: Boolean,
+    shown: PaneView,
+    onView: (PaneView) -> Unit,
     onRemove: () -> Unit,
+    menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)?,
     drag: MosaicDrag?,
     place: String,
     onDrop: (String) -> Unit,
@@ -253,50 +303,74 @@ private fun CellHeader(
     modifier: Modifier = Modifier,
 ) {
     val tokens = Kampr.tokens
-    val status = info?.let(::statusOf) ?: AgentStatus.Unknown
-    val quiet = status == AgentStatus.Idle || status == AgentStatus.Unknown
     // Never the whole id. A pane that has left the herd took its name with it, and a node ULID in
     // the slot the name was in reads as the mosaic having lost its place rather than as the shell
-    // having finished. `CLOSED` beside it is what says which.
+    // having finished. The badge beside it is what says which.
     val title = info?.let(::paneTitle) ?: pane.id.substringAfter('/')
-    Row(
+    val latency = node?.rttMs?.let { rtt ->
+        val tone = latencyTone(node)
+        LineExtra(formatLatency(rtt), draw = { KText(formatLatency(rtt), tokens.type.meta, tone) })
+    }
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .background(tokens.color.bar)
-            .readingOrder(-1f)
-            .padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+            .background(if (focused) tokens.color.surface else tokens.color.bar)
+            .progressEdge(info?.programProgress, tokens.color.working)
+            .readingOrder(-1f),
     ) {
-        // The header is the handle, never the surface: dragging the grid itself would be the same
-        // gesture as panning it, and the pan is what a terminal is for.
-        DragGrip(title, place, drag, pane.id, onDrop, onMove)
-        StatusMark(status, 7.dp)
-        KText(
-            title,
-            tokens.type.cardTitle,
-            if (quiet) tokens.color.dim else tokens.color.text,
-        )
-        KText(cellPlace(info, node, pane), tokens.type.meta, tokens.color.mute, Modifier.weight(1f))
-        node?.rttMs?.let { KText(formatLatency(it), tokens.type.meta, latencyTone(node)) }
-        when (gone) {
-            PaneGone.Shell -> KText("CLOSED", tokens.type.metaSmall, tokens.color.blocked)
-            PaneGone.Node -> KText("NODE GONE", tokens.type.metaSmall, tokens.color.blocked)
-            null -> if (pane.stale) KText("STALE", tokens.type.metaSmall, tokens.color.working)
+        val roomy = maxWidth >= ROOM_FOR_VIEWS
+        val views = if (info.talks && info.paints) listOf(PaneView.Terminal, PaneView.Conversation) else emptyList()
+        Row(Modifier.fillMaxSize().padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            LineRoom(
+                listOfNotNull(portExtra(info)) + extras + listOfNotNull(latency),
+                Modifier.weight(1f).fillMaxHeight(),
+                place = { KText(cellPlace(info, node, pane), tokens.type.captionSmall, tokens.color.mute) },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    // The name is the handle, never the surface: dragging the grid itself would be
+                    // the same gesture as panning it, and the pan is what a terminal is for.
+                    DragHandle(title, place, drag, pane.id, onDrop, onMove, Modifier.weight(1f, fill = false)) {
+                        LineMark(info)
+                        KText(title, tokens.type.cardTitle, if (focused) tokens.color.text else tokens.color.dim, Modifier.weight(1f, fill = false).asHeading())
+                    }
+                    WatchersTag(presence.others, standalone = true)
+                }
+            }
+            // On the focused cell alone, and against its edge: one press anywhere in a cell is what
+            // gives it the focus, and a wall of four sets of buttons is mostly buttons.
+            if (focused) {
+                Joined(radius = 0.dp) {
+                    if (roomy) ViewButtons(views, shown, onView)
+                    val folded = views.filter { !roomy && it != shown }
+                    if (menu != null || folded.isNotEmpty()) {
+                        WallButton { close ->
+                            for (view in folded) {
+                                MenuRow("Show the ${view.name.lowercase()}", {
+                                    close()
+                                    onView(view)
+                                }, if (view == PaneView.Terminal) KamprIcons.shell else KamprIcons.chat)
+                            }
+                            menu?.invoke(this, close)
+                        }
+                    }
+                    ActionsButton(pane.id)
+                    LineButton(KamprIcons.cross, "Remove $title from the mosaic", onRemove)
+                }
+            }
         }
-        WatchersTag(presence.others, standalone = true)
-        KText(statusWord(status), tokens.type.metaSmall, if (quiet) tokens.color.mute else statusColor(status))
-        PaneManageAction(pane.id, 28.dp)
-        GlyphAction(
-            KamprIcons.cross,
-            "Remove $title from the mosaic",
-            if (focused) tokens.color.dim else tokens.color.mute,
-            28.dp,
-            chip = 20.dp,
-            onClick = onRemove,
-        )
     }
 }
+
+@Composable
+private fun WallButton(rows: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        LineButton(KamprIcons.mosaic, WALL, { open = true })
+        if (open) LineMenu(WALL, { open = false }) { rows { open = false } }
+    }
+}
+
+internal const val WALL = "The wall's own controls"
 
 // Why this pane will never paint, when there is no grid on its surface to read instead.
 private fun streamFault(pane: PaneState, info: PaneInfo?): String? = info?.detail?.takeUnless { pane.painted || !info.paints }
@@ -349,21 +423,22 @@ private fun CellUnavailable(name: String, detail: String) {
 // Three ways in, because a drag is one and the readers this mosaic also has to serve reach none of
 // it: a pointer drags it, Tab-and-arrows moves it, and a screen reader lists the two moves.
 @Composable
-private fun DragGrip(
+private fun DragHandle(
     title: String,
     place: String,
     drag: MosaicDrag?,
     paneId: String,
     onDrop: (String) -> Unit,
     onMove: (Int) -> Unit,
+    modifier: Modifier,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val tokens = Kampr.tokens
     var origin by remember(paneId) { mutableStateOf(Offset.Zero) }
     var focused by remember { mutableStateOf(false) }
-    val tint = if (drag?.held == paneId) tokens.color.accent else tokens.color.mute
-    Column(
-        Modifier
-            .size(width = 20.dp, height = CELL_HEADER)
+    Row(
+        modifier
+            .height(CELL_HEADER)
             .then(if (focused) Modifier.border(2.dp, tokens.color.accentHi) else Modifier)
             .onGloballyPositioned { origin = it.positionInWindow() }
             .semantics(mergeDescendants = true) {
@@ -405,11 +480,10 @@ private fun DragGrip(
                     drag.drag(point.x, point.y)?.let { if (it != paneId) onDrop(it) }
                 }
             },
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        repeat(2) { IconGlyph(KamprIcons.ellipsis, 11.dp, tint) }
-    }
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        content = content,
+    )
 }
 
 private const val UNAVAILABLE_WASH = 0.78f

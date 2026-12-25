@@ -88,8 +88,8 @@ class MosaicTileTest {
             assertEquals(a.top.value, b.top.value, 1f, "A and B both start at the top")
             assertTrue(c.top.value > b.top.value + 200, "C is below B, in the bottom half")
             assertEquals(b.left.value, c.left.value, 1f, "B and C share a column")
-            assertTrue(abs(b.left.value - 400f) < 8f, "the 40/60 split puts the column at 400: ${b.left.value}")
-            assertTrue(a.left.value < 10f, "A is the left-hand column: ${a.left.value}")
+            assertTrue(abs(b.left.value - a.left.value - 400f) < 8f, "the 40/60 split puts the column 400 along: ${b.left.value} after ${a.left.value}")
+            assertTrue(a.left.value < 20f, "A is the left-hand column: ${a.left.value}")
         } finally {
             scope.cancel()
         }

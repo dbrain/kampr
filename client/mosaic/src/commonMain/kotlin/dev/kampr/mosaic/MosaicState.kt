@@ -8,6 +8,7 @@ import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.closed
 import dev.kampr.shared.net.KamprConnection
 import dev.kampr.shared.platform.Prefs
+import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.wire.PaneInfo
 
 private const val KEY_ARRANGEMENT = "mosaic.panes"
@@ -57,6 +58,15 @@ class MosaicState(private val prefs: Prefs, private val connection: KamprConnect
         private set
 
     private var persistedSplits by mutableStateOf(Splits())
+
+    // Which cells are being read as a conversation. How somebody is looking, so it is never saved.
+    private var conversing: Set<String> by mutableStateOf(emptySet())
+
+    fun viewOf(paneId: String): PaneView = if (paneId in conversing) PaneView.Conversation else PaneView.Terminal
+
+    fun view(paneId: String, view: PaneView) {
+        conversing = if (view == PaneView.Conversation) conversing + paneId else conversing - paneId
+    }
 
     val saved: Boolean get() = encodeArrangement(panes) == persisted && splits == persistedSplits
 

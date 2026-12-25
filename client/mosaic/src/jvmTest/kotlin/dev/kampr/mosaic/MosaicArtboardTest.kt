@@ -8,6 +8,7 @@ import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.PhosphorTheme
 import dev.kampr.shared.theme.SoftTheme
 import dev.kampr.shared.theme.TypeScale
+import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.SafeArea
 import dev.kampr.terminal.TerminalSurfaces
@@ -31,10 +32,7 @@ class MosaicArtboardTest {
                 store = fixture.store,
                 mosaic = fixture.mosaic,
                 herd = fixture.store.herd.value,
-                connectionStatus = LIVE,
-                build = "0.1.0",
                 surfaces = TerminalSurfaces(),
-                onHerd = {},
                 onAdd = {},
             )
         }
@@ -59,10 +57,7 @@ class MosaicArtboardTest {
                 store = fixture.store,
                 mosaic = fixture.mosaic,
                 herd = herd,
-                connectionStatus = LIVE,
-                build = "0.1.0",
                 surfaces = TerminalSurfaces(),
-                onHerd = {},
                 onAdd = {},
             )
         }
@@ -160,10 +155,7 @@ class MosaicArtboardTest {
                     store = fixture.store,
                     mosaic = fixture.mosaic,
                     herd = fixture.store.herd.value,
-                    connectionStatus = LIVE,
-                    build = "0.1.0",
                     surfaces = TerminalSurfaces(),
-                    onHerd = {},
                     onAdd = {},
                 )
             }

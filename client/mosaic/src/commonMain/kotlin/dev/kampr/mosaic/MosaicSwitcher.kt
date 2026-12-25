@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
@@ -50,13 +51,19 @@ import dev.kampr.shared.ui.BackAction
 import dev.kampr.shared.ui.BottomEdgeHeldBelow
 import dev.kampr.shared.ui.Dot
 import dev.kampr.shared.ui.GlyphAction
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
+import dev.kampr.shared.ui.LineButton
+import dev.kampr.shared.ui.LineMenu
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.LocalSafeArea
+import dev.kampr.shared.ui.MenuRow
 import dev.kampr.shared.ui.PaneChrome
 import dev.kampr.shared.ui.PaneSurfaces
+import dev.kampr.shared.ui.PaneView
+import dev.kampr.shared.ui.StatusMark
 import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.edge
@@ -64,14 +71,13 @@ import dev.kampr.shared.ui.edgeBottom
 import dev.kampr.shared.ui.selectedEdge
 import dev.kampr.shared.ui.statusColor
 import dev.kampr.shared.util.formatLatency
+import dev.kampr.shared.wire.talks
 import kotlin.math.abs
 
 // P4.5.9: a four-way split on a 390 px screen is unreadable, so the phone gets the same set of
 // panes one at a time. The strip is the mosaic — swiping it or tapping a chip is the layout.
-internal val SWITCHER_PORTRAIT = 44.dp
+internal val SWITCHER_LINE = 48.dp
 internal const val SWITCHER_BAR_TAG = "switcher-bar"
-private val SWITCHER_STRIP = 54.dp
-private val SWITCHER_LANDSCAPE = 48.dp
 private const val SWIPE_PX = 40f
 
 @Composable
@@ -91,7 +97,7 @@ fun MosaicSwitcher(
     // The one place in the app where the chrome over a terminal is a constant rather than a
     // measured height, so the status bar has to be added here as well as to the bar itself: the
     // grid keeps painting under the clock, and its scrollable content stops below the bar.
-    val chrome: Dp = safe.top + if (landscape) SWITCHER_LANDSCAPE else SWITCHER_PORTRAIT + SWITCHER_STRIP
+    val chrome: Dp = safe.top + SWITCHER_LINE
 
     Box(modifier.fillMaxSize().clipToBounds().background(tokens.color.surface2)) {
         if (paneId == null) {
@@ -117,101 +123,65 @@ fun MosaicSwitcher(
             }
         }
 
-        Column(Modifier.align(Alignment.TopStart).fillMaxWidth().testTag(SWITCHER_BAR_TAG)) {
-            if (landscape) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(tokens.color.bar)
-                        .edgeBottom()
-                        .height(SWITCHER_LANDSCAPE + safe.top)
-                        .absolutePadding(left = safe.left, top = safe.top, right = safe.right),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BackAction("Back to the herd", onHerd, target = LANDSCAPE_TOUCH)
-                    Strip(mosaic, herd, Modifier.weight(1f))
-                    Trailing(mosaic, herd, landscape, onAdd)
-                }
+        Row(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .testTag(SWITCHER_BAR_TAG)
+                .background(tokens.color.bar)
+                .edgeBottom()
+                .height(chrome)
+                .absolutePadding(left = safe.left, top = safe.top, right = safe.right + 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BackAction("Back to the herd", onHerd, target = if (landscape) LANDSCAPE_TOUCH else TOUCH)
+            if (mosaic.panes.isEmpty()) {
+                KText("Mosaic", tokens.type.paneTitle, tokens.color.text, Modifier.weight(1f))
             } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(tokens.color.bar)
-                        .let { if (mosaic.panes.isEmpty()) it.edgeBottom() else it }
-                        .height(SWITCHER_PORTRAIT + safe.top)
-                        .absolutePadding(left = safe.left, top = safe.top, right = safe.right),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BackAction("Back to the herd", onHerd)
-                    val info = paneId?.let { id -> herd.panes.firstOrNull { it.id == id } }
-                    KText(
-                        info?.let(::paneTitle) ?: "Mosaic",
-                        tokens.type.paneTitle,
-                        tokens.color.text,
-                        Modifier.weight(1f),
-                    )
-                    Trailing(mosaic, herd, landscape, onAdd)
-                }
-                if (mosaic.panes.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(tokens.color.bar)
-                            .edgeBottom()
-                            .height(SWITCHER_STRIP)
-                            .absolutePadding(left = safe.left, right = safe.right),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Strip(mosaic, herd, Modifier.weight(1f))
-                    }
-                }
+                Strip(mosaic, herd, Modifier.weight(1f))
             }
+            Trailing(mosaic, herd, landscape, onAdd)
         }
     }
 }
 
+// The chips are the line, so what is about the whole wall is behind one press beside them.
 @Composable
 private fun Trailing(mosaic: MosaicState, herd: Herd, landscape: Boolean, onAdd: () -> Unit) {
     val tokens = Kampr.tokens
     val paneId = mosaic.focused
     val info = paneId?.let { id -> herd.panes.firstOrNull { it.id == id } }
     val node = herd.nodes.firstOrNull { it.id == info?.nodeId }
-    Row(
-        Modifier.padding(end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        node?.rttMs?.let { KText(formatLatency(it), tokens.type.meta, tokens.color.mute) }
+    var open by remember { mutableStateOf(false) }
+    val close = { open = false }
+    Joined {
         if (mosaic.panes.size >= 2) {
-            GlyphAction(
+            LineButton(
                 if (landscape) KamprIcons.split else KamprIcons.herd,
                 if (mosaic.paired) "Show one pane at a time" else "Show two panes at once",
-                if (mosaic.paired) tokens.color.accent else tokens.color.mute,
-                34.dp,
-                chip = 22.dp,
-            ) { mosaic.pair(!mosaic.paired) }
-        }
-        // Only while there is something to keep. The desktop bar has carried this since the
-        // mosaic shipped; the switcher had no way to keep a layout a thumb had rearranged.
-        if (!mosaic.saved) {
-            GlyphAction(
-                KamprIcons.done,
-                "Save this layout on this device",
-                tokens.color.accent,
-                34.dp,
-                chip = 22.dp,
-                onClick = mosaic::save,
+                { mosaic.pair(!mosaic.paired) },
+                tint = if (mosaic.paired) tokens.color.accent else null,
+                width = BUTTON,
+                height = BUTTON,
             )
         }
-        if (paneId != null) {
-            val title = info?.let(::paneTitle) ?: paneId
-            GlyphAction(KamprIcons.cross, "Remove $title from the mosaic", tokens.color.mute, 34.dp, chip = 22.dp) {
-                mosaic.remove(paneId)
+        LineButton(KamprIcons.ellipsis, WALL, { open = true }, width = BUTTON, height = BUTTON)
+    }
+    if (open) {
+        LineMenu("Mosaic", close, thumb = true) {
+            WallRows(mosaic, onAdd, close)
+            if (paneId != null) {
+                val title = info?.let(::paneTitle) ?: paneId
+                MenuRow("Remove $title", {
+                    close()
+                    mosaic.remove(paneId)
+                }, KamprIcons.cross, label = "Remove $title from the mosaic", detail = node?.rttMs?.let(::formatLatency))
             }
         }
-        GlyphAction(KamprIcons.plus, "Add a pane to the mosaic", tokens.color.accent, 34.dp, chip = 22.dp, onClick = onAdd)
     }
 }
+
+private val BUTTON = 40.dp
 
 @Composable
 private fun Strip(mosaic: MosaicState, herd: Herd, modifier: Modifier = Modifier) {
@@ -294,11 +264,7 @@ private fun Strip(mosaic: MosaicState, herd: Herd, modifier: Modifier = Modifier
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Dot(
-                    if (node?.serves(info) == false) tokens.color.blocked else statusColor(status),
-                    6.dp,
-                    hollow = status == AgentStatus.Idle || status == AgentStatus.Unknown,
-                )
+                if (node?.serves(info) == false) Dot(tokens.color.blocked, 6.dp) else StatusMark(status, 6.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     KText(
                         info?.let(::paneTitle) ?: paneId,
@@ -359,8 +325,10 @@ private fun SwitcherPair(
                     place = "cell ${mosaic.panes.indexOf(paneId) + 1} of ${mosaic.panes.size}",
                     onMove = { mosaic.moveBy(paneId, it) },
                     moving = moving,
+                    view = mosaic.viewOf(paneId),
+                    onView = { mosaic.view(paneId, it) },
                 )
-                if (focused && info.paints) {
+                if (focused && info.paints && !(info.talks && mosaic.viewOf(paneId) == PaneView.Conversation)) {
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
                         surfaces.KeyRow(pane, compact = false, Modifier.fillMaxWidth())
                     }

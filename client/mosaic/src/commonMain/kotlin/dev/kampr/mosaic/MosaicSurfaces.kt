@@ -38,8 +38,6 @@ class MosaicSurfaces : MosaicHost {
     ) {
         val mosaic = remember(state) { stateFor(state) }
         val herd by state.store.herd.collectAsState()
-        val connectionStatus by state.store.status.collectAsState()
-        val hello by state.store.hello.collectAsState()
         var picking by remember { mutableStateOf(false) }
 
         state.mosaicSeed?.let { seed ->
@@ -73,10 +71,7 @@ class MosaicSurfaces : MosaicHost {
                     store = state.store,
                     mosaic = mosaic,
                     herd = herd,
-                    connectionStatus = connectionStatus,
-                    build = hello?.build,
                     surfaces = surfaces,
-                    onHerd = state::back,
                     onAdd = { picking = true },
                     modifier = modifier,
                 )

@@ -50,14 +50,12 @@ class EmptySwitcherTest {
     private fun ComposeUiTest.barHeight() = onNodeWithTag(SWITCHER_BAR_TAG).getUnclippedBoundsInRoot().height
 
     @Test
-    fun anEmptyMosaicHasNoRowOfChipsUnderItsTitle() = runComposeUiTest {
-        switcher(Fixture())
-        assertEquals(SWITCHER_PORTRAIT, barHeight())
-    }
-
-    @Test
-    fun aMosaicWithPanesStillHasItsChips() = runComposeUiTest {
-        switcher(Fixture().apply { fourPanes() })
-        assertTrue(barHeight() > SWITCHER_PORTRAIT + 40.dp)
+    fun theSwitcherIsOneLineWithPanesOrWithout() {
+        for (panes in listOf(false, true)) {
+            runComposeUiTest {
+                switcher(Fixture().apply { if (panes) fourPanes() })
+                assertEquals(SWITCHER_LINE, barHeight(), "panes=$panes")
+            }
+        }
     }
 }

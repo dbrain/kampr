@@ -535,9 +535,8 @@ private fun ScaffoldBody(
         LocalSay provides remember(state) { state.copies::say },
     ) {
         KeyboardFloor(Modifier.fillMaxSize().background(tokens.color.bg)) {
-            // The mosaic is the window, not a detail pane inside it: the sidebar picks one pane,
-            // and this screen is about four.
-            if (state.screen is Screen.Mosaic) {
+            // On a phone the mosaic is the window. A desk has the room for it beside the sidebar.
+            if (state.screen is Screen.Mosaic && breakpoint != Breakpoint.Desktop) {
                 mosaic.Mosaic(state, breakpoint, surfaces, Modifier.fillMaxSize().behindSheet())
                 // Every pane at once, so there is no pane here the operator is not on.
                 failure?.let { ErrorStrip(it.message, it.code, state.store::dismissFailure) }
@@ -580,6 +579,10 @@ private fun ScaffoldBody(
                             bottomChrome(breakpoint, state.screen),
                             screenSelects(state.screen),
                         ) {
+                            if (state.screen is Screen.Mosaic) {
+                                mosaic.Mosaic(state, breakpoint, surfaces, Modifier.fillMaxSize())
+                                return@ScreenBody
+                            }
                             Screens(
                                 wide = true,
                                 pane = { screen ->
@@ -615,7 +618,7 @@ private fun ScaffoldBody(
             // Loud only about the pane in hand or the node it is on. Everything else is said quietly
             // where it belongs — the herd screen's offline dot, or the pane's own surface when the
             // operator opens it — rather than over whatever they are doing on another machine.
-            failure?.takeIf { saidOutLoud(it, (state.screen as? Screen.Pane)?.paneId) }?.let {
+            failure?.takeIf { state.screen is Screen.Mosaic || saidOutLoud(it, (state.screen as? Screen.Pane)?.paneId) }?.let {
                 // `pane` on this one carries the workspace the close named, which is the only place
                 // the target survives — the sheet that sent it is long gone by the time it is refused.
                 val target = it.takeIf { f -> f.code == "workspace_group_close_required" }?.pane
@@ -671,7 +674,7 @@ internal fun Modifier.screenInset(screen: Screen): Modifier {
     // place it drew, and every popup anchored to it — selection handles, the text toolbar — landed
     // there. 172 px on a Pixel 10 Pro. One shape, and the staleness has nowhere to live.
     val safe = LocalSafeArea.current
-    val pane = screen is Screen.Pane
+    val pane = screen is Screen.Pane || screen is Screen.Mosaic
     return absolutePadding(
         left = if (pane) 0.dp else safe.left,
         top = if (pane) 0.dp else safe.top,

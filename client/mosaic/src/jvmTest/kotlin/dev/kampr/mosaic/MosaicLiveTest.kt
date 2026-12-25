@@ -158,10 +158,7 @@ class MosaicLiveTest {
                     store = live.store,
                     mosaic = live.mosaic,
                     herd = live.store.herd.value,
-                    connectionStatus = live.store.status.value,
-                    build = live.store.hello.value?.build,
                     surfaces = TerminalSurfaces(),
-                    onHerd = {},
                     onAdd = {},
                 )
             }
