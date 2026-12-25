@@ -57,8 +57,10 @@ import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LineButton
 import dev.kampr.shared.ui.LineMenu
+import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalPaneChrome
 import dev.kampr.shared.ui.LocalSafeArea
+import dev.kampr.shared.ui.Mark
 import dev.kampr.shared.ui.MenuRow
 import dev.kampr.shared.ui.PaneChrome
 import dev.kampr.shared.ui.PaneSurfaces
@@ -66,8 +68,12 @@ import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.StatusMark
 import dev.kampr.shared.ui.TOUCH
 import dev.kampr.shared.ui.action
+import dev.kampr.shared.ui.connectionColor
+import dev.kampr.shared.ui.connectionShape
+import dev.kampr.shared.ui.connectionWord
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.edgeBottom
+import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.selectedEdge
 import dev.kampr.shared.ui.statusColor
 import dev.kampr.shared.util.formatLatency
@@ -140,8 +146,26 @@ fun MosaicSwitcher(
             } else {
                 Strip(mosaic, herd, Modifier.weight(1f))
             }
+            Reach(landscape)
             Trailing(mosaic, herd, landscape, onAdd)
         }
+    }
+}
+
+// Nothing else on a phone's wall says the socket is gone: the cells keep their last output. The word
+// is drawn where there is room beside the chips and always spoken.
+@Composable
+private fun Reach(landscape: Boolean) {
+    val connection = LocalConnectionStatus.current
+    val word = connectionWord(connection) ?: return
+    val tone = connectionColor(connection)
+    Row(
+        Modifier.padding(horizontal = 8.dp).named(word),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Mark(tone, connectionShape(connection), 8.dp)
+        if (landscape) KText(word, Kampr.tokens.type.captionSmall, tone)
     }
 }
 
