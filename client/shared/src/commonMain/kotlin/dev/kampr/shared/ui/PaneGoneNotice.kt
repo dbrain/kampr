@@ -56,7 +56,7 @@ fun GoneStrip(gone: PaneGone, modifier: Modifier = Modifier) {
     val words = WORDS.getValue(gone)
     Row(
         modifier
-            .background(tokens.color.blockedBg)
+            .background(tokens.color.bar)
             .edgeBottom()
             .announce(words.sentence, urgent = true)
             .absolutePadding(left = 16.dp + safe.left, right = 16.dp + safe.right)

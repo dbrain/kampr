@@ -33,8 +33,6 @@ private const val STRIP_MAX_LINES = 12
 
 @Composable
 private fun BoxScope.Strip(
-    background: Color,
-    border: Color,
     spoken: String,
     urgent: Boolean,
     onActivate: () -> Unit,
@@ -48,8 +46,8 @@ private fun BoxScope.Strip(
             .align(Alignment.TopCenter)
             .absolutePadding(left = 12.dp + safe.left, top = 12.dp + safe.top, right = 12.dp + safe.right)
             .widthIn(max = STRIP_MAX_WIDTH)
-            .background(background, shape)
-            .edge(BorderSpec(1.dp, border), shape)
+            .background(tokens.color.surface2, shape)
+            .edge(BorderSpec(1.dp, tokens.color.line), shape)
             .announce(spoken, urgent = urgent)
             .touchable()
             .action(spoken, onActivate, shape)
@@ -65,7 +63,7 @@ private fun BoxScope.Strip(
 internal fun BoxScope.ErrorStrip(message: String, code: String, onDismiss: () -> Unit) {
     val tokens = Kampr.tokens
     val spoken = "${message.ifBlank { code }} ($code). Activate to dismiss."
-    Strip(tokens.color.blockedBg, tokens.color.blocked, spoken, urgent = true, onActivate = onDismiss) {
+    Strip(spoken, urgent = true, onActivate = onDismiss) {
         IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked, Modifier.padding(top = 2.dp))
         // A strip floats over every screen, so it is outside the body that makes a screen
         // selectable — and it carries the node's own words, which is the text most worth quoting
@@ -90,12 +88,12 @@ internal fun BoxScope.ErrorStrip(message: String, code: String, onDismiss: () ->
 internal fun BoxScope.GroupCloseNotice(message: String, onCloseGroup: () -> Unit, onDismiss: () -> Unit) {
     val tokens = Kampr.tokens
     val spoken = "$message Activate to leave it alone."
-    Strip(tokens.color.blockedBg, tokens.color.blocked, spoken, urgent = true, onActivate = onDismiss) {
+    Strip(spoken, urgent = true, onActivate = onDismiss) {
         IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked, Modifier.padding(top = 2.dp))
         SelectionContainer(Modifier.weight(1f)) {
             KText(message, tokens.type.caption, tokens.color.text, maxLines = STRIP_MAX_LINES)
         }
-        Chip("close the group", true, onCloseGroup, label = "Confirm — close this workspace and its worktrees")
+        CommandButton("close the group", onCloseGroup, danger = true, label = "Confirm — close this workspace and its worktrees")
     }
 }
 
@@ -106,7 +104,7 @@ internal fun BoxScope.GroupCloseNotice(message: String, onCloseGroup: () -> Unit
 internal fun BoxScope.NoteStrip(message: String, onDismiss: () -> Unit, accent: Color = Kampr.tokens.color.done) {
     val tokens = Kampr.tokens
     val spoken = "$message Activate to dismiss."
-    Strip(tokens.color.surface2, accent, spoken, urgent = false, onActivate = onDismiss) {
+    Strip(spoken, urgent = false, onActivate = onDismiss) {
         Mark(accent, MarkShape.Bar, 7.dp, Modifier.padding(top = 5.dp))
         SelectionContainer(Modifier.weight(1f)) {
             KText(message, tokens.type.caption, tokens.color.text, maxLines = STRIP_MAX_LINES)
@@ -121,12 +119,12 @@ internal fun BoxScope.NoteStrip(message: String, onDismiss: () -> Unit, accent: 
 internal fun BoxScope.RefusedNotice(message: String, onPair: () -> Unit) {
     val tokens = Kampr.tokens
     val spoken = "$message Activate to pair this device again."
-    Strip(tokens.color.blockedBg, tokens.color.blocked, spoken, urgent = true, onActivate = onPair) {
+    Strip(spoken, urgent = true, onActivate = onPair) {
         IconGlyph(KamprIcons.warning, 14.dp, tokens.color.blocked, Modifier.padding(top = 2.dp))
         SelectionContainer(Modifier.weight(1f)) {
             KText(message, tokens.type.caption, tokens.color.text, maxLines = STRIP_MAX_LINES)
         }
-        KText("pair again", tokens.type.meta, tokens.color.blocked, Modifier.padding(top = 2.dp))
+        KText("pair again", tokens.type.meta, tokens.color.accent, Modifier.padding(top = 2.dp))
     }
 }
 

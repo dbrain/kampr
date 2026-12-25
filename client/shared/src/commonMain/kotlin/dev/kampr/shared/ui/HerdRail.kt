@@ -100,16 +100,18 @@ fun HerdRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            GlyphAction(
-                KamprIcons.chevronRight,
-                "Expand the sidebar",
-                tokens.color.dim,
-                LANDSCAPE_TOUCH,
-            ) { onExpand() }
-            PaletteAction(LANDSCAPE_TOUCH)
-            NewAction(target = LANDSCAPE_TOUCH)
-            MosaicAction(LANDSCAPE_TOUCH)
-            FleetAction(LANDSCAPE_TOUCH)
+            JoinedColumn {
+                GlyphAction(
+                    KamprIcons.chevronRight,
+                    "Expand the sidebar",
+                    tokens.color.dim,
+                    LANDSCAPE_TOUCH,
+                ) { onExpand() }
+                PaletteAction(LANDSCAPE_TOUCH)
+                NewAction(target = LANDSCAPE_TOUCH)
+                MosaicAction(LANDSCAPE_TOUCH)
+                FleetAction(LANDSCAPE_TOUCH)
+            }
             // The pill's mark without the pill: with no strip under the desk, a folded sidebar is
             // otherwise the one place a dropped socket goes unsaid.
             Mark(
