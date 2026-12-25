@@ -204,6 +204,9 @@ pub struct PaneInfo {
     pub detail: Option<String>,
     /// `None` wherever the provider does not own the program's bytes (herdr, probe #686).
     pub modes: Option<crate::modes::PaneModes>,
+    /// `None` wherever the provider keeps no such time (herdr, muffit), and the node says when it
+    /// first saw the pane instead.
+    pub created_unix: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

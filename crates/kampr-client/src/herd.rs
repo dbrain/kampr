@@ -1,4 +1,3 @@
-use kampr_core::provider::AgentStatus;
 use kampr_core::wire::{HerdDelta, NodeEntry, PaneEntry};
 
 /// The whole model, as the node published it.
@@ -199,12 +198,7 @@ impl Herd {
                     .iter()
                     .filter(|p| p.node_id == node.id && p.fleet.as_ref().is_none_or(|f| f.grant.is_some()))
                     .collect();
-                panes.sort_by(|a, b| {
-                    rank(a.agent_status)
-                        .cmp(&rank(b.agent_status))
-                        .then_with(|| a.workspace.cmp(&b.workspace))
-                        .then_with(|| a.id.cmp(&b.id))
-                });
+                panes.sort_by(|a, b| by_creation(a, b));
                 NodeGroup { node, panes }
             })
             .collect()
@@ -241,12 +235,9 @@ fn board_rank(pane: &PaneEntry) -> u8 {
     }
 }
 
-fn rank(status: AgentStatus) -> u8 {
-    match status {
-        AgentStatus::Blocked => 0,
-        AgentStatus::Done => 1,
-        AgentStatus::Working => 2,
-        AgentStatus::Idle => 3,
-        AgentStatus::Unknown => 4,
-    }
+/// Oldest first, so no session moves for what it is doing (docs/36 §2). One a node too old to say
+/// lists comes last.
+pub fn by_creation(a: &PaneEntry, b: &PaneEntry) -> std::cmp::Ordering {
+    let made = |p: &PaneEntry| p.created_unix.unwrap_or(i64::MAX);
+    made(a).cmp(&made(b)).then_with(|| a.id.cmp(&b.id))
 }

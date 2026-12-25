@@ -133,11 +133,8 @@ impl ClaudeProvider {
         Self { herd, root }
     }
 
-    fn cwd_of(&self, id: &str) -> Option<String> {
-        let spec: kampr_keep::Spec =
-            serde_json::from_str(&std::fs::read_to_string(self.root.join(id).join("spec.json")).ok()?)
-                .ok()?;
-        spec.cwd
+    fn spec_of(&self, id: &str) -> Option<kampr_keep::Spec> {
+        serde_json::from_str(&std::fs::read_to_string(self.root.join(id).join("spec.json")).ok()?).ok()
     }
 }
 
@@ -148,15 +145,19 @@ impl Provider for ClaudeProvider {
             .herd
             .doings()
             .into_iter()
-            .map(|(id, doing)| PaneInfo {
-                pane_id: pane_id(&id),
-                cwd: self.cwd_of(&id),
-                label: None,
-                agent: Some(AGENT.into()),
-                agent_status: doing.status,
-                cols: None,
-                rows: 0,
-                ..PaneInfo::default()
+            .map(|(id, doing)| {
+                let spec = self.spec_of(&id);
+                PaneInfo {
+                    pane_id: pane_id(&id),
+                    created_unix: spec.as_ref().map(|s| s.created_unix as i64),
+                    cwd: spec.and_then(|s| s.cwd),
+                    label: None,
+                    agent: Some(AGENT.into()),
+                    agent_status: doing.status,
+                    cols: None,
+                    rows: 0,
+                    ..PaneInfo::default()
+                }
             })
             .collect())
     }

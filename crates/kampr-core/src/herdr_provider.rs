@@ -1572,6 +1572,7 @@ fn pane_info(inner: &Inner, snapshot: &Snapshot, pane: &kampr_herdr::Pane) -> Pa
         tile: tile(snapshot, pane),
         detail: inner.stream_fault(),
         modes: None,
+        created_unix: None,
     }
 }
 

@@ -394,6 +394,7 @@ impl Run {
             ),
             argv: Some(fleet.command.clone()),
             detail: (fleet.blind && !matches!(fleet.state, State::Exited { .. })).then(|| BLIND.to_string()),
+            created_unix: Some(fleet.started_unix),
             fleet: Some(fleet),
             ..PaneInfo::default()
         }

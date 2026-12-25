@@ -94,6 +94,8 @@ pub struct State {
     /// Agent approvals as the node last listed them: every one for a person's device, its own
     /// for an agent's (docs/28).
     pub approvals: Vec<kampr_core::wire::Approval>,
+    /// When each session was last looked at from any device, by pane id, in unix seconds.
+    pub visits: HashMap<String, i64>,
     pub connected: bool,
     panes: HashMap<String, PaneState>,
     styles: StyleTable,
@@ -109,6 +111,7 @@ impl Default for State {
             prefs: BTreeMap::new(),
             book: FleetBook::default(),
             approvals: Vec::new(),
+            visits: HashMap::new(),
             connected: false,
             panes: HashMap::new(),
             styles: StyleTable::default(),
@@ -473,6 +476,18 @@ impl Client {
         }
     }
 
+    /// Somebody at this client looked at `pane`. The hub stamps the time and says so in `visits`;
+    /// its ack is dropped.
+    pub fn visit(&self, pane: &str) -> bool {
+        let rid = self.inner.next_rid.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .waiting
+            .lock()
+            .expect("waiting")
+            .insert(rid, oneshot::channel().0);
+        self.send(json!({ "t": "manage", "op": "herd.visit", "at": pane, "rid": rid }))
+    }
+
     /// `false` means the socket is down and nothing was sent. Nothing is queued across an outage
     /// on purpose: replaying a keystroke into a shell minutes after it was typed is worse than
     /// dropping it.
@@ -632,6 +647,12 @@ impl Inner {
                     self.emit(Event::Approvals);
                 }
             }
+            "visits" => {
+                if let Ok(at) = serde_json::from_value::<HashMap<String, i64>>(message["at"].clone()) {
+                    self.state.lock().expect("state").visits.extend(at);
+                    self.emit(Event::Visits);
+                }
+            }
             "caps" => self.node_caps(message),
             "managed" => self.managed(message),
             "error" => self.error(message),
@@ -664,6 +685,8 @@ impl Inner {
         {
             let mut state = self.state.lock().expect("state");
             state.role = hello.role;
+            // Every visit is sent again after a greeting, less the ones since forgotten.
+            state.visits.clear();
             state.hello = Some(hello.clone());
             state.connected = true;
             state.greeting = Greeting::Herd;

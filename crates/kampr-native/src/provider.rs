@@ -1050,6 +1050,7 @@ impl Inner {
                 container: spec.container.clone(),
             }),
             modes,
+            created_unix: Some(spec.created_unix as i64),
             ..PaneInfo::default()
         })
     }

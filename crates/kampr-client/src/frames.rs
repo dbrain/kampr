@@ -63,6 +63,9 @@ pub struct Caps {
     pub herd_order: bool,
     #[serde(rename = "herd.tags")]
     pub herd_tags: bool,
+    /// Absent, this node keeps no visits and a client keeps its own (docs/36 §3).
+    #[serde(rename = "herd.visits")]
+    pub herd_visits: bool,
     /// Absent, a file goes as the one `paste` frame and everything else waits behind it.
     #[serde(rename = "paste.chunk")]
     pub paste_chunk: bool,
@@ -479,6 +482,8 @@ pub enum Event {
     Book,
     /// The agent approvals moved; they are on the state.
     Approvals,
+    /// Sessions were visited on some device; when is on the state.
+    Visits,
     /// Somebody else took a pane this client was holding at its window's size.
     HoldLost {
         pane: String,

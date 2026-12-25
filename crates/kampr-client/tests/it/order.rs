@@ -134,10 +134,11 @@ fn a_moved_machine_steps_one_place_and_a_container_stays_under_its_host() {
 }
 
 #[test]
-fn a_finished_turn_nobody_read_is_above_one_still_running() {
-    let pane = |id: &str, status: &str| -> PaneEntry {
+fn a_machines_sessions_are_listed_as_they_were_made_whatever_they_are_doing() {
+    let pane = |id: &str, status: &str, created: Option<i64>| -> PaneEntry {
         let entry: Value = json!({
-            "id": format!("n/{id}"), "node_id": "n", "rows": 30, "agent": "claude", "agent_status": status
+            "id": format!("n/{id}"), "node_id": "n", "rows": 30, "agent": "claude",
+            "agent_status": status, "created_unix": created
         });
         serde_json::from_value(entry).expect("a pane")
     };
@@ -145,12 +146,13 @@ fn a_finished_turn_nobody_read_is_above_one_still_running() {
     herd.apply(
         vec![node("n", "n", "local", None)],
         vec![
-            pane("i", "idle"),
-            pane("w", "working"),
-            pane("d", "done"),
-            pane("b", "blocked"),
+            pane("unsaid", "blocked", None),
+            pane("new", "blocked", Some(30)),
+            pane("tie-b", "done", Some(20)),
+            pane("tie-a", "working", Some(20)),
+            pane("old", "idle", Some(10)),
         ],
     );
     let panes: Vec<&str> = herd.groups()[0].panes.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(panes, ["n/b", "n/d", "n/w", "n/i"]);
+    assert_eq!(panes, ["n/old", "n/tie-a", "n/tie-b", "n/new", "n/unsaid"]);
 }

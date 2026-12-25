@@ -479,6 +479,10 @@ pub struct PaneEntry {
     pub ports: Option<Vec<u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<PaneAsk>,
+    /// When the session was made, or when its node first saw it where nothing says. A client lists
+    /// by this, oldest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_unix: Option<i64>,
 }
 
 /// One record of a pane's `OSC 7501` set; the root record's `id` is empty and `app` is the one it
@@ -680,6 +684,7 @@ impl PaneEntry {
             tags: Vec::new(),
             ports: None,
             ask: None,
+            created_unix: p.created_unix,
         }
     }
 

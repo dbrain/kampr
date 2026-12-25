@@ -448,6 +448,50 @@ async fn role_changes_the_role_without_throwing_the_herd_away() {
 }
 
 #[tokio::test]
+async fn visits_merge_as_they_come_and_a_reconnect_drops_the_ones_forgotten() {
+    let mut fake = Fake::start().await;
+    let client = fake.client();
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    conn.greet(json!([node("01JNODE", "scripted")]), json!([]));
+    conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 10, "01JNODE/w1:p2": 20 } }));
+    conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 30 } }));
+    let visited = |e| matches!(e, Event::Visits).then_some(());
+    until(&mut events, visited).await;
+    until(&mut events, visited).await;
+    let held = |client: &Client| {
+        let mut held: Vec<(String, i64)> = client.state().visits.clone().into_iter().collect();
+        held.sort();
+        held
+    };
+    let (one, two) = ("01JNODE/w1:p1".to_string(), "01JNODE/w1:p2".to_string());
+    assert_eq!(held(&client), [(one.clone(), 30), (two, 20)]);
+
+    assert!(client.visit(&one));
+    let sent = conn.recv().await;
+    assert_eq!(
+        (&sent["t"], &sent["op"], &sent["at"]),
+        (&json!("manage"), &json!("herd.visit"), &json!(one))
+    );
+    conn.send(json!({ "t": "managed", "op": "herd.visit", "ok": true, "rid": sent["rid"] }));
+    conn.send(json!({ "t": "pong", "n": 1 }));
+    loop {
+        match next(&mut events).await {
+            Event::Managed(ack) => panic!("a visit's ack was news: {ack:?}"),
+            Event::Pong { .. } => break,
+            _ => {}
+        }
+    }
+
+    conn.close();
+    let conn = fake.accept().await;
+    conn.greet(json!([node("01JNODE", "scripted")]), json!([]));
+    conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 30 } }));
+    until(&mut events, visited).await;
+    assert_eq!(held(&client), [(one, 30)]);
+}
+
+#[tokio::test]
 async fn a_herd_patch_removes_a_node_and_not_only_a_pane() {
     let mut fake = Fake::start().await;
     let client = fake.client();
