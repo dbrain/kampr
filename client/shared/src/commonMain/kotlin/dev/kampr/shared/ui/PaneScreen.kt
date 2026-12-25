@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
+import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.PaneGone
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.WatchPresence
@@ -124,7 +125,7 @@ fun LineMark(info: PaneInfo?) {
     val status = info?.let(::statusOf) ?: AgentStatus.Unknown
     val said = statusWord(status).lowercase()
     val heard = if (status == AgentStatus.Unknown) Modifier else Modifier.announce("This agent is $said", urgent = status == AgentStatus.Blocked)
-    Box(heard) { StatusMark(status, 8.dp) }
+    Box(heard) { StatusMark(status, 8.dp, heat = Heat.Now) }
 }
 
 // The agent's state as the herd list draws it, colour and shape, on every pane including one with
@@ -145,7 +146,7 @@ private fun StatusMarkFor(info: PaneInfo?, warnings: List<LineExtra>, backLabel:
             .announce(said, urgent = status == AgentStatus.Blocked),
         contentAlignment = Alignment.Center,
     ) {
-        StatusMark(status, 10.dp)
+        StatusMark(status, 10.dp, heat = Heat.Now)
         warnings.firstNotNullOfOrNull { it.tone }?.let { IconGlyph(KamprIcons.warning, 10.dp, it, Modifier.align(Alignment.Center).offset(6.dp, (-7).dp)) }
         CompositionLocalProvider(LocalStatusUnseen provides true) { warnings.forEach { it.draw() } }
         Hint((listOf(word) + warnings.map { it.words }).joinToString(" · "), byTouch = onPrograms == null)

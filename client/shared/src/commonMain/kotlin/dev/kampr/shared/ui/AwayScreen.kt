@@ -86,12 +86,13 @@ fun AwayScreen(
         Rule()
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = PAGE_MAX).fillMaxWidth()) {
-                Joined(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    for ((hours, words) in WINDOWS) {
-                        val said = if (hours == null) "Since you left" else "The last $words"
-                        Choice(words, said, hours == book.hours, Modifier.weight(if (hours == null) 2f else 1f)) { book.open(now, hours) }
-                    }
-                }
+                JoinedTabs(
+                    WINDOWS.map { it.second },
+                    WINDOWS.indexOfFirst { it.first == book.hours },
+                    { book.open(now, WINDOWS[it].first) },
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    what = "window",
+                )
                 Rule()
                 for (item in triage) key(item.pane.id) { Asked(item, names[item.pane.nodeId].orEmpty(), now, actions) }
                 for (approval in asks.waiting) {
