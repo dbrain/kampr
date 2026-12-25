@@ -27,6 +27,7 @@ import dev.kampr.shared.review.ReviewSide
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.GlyphTarget
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
@@ -103,7 +104,7 @@ internal fun CommentEditor(state: Reading, comment: ReviewComment) {
     Card(Modifier.bringIntoViewRequester(whole)) {
         KText(linesOf(comment), tokens.type.captionSmall, tokens.color.dim)
         TextArea("What should change here?", writing.words, Modifier.focusRequester(focus), lines = 2..8, label = "Comment on ${comment.where}", onSubmit = state::keep)
-        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.align(Alignment.End)) {
             QuietAction("Cancel", state::leave, Modifier.widthIn(min = 88.dp), label = "Cancel the comment")
             PrimaryAction("Add comment", state::keep, Modifier.widthIn(min = 124.dp), style = tokens.type.buttonSmall, vertical = 10.dp, enabled = writing.words.text.isNotBlank())
         }

@@ -6,18 +6,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LabelText
-import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.ui.Toggle
 import dev.kampr.shared.ui.action
+import dev.kampr.shared.ui.buttonEdge
+import dev.kampr.shared.ui.buttonShape
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.touchable
 import dev.kampr.shared.wire.MIN_PANE_COLS
@@ -89,7 +90,7 @@ internal fun ResizePanel(
             )
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Joined(Modifier.fillMaxWidth(), tokens.radii.sm) {
             for ((cols, rows) in SIZE_PRESETS) {
                 SizeChip(
                     label = "$cols×$rows",
@@ -180,7 +181,7 @@ private fun SizeChip(
     modifier: Modifier = Modifier,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val shape = buttonShape(tokens.radii.sm)
     Row(
         modifier
             .background(
@@ -191,7 +192,7 @@ private fun SizeChip(
                 },
                 shape,
             )
-            .edge(if (active) BorderSpec(1.dp, tokens.color.accent) else tokens.card, shape)
+            .then(if (active) Modifier.edge(BorderSpec(1.dp, tokens.color.accent), shape) else Modifier.buttonEdge(shape))
             .touchable()
             .action(label, onClick, shape, enabled = enabled, selected = active)
             .padding(horizontal = 10.dp, vertical = 7.dp),

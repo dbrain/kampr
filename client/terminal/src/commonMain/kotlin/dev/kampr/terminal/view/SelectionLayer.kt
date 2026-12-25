@@ -3,17 +3,15 @@ package dev.kampr.terminal.view
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.edge
@@ -100,66 +99,37 @@ fun SelectionLayer(
     // reading lives, and a three-button pill over it is the selection covering itself. Below is
     // the end of the record, and the pill goes above only when the selection is low enough that
     // there is no below.
-    Row(
-        Modifier
-            .atPixels(startX, endY + 8f, above = startY - 8f, top = visibleTop, bottom = visibleBottom)
-            .background(tokens.color.raise, RoundedCornerShape(tokens.radii.md))
-            .edge(tokens.card, RoundedCornerShape(tokens.radii.md)),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Box(
-            Modifier
-                .touchable()
-                .action("Copy the selection", onCopy)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) {
-            KText("Copy", tokens.type.buttonSmall, tokens.color.text)
-        }
+    Joined(Modifier.atPixels(startX, endY + 8f, above = startY - 8f, top = visibleTop, bottom = visibleBottom)) {
+        PillButton("Copy", "Copy the selection", onCopy)
         // The terminal's context menu is this pill, and paste is what a long press on a terminal is
         // for. Absent rather than present-and-refusing on a read-only device, like every other
         // write affordance. It is not about the selection — a terminal has nothing to replace —
         // so it sits beside Copy rather than acting on what Copy would take.
-        if (onPaste != null) {
-            Box(
-                Modifier
-                    .touchable()
-                    .action("Paste the clipboard into the pane", onPaste)
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                contentAlignment = androidx.compose.ui.Alignment.Center,
-            ) {
-                KText("Paste", tokens.type.buttonSmall, tokens.color.text)
-            }
-        }
+        if (onPaste != null) PillButton("Paste", "Paste the clipboard into the pane", onPaste)
         view.words?.takeIf { it.here == selection }?.let { words ->
-            words.narrower?.let { Step("−", "Select less") { view.select(it) } }
-            words.wider?.let { Step("+", "Select more") { view.select(it) } }
+            words.narrower?.let { PillButton("−", "Select less") { view.select(it) } }
+            words.wider?.let { PillButton("+", "Select more") { view.select(it) } }
         }
-        Box(
-            Modifier
-                .touchable()
-                .action(
-                    if (block) "Select by line instead of by column" else "Select by column instead of by line",
-                    onBlock,
-                )
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) {
-            KText(if (block) "Linear" else "Block", tokens.type.buttonSmall, tokens.color.dim)
-        }
+        PillButton(
+            if (block) "Linear" else "Block",
+            if (block) "Select by line instead of by column" else "Select by column instead of by line",
+            onBlock,
+        )
     }
 }
 
 @Composable
-private fun Step(glyph: String, spoken: String, onClick: () -> Unit) {
+private fun PillButton(text: String, spoken: String, onClick: () -> Unit) {
+    val tokens = Kampr.tokens
     Box(
         Modifier
+            .background(tokens.color.raise)
             .touchable()
             .action(spoken, onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
-        contentAlignment = androidx.compose.ui.Alignment.Center,
+        contentAlignment = Alignment.Center,
     ) {
-        KText(glyph, Kampr.tokens.type.buttonSmall, Kampr.tokens.color.text)
+        KText(text, tokens.type.buttonSmall, tokens.color.text)
     }
 }
 

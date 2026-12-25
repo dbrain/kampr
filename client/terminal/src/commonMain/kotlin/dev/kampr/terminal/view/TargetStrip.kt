@@ -18,9 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
+import dev.kampr.shared.ui.buttonEdge
+import dev.kampr.shared.ui.buttonShape
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.touchable
 import dev.kampr.terminal.render.Steps
@@ -60,9 +63,11 @@ fun TargetStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Words(target, onDismiss, Modifier.weight(1f))
-        StepButtons(steps, onStep)
-        onCopy?.let { QuietButton("Copy", "Copy ${target.text}", it) }
-        ActButton(target, onAct)
+        Joined {
+            StepButtons(steps, onStep)
+            onCopy?.let { QuietButton("Copy", "Copy ${target.text}", it) }
+            ActButton(target, onAct)
+        }
     }
 }
 
@@ -86,14 +91,14 @@ internal fun TargetCard(
         Modifier
             .atPixels(at.x, at.y)
             .widthIn(max = CARD_MAX_WIDTH)
-            .background(tokens.color.raise, shape)
+            .background(tokens.color.surface, shape)
             .edge(tokens.card, shape)
             .announce(spoken(target))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Words(target, null, Modifier)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined {
             ActButton(target, onAct)
             onCopy?.let { QuietButton("Copy", "Copy ${target.text}", it) }
             StepButtons(steps, onStep)
@@ -143,12 +148,12 @@ private fun StepButtons(steps: Steps<TerminalViewState.Aimed>?, onStep: (Steps<T
 @Composable
 private fun QuietButton(word: String, spoken: String, onClick: () -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     Box(
         Modifier
             .touchable()
-            .background(tokens.color.surface, shape)
-            .edge(tokens.card, shape)
+            .background(tokens.color.raise, shape)
+            .buttonEdge(shape)
             .action(spoken, onClick, shape)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
@@ -160,7 +165,7 @@ private fun QuietButton(word: String, spoken: String, onClick: () -> Unit) {
 @Composable
 private fun ActButton(target: Target, onAct: () -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     Box(
         Modifier
             .touchable()

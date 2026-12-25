@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.IconGlyph
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LabelText
@@ -132,10 +133,7 @@ fun ConfirmSheet(
                     maxLines = 3,
                 )
 
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, if (wide) Alignment.End else Alignment.Start),
-                ) {
+                Joined(Modifier.padding(top = 4.dp).then(if (wide) Modifier.align(Alignment.End) else Modifier.fillMaxWidth())) {
                     val sized = if (wide) Modifier.defaultMinSize(minWidth = 112.dp) else Modifier.weight(1f)
                     QuietAction(
                         "Back to edit",

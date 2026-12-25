@@ -129,19 +129,21 @@ private fun GrantCard(grant: AgentGrant, board: AgentsBoard, now: Double, action
             if (revoking) {
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                     KText("Its token stops working at once, and every call it makes is refused.", tokens.type.captionSmall, tokens.color.dim, Modifier.weight(1f), maxLines = 2)
-                    QuietAction("Keep", { revoking = false }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
-                    PrimaryAction(
-                        "Revoke it",
-                        {
-                            revoking = false
-                            actions.onRevoke(device.id)
-                        },
-                        Modifier.widthIn(min = 96.dp),
-                        tokens.type.buttonSmall,
-                        10.dp,
-                        label = "Revoke ${device.name} now",
-                        danger = true,
-                    )
+                    Joined {
+                        QuietAction("Keep", { revoking = false }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
+                        PrimaryAction(
+                            "Revoke it",
+                            {
+                                revoking = false
+                                actions.onRevoke(device.id)
+                            },
+                            Modifier.widthIn(min = 96.dp),
+                            tokens.type.buttonSmall,
+                            10.dp,
+                            label = "Revoke ${device.name} now",
+                            danger = true,
+                        )
+                    }
                 }
             }
             for (approval in board.waiting.filter { it.grant == device.name }) {

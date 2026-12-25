@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -46,10 +45,12 @@ fun SheetActions(
         horizontalArrangement = Arrangement.spacedBy(10.dp, if (wide) Alignment.End else Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val sized = if (wide) Modifier.roomy() else Modifier.weight(1f)
         extra?.invoke(this)
-        if (onCancel != null) QuietAction(cancel, onCancel, sized, style = Kampr.tokens.type.button, vertical = 13.dp)
-        PrimaryAction(confirm, onConfirm, sized, vertical = 13.dp, enabled = enabled, label = confirmLabel, danger = danger)
+        Joined(if (wide) Modifier else Modifier.weight(1f)) {
+            val sized = if (wide) Modifier.roomy() else Modifier.weight(1f)
+            if (onCancel != null) QuietAction(cancel, onCancel, sized, style = Kampr.tokens.type.button, vertical = 13.dp)
+            PrimaryAction(confirm, onConfirm, sized, vertical = 13.dp, enabled = enabled, label = confirmLabel, danger = danger)
+        }
     }
 }
 
@@ -119,7 +120,7 @@ fun CommandButton(
     label: String = text,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     val tone = when {
         primary -> tokens.color.onAccent
         danger -> tokens.color.blocked
@@ -128,7 +129,7 @@ fun CommandButton(
     Row(
         Modifier
             .background(if (primary) tokens.color.accent else tokens.color.raise, shape)
-            .edge(tokens.card, shape)
+            .buttonEdge(shape)
             .touchable(LANDSCAPE_TOUCH)
             .action(label, onClick, shape)
             .padding(horizontal = 13.dp),

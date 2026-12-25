@@ -3,7 +3,6 @@ package dev.kampr.conversation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LabelText
 import dev.kampr.shared.ui.PrimaryAction
@@ -59,7 +59,7 @@ internal fun HooksOffer(
         }
         KText(words, tokens.type.caption, tokens.color.dim, maxLines = 4)
         refusal?.let { KText(it, tokens.type.micro, tokens.color.blocked, maxLines = 3) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             QuietAction("Not now", onNotNow, Modifier.weight(1f))
             QuietAction("Don't ask again", onDecline, Modifier.weight(1f), enabled = !asking)
         }

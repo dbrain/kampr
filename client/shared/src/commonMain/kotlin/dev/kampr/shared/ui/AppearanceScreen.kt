@@ -133,11 +133,11 @@ private fun GroundPicker(mode: ThemeMode, onMode: (ThemeMode) -> Unit, modifier:
 @Composable
 internal fun Choice(text: String, label: String, active: Boolean, modifier: Modifier = Modifier, onPick: () -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     Box(
         modifier
             .background(if (active) tokens.color.accent else tokens.color.raise, shape)
-            .edge(tokens.card, shape)
+            .buttonEdge(shape)
             .touchable()
             .action(label, onPick, shape, role = Role.RadioButton, selected = active)
             .padding(vertical = 10.dp),

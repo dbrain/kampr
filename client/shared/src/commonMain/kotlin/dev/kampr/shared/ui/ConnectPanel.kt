@@ -133,7 +133,7 @@ fun ConnectPanel(
                     label = "Scan a pairing code with the camera",
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Joined(Modifier.fillMaxWidth()) {
                 // The only enrolment path that does not need somebody at the console: a pairing
                 // code printed there is inert until it is armed there.
                 if (onPasskey != null) {

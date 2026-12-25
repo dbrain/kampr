@@ -292,7 +292,7 @@ internal fun RunNow(command: FleetCommand, hosts: Int, onRun: () -> Unit) {
 @Composable
 internal fun FleetChip(label: String, isDefault: Boolean, enabled: Boolean = true, said: String = label, onClick: () -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val shape = buttonShape(tokens.radii.sm)
     Box(
         modifier = Modifier
             .background(if (isDefault && enabled) tokens.color.accent else tokens.color.raise, shape)

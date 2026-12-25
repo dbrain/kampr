@@ -237,20 +237,22 @@ private fun RuleRow(
                     if (muted || snoozing) tokens.color.working else tokens.color.mute,
                 )
             }
-            if (!muted && !snoozing) {
+            Joined {
+                if (!muted && !snoozing) {
+                    QuietAction(
+                        "Snooze ${SNOOZE_MINUTES}m",
+                        onSnooze,
+                        Modifier.widthIn(min = 96.dp),
+                        label = "Snooze $title for $SNOOZE_MINUTES minutes",
+                    )
+                }
                 QuietAction(
-                    "Snooze ${SNOOZE_MINUTES}m",
-                    onSnooze,
-                    Modifier.widthIn(min = 96.dp),
-                    label = "Snooze $title for $SNOOZE_MINUTES minutes",
+                    if (muted || snoozing) "Unmute" else "Mute",
+                    { onMute(!muted && !snoozing) },
+                    Modifier.widthIn(min = 84.dp),
+                    label = if (muted || snoozing) "Unmute $title" else "Mute $title",
                 )
             }
-            QuietAction(
-                if (muted || snoozing) "Unmute" else "Mute",
-                { onMute(!muted && !snoozing) },
-                Modifier.widthIn(min = 84.dp),
-                label = if (muted || snoozing) "Unmute $title" else "Mute $title",
-            )
         }
     }
 }

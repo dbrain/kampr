@@ -37,12 +37,15 @@ import dev.kampr.shared.platform.LocalHardKeyboard
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Divider
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LabelText
 import dev.kampr.shared.ui.SheetHeader
 import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.ui.Toggle
 import dev.kampr.shared.ui.action
+import dev.kampr.shared.ui.buttonEdge
+import dev.kampr.shared.ui.buttonShape
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.gestureAction
 import dev.kampr.shared.ui.modal
@@ -223,7 +226,7 @@ fun ZoomSheet(
                             // anything — and every other control here multiplies, which left no way
                             // back to it. The operator's words: *"the config / zoom options really hate
                             // 1.0x … maybe we push towards 1.0x being at least default"*.
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Joined(Modifier.fillMaxWidth(), tokens.radii.sm) {
                                 Preset("Fit width", presets.fitWidth, zoom, onZoom, Modifier.weight(1f))
                                 Preset("Actual", BASE_ZOOM, zoom, onZoom, Modifier.weight(1f))
                                 Preset("Readable", presets.readable, zoom, onZoom, Modifier.weight(1f))
@@ -309,11 +312,11 @@ private fun Preset(
 ) {
     val tokens = Kampr.tokens
     val active = abs(zoom - value) < 0.02f
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val shape = buttonShape(tokens.radii.sm)
     Column(
         modifier
             .background(if (active) tokens.color.accentSoft else tokens.color.raise, shape)
-            .edge(if (active) BorderSpec(1.dp, tokens.color.accent) else tokens.card, shape)
+            .then(if (active) Modifier.edge(BorderSpec(1.dp, tokens.color.accent), shape) else Modifier.buttonEdge(shape))
             .touchable()
             .action("$title, ${zoomLabel(value)}", { onZoom(value) }, shape, selected = active)
             .padding(vertical = 10.dp),

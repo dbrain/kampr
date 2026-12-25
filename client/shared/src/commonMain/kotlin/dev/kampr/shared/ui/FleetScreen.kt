@@ -76,7 +76,7 @@ fun FleetScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             KText("Fleet", tokens.type.screenTitle, tokens.color.text, Modifier.asHeading())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Joined(radius = tokens.radii.sm) {
                 val finished = cohorts.flatMap { it.finishedPanes }
                 if (canRun && finished.isNotEmpty()) {
                     FleetChip("Clear", isDefault = false, said = "Clear every finished run") {
@@ -394,7 +394,7 @@ private fun QuestionBlock(
         // because a board pane is not watched, so nothing counts a lost press against it: what
         // bites on this screen is the socket, and that is what is read.
         val reach = answering(LocalConnectionStatus.current, 0)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(radius = tokens.radii.sm) {
             question.answerable.forEach { option ->
                 FleetChip(option.label, option.key == question.defaultKey, enabled = reach.enabled) {
                     if (broadcasts) {

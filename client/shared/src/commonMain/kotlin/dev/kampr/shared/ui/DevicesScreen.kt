@@ -91,18 +91,20 @@ fun DevicesScreen(
                                 Modifier.weight(1f),
                                 maxLines = 2,
                             )
-                            QuietAction("Keep", { confirming = null }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
-                            PrimaryAction(
-                                "Revoke it",
-                                {
-                                    confirming = null
-                                    onRevoke(device.id)
-                                },
-                                Modifier.widthIn(min = 96.dp),
-                                tokens.type.buttonSmall,
-                                10.dp,
-                                label = "Revoke ${device.name} now",
-                            )
+                            Joined {
+                                QuietAction("Keep", { confirming = null }, Modifier.widthIn(min = 84.dp), label = "Keep ${device.name}")
+                                PrimaryAction(
+                                    "Revoke it",
+                                    {
+                                        confirming = null
+                                        onRevoke(device.id)
+                                    },
+                                    Modifier.widthIn(min = 96.dp),
+                                    tokens.type.buttonSmall,
+                                    10.dp,
+                                    label = "Revoke ${device.name} now",
+                                )
+                            }
                         }
                     }
                 }
@@ -161,18 +163,20 @@ private fun SignOut(asking: Boolean, onAsk: (Boolean) -> Unit, onSignOut: () -> 
             Modifier.weight(1f),
             maxLines = 3,
         )
-        QuietAction("Keep", { onAsk(false) }, Modifier.widthIn(min = 84.dp), label = "Stay signed in")
-        PrimaryAction(
-            "Sign out",
-            {
-                onAsk(false)
-                onSignOut()
-            },
-            Modifier.widthIn(min = 96.dp),
-            tokens.type.buttonSmall,
-            10.dp,
-            label = "Sign out now",
-        )
+        Joined {
+            QuietAction("Keep", { onAsk(false) }, Modifier.widthIn(min = 84.dp), label = "Stay signed in")
+            PrimaryAction(
+                "Sign out",
+                {
+                    onAsk(false)
+                    onSignOut()
+                },
+                Modifier.widthIn(min = 96.dp),
+                tokens.type.buttonSmall,
+                10.dp,
+                label = "Sign out now",
+            )
+        }
     }
 }
 

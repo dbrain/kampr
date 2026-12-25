@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.LIVE_TURN_ID
 import dev.kampr.shared.model.PaneState
@@ -41,15 +38,16 @@ import dev.kampr.shared.theme.code
 import dev.kampr.shared.ui.BottomSheet
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.IconGlyph
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KField
 import dev.kampr.shared.ui.KText
-import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LabelText
 import dev.kampr.shared.ui.Mark
 import dev.kampr.shared.ui.MarkShape
 import dev.kampr.shared.ui.PaneClock
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PrimaryAction
+import dev.kampr.shared.ui.QuietAction
 import dev.kampr.shared.ui.SheetHeader
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.announce
@@ -69,7 +67,6 @@ import dev.kampr.shared.wire.ArgSpec
 import dev.kampr.shared.wire.Billing
 import dev.kampr.shared.wire.Block
 import dev.kampr.shared.wire.ClientMsg
-import dev.kampr.shared.wire.ContextUse
 import dev.kampr.shared.wire.Control
 import dev.kampr.shared.wire.LiveTurn
 import dev.kampr.shared.wire.Reply
@@ -79,7 +76,6 @@ import dev.kampr.shared.wire.TroubleFix
 import dev.kampr.shared.wire.Turn
 import dev.kampr.shared.wire.canInterrupt
 import dev.kampr.shared.wire.canMention
-import dev.kampr.shared.wire.canSendNow
 import dev.kampr.shared.wire.canSlash
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -609,9 +605,9 @@ private fun ChoiceOptions(control: Control, onPick: (JsonElement) -> Unit) {
 private fun ConfirmRow(sentence: String, onConfirm: () -> Unit, onCancel: () -> Unit, tokens: KamprTokens) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         KText(sentence, tokens.type.meta, tokens.color.blocked)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
+            QuietAction("Cancel", onCancel, Modifier.weight(1f), vertical = 8.dp)
             PrimaryAction("Confirm", onConfirm, Modifier.weight(1f), tokens.type.buttonSmall, 8.dp, danger = true)
-            PrimaryAction("Cancel", onCancel, Modifier.weight(1f), tokens.type.buttonSmall, 8.dp)
         }
     }
 }

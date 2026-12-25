@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KField
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.PrimaryAction
@@ -70,7 +70,7 @@ internal fun PendingForm(
             }
             MoreBelow(scroll, tokens.color.blockedBg, Modifier.align(Alignment.BottomStart))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             QuietAction("Cancel", onCancel, Modifier.weight(1f), label = "Put the form away")
             PrimaryAction(
                 "Send",

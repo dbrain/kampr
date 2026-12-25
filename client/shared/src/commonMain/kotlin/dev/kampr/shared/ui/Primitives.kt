@@ -194,12 +194,12 @@ fun PrimaryAction(
     danger: Boolean = false,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     val fill = if (danger) tokens.color.blocked else tokens.color.accent
     Box(
         modifier
             .background(if (enabled) fill else tokens.color.raise, shape)
-            .edge(tokens.card, shape)
+            .buttonEdge(shape)
             .touchable()
             .action(label ?: text, onClick, shape, enabled = enabled)
             .padding(horizontal = ACTION_PAD, vertical = vertical),
@@ -220,11 +220,11 @@ fun QuietAction(
     label: String? = null,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
+    val shape = buttonShape(tokens.radii.md)
     Box(
         modifier
             .background(tokens.color.raise, shape)
-            .edge(tokens.card, shape)
+            .buttonEdge(shape)
             .touchable()
             .action(label ?: text, onClick, shape, enabled = enabled)
             .padding(horizontal = ACTION_PAD, vertical = vertical),

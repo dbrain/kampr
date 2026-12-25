@@ -2,7 +2,6 @@ package dev.kampr.conversation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +20,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.ui.Joined
 import dev.kampr.shared.ui.KField
 import dev.kampr.shared.ui.PrimaryAction
 import dev.kampr.shared.ui.QuietAction
@@ -52,7 +52,7 @@ internal fun PendingWords(
             label = "Your answer: ${option.label}",
             onSubmit = send,
         ) { words = it }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Joined(Modifier.fillMaxWidth()) {
             QuietAction("Cancel", onCancel, Modifier.weight(1f), label = "Put the answer away")
             PrimaryAction(
                 "Send",

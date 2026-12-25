@@ -67,7 +67,7 @@ fun AwayScreen(book: AwayBook, herd: Herd, now: Double, actions: AwayActions, mo
             Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 720.dp).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Joined(Modifier.fillMaxWidth()) {
                 for ((hours, words) in WINDOWS) {
                     val said = if (hours == null) "Since you left" else "The last $words"
                     Choice(words, said, hours == book.hours, Modifier.weight(if (hours == null) 2f else 1f)) { book.open(now, hours) }
