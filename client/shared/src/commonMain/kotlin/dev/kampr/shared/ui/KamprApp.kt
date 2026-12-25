@@ -31,6 +31,7 @@ import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.groups
 import dev.kampr.shared.model.orderedNodes
 import dev.kampr.shared.model.saidOutLoud
+import dev.kampr.shared.model.saysAlready
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.model.tabOf
 import dev.kampr.shared.model.withoutReadDone
@@ -627,7 +628,7 @@ private fun ScaffoldBody(
             // Loud only about the pane in hand or the node it is on. Everything else is said quietly
             // where it belongs — the herd screen's offline dot, or the pane's own surface when the
             // operator opens it — rather than over whatever they are doing on another machine.
-            failure?.takeIf { state.screen is Screen.Mosaic || saidOutLoud(it, (state.screen as? Screen.Pane)?.paneId) }?.let {
+            failure?.takeIf { !herd.saysAlready(it) && (state.screen is Screen.Mosaic || saidOutLoud(it, (state.screen as? Screen.Pane)?.paneId)) }?.let {
                 // `pane` on this one carries the workspace the close named, which is the only place
                 // the target survives — the sheet that sent it is long gone by the time it is refused.
                 val target = it.takeIf { f -> f.code == "workspace_group_close_required" }?.pane

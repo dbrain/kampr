@@ -1,8 +1,12 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.saidOutLoud
+import dev.kampr.shared.model.saysAlready
+import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.Wire
 import kotlin.test.Test
@@ -70,6 +74,17 @@ class NodeFailureTest {
         )
         assertTrue(saidOutLoud(stream, THERE))
         assertFalse(saidOutLoud(stream, HERE))
+    }
+
+    // The pane's own line says it closed, on a pane and on a wall alike.
+    @Test
+    fun aPaneTheHerdNoLongerHasIsNotAnErrorAsWell() {
+        val unknown = failure("""{"t":"error","code":"unknown_pane","pane":"$THERE","message":"01JTHERE/w2:p4 is not a pane"}""")
+        val node = NodeInfo(id = "01JTHERE", name = "workbox")
+        assertTrue(Herd(known = true, nodes = listOf(node)).saysAlready(unknown))
+        assertFalse(Herd(known = true, nodes = listOf(node), panes = listOf(PaneInfo(id = THERE, nodeId = "01JTHERE", rows = 24, cols = 80))).saysAlready(unknown))
+        assertFalse(Herd().saysAlready(unknown), "nothing has said so yet")
+        assertFalse(Herd(known = true, nodes = listOf(node)).saysAlready(failure(OFFLINE)))
     }
 
     // Quiet is not lost. The pane keeps what was refused about it, so the operator is told when

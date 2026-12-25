@@ -29,4 +29,7 @@ fun saidOutLoud(failure: ServerMsg.Failure, paneOnScreen: String?): Boolean = wh
     else -> true
 }
 
+// A pane that closed under its reader is refused whatever was on its way to it.
+fun Herd.saysAlready(failure: ServerMsg.Failure): Boolean = failure.code == "unknown_pane" && failure.pane?.let(::gone) != null
+
 private val String?.isNativePane: Boolean get() = this?.substringAfter('/', "")?.let { it.startsWith("n:") || it.startsWith("m:") } == true
