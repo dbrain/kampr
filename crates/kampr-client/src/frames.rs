@@ -382,6 +382,14 @@ impl FleetBook {
     }
 }
 
+/// `at` is what changed and is merged; `rests` is every one, and absent while there is no new one.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Visits {
+    #[serde(default)]
+    pub at: std::collections::HashMap<String, i64>,
+    pub rests: Option<Vec<(i64, i64)>>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     /// The socket is up and the node has greeted it.

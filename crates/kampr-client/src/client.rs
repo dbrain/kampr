@@ -1,7 +1,7 @@
 use crate::dial::{self, Socket};
 use crate::frames::{
     ClaudeHooks, Clipboard, ConvoPage, Event, Failure, FleetBook, Hello, Managed, NodeCaps, Pasted, Pending,
-    Role,
+    Role, Visits,
 };
 use crate::herd::Herd;
 use crate::pane::PaneState;
@@ -96,6 +96,9 @@ pub struct State {
     pub approvals: Vec<kampr_core::wire::Approval>,
     /// When each session was last looked at from any device, by pane id, in unix seconds.
     pub visits: HashMap<String, i64>,
+    /// Every stretch of more than four hours with no visit, from and to, oldest first. Time in one
+    /// does not count towards how long ago anything was (docs/36 §2).
+    pub rests: Vec<(i64, i64)>,
     pub connected: bool,
     panes: HashMap<String, PaneState>,
     styles: StyleTable,
@@ -112,6 +115,7 @@ impl Default for State {
             book: FleetBook::default(),
             approvals: Vec::new(),
             visits: HashMap::new(),
+            rests: Vec::new(),
             connected: false,
             panes: HashMap::new(),
             styles: StyleTable::default(),
@@ -648,8 +652,14 @@ impl Inner {
                 }
             }
             "visits" => {
-                if let Ok(at) = serde_json::from_value::<HashMap<String, i64>>(message["at"].clone()) {
-                    self.state.lock().expect("state").visits.extend(at);
+                if let Ok(told) = serde_json::from_value::<Visits>(message) {
+                    {
+                        let mut state = self.state.lock().expect("state");
+                        state.visits.extend(told.at);
+                        if let Some(rests) = told.rests {
+                            state.rests = rests;
+                        }
+                    }
                     self.emit(Event::Visits);
                 }
             }
@@ -687,6 +697,7 @@ impl Inner {
             state.role = hello.role;
             // Every visit is sent again after a greeting, less the ones since forgotten.
             state.visits.clear();
+            state.rests.clear();
             state.hello = Some(hello.clone());
             state.connected = true;
             state.greeting = Greeting::Herd;

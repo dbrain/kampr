@@ -454,7 +454,9 @@ async fn visits_merge_as_they_come_and_a_reconnect_drops_the_ones_forgotten() {
     let mut events = client.events();
     let mut conn = fake.accept().await;
     conn.greet(json!([node("01JNODE", "scripted")]), json!([]));
-    conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 10, "01JNODE/w1:p2": 20 } }));
+    conn.send(
+        json!({ "t": "visits", "at": { "01JNODE/w1:p1": 10, "01JNODE/w1:p2": 20 }, "rests": [[1, 5]] }),
+    );
     conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 30 } }));
     let visited = |e| matches!(e, Event::Visits).then_some(());
     until(&mut events, visited).await;
@@ -466,6 +468,10 @@ async fn visits_merge_as_they_come_and_a_reconnect_drops_the_ones_forgotten() {
     };
     let (one, two) = ("01JNODE/w1:p1".to_string(), "01JNODE/w1:p2".to_string());
     assert_eq!(held(&client), [(one.clone(), 30), (two, 20)]);
+    assert_eq!(client.state().rests, [(1, 5)]);
+    conn.send(json!({ "t": "visits", "at": {}, "rests": [[1, 5], [30, 90]] }));
+    until(&mut events, visited).await;
+    assert_eq!(client.state().rests, [(1, 5), (30, 90)]);
 
     assert!(client.visit(&one));
     let sent = conn.recv().await;
@@ -489,6 +495,7 @@ async fn visits_merge_as_they_come_and_a_reconnect_drops_the_ones_forgotten() {
     conn.send(json!({ "t": "visits", "at": { "01JNODE/w1:p1": 30 } }));
     until(&mut events, visited).await;
     assert_eq!(held(&client), [(one, 30)]);
+    assert!(client.state().rests.is_empty());
 }
 
 #[tokio::test]
