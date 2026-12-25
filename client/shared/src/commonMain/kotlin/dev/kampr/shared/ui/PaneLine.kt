@@ -169,7 +169,7 @@ fun LineButton(
     Box(
         modifier
             .size(width, height)
-            .background(if (selected == true) tokens.color.raise else tokens.color.surface)
+            .background(tokens.picked(selected == true))
             .action(label, onClick, role = if (selected == null) Role.Button else Role.Tab, selected = selected),
         contentAlignment = Alignment.Center,
     ) {

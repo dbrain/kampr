@@ -99,7 +99,7 @@ private fun TabChip(pane: PaneInfo, here: Boolean, onTab: (String) -> Unit) {
         Modifier
             .height(CHIP)
             .widthIn(max = 132.dp)
-            .background(if (here) tokens.color.raise else tokens.color.surface)
+            .background(tokens.picked(here))
             .action("$title, in this tab", { if (!here) onTab(pane.id) }, role = Role.Tab, selected = here)
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,

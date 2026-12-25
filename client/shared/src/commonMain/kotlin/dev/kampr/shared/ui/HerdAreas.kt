@@ -76,7 +76,7 @@ fun AreaTabs(group: NodeGroup, ctx: HerdRowsCtx) {
             Modifier
                 .height(ctx.look.control)
                 .widthIn(min = ctx.look.controlWidth)
-                .background(if (active) tokens.color.raise else tokens.color.surface)
+                .background(tokens.picked(active))
                 .action(spoken, { ctx.onArea(group.node.id, area) }, RectangleShape, role = Role.Tab, selected = active),
             contentAlignment = Alignment.Center,
         ) {

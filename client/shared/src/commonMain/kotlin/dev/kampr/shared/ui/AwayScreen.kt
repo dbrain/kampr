@@ -194,8 +194,8 @@ private fun AwayEntry(agent: AwayAgent, book: AwayBook, herd: Herd, machine: Str
         } else {
             agent.did?.let { KText(it, tokens.type.body, tokens.color.text, maxLines = 8) }
         }
-        agent.question?.let { Told("Asking · $it", tokens.color.blocked, tokens.color.blockedBg) }
-        agent.trouble?.let { Told(it, tokens.color.blocked, tokens.color.blockedBg) }
+        agent.question?.let { KText("Asking · $it", tokens.type.bodyStrong, tokens.color.text, maxLines = 6) }
+        agent.trouble?.let { KText(it, tokens.type.body, tokens.color.text, maxLines = 6) }
         Changed(agent)
         book.refused[agent.pane]?.let { KText("No summary · $it", tokens.type.captionSmall, tokens.color.blocked, maxLines = 4) }
         Links(agent)
@@ -232,13 +232,6 @@ private fun Links(agent: AwayAgent) {
             }, label = "Open ${link.url}")
         }
     }
-}
-
-@Composable
-private fun Told(text: String, tone: Color, ground: Color) {
-    val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
-    KText(text, tokens.type.caption, tone, Modifier.fillMaxWidth().background(ground, shape).padding(horizontal = 10.dp, vertical = 7.dp), maxLines = 6)
 }
 
 @Composable

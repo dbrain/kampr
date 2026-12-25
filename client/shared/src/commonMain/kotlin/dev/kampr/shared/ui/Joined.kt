@@ -16,14 +16,18 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.theme.KamprTokens
 
 private val LocalJoined = compositionLocalOf { false }
 
@@ -122,6 +126,14 @@ fun buttonShape(radius: Dp): Shape = if (LocalJoined.current) RectangleShape els
 @Composable
 fun Modifier.buttonEdge(shape: Shape): Modifier = if (LocalJoined.current) this else edge(Kampr.tokens.card, shape)
 
+// What is picked has to look it on every ground: a light theme's `raise` is darker than the cells
+// beside it, which leaves those looking picked, and in some dark ones the two are all but the same.
+fun KamprTokens.picked(on: Boolean): Color = when {
+    !on -> color.surface
+    color.raise.luminance() + 0.05f > 1.1f * (color.surface.luminance() + 0.05f) -> color.raise
+    else -> color.accent.copy(alpha = 0.18f).compositeOver(color.surface)
+}
+
 // One of a few pages of the same thing, as the list's own Sessions and Machines are.
 @Composable
 internal fun JoinedTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, what: String = "view") {
@@ -132,7 +144,7 @@ internal fun JoinedTabs(options: List<String>, selected: Int, onSelect: (Int) ->
             Box(
                 Modifier
                     .weight(1f)
-                    .background(if (active) tokens.color.raise else tokens.color.surface)
+                    .background(tokens.picked(active))
                     .touchable(LANDSCAPE_TOUCH)
                     .action("$option $what", { onSelect(index) }, RectangleShape, role = Role.Tab, selected = active)
                     .padding(vertical = 8.dp),

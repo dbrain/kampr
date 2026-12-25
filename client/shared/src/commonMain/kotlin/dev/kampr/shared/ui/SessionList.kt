@@ -53,7 +53,7 @@ private fun ViewCell(text: String, count: Int?, active: Boolean, height: Dp, mod
     Row(
         modifier
             .height(height)
-            .background(if (active) tokens.color.raise else tokens.color.surface)
+            .background(tokens.picked(active))
             .action("List by ${text.lowercase()}", onPick, RectangleShape, role = Role.Tab, selected = active),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),

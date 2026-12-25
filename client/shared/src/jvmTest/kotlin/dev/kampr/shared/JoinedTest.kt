@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.theme.AllThemes
 import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.SoftTheme
@@ -19,6 +22,7 @@ import dev.kampr.shared.ui.Chip
 import dev.kampr.shared.ui.JoinedFlow
 import dev.kampr.shared.ui.LocalSheetWide
 import dev.kampr.shared.ui.SheetActions
+import dev.kampr.shared.ui.picked
 import dev.kampr.shared.ui.shareLines
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +44,19 @@ class JoinedTest {
                 assertEquals(1f, (remove.left - cancel.right).value, 0.6f, "wide: $wide")
                 assertEquals(cancel.top to cancel.bottom, remove.top to remove.bottom, "wide: $wide")
                 assertEquals(391f, remove.right.value, 1f, "wide: $wide")
+            }
+        }
+    }
+
+    @Test
+    fun whatIsPickedLooksItInEveryTheme() {
+        fun contrast(a: Color, b: Color): Float = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
+        for (theme in AllThemes) {
+            for (ground in listOf(Ground.Dark, Ground.Light)) {
+                val tokens = tokensFor(theme, TypeScale.Phone, ground)
+                val (on, off) = tokens.picked(true) to tokens.picked(false)
+                assertTrue(contrast(on, off) > 1.08f, "${theme.id} $ground: ${contrast(on, off)}")
+                assertTrue(contrast(tokens.color.text, on) > 7f, "${theme.id} $ground reads at ${contrast(tokens.color.text, on)}")
             }
         }
     }
