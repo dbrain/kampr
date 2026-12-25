@@ -32,7 +32,7 @@ Marks: blocked a red dash, working a half amber dot, finished a green dot. Idle:
 inside the 12 h, a speck after. Each has its words for a reader.
 
 ## 3. Visits
-Kept by the hub beside machine tags, so every device agrees. Cap `herd.visits` in `welcome`.
+Kept by the hub beside machine tags, so every device agrees. Cap `herd.visits` in `hello`.
 - Client to hub: `{ "t": "manage", "op": "herd.visit", "at": "<pane id>" }`, on opening a session, on focusing one on the
   wall, on leaving either, and on putting the app away with one open. So what changed while somebody watched is read.
 - Hub to client: `{ "t": "visits", "at": { "<pane id>": <unix seconds> } }` after the herd on connect (all of them) and on
@@ -61,3 +61,7 @@ name is on the shared border.
 ## 7. The rest of the UI
 Settings, Fleet, Devices, Agents, Notifications, New session, search, container and pane menus, the rail and the TUI's
 popups get the same surfaces and joined controls. The settings icon becomes a cog: it was drawn as a sun.
+
+## 8. Going back
+Revert the commits and release a higher version, but keep `crates/kampr-auth/migrations/0013_visits.sql`: a build without
+it refuses a database that has run it, so a hub that has started on this cannot be put back on 0.1.198 or older.
