@@ -914,11 +914,6 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                         val stop = { io.send(ClientMsg.ConvoSteer(pane.id, "interrupt")) }
                         CommandHook("agent.stop", stoppable && answer.enabled, stop)
                         Column(Modifier.fillMaxWidth()) {
-                            ReviewStrip(
-                                pane.id,
-                                info?.cwd,
-                                quiet = pane.runState != "running" && info?.let(::statusOf) != AgentStatus.Working && pane.pending?.question == null && pane.draft.isEmpty(),
-                            )
                             SuggestStrip(
                                 suggestions,
                                 onPick = { s ->

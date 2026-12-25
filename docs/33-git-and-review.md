@@ -107,9 +107,8 @@ their own.
   `base`, which is offered only where a summary has one. A comment is drawn on the diff it was made on and nowhere
   else, since the same number is another line in another diff. All of a branch's comments are one review and one
   message, and the message does not say which diff each came from.
-- **Quick ways in**: "Review changes" in a pane's actions where its folder is in a repository, and over the reply box
-  once the agent there has stopped, where files have changed or commits are not pushed. The herd does not say which
-  panes are in one, so the node is asked with the folder's listing.
+- **The quick way in** is "Review changes" in a pane's actions, where its folder is in a repository. The herd does not
+  say which panes are in one, so the node is asked with the folder's listing.
 - **A comment on both sides of a change** is about the new lines. One on removed lines says so.
 - **A review with no connection is kept** rather than left in the pane as an unsent reply, and one cannot be sent to
   an agent that is waiting on an answer, which would take it as the answer.

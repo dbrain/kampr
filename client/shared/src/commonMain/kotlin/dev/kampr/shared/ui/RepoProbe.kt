@@ -9,12 +9,12 @@ import androidx.compose.runtime.setValue
 import dev.kampr.shared.net.RepoHead
 
 // The repository a pane is working in, which its node knows and the herd does not carry. Null
-// until it answers and where there is none. `again` asks once more.
+// until it answers and where there is none.
 @Composable
-fun rememberRepoHead(pane: String, cwd: String?, again: Any? = null): RepoHead? {
+fun rememberRepoHead(pane: String, cwd: String?): RepoHead? {
     val io = LocalPaneIo.current
     var head by remember(pane, cwd) { mutableStateOf<RepoHead?>(null) }
-    LaunchedEffect(pane, cwd, again) {
+    LaunchedEffect(pane, cwd) {
         if (cwd == null || io.readOnly) return@LaunchedEffect
         head = io.repoOf(pane, cwd)
     }
