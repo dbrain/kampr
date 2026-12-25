@@ -95,10 +95,6 @@ class PaneSession(val paneId: String, val clock: TimeSource = TimeSource.Monoton
         if (!stoodDown) closeKeyboard()
     }
 
-    fun toggleKeyboard() {
-        if (keyboardOpen) closeKeyboard() else openKeyboard()
-    }
-
     // A browser blurs the offscreen input on any pointer down on the canvas, the key row included,
     // so focus is claimed back once the gesture is over or the next keystrokes go nowhere.
     fun reclaimKeyboard() {

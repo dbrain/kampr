@@ -49,7 +49,6 @@ private fun allCaps() = (
     KeyLayouts.portrait + KeyLayouts.portraitFn + KeyLayouts.landscape +
         KeyLayouts.landscapeFn
     ).flatten().filterNotNull()
-    .filter { it.kind != CapKind.Blank }
     .flatMap { listOfNotNull(it, it.alternate) }
 
 class InputTest {
@@ -73,7 +72,7 @@ class InputTest {
     // eaten with no signal.
     @Test
     fun everyCapKeepsTheKeyboardItsTapJustBlurred() {
-        for (cap in allCaps().filter { it.kind != CapKind.Keyboard }) {
+        for (cap in allCaps()) {
             val (_, keys) = sink()
             val session = PaneSession("n/w1:p1")
             session.openKeyboard()
@@ -147,21 +146,6 @@ class InputTest {
             capPress(cap, session, keys)
             assertFalse(session.keyboardOpen, "clearing ${cap.label} asked for a keyboard")
         }
-    }
-
-    // The only affordance that names the keyboard is the one that has to be able to bring it back.
-    @Test
-    fun theKeyboardCapToggles() {
-        val (_, keys) = sink()
-        val session = PaneSession("n/w1:p1")
-        val kbd = allCaps().first { it.kind == CapKind.Keyboard }
-        session.openKeyboard()
-        capPress(kbd, session, keys)
-        assertFalse(session.keyboardOpen)
-        val before = session.focusRequests
-        capPress(kbd, session, keys)
-        assertTrue(session.keyboardOpen, "there is no other way back to the keyboard")
-        assertTrue(session.focusRequests > before, "reopening has to re-request focus")
     }
 
     @Test
@@ -314,30 +298,15 @@ class InputTest {
         }
     }
 
-    // The operator: *"can we make the shift button two cols wide instead of having a blank
-    // space"*. The blank beside shift was there to hold the navigation group's columns in line
-    // with the row above, which is a job the separator can do instead — `KeyRowColumnsTest`
-    // measures that it does.
-    @Test
-    fun shiftIsTwoColumnsWideRatherThanACapBesideAGap() {
-        for ((name, rows) in listOf("portrait" to KeyLayouts.portrait, "landscape" to KeyLayouts.landscape)) {
-            val row = rows.first { row -> row.any { it?.latch == Latch.Shift } }
-            val modifiers = row.takeWhile { it != null }.filterNotNull()
-            assertEquals(2, modifiers.first { it.latch == Latch.Shift }.span, "$name draws shift one column wide")
-            assertTrue(
-                modifiers.none { it.kind == CapKind.Blank },
-                "$name still spends a slot of the modifier group on a blank",
-            )
-        }
-    }
-
     // Every layer draws the same number of columns, which is what lets a thumb keep a key across
-    // one. A cap spanning two is two of them.
+    // one. A row may leave the keys' side empty, and then the block beside the arrows is shorter.
     @Test
-    fun everyRowOfEveryLayoutIsTheSameNumberOfColumnsWide() {
+    fun everyRowOfABlockIsTheSameNumberOfColumnsWide() {
         for ((name, rows) in namedLayouts()) {
-            val widths = rows.map { row -> row.filterNotNull().sumOf { it.span } }
-            assertEquals(1, widths.distinct().size, "$name draws rows of different widths: $widths")
+            val split = rows.map { it.indexOf(null) }
+            val keys = rows.mapIndexed { at, row -> columnOf(row, split[at]) }.filter { it > 0f }
+            val arrows = rows.map { columnOf(it, it.size) }
+            for (widths in listOf(keys, arrows)) assertEquals(1, widths.distinct().size, "$name draws rows of different widths: $widths")
         }
     }
 
@@ -408,8 +377,8 @@ class InputTest {
     // by what it draws rather than by what it will accept.
     //
     // Shift is the third of them, and it was the one missing: *"there's also no way to toggle
-    // shift with fn keys up?"*. It takes the slot `kbd` had, on the operator's own reading
-    // (*"maybe replace kbd with shift in FN mode?"*) — see `everyLayoutThatIsNotALayerReachesTheKeyboardToggle`.
+    // shift with fn keys up?"*. It stands where `enter` does on
+    // the layer below, which is the key this layer can best spare.
     @Test
     fun theFnLayerKeepsTheModifiersAChordIsBuiltFrom() {
         for ((name, rows) in listOf("portrait" to KeyLayouts.portraitFn, "landscape" to KeyLayouts.landscapeFn)) {
@@ -503,21 +472,30 @@ class InputTest {
         }
     }
 
-    // The keyboard toggle stands on the layouts that are not a layer. It used to stand on all
-    // four, on the reading that with fn on and no `kbd` the soft keyboard could not be brought
-    // back without leaving the layer first — which was written while leaving the layer took two
-    // presses in a place that looked like one. It takes one now
-    // (`oneMorePressOfFnLeavesTheLayerItTurnedOn`), the layer has no slot that is not spoken for,
-    // and a chord needs shift more than a layer of function keys needs the keyboard beside it:
-    // `ctrl` and `alt` on the fn layer ask for the keyboard themselves when they are armed.
+    // An agent's menu is the arrows and Enter, and the arrows are here with the keyboard down.
     @Test
-    fun everyLayoutThatIsNotALayerReachesTheKeyboardToggle() {
+    fun enterIsBesideTheArrowsAndLeavesTheKeyboardDown() {
         for ((name, rows) in listOf("portrait" to KeyLayouts.portrait, "landscape" to KeyLayouts.landscape)) {
-            assertTrue(
-                rows.flatten().filterNotNull().any { it.kind == CapKind.Keyboard },
-                "$name has no keyboard key",
-            )
+            val (recorder, keys) = sink()
+            val session = PaneSession("n/w1:p1")
+            val enter = rows.flatten().filterNotNull().first { it.label == "enter" }
+            capPress(enter, session, keys)
+            assertEquals(listOf(Esc.ENTER), recorder.text, name)
+            assertFalse(session.keyboardOpen, "$name: enter raised the keyboard")
         }
+    }
+
+    // A legacy terminal sends one byte for both, so the chord has to leave as a named key.
+    @Test
+    fun aLatchedShiftReachesTheEnterCap() {
+        val recorder = Recorder()
+        val session = PaneSession("n/w1:p1")
+        val keys = InputSink("n/w1:p1", recorder, session.latches)
+        capPress(allCaps().first { it.latch == Latch.Shift }, session, keys)
+        capPress(allCaps().first { it.label == "enter" }, session, keys)
+        assertEquals(listOf("shift+enter"), recorder.sent.filterIsInstance<ClientMsg.InputKeys>().flatMap { it.keys })
+        assertEquals(emptyList(), recorder.text)
+        assertFalse(session.latches.shift.active(), "the shift was not spent")
     }
 }
 
@@ -528,18 +506,18 @@ private fun namedLayouts() = listOf(
     "landscape fn" to KeyLayouts.landscapeFn,
 )
 
-// Which column a slot starts in, counting what the caps before it span rather than how many of
-// them there are.
-private fun columnOf(row: List<dev.kampr.terminal.input.KeyCap?>, slot: Int): Int = row.take(slot).filterNotNull().sumOf { it.span }
+// Which column of its own block a slot starts in, counting what the caps before it span rather than
+// how many of them there are.
+private fun columnOf(row: List<dev.kampr.terminal.input.KeyCap?>, slot: Int): Float = row.take(slot).takeLastWhile { it != null }.filterNotNull().fold(0f) { at, cap -> at + cap.span }
 
-// Row and column, because a cap two columns wide is one slot and two of what a thumb sees: the
+// Row and column, because caps are not all one column wide: the
 // `fn` cap is in the same *place* on both portrait layouts and in a different slot of the list.
-private fun fnSlot(rows: List<List<dev.kampr.terminal.input.KeyCap?>>): Pair<Int, Int> {
+private fun fnSlot(rows: List<List<dev.kampr.terminal.input.KeyCap?>>): Pair<Int, Float> {
     for ((r, row) in rows.withIndex()) {
         val at = row.indexOfFirst { it?.latch == Latch.Fn }
         if (at >= 0) return r to columnOf(row, at)
     }
-    return -1 to -1
+    return -1 to -1f
 }
 
 // A pane whose program holds the alternate screen keeps no ring (#387), so the scroll it cannot

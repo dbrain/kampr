@@ -7,16 +7,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,9 +22,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Hint
+import dev.kampr.shared.ui.JoinedColumn
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalSafeArea
-import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.edgeTop
 import dev.kampr.shared.ui.gestureAction
 import dev.kampr.shared.ui.group
@@ -42,8 +38,7 @@ import dev.kampr.terminal.PaneSession
 // — the last row of caps sat flush on Gboard's first, with nothing between them.
 fun keyRowPadding(compact: Boolean): Dp = if (compact) 6.dp else 10.dp
 
-// What separates one cap from the next, carried half each by the two of them.
-private fun capGap(compact: Boolean): Dp = if (compact) 5.dp else 6.dp
+private val SEAM = 1.dp
 
 @Composable
 fun PaneKeyRow(
@@ -68,40 +63,39 @@ fun PaneKeyRow(
     // is why this row does *not* pay on the pane screen, and why paying anyway put 46 dp of dead
     // strip between the last key and a navigation bar.
     val safe = LocalSafeArea.current
-    val gap = capGap(compact)
 
-    Column(
+    Row(
         modifier
             .background(tokens.color.bar)
             .edgeTop()
             .group()
+            .fillMaxWidth()
             .absolutePadding(
-                // Half a gap of it belongs to the outermost caps, which carry their own (`Cap`).
-                left = 8.dp - gap / 2 + safe.left,
+                left = 8.dp + safe.left,
                 top = keyRowPadding(compact),
-                right = 8.dp - gap / 2 + safe.right,
+                right = 8.dp + safe.right,
                 bottom = keyRowPadding(compact) + safe.bottom,
             ),
-        verticalArrangement = Arrangement.spacedBy(gap),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 10.dp),
     ) {
-        for (row in rows) {
-            // **The gap between caps is each cap's own inset rather than the row's arrangement.**
-            // An arrangement puts its gap *between items*, and a cap spanning two columns is one
-            // item — so it came up a gap short of the two columns it is standing in, and every cap
-            // behind it in the row sat a gap to the left of the cap above it. Half a gap either
-            // side of every cap draws the same row for caps one column wide and the right one for
-            // a cap that is wider.
-            Row(Modifier.fillMaxWidth()) {
-                for (cap in row) {
-                    when {
-                        cap == null -> Spacer(Modifier.width(if (compact) 14.dp else 10.dp))
-                        cap.kind == CapKind.Blank -> Spacer(Modifier.weight(1f))
-                        else -> Cap(cap, session, sink, compact, enabled)
+        for (block in blocks(rows)) {
+            JoinedColumn(Modifier.weight(block.maxOf(::columns))) {
+                for (row in block) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SEAM)) {
+                        for (cap in row) Cap(cap, session, sink, compact, enabled)
                     }
                 }
             }
         }
     }
+}
+
+private fun columns(row: List<KeyCap>): Float = row.fold(0f) { at, cap -> at + cap.span }
+
+// The caps either side of the separator, each side a control of its own.
+private fun blocks(rows: List<KeyRowSpec>): List<List<List<KeyCap>>> {
+    val split = rows.map { row -> row.indexOf(null).let { row.take(it).filterNotNull() to row.drop(it + 1).filterNotNull() } }
+    return listOf(split.map { it.first }, split.map { it.second }).map { side -> side.filter { it.isNotEmpty() } }
 }
 
 @Composable
@@ -113,7 +107,6 @@ private fun RowScope.Cap(
     enabled: Boolean,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
     val held = cap.hold?.let { session.latches[it] } ?: LatchState.Off
     val state = when {
         held.active() -> held
@@ -123,7 +116,6 @@ private fun RowScope.Cap(
         !enabled -> tokens.color.surface
         state == LatchState.Locked -> tokens.color.accentHi
         state == LatchState.Armed -> tokens.color.accent
-        cap.kind == CapKind.Keyboard && session.keyboardOpen -> tokens.color.accentSoft
         else -> tokens.color.raise
     }
     val ink = when {
@@ -143,10 +135,8 @@ private fun RowScope.Cap(
     val alternate = cap.alternate?.let { spokenKey(it.label) }
     Box(
         Modifier
-            .weight(cap.span.toFloat())
-            .padding(horizontal = capGap(compact) / 2)
-            .background(background, shape)
-            .edge(tokens.card, shape)
+            .weight(cap.span)
+            .background(background)
             // The caps drive themselves through `gestureAction` and a raw tap detector rather
             // than through `Modifier.action`, so they get nothing from the cursor `action` already
             // chains and hovered as a plain arrow on a desk.
@@ -163,7 +153,6 @@ private fun RowScope.Cap(
                         state = when {
                             state == LatchState.Locked -> "locked"
                             state == LatchState.Armed -> "armed for the next key"
-                            cap.kind == CapKind.Keyboard && session.keyboardOpen -> "keyboard showing"
                             else -> null
                         },
                         longLabel = when {
@@ -247,10 +236,6 @@ internal fun capPress(cap: KeyCap, session: PaneSession, sink: InputSink) {
             session.settleLatch(which)
         }
 
-        CapKind.Keyboard -> session.toggleKeyboard()
-
-        CapKind.Blank -> Unit
-
         CapKind.Text -> {
             sink.press(cap)
             session.reclaimKeyboard()
@@ -265,10 +250,6 @@ internal fun capHold(cap: KeyCap, session: PaneSession, sink: InputSink) {
             if (hold != null) session.latches.tap(hold) else cap.latch?.let(session.latches::lock)
             session.settleLatch(hold ?: cap.latch)
         }
-
-        CapKind.Keyboard -> session.toggleKeyboard()
-
-        CapKind.Blank -> Unit
 
         CapKind.Text -> {
             sink.press(cap.alternate ?: cap)

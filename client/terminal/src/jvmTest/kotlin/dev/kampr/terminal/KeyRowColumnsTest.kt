@@ -53,16 +53,10 @@ private fun ComposeUiTest.keyRow(compact: Boolean) {
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.cap(spoken: String): Rect = onNodeWithContentDescription(spoken, substring = true).fetchSemanticsNode().boundsInRoot
 
-// **A cap that spans two columns takes the gap between them with it**, so its row holds one fewer
-// gap than the row above and every weight in it would grow by an eighth of one — which is the
-// navigation group walking out of line with the row it is supposed to sit under. The blank slot
-// beside shift used to hold that line; the separator holds it now, by giving back exactly what the
-// merge saved. This is the measurement that says it lands, because nothing about the layout data
-// can: the arithmetic is in `PaneKeyRow` and the error it makes is a couple of dp.
 @OptIn(ExperimentalTestApi::class)
 class KeyRowColumnsTest {
     @Test
-    fun theArrowsStayInLineUnderAShiftThatSpansTwoColumns() {
+    fun theArrowsStayInLineUnderCapsOfOtherWidths() {
         for (compact in listOf(false, true)) {
             runComposeUiTest {
                 keyRow(compact)
@@ -76,24 +70,30 @@ class KeyRowColumnsTest {
         }
     }
 
-    // And the cap itself is the two columns wide it is asking to be, gap included — a shift drawn
-    // over one column with a hole beside it is the report, and a shift drawn over two minus the
-    // gap is a cap that does not reach its neighbour.
     @Test
-    fun shiftIsAsWideAsTheTwoColumnsItStandsIn() {
-        for ((compact, pair) in listOf(false to ("Function" to "Keyboard"), true to ("Escape" to "Control"))) {
+    fun shiftAndEnterAreTheWideOnes() {
+        for (compact in listOf(false, true)) {
             runComposeUiTest {
                 keyRow(compact)
-                val shift = cap("Shift")
-                val two = cap(pair.second).right - cap(pair.first).left
-                // A pixel or two of slack, and no more: a weighted row hands out whole pixels, so
-                // one box of weight two and two boxes of weight one need not come to the same
-                // number — and the half gap each cap insets itself by rounds at both of its edges.
-                // The defect this is guarding against is a whole gap, which is twice the slack.
-                assertTrue(
-                    abs(shift.width - two) < 3f,
-                    "compact=$compact: shift is ${shift.width} wide where two columns are $two",
-                )
+                val one = cap("Function").width
+                for (name in listOf("Shift", "Enter")) {
+                    assertTrue(abs(cap(name).width - one * 1.5f) < 3f, "compact=$compact: $name is ${cap(name).width} beside a $one cap")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun capsInABlockAreJoinedAndTheArrowsHaveABlockOfTheirOwn() {
+        for (compact in listOf(false, true)) {
+            runComposeUiTest {
+                keyRow(compact)
+                val seam = 2 * density.density
+                for ((left, right) in listOf("Escape" to "Control", "Shift" to "Function", "Function" to "Enter", "Left arrow" to "Down arrow")) {
+                    assertTrue(cap(right).left - cap(left).right <= seam, "compact=$compact: a gap between $left and $right")
+                }
+                assertTrue(cap("Down arrow").top - cap("Up arrow").bottom <= seam, "compact=$compact: a gap over Down arrow")
+                assertTrue(cap("End").left - cap("Enter").right > seam, "compact=$compact: the arrows run into Enter")
             }
         }
     }

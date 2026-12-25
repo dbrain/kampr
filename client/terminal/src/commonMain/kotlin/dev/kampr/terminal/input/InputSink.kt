@@ -134,6 +134,12 @@ class InputSink(
         val ctrl = latches.ctrl.active()
         val alt = latches.alt.active()
         val shift = latches.shift.active()
+        if (cap.send == Esc.ENTER && shift && !ctrl && !alt) {
+            latches.consume()
+            elsewhere()
+            keys(listOf("shift+enter"))
+            return
+        }
         val payload = if (cap.csi) {
             Esc.modified(cap.send, ctrl, alt, shift)
         } else {
