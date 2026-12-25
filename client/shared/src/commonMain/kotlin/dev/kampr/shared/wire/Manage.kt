@@ -294,6 +294,15 @@ sealed interface ManageOp {
         override val op: String get() = "herd.tags"
     }
 
+    // Somebody looked at this pane (docs/36 §3). It writes nothing to it.
+    data class HerdVisit(val at: String) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "herd.visit"
+        }
+    }
+
     // A session Kampr keeps itself, with no herdr behind it (docs/17). `node` routes it the way it
     // routes every other create, because `at` is only sent with `desk`; a null `command` with no
     // `args` is the host's login shell.
@@ -636,6 +645,8 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             put("node", node)
             put("tags", strings(tags))
         }
+
+        is ManageOp.HerdVisit -> put("at", at)
 
         is ManageOp.NativeCreate -> {
             put("node", node)

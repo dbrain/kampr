@@ -1,7 +1,7 @@
 package dev.kampr.shared.util
 
 fun parseIsoMillis(text: String?): Double? {
-    if (text.isNullOrBlank()) return null
+    if (text == null || text.length < 19) return null
     val year = text.substring(0, 4).toIntOrNull() ?: return null
     val month = text.substring(5, 7).toIntOrNull() ?: return null
     val day = text.substring(8, 10).toIntOrNull() ?: return null

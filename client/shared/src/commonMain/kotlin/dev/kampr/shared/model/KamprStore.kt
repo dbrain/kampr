@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import dev.kampr.shared.push.Notice
 import dev.kampr.shared.wire.Approval
+import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.Security
@@ -112,6 +113,9 @@ class KamprStore {
     private val _copied = MutableSharedFlow<ServerMsg.Copied>(extraBufferCapacity = ACK_BACKLOG)
     val copied: SharedFlow<ServerMsg.Copied> = _copied.asSharedFlow()
 
+    private val _visits = MutableSharedFlow<Map<String, Long>>(extraBufferCapacity = ACK_BACKLOG)
+    val visits: SharedFlow<Map<String, Long>> = _visits.asSharedFlow()
+
     private val _looking = MutableStateFlow(Looking())
     val looking: StateFlow<Looking> = _looking.asStateFlow()
 
@@ -186,7 +190,7 @@ class KamprStore {
 
     fun blocked(): List<PaneInfo> = _herd.value.panes.filter { statusOf(it) == AgentStatus.Blocked }
 
-    // The triage list: every blocked agent with whatever question the node has published for it,
+    // Every blocked agent with whatever question the node has published for it,
     // newest movement first. This is what the roadmap called the one Collie product idea worth
     // stealing wholesale, and what a notification tap lands on when more than one agent is waiting.
     //
@@ -448,13 +452,16 @@ class KamprStore {
 
             is ServerMsg.Pasted -> paneStates[msg.pane]?.let { pane -> pane.files.answered(msg)?.let(pane.mirror::placed) }
 
-            is ServerMsg.Managed -> {
+            // A visit is nobody's press, and an answer to it would close the sheet waiting on one.
+            is ServerMsg.Managed -> if (msg.op != ManageOp.HerdVisit.OP) {
                 if (msg.op.startsWith("claude.hooks.")) {
                     val _ = paneStates.values.any { it.hooks.acked(msg) }
                 }
                 _managed.value = msg
                 _acks.tryEmit(msg)
             }
+
+            is ServerMsg.Visits -> _visits.tryEmit(msg.at)
 
             is ServerMsg.HoldLost -> _holdsLost.tryEmit(msg.pane)
 

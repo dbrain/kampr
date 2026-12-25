@@ -247,6 +247,8 @@ object Wire {
 
             "notice" -> ServerMsg.Noticed(obj.decode<Notice>("note") ?: return null)
 
+            "visits" -> ServerMsg.Visits(obj.decode<Map<String, Long>>("at").orEmpty())
+
             "pong" -> ServerMsg.Pong(obj.int("n") ?: 0)
 
             "paste.more" -> ServerMsg.PasteMore(obj.int("rid") ?: return null, obj.int("n") ?: 0)

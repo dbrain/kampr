@@ -97,6 +97,7 @@ data class Caps(
     @SerialName("pane.grow") val paneGrow: Boolean = false,
     @SerialName("herd.order") val herdOrder: Boolean = false,
     @SerialName("herd.tags") val herdTags: Boolean = false,
+    @SerialName("herd.visits") val herdVisits: Boolean = false,
 
     // Absent, a file goes as the one `paste` frame and everything else waits behind it.
     @SerialName("paste.chunk") val pasteChunk: Boolean = false,
@@ -273,6 +274,8 @@ data class PaneInfo(
     val tags: List<String> = emptyList(),
     // The ports this pane's process tree listens on (docs/31).
     val ports: List<Int> = emptyList(),
+    // Null is a node too old to say.
+    @SerialName("created_unix") val createdUnix: Long? = null,
 )
 
 @Serializable
@@ -870,6 +873,9 @@ sealed interface ServerMsg {
     // A program in the pane copied, sent to the device last used on it. No `text` is more than the
     // wire carries.
     data class Copied(val pane: String, val text: String?, val bytes: Long) : ServerMsg
+
+    // docs/36 §3: when each pane was last looked at, all of them after a greeting and then only what moved.
+    data class Visits(val at: Map<String, Long>) : ServerMsg
 
     data class Scrollback(
         val pane: String,
