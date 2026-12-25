@@ -1,9 +1,9 @@
 //! docs/35 as a client reads it: `away.digest` and `away.summary` answers.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// What one agent did in the window, as its machine tells it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwayAgent {
     pub pane: String,
@@ -29,7 +29,7 @@ pub struct AwayAgent {
     pub summary: Option<AwaySummary>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwayFile {
     pub path: String,
@@ -37,7 +37,7 @@ pub struct AwayFile {
     pub removed: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwayLink {
     pub url: String,
@@ -45,7 +45,7 @@ pub struct AwayLink {
 }
 
 /// The repository the work is in, whoever committed to it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwayRepo {
     pub root: String,
@@ -55,7 +55,7 @@ pub struct AwayRepo {
     pub uncommitted: usize,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwaySummary {
     pub text: String,
