@@ -114,11 +114,10 @@ new window.
 - **When they left** is kept on the device: the last touch or key before half an hour or more with
   none. The window starts there, and can be the last 1, 8 or 24 hours instead. A device that remembers
   nothing looks back 8 hours.
-- **The offer** is one line, shown on coming back when an agent has moved since. The app shows it
-  above the herd until it is taken or dismissed; the terminal client says it on the bottom strip for three
-  minutes. The switch is on the screen itself (`o` in the terminal client, `[away] offer` in
-  `tui.toml`).
-- **Opening it by hand:** "While you were away" in the app's search and in the go-to box, or
+- **The slot** at the foot of the session list says the newest change and how many more there are, and
+  opens the page (docs/36 §5). Nothing else is shown on coming back, so there is no switch for it.
+- **The last answer** to each window is kept on the device and drawn while the next is asked for.
+- **Opening it by hand:** "What happened" in the app's search and in the go-to box, or
   `prefix shift+b`.
 
 ## 5. What it does not cover
