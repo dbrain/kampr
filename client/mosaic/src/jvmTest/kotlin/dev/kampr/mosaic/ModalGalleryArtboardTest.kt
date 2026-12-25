@@ -11,6 +11,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.Heat
+import dev.kampr.shared.model.Sections
 import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.LocalGround
 import dev.kampr.shared.theme.LocalTokens
@@ -60,10 +62,10 @@ class ModalGalleryArtboardTest {
         val herd = fixture.store.herd.value
         for (frame in Frame.entries) {
             shoot("pane-picker", frame) {
-                PanePicker(herd, frame.breakpoint, listOf(CLAUDE, CODEX), full = false, onPick = {}, onDismiss = {})
+                PanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX), full = false, onPick = {}, onDismiss = {})
             }
             shoot("pane-picker-full", frame) {
-                PanePicker(herd, frame.breakpoint, listOf(CLAUDE, CODEX, SUNGROW, DOGE), full = true, onPick = {}, onDismiss = {})
+                PanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX, SUNGROW, DOGE), full = true, onPick = {}, onDismiss = {})
             }
         }
     }

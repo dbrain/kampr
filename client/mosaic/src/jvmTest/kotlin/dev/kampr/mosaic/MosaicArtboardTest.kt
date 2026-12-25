@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.Heat
+import dev.kampr.shared.model.Sections
 import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.PhosphorTheme
 import dev.kampr.shared.theme.SoftTheme
@@ -122,7 +124,7 @@ class MosaicArtboardTest {
     }
 
     @Test
-    fun thePickerGroupsTheHerdByNodeThenSession() {
+    fun thePickerListsWhatIsNotOnTheWall() {
         val fixture = Fixture()
         fixture.fourPanes()
         fixture.mosaic.remove(DOGE)
@@ -130,6 +132,9 @@ class MosaicArtboardTest {
         renderArtboard(DESKTOP.first, DESKTOP.second, SoftTheme, TypeScale.Desk, file) {
             PanePicker(
                 herd = fixture.store.herd.value,
+                sections = Sections(regulars = listOf(SUNGROW), moved = listOf(DOGE)),
+                heat = { Heat.Recent },
+                now = 0.0,
                 breakpoint = dev.kampr.shared.ui.Breakpoint.Desktop,
                 chosen = fixture.mosaic.panes,
                 full = fixture.mosaic.full,

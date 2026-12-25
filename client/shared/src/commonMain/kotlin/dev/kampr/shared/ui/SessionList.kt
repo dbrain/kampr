@@ -80,7 +80,7 @@ fun SessionSections(listed: Herd, listing: HerdListing, ctx: HerdRowsCtx, modifi
     @Composable
     fun section(title: String, rows: List<PaneInfo>) {
         if (rows.isEmpty()) return
-        SectionTitle(title, ctx)
+        SectionTitle(title, Modifier.padding(start = ctx.look.inset))
         for (pane in rows) row(pane)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(ctx.look.gap)) {
@@ -96,9 +96,9 @@ fun SessionSections(listed: Herd, listing: HerdListing, ctx: HerdRowsCtx, modifi
 }
 
 @Composable
-private fun SectionTitle(text: String, ctx: HerdRowsCtx) {
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     val tokens = Kampr.tokens
-    KText(text, tokens.type.captionSmall.copy(fontWeight = tokens.label.weight), tokens.color.mute, Modifier.padding(start = ctx.look.inset, top = 12.dp, bottom = 5.dp).asHeading())
+    KText(text, tokens.type.captionSmall.copy(fontWeight = tokens.label.weight), tokens.color.mute, modifier.padding(top = 12.dp, bottom = 5.dp).asHeading())
 }
 
 @Composable

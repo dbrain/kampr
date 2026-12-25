@@ -13,8 +13,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.Sections
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.KamprFonts
 import dev.kampr.shared.theme.KamprTokens
@@ -141,6 +143,9 @@ class MosaicStreamFaultTest {
             CompositionLocalProvider(LocalTokens provides cellTokens()) {
                 PanePicker(
                     Herd(nodes = listOf(NATIVE_NODE), panes = emptyList()),
+                    Sections(),
+                    { Heat.Recent },
+                    0.0,
                     Breakpoint.Portrait,
                     emptyList(),
                     full = false,

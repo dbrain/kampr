@@ -67,13 +67,6 @@ fun statusColor(status: AgentStatus): Color {
     }
 }
 
-fun statusIcon(status: AgentStatus): Icon = when (status) {
-    AgentStatus.Blocked -> KamprIcons.blockedAgent
-    AgentStatus.Working -> KamprIcons.workingClock
-    AgentStatus.Done -> KamprIcons.done
-    AgentStatus.Idle, AgentStatus.Unknown -> KamprIcons.shell
-}
-
 fun statusShape(status: AgentStatus): MarkShape = when (status) {
     AgentStatus.Blocked -> MarkShape.Bar
     AgentStatus.Working -> MarkShape.Half
@@ -393,6 +386,7 @@ fun PaneRow(
     place: String? = folderOf(pane),
     heat: Heat = Heat.Recent,
     height: Dp = 30.dp,
+    spoken: String = "Open ${paneSpoken(pane, now, heat)}",
     onClick: () -> Unit,
 ) {
     val tokens = Kampr.tokens
@@ -411,7 +405,7 @@ fun PaneRow(
             .progressEdge(pane.programProgress, tokens.color.working, tokens.radii.sm)
             .paneMenu(pane.id)
             .action(
-                "Open ${paneSpoken(pane, now, heat)}",
+                spoken,
                 onClick,
                 shape,
                 role = Role.Tab,

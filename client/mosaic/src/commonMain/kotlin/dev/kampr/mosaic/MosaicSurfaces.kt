@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.CommandHook
@@ -92,6 +93,9 @@ class MosaicSurfaces : MosaicHost {
         if (picking) {
             PanePicker(
                 herd = herd,
+                sections = state.sessions.sections,
+                heat = state.sessions::heat,
+                now = wallClockMillis() + state.clockOffsetMs,
                 breakpoint = breakpoint,
                 chosen = mosaic.panes,
                 full = mosaic.full,

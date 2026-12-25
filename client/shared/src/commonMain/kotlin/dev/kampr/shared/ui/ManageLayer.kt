@@ -84,7 +84,7 @@ interface ManageIo {
     fun dismissResume(nodeId: String, record: ResumeRecord) = Unit
 }
 
-private object NoManage : ManageIo {
+object NoManage : ManageIo {
     override val enabled: Boolean get() = false
     override fun openNew(paneId: String?) = Unit
     override fun openActions(paneId: String) = Unit
