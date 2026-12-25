@@ -230,33 +230,27 @@ fun SheetCard(
     compact: Boolean = false,
     onClick: (() -> Unit)? = null,
     label: String? = null,
+    inset: Dp = 20.dp,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.lg)
     Row(
         Modifier
             .fillMaxWidth()
-            .background(tokens.color.surface, shape)
-            .edge(if (selected) selectedEdge() else tokens.card, shape)
+            .let { if (selected) it.background(tokens.color.raise) else it }
+            .ruled()
             .let {
                 if (onClick == null) {
                     it.named(listOf(title, subtitle).joinToString(", "))
                 } else {
-                    it.touchable().action(label ?: "$title, $subtitle", onClick, shape, selected = selected)
+                    it.touchable().action(label ?: "$title, $subtitle", onClick, selected = selected)
                 }
             }
-            .padding(horizontal = 15.dp, vertical = if (compact) 9.dp else 13.dp),
+            .padding(horizontal = inset, vertical = if (compact) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) {
-            if (compact) {
-                Badge(28.dp, 14.dp, icon, iconTint ?: tokens.color.accent)
-            } else {
-                Badge(36.dp, 17.dp, icon, iconTint ?: tokens.color.accent)
-            }
-        }
+        if (icon != null) IconGlyph(icon, if (compact) 15.dp else 17.dp, iconTint ?: tokens.color.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             KText(title, tokens.type.bodyStrong, tokens.color.text)
             KText(
@@ -284,11 +278,11 @@ fun Chip(
     danger: Boolean = false,
 ) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val shape = buttonShape(tokens.radii.sm)
     Box(
         Modifier
             .background(if (selected) tokens.color.accent else tokens.color.raise, shape)
-            .edge(tokens.card, shape)
+            .buttonEdge(shape)
             .touchable(LANDSCAPE_TOUCH)
             .action(label ?: text, onClick, shape, selected = selected)
             .padding(horizontal = 13.dp, vertical = 7.dp),

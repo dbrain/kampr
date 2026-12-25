@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,8 +112,8 @@ internal fun RunSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(tokens.color.surface2, RoundedCornerShape(tokens.radii.md))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .ruled()
+                        .padding(bottom = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     KText("Will run on $machines", tokens.type.caption, tokens.color.mute)
@@ -216,11 +218,7 @@ private fun BookSection(
             KText(empty, tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
             return@Column
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(tokens.color.surface2, RoundedCornerShape(tokens.radii.md)),
-        ) {
+        Column(Modifier.fillMaxWidth()) {
             commands.forEach { command -> BookRow(command, hosts, onStage, onRun, onBook) }
         }
     }
@@ -236,9 +234,9 @@ private fun BookRow(
 ) {
     val tokens = Kampr.tokens
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().ruled().padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier
@@ -253,17 +251,19 @@ private fun BookRow(
             KText(command.command, tokens.type.captionSmall, tokens.color.accent, maxLines = 2)
         }
         val target = if (LocalSheetWide.current) LANDSCAPE_TOUCH else TOUCH
-        if (command.label == null) {
-            GlyphAction(KamprIcons.keep, "Keep ${command.command}", tokens.color.dim, target) {
-                onBook(ManageOp.FleetSave(entry = command.id))
+        Joined(Modifier.height(target), tokens.radii.sm) {
+            if (command.label == null) {
+                GlyphAction(KamprIcons.keep, "Keep ${command.command}", tokens.color.dim, target) {
+                    onBook(ManageOp.FleetSave(entry = command.id))
+                }
             }
+            // The rule that keeps credentials out of the automatic half is a reduction rather than a
+            // filter, so this is the part that actually holds: anything written down can be removed.
+            GlyphAction(KamprIcons.forget, "Forget ${command.command}", tokens.color.dim, target) {
+                onBook(ManageOp.FleetDrop(command.id))
+            }
+            RunNow(command, hosts, Modifier.fillMaxHeight()) { onRun(command) }
         }
-        // The rule that keeps credentials out of the automatic half is a reduction rather than a
-        // filter, so this is the part that actually holds: anything written down can be removed.
-        GlyphAction(KamprIcons.forget, "Forget ${command.command}", tokens.color.dim, target) {
-            onBook(ManageOp.FleetDrop(command.id))
-        }
-        RunNow(command, hosts) { onRun(command) }
     }
 }
 
@@ -272,11 +272,11 @@ private fun BookRow(
 // the line, and how many machines it reaches. A press this cheap that did not name its reach would
 // be the thing rule 3's neighbours are all shaped around avoiding.
 @Composable
-internal fun RunNow(command: FleetCommand, hosts: Int, onRun: () -> Unit) {
+internal fun RunNow(command: FleetCommand, hosts: Int, modifier: Modifier = Modifier, onRun: () -> Unit) {
     val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.sm)
+    val shape = buttonShape(tokens.radii.sm)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .background(tokens.color.accent, shape)
             .touchable(LANDSCAPE_TOUCH)
             .action("Run ${command.command} on $hosts machine${if (hosts == 1) "" else "s"}", onRun, shape)

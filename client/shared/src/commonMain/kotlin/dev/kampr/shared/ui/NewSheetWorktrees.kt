@@ -91,7 +91,7 @@ internal fun WorktreeRows(list: WorktreeList, asked: Boolean, onOpen: (Worktree)
     val tokens = Kampr.tokens
     val trees = list.trees
     val refusal = list.refusal
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column {
         when {
             !asked -> KText("Type a repository to see its worktrees.", tokens.type.captionSmall, tokens.color.mute)
 
@@ -118,6 +118,7 @@ internal fun WorktreeRows(list: WorktreeList, asked: Boolean, onOpen: (Worktree)
                     compact = true,
                     onClick = { onOpen(tree) }.takeUnless { tree.gone || going },
                     label = "Open worktree $name",
+                    inset = 0.dp,
                     trailing = if (tree.main || !removable) {
                         null
                     } else {

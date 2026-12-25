@@ -23,13 +23,12 @@ import dev.kampr.shared.theme.Kampr
 @Composable
 internal fun ReachChoice(search: PaletteSearch) {
     if (!search.reaches) return
-    Segmented(
+    JoinedTabs(
         listOf("Names", "Everywhere"),
         if (search.everywhere) 1 else 0,
         { search.reach(it == 1) },
         Modifier.fillMaxWidth(),
         what = "search",
-        compact = true,
     )
 }
 

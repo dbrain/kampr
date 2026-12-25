@@ -156,7 +156,7 @@ class HerdNodeListTest {
         val row = rows.right - rows.left
         val refresh = button.right - button.left
         assertTrue(
-            refresh >= row,
+            refresh >= row - 40.dp,
             "the refresh control measured $refresh beside a $row machine row, so its corners are most of it",
         )
     }

@@ -286,14 +286,14 @@ fun NodeListSheet(
             Modifier
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(bottom = 20.dp),
         ) {
             if (nodes.isEmpty()) {
                 KText(
                     "This device is not connected to a node yet.",
                     tokens.type.captionSmall,
                     tokens.color.mute,
+                    Modifier.padding(horizontal = 20.dp),
                     maxLines = 2,
                 )
             }
@@ -321,7 +321,7 @@ fun NodeListSheet(
             QuietAction(
                 "Refresh",
                 onResync,
-                Modifier.fillMaxWidth().padding(top = 4.dp),
+                Modifier.fillMaxWidth().padding(start = 20.dp, top = 14.dp, end = 20.dp),
                 label = "Ask this node for the whole herd again",
             )
         }
@@ -434,22 +434,6 @@ fun PaneRow(
             KText(relativeTime(pane.updatedAt, now), aside, tokens.color.mute)
         }
         Hint(rowHint(pane), byTouch = !manage.enabled)
-    }
-}
-
-@Composable
-fun Badge(box: Dp, glyph: Dp, icon: Icon, tint: Color, label: String? = null) {
-    val tokens = Kampr.tokens
-    val shape = RoundedCornerShape(tokens.radii.md)
-    Box(
-        Modifier
-            .size(box)
-            .let { if (label != null) it.named(label) else it }
-            .background(tokens.color.raise, shape)
-            .edge(tokens.card, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        IconGlyph(icon, glyph, tint)
     }
 }
 

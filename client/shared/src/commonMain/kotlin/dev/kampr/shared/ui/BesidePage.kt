@@ -36,16 +36,13 @@ internal fun ColumnScope.BesidePage(
 ) {
     var direction by remember { mutableStateOf(SplitDirection.Right) }
     SheetHeader("Move beside", name, onBack, onDismiss, compact, dismiss = "Close without moving anything")
-    Segmented(
+    JoinedTabs(
         listOf("Right of it", "Below it"),
         direction.ordinal,
         { direction = SplitDirection.entries[it] },
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
     )
-    Column(
-        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         for (session in sessions) {
             val title = paneTitle(session)
             SheetCard(

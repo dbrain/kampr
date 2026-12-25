@@ -99,10 +99,7 @@ fun PanePicker(
                             )
                         }
                     }
-                    Column(
-                        Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    Column {
                         for (pane in group.panes) {
                             val already = pane.id in chosen
                             val status = statusOf(pane)

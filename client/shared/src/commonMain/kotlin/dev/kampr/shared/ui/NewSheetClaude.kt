@@ -38,13 +38,13 @@ internal fun ClaudeFields(
         )
     }
     SheetSection("Resume…")
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column {
         when {
-            refusal != null -> KText(refusal, tokens.type.captionSmall, tokens.color.blocked, Modifier.announce(refusal), maxLines = 3)
+            refusal != null -> KText(refusal, tokens.type.captionSmall, tokens.color.blocked, Modifier.padding(horizontal = 20.dp).announce(refusal), maxLines = 3)
 
-            stored == null -> KText("Looking for conversations…", tokens.type.captionSmall, tokens.color.mute)
+            stored == null -> KText("Looking for conversations…", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(horizontal = 20.dp))
 
-            stored.isEmpty() -> KText("No conversation to resume here.", tokens.type.captionSmall, tokens.color.mute)
+            stored.isEmpty() -> KText("No conversation to resume here.", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(horizontal = 20.dp))
 
             else -> for (conversation in stored) {
                 SheetCard(

@@ -478,7 +478,7 @@ fun NewSheet(
                         onKeepFlags = { keepFlags = it },
                     )
 
-                    Step.Node -> Fields {
+                    Step.Node -> Column {
                         for (machine in nodes) {
                             // A manage op is served by the node, and the node starts a stopped herdr
                             // for one (#324, #325), so a machine that answers is one to create on.
@@ -520,7 +520,9 @@ fun NewSheet(
                         // kinds and named sessions belong to the node this device is connected to.
                         // Everything else in the sheet is addressed by id and reaches any of them.
                         if (nodes.any { it.herdrOn }) {
-                            Note("Herdr's agents and named sessions are offered by the node this device is connected to; everything else can be made on any machine here.")
+                            Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                                Note("Herdr's agents and named sessions are offered by the node this device is connected to; everything else can be made on any machine here.")
+                            }
                         }
                     }
 
@@ -554,7 +556,7 @@ fun NewSheet(
                     }
 
                     Step.Worktree -> Fields {
-                        Segmented(
+                        JoinedTabs(
                             listOf("New branch", "Existing path"),
                             if (existingWorktree) 1 else 0,
                             { existingWorktree = it == 1 },
@@ -746,7 +748,7 @@ private fun Menu(
     val extras = Extras(pane, pick, direction, ratio, sessions, { onStep(it, true) }, onPick, onDirection, onRatio)
     val kampr = KamprPick(node, pick, muffit, kamprKinds, kind, kamprPane, kamprLaunch, agentBeside, onAgentBeside, onStep, onPick, onKamprKind)
     val tokens = Kampr.tokens
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column {
         // First, because it governs everything under it: everything this sheet makes is made on
         // one machine, and the herd's own New button has to aim somewhere before you have a pane
         // to aim it from. Buried at the bottom it read as "it always uses the first server".
@@ -764,11 +766,11 @@ private fun Menu(
             label = "Change machine, currently ${node.name}",
         )
         if (node.herdrOn) {
-            Segmented(
+            JoinedTabs(
                 listOf("Kampr", "Herdr"),
                 if (herdrSide) 1 else 0,
                 { onSide(it == 1) },
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(start = 20.dp, top = 9.dp, end = 20.dp),
                 what = "options",
             )
         }
@@ -820,7 +822,7 @@ private fun KamprCards(compact: Boolean, kampr: KamprPick) {
     val onStep: (Step) -> Unit = { kampr.onStep(it, false) }
     val onPick = kampr.onPick
     val native = node.native == true
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column {
         SheetCard(
             icon = KamprIcons.workspace,
             iconTint = tokens.color.accent,
@@ -891,30 +893,22 @@ private fun KamprCards(compact: Boolean, kampr: KamprPick) {
     if (kampr.kinds.isNotEmpty()) {
         SheetSection("Start an agent", compact)
         Box(Modifier.padding(horizontal = 20.dp)) {
-            Surface(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp),
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        kampr.kinds.forEach { k ->
-                            Chip(k, k == kampr.kind && pick == Pick.KamprAgent, { kampr.onKind(k) }, label = "Start $k as a Kampr session")
-                        }
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                JoinedFlow(radius = tokens.radii.sm) {
+                    kampr.kinds.forEach { k ->
+                        Chip(k, k == kampr.kind && pick == Pick.KamprAgent, { kampr.onKind(k) }, label = "Start $k as a Kampr session")
                     }
-                    kampr.launch?.let { line ->
-                        KText(
-                            listOfNotNull(line, kampr.pane?.cwd).joinToString(" · "),
-                            tokens.type.meta,
-                            tokens.color.dim,
-                            Modifier.named("Starts $line"),
-                            maxLines = 2,
-                        )
-                        kampr.pane?.let { pane ->
-                            Toggle(kampr.beside, "Beside ${paneTitle(pane)}", "Split from it, rather than on its own", kampr.onBeside)
-                        }
+                }
+                kampr.launch?.let { line ->
+                    KText(
+                        listOfNotNull(line, kampr.pane?.cwd).joinToString(" · "),
+                        tokens.type.meta,
+                        tokens.color.dim,
+                        Modifier.named("Starts $line"),
+                        maxLines = 2,
+                    )
+                    kampr.pane?.let { pane ->
+                        Toggle(kampr.beside, "Beside ${paneTitle(pane)}", "Split from it, rather than on its own", kampr.onBeside)
                     }
                 }
             }
@@ -941,7 +935,7 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
     val tokens = Kampr.tokens
     val pane = extras.pane
     val pick = extras.pick
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column {
         SheetCard(
             icon = KamprIcons.workspace,
             iconTint = tokens.color.dim,
@@ -974,7 +968,7 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
             } else {
                 (
                     {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Joined(radius = tokens.radii.sm) {
                             Chip(
                                 "Right",
                                 extras.direction == SplitDirection.Right,
@@ -996,12 +990,15 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
         )
         if (pane != null && pick == Pick.Split) {
             Row(
-                Modifier.padding(start = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.padding(start = 20.dp, top = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                LabelText("Ratio", tokens.type.micro, tokens.color.mute, Modifier.padding(top = 8.dp))
-                RATIOS.forEach { (text, value) ->
-                    Chip(text, extras.ratio == value, { extras.onRatio(value) }, quiet = true, label = "Split ratio $text")
+                LabelText("Ratio", tokens.type.micro, tokens.color.mute)
+                Joined(radius = tokens.radii.sm) {
+                    RATIOS.forEach { (text, value) ->
+                        Chip(text, extras.ratio == value, { extras.onRatio(value) }, quiet = true, label = "Split ratio $text")
+                    }
                 }
             }
         }
@@ -1009,56 +1006,48 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
 
     SheetSection("Start an agent", compact)
     Box(Modifier.padding(horizontal = 20.dp)) {
-        Surface(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
-            ) {
-                if (agent.kinds.isEmpty()) {
-                    KText("The node has offered no agent kinds.", tokens.type.captionSmall, tokens.color.mute)
-                } else {
-                    val shown = if (agent.allKinds) agent.kinds else agent.kinds.take(AGENT_CHIPS)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        shown.forEach { k ->
-                            Chip(k, k == agent.kind && pick == Pick.Agent, { agent.onKind(k) }, label = "Start a $k agent")
-                        }
-                        val rest = agent.kinds.size - shown.size
-                        if (rest > 0) {
-                            Chip("+$rest more", false, agent.onMoreKinds, quiet = true, label = "Show $rest more agent kinds")
-                        }
+        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            if (agent.kinds.isEmpty()) {
+                KText("The node has offered no agent kinds.", tokens.type.captionSmall, tokens.color.mute)
+            } else {
+                val shown = if (agent.allKinds) agent.kinds else agent.kinds.take(AGENT_CHIPS)
+                JoinedFlow(radius = tokens.radii.sm) {
+                    shown.forEach { k ->
+                        Chip(k, k == agent.kind && pick == Pick.Agent, { agent.onKind(k) }, label = "Start a $k agent")
+                    }
+                    val rest = agent.kinds.size - shown.size
+                    if (rest > 0) {
+                        Chip("+$rest more", false, agent.onMoreKinds, quiet = true, label = "Show $rest more agent kinds")
                     }
                 }
-                if (pane == null && pick == Pick.Agent && agent.panes.isNotEmpty()) {
-                    PanePick(agent)
-                }
-                val chosen = agent.kind
-                if (agent.target != null && pick == Pick.Agent && chosen != null) {
-                    KField("Name it, or take the harness's own", agent.name)
-                    AgentLaunch(chosen, agent)
-                }
-                KText(
-                    when {
-                        agent.target != null ->
-                            "Offered by the node, not baked into the app — whatever Herdr can detect on that machine."
-
-                        agent.panes.isEmpty() ->
-                            "There is no pane on ${agent.nodeName} to start one in — make a workspace first."
-
-                        else -> "An agent starts inside a pane. Pick the one on ${agent.nodeName} it runs in."
-                    },
-                    tokens.type.captionSmall,
-                    tokens.color.mute,
-                    maxLines = 3,
-                )
             }
+            if (pane == null && pick == Pick.Agent && agent.panes.isNotEmpty()) {
+                PanePick(agent)
+            }
+            val chosen = agent.kind
+            if (agent.target != null && pick == Pick.Agent && chosen != null) {
+                KField("Name it, or take the harness's own", agent.name)
+                AgentLaunch(chosen, agent)
+            }
+            KText(
+                when {
+                    agent.target != null ->
+                        "Offered by the node, not baked into the app — whatever Herdr can detect on that machine."
+
+                    agent.panes.isEmpty() ->
+                        "There is no pane on ${agent.nodeName} to start one in — make a workspace first."
+
+                    else -> "An agent starts inside a pane. Pick the one on ${agent.nodeName} it runs in."
+                },
+                tokens.type.captionSmall,
+                tokens.color.mute,
+                maxLines = 3,
+            )
         }
     }
 
     SheetSection("From a branch", compact)
-    Box(Modifier.padding(horizontal = 20.dp)) {
+    Box {
         SheetCard(
             icon = KamprIcons.branch,
             iconTint = tokens.color.dim,
@@ -1070,7 +1059,7 @@ private fun HerdrCards(compact: Boolean, extras: Extras, agent: AgentPick) {
     }
 
     SheetSection("Another herdr server", compact)
-    Box(Modifier.padding(horizontal = 20.dp)) {
+    Box {
         SheetCard(
             icon = null,
             iconTint = null,
@@ -1094,10 +1083,7 @@ private fun PanePick(agent: AgentPick) {
     val tokens = Kampr.tokens
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LabelText("In which pane", tokens.type.micro, tokens.color.mute)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        JoinedFlow(radius = tokens.radii.sm) {
             agent.panes.forEach { p ->
                 val title = paneTitle(p)
                 Chip(title, p.id == agent.paneId, { agent.onPane(p.id) }, label = "Start it in $title")
@@ -1146,9 +1132,7 @@ private fun AgentLaunch(kind: String, agent: AgentPick) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(tokens.color.blockedBg, RoundedCornerShape(tokens.radii.sm))
-                .announce(warning)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .announce(warning),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             IconGlyph(KamprIcons.warning, 13.dp, tokens.color.blocked)

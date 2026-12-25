@@ -134,7 +134,7 @@ fun CommandButton(
             .action(label, onClick, shape)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) IconGlyph(icon, 14.dp, if (primary || danger) tone else tokens.color.dim)
         DisableSelection { KText(text, tokens.type.buttonSmall, tone) }

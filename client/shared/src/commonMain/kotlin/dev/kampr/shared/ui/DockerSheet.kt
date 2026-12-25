@@ -79,7 +79,7 @@ fun DockerSheet(
     BottomSheet(breakpoint, onDismiss, height = DOCKER_SHEET_HEIGHT, wideWidth = DOCKER_SHEET_WIDTH) {
         DockerHeader(node, container, now, onDismiss)
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            JoinedFlow {
                 val alive = container.state in ALIVE
                 if (container.state == "running") CommandButton("Open shell", { send(DockerAction.Shell) }, KamprIcons.shell, primary = true)
                 CommandButton("Restart", { send(DockerAction.Restart) }, KamprIcons.restart)
@@ -97,22 +97,25 @@ fun DockerSheet(
                 if (!alive) CommandButton("Remove…", { removing = true }, KamprIcons.forget, danger = true, label = "Remove this container")
             }
             if (removing && container.state !in ALIVE) {
-                Surface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.announce("Remove ${container.name}? Its filesystem and logs are deleted. Confirm or cancel.", urgent = true)) {
-                        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            KText("Remove ${container.name}?", tokens.type.bodyStrong, tokens.color.text)
-                            KText("Its filesystem and logs are deleted; the image stays.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
-                        }
-                        SheetActions("Remove container", {
+                Column(
+                    Modifier.fillMaxWidth().ruled().padding(top = 4.dp, bottom = 12.dp)
+                        .announce("Remove ${container.name}? Its filesystem and logs are deleted. Confirm or cancel.", urgent = true),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    KText("Remove ${container.name}?", tokens.type.bodyStrong, tokens.color.text)
+                    KText("Its filesystem and logs are deleted; the image stays.", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(bottom = 6.dp), maxLines = 2)
+                    Joined {
+                        QuietAction("Cancel", { removing = false }, Modifier.widthIn(min = 96.dp))
+                        PrimaryAction("Remove container", {
                             removing = false
                             send(DockerAction.Remove)
-                        }, onCancel = { removing = false }, danger = true)
+                        }, style = tokens.type.buttonSmall, vertical = 10.dp, danger = true)
                     }
                 }
             }
             container.adoptError?.let { KText(it, tokens.type.captionSmall, tokens.color.blocked, maxLines = 4) }
             refusal?.let { KText(it, tokens.type.captionSmall, tokens.color.blocked, Modifier.announce(it, urgent = true), maxLines = 3) }
-            Segmented(DockerTab.entries.map { it.title }, tab.ordinal, { tab = DockerTab.entries[it] }, Modifier.widthIn(max = TABS_WIDTH).fillMaxWidth(), what = "tab")
+            JoinedTabs(DockerTab.entries.map { it.title }, tab.ordinal, { tab = DockerTab.entries[it] }, Modifier.widthIn(max = TABS_WIDTH).fillMaxWidth(), what = "tab")
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp)) {
             val more = detail?.more
