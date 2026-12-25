@@ -55,8 +55,6 @@ class AwayActions(
     val onSummarise: ((AwayAgent) -> Unit)?,
 )
 
-private val EDGE = 16.dp
-
 // What the notification slot opens (docs/36 §4, §5): what is waiting on somebody and its answers,
 // then what every agent did since this device was last looked at.
 @Composable
@@ -77,7 +75,7 @@ fun AwayScreen(
     val summarises = actions.onSummarise != null && agents.any(book::canSummarise)
     Column(modifier.fillMaxSize().background(tokens.color.bg)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = EDGE, end = 4.dp),
+            Modifier.fillMaxWidth().padding(start = PAGE_EDGE, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
@@ -87,7 +85,7 @@ fun AwayScreen(
         }
         Rule()
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+            Column(Modifier.widthIn(max = PAGE_MAX).fillMaxWidth()) {
                 Joined(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
                     for ((hours, words) in WINDOWS) {
                         val said = if (hours == null) "Since you left" else "The last $words"
@@ -98,12 +96,12 @@ fun AwayScreen(
                 for (item in triage) key(item.pane.id) { Asked(item, names[item.pane.nodeId].orEmpty(), now, actions) }
                 for (approval in asks.waiting) {
                     key(approval.id) {
-                        Box(Modifier.padding(horizontal = EDGE, vertical = 13.dp)) { ApprovalNotice(approval, asks.nodes) { asks.decide(approval.id, it) } }
+                        Box(Modifier.padding(horizontal = PAGE_EDGE, vertical = 13.dp)) { ApprovalNotice(approval, asks.nodes) { asks.decide(approval.id, it) } }
                         Rule()
                     }
                 }
                 for (agent in agents) key(agent.pane) { AwayEntry(agent, book, herd, names[agent.pane.substringBefore('/')].orEmpty(), now, actions) }
-                Column(Modifier.padding(horizontal = EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = PAGE_EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (agents.isEmpty()) {
                         val who = book.waiting.map { names[it] ?: it }.sorted().joinToString(", ")
                         KText(if (who.isEmpty()) "No agent did anything." else "Asking $who…", tokens.type.caption, tokens.color.mute, maxLines = 3)
@@ -134,12 +132,9 @@ private fun AwayBook.freshness(now: Double): String {
 }
 
 @Composable
-private fun Rule() = Box(Modifier.fillMaxWidth().height(1.dp).background(Kampr.tokens.color.line))
-
-@Composable
 private fun Entry(title: String, tone: Color, shape: MarkShape, aside: String, content: @Composable ColumnScope.() -> Unit) {
     val tokens = Kampr.tokens
-    Column(Modifier.fillMaxWidth().padding(horizontal = EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Mark(tone, shape, 8.dp)
             KText(title, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f).asHeading())
