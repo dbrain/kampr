@@ -127,6 +127,10 @@ impl Claude {
         file.set_modified(at).unwrap();
     }
 
+    pub(super) fn transcript(&self, session: &str) -> PathBuf {
+        self.project.join(format!("{session}.jsonl"))
+    }
+
     pub(super) fn append(&self, session: &str, line: &str) {
         let mut file = std::fs::OpenOptions::new()
             .append(true)

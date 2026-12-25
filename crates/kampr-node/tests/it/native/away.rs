@@ -46,11 +46,14 @@ fn now() -> i64 {
 }
 
 /// A Claude that was asked something, edited a file, committed another and answered.
-async fn worked() -> (Claude, i64) {
+async fn worked(status: Option<&str>) -> (Claude, i64) {
     let claude = Claude::start_tweaked(|home, config| {
         config.claude.binary = model(home).display().to_string();
     })
     .await;
+    if let Some(status) = status {
+        says(&claude, status);
+    }
     let work = claude.h.work().canonicalize().unwrap();
     git(&work, &["init", "-q", "-b", "main"]);
     git(
@@ -96,6 +99,45 @@ async fn worked() -> (Claude, i64) {
     (claude, since)
 }
 
+/// Other words of the same length, leaving the file as it was by everything a look can tell.
+fn reworded(transcript: &Path) {
+    let written = transcript.metadata().unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(transcript).unwrap();
+    assert!(text.contains("load again"));
+    std::fs::write(transcript, text.replace("load again", "never load")).unwrap();
+    let file = std::fs::File::options().append(true).open(transcript).unwrap();
+    file.set_modified(written).unwrap();
+}
+
+/// The status Claude's own marker names.
+fn says(claude: &Claude, status: &str) {
+    let dir = claude.h.home.as_ref().unwrap().path().join(".claude/sessions");
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let mut marker: Value = serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+        marker["status"] = json!(status);
+        std::fs::write(entry.path(), marker.to_string()).unwrap();
+    }
+}
+
+fn state(h: &Harness) -> PathBuf {
+    h.home.as_ref().unwrap().path().join("state/away")
+}
+
+async fn written_down(dir: &Path, words: &str) {
+    let started = std::time::Instant::now();
+    loop {
+        let kept = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        if kept
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .any(|text| text.contains(words))
+        {
+            return;
+        }
+        assert!(started.elapsed() < SOON, "never written to {}", dir.display());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 async fn digest(client: &mut Client, since: i64) -> Value {
     client
         .manage(json!({ "op": "away.digest", "node": NODE, "since": since.to_string() }))
@@ -104,7 +146,7 @@ async fn digest(client: &mut Client, since: i64) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_only_device_is_told_what_an_agent_did_since_it_looked() {
-    let (claude, since) = worked().await;
+    let (claude, since) = worked(None).await;
     let mut reader = claude.h.client_as(Role::Readonly).await;
     let told = digest(&mut reader, since).await;
     assert_eq!(told["ok"], json!(true), "{told}");
@@ -141,7 +183,7 @@ async fn a_read_only_device_is_told_what_an_agent_did_since_it_looked() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_summary_is_asked_for_once_and_costs_what_it_says() {
-    let (claude, since) = worked().await;
+    let (claude, since) = worked(None).await;
     let mut client = claude.h.client().await;
     client
         .until("the node to offer a summary", |c| {
@@ -179,4 +221,73 @@ async fn a_summary_is_asked_for_once_and_costs_what_it_says() {
     assert_eq!(asked.matches("--model haiku").count(), 1, "asked twice: {asked}");
     assert!(asked.contains("--no-session-persistence"), "{asked}");
     assert!(asked.contains("PERSON: Fix the tide tables"), "{asked}");
+}
+
+/// The transcript says something else by the time it is asked about, so an answer in the first words
+/// is one that did not open it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_did_is_ready_as_it_stops_and_after_a_restart_without_its_transcript() {
+    let (claude, since) = worked(Some("busy")).await;
+    let transcript = claude.transcript(super::convo::FIRST);
+    let mut client = claude.h.client().await;
+    client
+        .pane(&claude.pane, |p| p["agent_status"] == "working")
+        .await;
+    says(&claude, "idle");
+    client
+        .pane(&claude.pane, |p| p["agent_status"] != "working")
+        .await;
+    written_down(&state(&claude.h), "The tide tables load again.").await;
+    reworded(&transcript);
+
+    let pane = claude.pane.clone();
+    let mut h = claude.h;
+    for restarted in [false, true] {
+        if restarted {
+            drop(client);
+            h = h.restart().await;
+            client = h.client().await;
+            client
+                .pane(&pane, |p| {
+                    p["agent"] == "claude" && p["has_conversation"] == json!(true)
+                })
+                .await;
+        }
+        for (window, busy, changed) in [(since, 90, 1), (since + LATER + 40, 50, 0)] {
+            let told = digest(&mut client, window).await;
+            let agent = &told["agents"][0];
+            assert_eq!(agent["did"], "The tide tables load again.", "{told}");
+            assert_eq!(
+                (&agent["busy"], &agent["changed"]),
+                (&json!(busy), &json!(changed)),
+                "{told}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_agent_is_told_up_to_the_last_thing_it_wrote() {
+    let (claude, since) = worked(Some("busy")).await;
+    let mut client = claude.h.client().await;
+    client
+        .pane(&claude.pane, |p| p["agent_status"] == "working")
+        .await;
+    for (at, words) in [
+        (200, "The harbour map draws once."),
+        (260, "The harbour map is cached."),
+    ] {
+        let told = digest(&mut client, since).await;
+        assert_ne!(told["agents"][0]["did"], words, "{told}");
+        let stamp = time::OffsetDateTime::from_unix_timestamp(since + at).unwrap();
+        let record = json!({ "type": "assistant", "uuid": format!("m{at}"),
+            "timestamp": stamp.format(&time::format_description::well_known::Rfc3339).unwrap(),
+            "message": { "content": [{ "type": "text", "text": words }] } });
+        claude.append(super::convo::FIRST, &format!("{record}\n"));
+        let written = Duration::from_secs((since + at) as u64);
+        claude.written_at(super::convo::FIRST, std::time::UNIX_EPOCH + written);
+        let told = digest(&mut client, since).await;
+        assert_eq!(told["agents"][0]["state"], "working", "{told}");
+        assert_eq!(told["agents"][0]["did"], words, "{told}");
+    }
 }

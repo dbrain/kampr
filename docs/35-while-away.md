@@ -73,9 +73,27 @@ over real transcripts:
   dialog that was only read off a screen gives `asking` and no words.
 - **Stuck** is an unresolved failure, or twenty minutes of silence with no command running.
 
-A transcript not written to since `since` is never opened. The rest are parsed four at a time and
-remembered by length and window, so a second look is free. The largest found, 519 MB, took 2.4 to
-3.4 s in a release build; the usual one takes well under half a second.
+### Ready before anybody asks
+
+Asking opens no transcript in the ordinary case (`away/shelf.rs`, `away::prepare`).
+
+- **What is kept** is `digest::Trace`: a step for each second in which something was said or done, with
+  its files, tools and links. It is not one entry an ask, because a window opens anywhere and has to be told
+  exactly as the whole transcript would tell it. Over 150 real transcripts and 8,390 windows the two
+  were identical.
+- **When:** as an agent stops, once more five seconds later for a last line written after the status changed,
+  and once for each agent a node finds when it starts. An agent that starts work has its transcript opened then
+  and held until it stops, so asking meanwhile reads only what was added.
+- **Where:** `away/` in the state directory, a file a transcript, readable by this user only. It stands
+  while the transcript's length and time are what they were and the build is the one that wrote it.
+- **Bounds:** 30 days back, 20,000 steps a transcript, 256 transcripts. A window opening before that
+  parses the transcript.
+- **Live:** the status, the question, the repository and any summary are read as it is asked. A muffit
+  session at rest costs one short request to its daemon, for its newest entry, and one at work is still
+  paged back to the window.
+
+Measured in a release build: a 762 MB transcript took 2.5 s to parse and is 247 KB kept, from which a
+window is told in 0.13 ms.
 
 ## 3. The summary
 

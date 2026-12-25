@@ -196,3 +196,68 @@ fn an_ask_nothing_answered_says_so() {
     let found = digest(&waiting, since(-1)).unwrap();
     assert_eq!((found.answered, found.did), (false, None));
 }
+
+/// Two asks, one interrupted, work at one second and work across others, and a reply to nobody first.
+fn a_day() -> Vec<Turn> {
+    let tool = |minutes, path: &str| {
+        turn(
+            &format!("d{minutes}"),
+            Role::Assistant,
+            minutes,
+            vec![diff(path, "+a\n-b")],
+        )
+    };
+    vec![
+        reply(0, "Hello, see https://example.com/early."),
+        ask(5, "Fix the tide tables"),
+        tool(6, "/w/tide.rs"),
+        turn("same", Role::Assistant, 6, vec![diff("/w/map.rs", "+a")]),
+        reply(9, "Opened https://github.com/a/b/pull/7 for it."),
+        turn("s", Role::User, 10, vec![md("[Request interrupted by user]")]),
+        ask(20, "yes please"),
+        tool(25, "/w/tide.rs"),
+        reply(30, "The tables load. See https://example.com/tides."),
+        tool(31, "/w/late.rs"),
+    ]
+}
+
+#[test]
+fn a_trace_that_forgot_tells_every_window_it_covers_as_the_whole_one_does() {
+    let mut resumed = a_day()[..6].to_vec();
+    resumed.push(reply(15, "Picked the tide tables up again."));
+    for turns in [
+        a_day(),
+        a_day()[..1].to_vec(),
+        a_day()[..6].to_vec(),
+        resumed,
+        Vec::new(),
+    ] {
+        let whole = Trace::of(&turns);
+        for from in -1..33 {
+            let mut kept = whole.clone();
+            kept.prune(since(from), usize::MAX - 1);
+            let kept: Trace = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+            for window in from..33 {
+                assert!(kept.covers(since(window)));
+                assert_eq!(
+                    kept.since(since(window)),
+                    whole.since(since(window)),
+                    "{window} of {from}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trace_is_bounded_and_says_what_it_no_longer_covers() {
+    let turns: Vec<Turn> = (0..50)
+        .map(|m| reply(m, "On it still, one step at a time."))
+        .collect();
+    let mut trace = Trace::of(&turns);
+    assert!(trace.covers(i64::MIN));
+    trace.prune(since(-10), 10);
+    assert!(trace.steps.len() <= 11, "{}", trace.steps.len());
+    assert!(!trace.covers(since(20)) && trace.covers(since(45)));
+    assert_eq!(trace.since(since(45)), digest(&turns, since(45)));
+}

@@ -3,6 +3,7 @@
 
 mod brief;
 mod read;
+mod shelf;
 
 use crate::git::Since;
 use crate::manage::{ManageError, ManageOp};
@@ -17,9 +18,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 pub const SUMMARY: &str = "away.summary";
 const DIGEST: &str = "away.digest";
@@ -29,6 +32,9 @@ const AT_ONCE: usize = 4;
 /// Saying nothing for this long with no command running is an agent that is not getting anywhere.
 const SILENT: i64 = 20 * 60;
 const KEPT: usize = 128;
+/// How long after an agent stops its transcript is looked at once more: the status can change
+/// before its last line is written.
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// Changes nothing, so a read-only device and any agent's grant may send it.
 pub fn reads(op: &str) -> bool {
@@ -42,7 +48,7 @@ pub fn is_away_op(op: &str) -> bool {
 /// What this node has already worked out, so a screen opened twice costs once.
 #[derive(Default)]
 pub(crate) struct Memory {
-    told: read::Remembered,
+    shelf: Arc<shelf::Shelf>,
     summaries: Mutex<HashMap<Window, Summary>>,
 }
 
@@ -115,6 +121,87 @@ pub(crate) async fn run(node: &Node, session: &SessionNode, op: &ManageOp) -> Re
     }
 }
 
+fn dir(node: &Node) -> PathBuf {
+    node.state_dir.join("away")
+}
+
+/// One waiting on an answer is still in the middle of its turn.
+fn works(pane: &PaneEntry) -> bool {
+    matches!(pane.agent_status, AgentStatus::Working | AgentStatus::Blocked)
+}
+
+/// Has what each agent did ready before anybody asks: as its work stops, and once for each the
+/// node finds. One that starts has its transcript opened then, so that asking meanwhile reads only
+/// what it added.
+pub(crate) async fn prepare(node: Weak<Node>) {
+    let Some(mut herd) = node.upgrade().map(|node| {
+        shelf::sweep(&dir(&node));
+        node.subscribe_herd()
+    }) else {
+        return;
+    };
+    let mut seen: HashMap<String, bool> = HashMap::new();
+    let mut settling: HashMap<String, Instant> = HashMap::new();
+    loop {
+        let panes = herd.borrow_and_update().panes.clone();
+        let mut due = Vec::new();
+        let now = Instant::now();
+        seen.retain(|id, _| panes.iter().any(|p| p.id == *id));
+        settling.retain(|id, _| panes.iter().any(|p| p.id == *id && p.agent.is_some()));
+        for pane in panes.into_iter().filter(|p| p.agent.is_some()) {
+            let working = works(&pane);
+            let was = seen.insert(pane.id.clone(), working);
+            let turned = was != Some(working);
+            let stopped = turned && was.is_some() && !working;
+            if stopped {
+                settling.insert(pane.id.clone(), now + SETTLE);
+            }
+            let settled = settling.get(&pane.id).is_some_and(|at| *at <= now);
+            if settled || working {
+                settling.remove(&pane.id);
+            }
+            if turned || settled {
+                // Kept open through the settling, which then reads only the last lines.
+                due.push((pane, working || stopped));
+            }
+        }
+        if !due.is_empty() {
+            let Some(node) = node.upgrade() else { return };
+            ready(&node, due).await;
+        }
+        let next = settling.values().min().copied();
+        let settle = async {
+            match next {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            changed = herd.changed() => if changed.is_err() { return },
+            () = settle => {}
+        }
+    }
+}
+
+async fn ready(node: &Arc<Node>, due: Vec<(PaneEntry, bool)>) {
+    let room = Arc::new(Semaphore::new(AT_ONCE));
+    let mut reading = JoinSet::new();
+    for (pane, open) in due {
+        let Some((session, local)) = node.resolve(&pane.id) else {
+            continue;
+        };
+        let Some(kept) = Kept::of(node, &session, &pane, &local) else {
+            continue;
+        };
+        let (room, shelf, dir) = (room.clone(), node.away.shelf.clone(), dir(node));
+        reading.spawn(async move {
+            let _turn = room.acquire().await;
+            kept.prepare(&shelf, &dir, open).await;
+        });
+    }
+    while reading.join_next().await.is_some() {}
+}
+
 async fn digests(node: &Node, session: &SessionNode, since: i64) -> Vec<Agent> {
     let herd = node.herd();
     let room = Arc::new(Semaphore::new(AT_ONCE));
@@ -125,11 +212,12 @@ async fn digests(node: &Node, session: &SessionNode, since: i64) -> Vec<Agent> {
         };
         let asked = question(node, session, pane, &local);
         let (pane, kept) = (pane.clone(), Kept::of(node, session, pane, &local));
-        let (room, memory) = (room.clone(), node.away.clone());
+        let (room, memory, dir) = (room.clone(), node.away.clone(), dir(node));
         reading.spawn(async move {
             let _turn = room.acquire().await;
+            let working = works(&pane);
             let told = match kept {
-                Some(kept) => kept.told(&memory.told, since).await,
+                Some(kept) => kept.told(&memory.shelf, &dir, since, working).await,
                 None => Told::default(),
             };
             (pane, asked, told)

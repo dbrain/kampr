@@ -214,6 +214,10 @@ impl Node {
             .push(tokio::spawn(crate::mesh::announce_enrolment(Arc::downgrade(
                 &node,
             ))));
+        node.tasks
+            .lock()
+            .unwrap()
+            .push(tokio::spawn(crate::away::prepare(Arc::downgrade(&node))));
         if let Some(task) = crate::adopt::follow(&node) {
             node.tasks.lock().unwrap().push(task);
         }
