@@ -83,8 +83,7 @@ fun Herd.unreadDone(seen: SeenDone): List<PaneInfo> = panes.filter { statusOf(it
 fun Herd.readDone(seen: SeenDone): List<PaneInfo> = panes.filter { statusOf(it) == AgentStatus.Done && seen.hasRead(it) }
 
 // One transform, at the one place the UI reads the herd, so the mark, the spoken status, the
-// triage list and `paneOrder`'s rank all agree. Demoting only at the render site would leave a
-// read pane pinned to the top of the list with no badge on it, which is worse than the bug.
+// notification slot and the sections all agree.
 fun Herd.withoutReadDone(seen: SeenDone): Herd {
     if (panes.none { statusOf(it) == AgentStatus.Done && seen.hasRead(it) }) return this
     return copy(

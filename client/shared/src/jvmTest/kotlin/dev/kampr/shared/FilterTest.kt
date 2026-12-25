@@ -148,7 +148,7 @@ class FilterTest {
     @Test
     fun theArchiveIsListedAfterTheLiveOnesInTheOrderGiven() {
         val panes = FILTER_HERD.filtered(terms("is:ended", "is:terminal"), ENDED).groups().single { it.node.id == DEV.id }.panes.map { it.id }
-        assertEquals(listOf(CLAUDE, SHELL, GONE), panes)
+        assertEquals(listOf(SHELL, CLAUDE, GONE), panes)
     }
 
     @Test

@@ -112,9 +112,9 @@ class TileTreeTest {
         assertEquals(
             listOf(
                 null to listOf("n:2"),
-                "web" to listOf("n:3"),
-                "api · tests" to listOf("n:4"),
                 "api · server" to listOf("n:1", "n:5"),
+                "api · tests" to listOf("n:4"),
+                "web" to listOf("n:3"),
             ),
             sections.map { s -> s.heading to s.panes.map { it.id.substringAfter('/') } },
         )

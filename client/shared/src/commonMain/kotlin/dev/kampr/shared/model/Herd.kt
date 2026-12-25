@@ -138,23 +138,9 @@ fun Herd.tree(): List<NodeGroup> {
     return roots
 }
 
-private val paneOrder = compareBy<PaneInfo>(
-    { statusRank(statusOf(it)) },
-    { it.workspace ?: "" },
-    { it.id },
-)
-
-// Herdr's own rollup order. `done` outranks `working` because herdr only ever synthesises it for
-// a pane that went working -> idle while *unfocused*: an unread marker, and a finished turn
-// nobody has seen wants the operator more than one still running does. Kept in step with
-// `sidebar.rs`'s `rank`, which PaneOrderTest and its Rust twin both pin.
-internal fun statusRank(status: AgentStatus): Int = when (status) {
-    AgentStatus.Blocked -> 0
-    AgentStatus.Done -> 1
-    AgentStatus.Working -> 2
-    AgentStatus.Idle -> 3
-    AgentStatus.Unknown -> 4
-}
+// Kept in step with kampr-client's `by_creation`, which PaneOrderTest and its Rust twin both pin. No
+// session moves for what it is doing (docs/36 §2).
+private val paneOrder = compareBy<PaneInfo>({ it.createdUnix ?: Long.MAX_VALUE }, { it.id })
 
 // A pane that has left the herd, and which half of it left. A shell that exits takes its pane with
 // it; a node that goes takes every pane it had. Both leave the screen sitting on the last grid the

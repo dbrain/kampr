@@ -160,7 +160,7 @@ class ModelTest {
     }
 
     @Test
-    fun groupsPutTheLocalNodeFirstAndBlockedPanesOnTop() {
+    fun groupsPutTheLocalNodeFirstAndNoPaneByWhatItIsDoing() {
         val herd = Herd(
             nodes = listOf(NodeInfo("n2", "peer"), NodeInfo("n1", "hub", kind = "local")),
             panes = listOf(
@@ -172,7 +172,7 @@ class ModelTest {
         )
         val groups = herd.groups()
         assertEquals("hub", groups[0].node.name)
-        assertEquals("n1/p2", groups[0].panes[0].id)
+        assertEquals("n1/p1", groups[0].panes[0].id)
     }
 
     // The node publishes `pending` on a blocked-state edge, and its first attempt at a newly

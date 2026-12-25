@@ -81,19 +81,17 @@ fun Herd.tabOf(paneId: String): List<PaneInfo> {
 data class PaneSection(val heading: String?, val panes: List<PaneInfo>)
 
 // Node, then workspace, then tab. The panes in no workspace come first with no heading, as the
-// whole of a node used to; the rest are ordered by the most urgent pane in each, the same rank a
-// flat list used, so a blocked agent still rises to the top of its node. A heading tells sections
-// apart, so a node with only one has none.
+// whole of a node used to; the rest stand in the order their first pane was made. A heading tells
+// sections apart, so a node with only one has none.
 val NodeGroup.sections: List<PaneSection>
     get() {
         val loose = terminals.filter { it.workspaceKey == null }
         val named = terminals.filter { it.workspaceKey != null }.groupBy { it.workspaceKey!! }
         val out = mutableListOf<PaneSection>()
         if (loose.isNotEmpty()) out += PaneSection(null, loose)
-        val workspaces = named.values.sortedWith(compareBy({ urgency(it) }, { it.first().workspace.orEmpty() }))
-        for (inWorkspace in workspaces) {
+        for (inWorkspace in named.values) {
             val name = inWorkspace.first().workspace ?: inWorkspace.first().workspaceKey!!.substringAfter('/')
-            val tabs = inWorkspace.groupBy { it.tabId ?: it.tab }.values.sortedWith(compareBy({ urgency(it) }, { it.first().tab.orEmpty() }))
+            val tabs = inWorkspace.groupBy { it.tabId ?: it.tab }.values
             if (tabs.size == 1) {
                 out += PaneSection(name, inWorkspace)
             } else {
@@ -102,5 +100,3 @@ val NodeGroup.sections: List<PaneSection>
         }
         return if (out.size == 1) listOf(out.single().copy(heading = null)) else out
     }
-
-private fun urgency(panes: List<PaneInfo>): Int = panes.minOf { statusRank(statusOf(it)) }

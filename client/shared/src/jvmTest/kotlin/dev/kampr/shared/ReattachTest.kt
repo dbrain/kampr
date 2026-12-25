@@ -120,7 +120,7 @@ class ReattachTest {
 
     @Test
     fun aFreshDesktopNeverOpensOnAFleetRun() {
-        for ((frame, expected) in listOf(FLEET_FIRST to AGENT, FLEET_FIRST_WITH_BLOCKED to BLOCKED)) {
+        for ((frame, expected) in listOf(FLEET_FIRST to SHELL, FLEET_FIRST_WITH_BLOCKED to BLOCKED)) {
             launch(paired(), frame, Breakpoint.Desktop) { app ->
                 assertEquals(expected, opened(app), "a desk with nothing remembered opened ${opened(app)}")
             }

@@ -62,7 +62,7 @@ private const val HERD = """
         "cwd":"/home/dbrain/dev/kampr","agent":"claude","agent_status":"idle",
         "cols":94,"rows":40,"scrollback_rows":0,"has_conversation":true,
         "updated_at":"2026-08-21T13:44:02Z"},
-       {"id":"01JNODE/w4:p1","node_id":"01JNODE","workspace":"herdr","tab":"1",
+       {"id":"01JNODE/w4:p1","created_unix":1,"node_id":"01JNODE","workspace":"herdr","tab":"1",
         "cwd":"/home/dbrain/dev/herdr","agent":"codex","agent_status":"idle",
         "cols":94,"rows":40,"scrollback_rows":0,"has_conversation":true,
         "updated_at":"2026-08-21T13:44:02Z"}]}

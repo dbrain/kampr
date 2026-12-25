@@ -7,29 +7,25 @@ import dev.kampr.shared.wire.PaneInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The sibling of NamingParityTest, for the same reason: `sidebar.rs` and `Herd.kt` rank the same
-// five states, and two clients that order one herd differently are two different products.
+// `by_creation` in kampr-client's herd.rs is the same order for the terminal client.
 class PaneOrderTest {
-    private fun pane(id: String, status: String) = PaneInfo(id = id, nodeId = "n", agent = "claude", agentStatus = status)
+    private fun pane(id: String, created: Long?, status: String) = PaneInfo(id = "n/$id", nodeId = "n", agent = "claude", agentStatus = status, createdUnix = created)
 
-    // Herdr rolls a tab up as blocked > done > working > idle > unknown, measured by driving two
-    // panes through every pair and reading `tab.get`. `done` is only ever synthesised for a pane
-    // that finished while unfocused, so it is an unread marker: news, where `working` is not.
+    private fun order(panes: List<PaneInfo>) = Herd(nodes = listOf(NodeInfo(id = "n", kind = "local")), panes = panes).groups().single().panes.map { it.id }
+
     @Test
-    fun aPaneThatFinishedUnwatchedSitsAboveOneThatIsStillWorking() {
-        val herd = Herd(
-            nodes = listOf(NodeInfo(id = "n", kind = "local")),
-            panes = listOf(
-                pane("n/w1:p1", "working"),
-                pane("n/w1:p2", "done"),
-                pane("n/w1:p3", "blocked"),
-                pane("n/w1:p4", "idle"),
-                pane("n/w1:p5", "unknown"),
-            ),
-        )
+    fun aMachinesPanesStandInTheOrderTheyWereMadeAndOneWithNoTimeIsLast() {
+        val panes = listOf(pane("a", null, "blocked"), pane("d", 20, "idle"), pane("c", 20, "blocked"), pane("b", 30, "done"), pane("e", 10, "unknown"))
+        assertEquals(listOf("n/e", "n/c", "n/d", "n/b", "n/a"), order(panes))
+    }
 
-        val order = herd.groups().single().panes.map { it.agentStatus }
-
-        assertEquals(listOf("blocked", "done", "working", "idle", "unknown"), order)
+    @Test
+    fun whatAPaneIsDoingNeverMovesIt() {
+        val statuses = listOf("blocked", "done", "working", "idle", "unknown")
+        for (first in statuses) {
+            for (second in statuses) {
+                assertEquals(listOf("n/a", "n/b"), order(listOf(pane("b", 2, second), pane("a", 1, first))), "$first, $second")
+            }
+        }
     }
 }
