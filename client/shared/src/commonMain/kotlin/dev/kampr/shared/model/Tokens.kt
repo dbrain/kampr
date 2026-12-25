@@ -17,6 +17,7 @@ private const val URL_ENDS = "\"'`<>()[]{}$BORDERS"
 private const val PROMPTS = "$%#>❯»λ✗"
 private const val PROSE = 4
 private const val SHORT_NUMBER = 3
+private val MODIFIERS = setOf("ctrl", "control", "shift", "alt", "opt", "option", "cmd", "command", "super", "meta")
 
 fun tokensAt(line: String, at: Int): Tokens? {
     if (at !in line.indices || line[at].isWhitespace() || line[at] in BORDERS) return null
@@ -147,8 +148,14 @@ private fun commandAt(line: String, cell: IntRange): IntRange? {
 private fun worthTaking(line: String, best: IntRange): Boolean {
     val text = line.substring(best)
     if (text.all { it.isDigit() }) return text.length >= SHORT_NUMBER
-    if (text.none { it.isLetterOrDigit() }) return false
+    if (text.none { it.isLetterOrDigit() } || chord(text)) return false
     return !plain(text) || proseAround(line, best) < PROSE
+}
+
+// `shift+tab` in a program's hints is a key to press, not text to keep.
+private fun chord(text: String): Boolean {
+    val keys = text.split('+')
+    return keys.size > 1 && keys.first().lowercase() in MODIFIERS && keys.none { it.isEmpty() }
 }
 
 private fun plain(word: String): Boolean = word.isNotEmpty() && word.first().isLetter() && word.last().isLetter() && word.all { it.isLetter() || it in "'’-" }

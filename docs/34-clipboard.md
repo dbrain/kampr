@@ -54,7 +54,7 @@ tested against it: add the line that went wrong there first.
 
 | Press | Takes |
 |---|---|
-| Tap | offers Copy with `−` and `+` for the steps, and Open where there is something to open. Text that can only be copied never takes the tap: the keyboard still comes up and a program that takes clicks still gets one. A word of a sentence is not offered |
+| Tap | offers Copy with `−` and `+` for the steps, and Open where there is something to open. Text that can only be copied never takes the tap: the keyboard still comes up and a program that takes clicks still gets one. A word of a sentence and a key to press (`shift+tab`) are not offered, and nothing copy-only is at an agent's reply box or below it, where a tap is to type |
 | Long press | selects the token, with `−`, `+` and handles. The token stays whole until the finger leaves it |
 | Double click, app or terminal client | selects and copies the token; each further click takes one step more |
 | Tap in a conversation | copies a name in backticks, or an address, hash or id in the text. A path or a link opens, as before |

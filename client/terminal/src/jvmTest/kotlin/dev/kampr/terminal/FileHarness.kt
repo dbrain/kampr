@@ -50,9 +50,10 @@ internal class Route(
     private val answer: AttachmentBytes,
     override val readOnly: Boolean = false,
     private val cwd: String? = null,
+    private val agent: String? = null,
 ) : PaneIo {
     val asked = mutableListOf<String>()
-    override fun info(paneId: String): PaneInfo? = cwd?.let { PaneInfo(paneId, "node", cwd = it) }
+    override fun info(paneId: String): PaneInfo? = if (cwd == null && agent == null) null else PaneInfo(paneId, "node", cwd = cwd, agent = agent)
     override fun send(msg: ClientMsg) = Unit
     override fun prefs(paneId: String): PanePrefs = PanePrefs()
     override suspend fun attachment(paneId: String, id: String): AttachmentBytes {
@@ -69,7 +70,7 @@ internal fun words(text: String) = AttachmentBytes.Ok(text.encodeToByteArray(), 
 // the right edge — and how far off depends on the line height of whatever font the machine
 // resolves for monospace, which is why that only ever failed on a runner. A full-height pane is
 // width-fit instead, and the caret's row is the one row `caretFloor` guarantees is on screen.
-internal fun paneShowing(vararg lines: String): PaneState {
+internal fun paneShowing(vararg lines: String, caretRow: Int = lines.lastIndex): PaneState {
     val pane = PaneState(Phone.PANE, StyleTable())
     pane.applyReset(
         ServerMsg.GridReset(
@@ -77,7 +78,7 @@ internal fun paneShowing(vararg lines: String): PaneState {
             cols = 94,
             rows = 40,
             rowsData = lines.mapIndexed { row, text -> RowDiff(row, listOf(Run(0, text))) },
-            cursor = Cursor(lines.last().length, lines.lastIndex, true),
+            cursor = Cursor(lines[caretRow].length, caretRow, true),
             links = emptyList(),
         ),
     )

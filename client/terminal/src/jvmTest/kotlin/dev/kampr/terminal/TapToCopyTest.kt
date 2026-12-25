@@ -74,6 +74,19 @@ class TapToCopyTest {
         assertTrue(session.keyboardOpen)
     }
 
+    @Test
+    fun aTapToTypeAtAnAgentsBoxOffersNothing() = runComposeUiTest {
+        val claude = arrayOf("Read README.md", "❯ fix notes.md", "  ⏵⏵ auto mode on (shift+tab to cycle)", "  main · 3f2a9c81b7de")
+        gridTerminal(paneShowing(*claude, caretRow = 1), session, Route(words(""), agent = "claude"))
+        for ((row, word) in listOf(1 to "fix", 2 to "auto", 2 to "shift", 3 to "main", 3 to "3f2a")) {
+            tapCell(session, row, claude[row].indexOf(word))
+            assertNull(session.view.target, "a tap on $word at the reply box offered a copy")
+            assertTrue(session.keyboardOpen)
+        }
+        tapCell(session, 0, claude[0].indexOf("README"))
+        assertEquals("README.md", session.view.target?.text)
+    }
+
     // A finger is never quite still, and the selection used to follow it off the word at once.
     @Test
     fun aLongPressKeepsTheTokenItTookUntilTheFingerLeavesIt() = runComposeUiTest {

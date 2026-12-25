@@ -2,7 +2,6 @@ package dev.kampr.terminal.view
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -72,7 +71,6 @@ import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.theme.terminalPalette
 import dev.kampr.shared.ui.Breakpoint
-import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalLooking
@@ -134,7 +132,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -923,7 +920,9 @@ fun TerminalView(
             // client-minted file id is that such a device can already `cat` the file. A device
             // that may not type is offered the string instead of the bytes. A mouse has the double
             // click for what only copies.
-            val offers = offersAt(line, offset, io.info(pane.id)?.cwd, opens = !io.readOnly, copies = by != PointerType.Mouse)
+            // An agent's reply box and the hints under it are where a finger goes to type.
+            val toType = info?.agent != null && cell.row - rows.historyRows >= pane.cursor.row
+            val offers = offersAt(line, offset, info?.cwd, opens = !io.readOnly, copies = by != PointerType.Mouse && !toType)
             val aimed = offers?.let { Steps(it.all.map { target -> TerminalViewState.Aimed(target, logical.spanOf(cell.row, target.range)) }, it.at) }
             view.aim(aimed, position)
             // Text that can only be copied is an offer beside the tap, never instead of it.

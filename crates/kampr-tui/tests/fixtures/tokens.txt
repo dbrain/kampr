@@ -80,3 +80,8 @@ config	config.toml	config | config.toml
 > café.txt naïve-file.md
 caf	café.txt
 naïve	naïve-file.md
+>   ⏵⏵ auto mode on (shift+tab to cycle) · Ctrl+C twice to exit
+shift	-shift+tab	shift | shift+tab | ⏵⏵ auto mode on (shift+tab to cycle) · Ctrl+C twice to exit
+Ctrl	-Ctrl+C
+> g++ 1.2.0+build.5
+1.2	1.2.0+build.5

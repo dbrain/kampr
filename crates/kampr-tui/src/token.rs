@@ -10,6 +10,9 @@ const JOINERS: &str = "_.@+~%/:-";
 const PROMPTS: &str = "$%#>❯»λ✗";
 const PROSE: usize = 4;
 const SHORT_NUMBER: usize = 3;
+const MODIFIERS: [&str; 10] = [
+    "ctrl", "control", "shift", "alt", "opt", "option", "cmd", "command", "super", "meta",
+];
 
 /// Character ranges that nest, narrowest first. `best` is the one a press takes, and `offers` is
 /// false for a word of a sentence, which nobody clicks to copy.
@@ -221,7 +224,19 @@ fn worth_taking(line: &[char], best: &Range<usize>) -> bool {
     if text.iter().all(|c| c.is_ascii_digit()) {
         return text.len() >= SHORT_NUMBER;
     }
-    text.iter().any(|c| c.is_alphanumeric()) && (!plain(text) || prose_around(line, best) < PROSE)
+    text.iter().any(|c| c.is_alphanumeric())
+        && !chord(text)
+        && (!plain(text) || prose_around(line, best) < PROSE)
+}
+
+/// `shift+tab` in a program's hints is a key to press, not text to keep.
+fn chord(text: &[char]) -> bool {
+    let mut keys = text.split(|c| *c == '+');
+    let first: String = keys.next().unwrap_or_default().iter().collect();
+    let rest: Vec<&[char]> = keys.collect();
+    MODIFIERS.contains(&first.to_lowercase().as_str())
+        && !rest.is_empty()
+        && rest.iter().all(|key| !key.is_empty())
 }
 
 fn plain(word: &[char]) -> bool {
