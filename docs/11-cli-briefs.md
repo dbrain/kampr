@@ -117,33 +117,33 @@ and no prompt, and `kampr setup` lists the device it minted.
 
 **Owns** the chrome, the input router, the two views. Reads W0's keymap rows (#289, #290).
 
-**The layout is herdr's, with one structural change.** A left sidebar, then a tab strip, then
-bordered panes with inset titles and an accent border on the focused one. The change is that the
-sidebar is **grouped by node**: a band carrying the node's mark (`◆` coloured by its health, `◇` not
-serving, `▣` a node inside a container), and everything under it at the same indent. The sections are
-the web client's: sessions in no workspace first and under no heading, then a heading per workspace,
-`workspace · tab` where it has several, and no heading on a node with only one section. Such a
-session's directory stands at its row's end where the name leaves room.
+**The layout is a list and the panes, sharing their lines** ([docs/36](./36-sections.md)). One line parts
+the sidebar from the panes and one pane from the next, and each pane's name sits on its own top line,
+which is its only header. The focused one's is in the accent colour and carries the controls.
 
 ```
- spaces    grouped  priority │ opencode  herdr  ◐ make the hero mock · claude · comingclean   +
- ◆ comingclean               │ ┌─ claude ─────────────┐┌─ bun ──────────────┐
- herdr                       │ │ Claude Code v2.1.198 ││ ~/Projects/herdr   │
-▌◐ make the hero mock        │ │                      ││ master             │
- · bun run dev               │ │ ❯ make the hero mock ││ ❯ bun run dev      │
- web-dashboard               │ │                      ││ astro v5.18.1 ready│
- ⚑ usage charts              │ │ ⠴ Baking… 14m · esc  ││ ❯ watching for     │
-                             │ │ ❯ █                  ││   file changes…    │
- ◆ workbox                   │ ├──────────────────────┤│                    │
- ○ backfill events-v2        │ │ ~/…/website master   ││                    │
-                             │ └──────────────────────┘└────────────────────┘
+ sessions  machines                 / ┌ ◐ make the hero mock · claude · comingclean ─┬ ● bun run dev ──────
+ Regulars                             │ Claude Code v2.1.198                         │ ~/Projects/herdr
+▌◐ make the hero mock              0m │                                              │ master
+ ● bun run dev                     9m │ ❯ make the hero mock                         │ ❯ bun run dev
+                                      │                                              │ astro v5.18.1 ready
+ Moved since you looked               │ ⠴ Baking… 14m · esc                          │ ❯ watching for
+ ━ usage charts                    2m │ ❯ █                                          │   file changes…
+                                      │                                              │
+ ▸ Gone quiet 6                       │                                              │
+ ━ usage charts needs you          +1 │                                              │
 ```
 
-**One list, not two.** There used to be an `agents` section under `spaces` that listed every agent
-pane a second time, under a `priority` label nothing could press. The header's `grouped`/`priority`
-is now the switch, by click or by `o` in the navigator, and priority is herdr's rollup order over
-the same rows. An agent's row is its title alone: the glyph already says it is an agent, and thirty
-columns are better spent on the title than on `· claude`.
+**Two lists of the same sessions, each session once.** `sessions` is docs/36's three sections and
+`machines` is the tree: a band carrying the machine's mark (`◆` coloured by its health, `◇` not
+serving, `▣` a node inside a container), its sessions in no workspace, then a heading per workspace,
+`workspace · tab` where it has several. A click on either word switches, or `o` in the navigator, and
+the last one used is kept. Both are in the order the sessions were made: a status changes a row's mark
+and never its place. `━` is blocked, `◐` working, `●` finished, and an idle one fades from `●` through
+`○` to `·` as it goes unvisited.
+
+**The last line of the list is what has changed**: the newest of it and how many more, always there and
+always one row. A click, or `prefix shift+b`, opens What happened where the panes are.
 
 **Nothing is reserved at the bottom, and there is no hint bar.** This is measured, not taste: at a
 100x30 client herdr's pane reports `tput lines` **29** — every row below the tab strip — with the
@@ -152,33 +152,16 @@ COPY and RESIZE footers paint *over* live pane content and vanish with the mode 
 two rows on a permanent status line and a permanent `^b ? help` bar, and two more on a border around
 a lone pane that herdr does not draw (#375) — four of thirty, on chrome herdr does without.
 
-So: `[strip][panes]`, and the pane's own last row is **borrowed** by a mode's binds and by nothing
-else. Everything this client says is on the strip, where it covers nothing: the tabs of a workspace
+So the pane's own last row is **borrowed**, by a mode's binds or by a passing note the title has no
+room for, and by nothing else. Everything else this client says is on the focused pane's title, where it covers nothing: the tabs of a workspace
 with more than one, the pane's name, host and directory (*which machine am I typing into*), and at
 the right every **departure from steady state** (a dead socket, a read-only device, company, a pan
 window, a scroll off the live rows, a link offered) with a note beside them for the five seconds it
 lives. Its `+` opens the New menu. What went as planned is not a departure: connecting, the fit
 ladder and a herd patch on its way say nothing.
 
-**A lone pane has no border**, and is asked for at every cell of its box. The box appears when there are two panes to separate, as herdr's
-does. A `pane.rename` on a flush pane lands on the strip's identity line, which is why that line
-leads with the pane's own name.
-
-**The sidebar's two orders already exist as models — render them, do not design them.**
-
-- `grouped` is `Herd.groups()` (`model/Herd.kt:48`): panes grouped by node, local node first.
-- `priority` is `TriageItem` / `TriageList`, which [`02-roadmap.md`](./02-roadmap.md) P6.9 calls the
-  one Collie idea worth stealing wholesale. Status is `idle · working · blocked · done · unknown`
-  straight off `herd.panes[].agent_status`.
-- **Priority is a sort, not a grouping** — working and blocked at the top, done and
-  idle below. The word in herdr's own header is a sort mode, and herdr has an API for it:
-  `agent.view.set {source, filter, sort[], label}`, where a sort field is a builtin **or**
-  `{token: "..."}` and the filter is a full boolean tree. Sort locally to start with. Driving
-  herdr's own view is W9's business, not this one's.
-- The dots are **existing tokens** — `--working`, `--blocked`, `--idle`, `--done` in
-  [`design/Tokens`](./design/), beside a full 16-colour ANSI ramp per theme. Read them; do not pick
-  new colours, or the three clients stop agreeing. The `phosphor` theme is already all-monospace
-  with 2px radii and is the closest thing to a terminal-native variant.
+**A lone pane has its title and no other line**, and is asked for at every cell under it. A line down the
+side appears when there are two panes to separate.
 
 **An offline node keeps its row**, with its pane count and last-seen — `laptop ○ offline` above.
 Panes are not dropped for an outage (#70), so the rule is mark stale and keep the cached grids, and
@@ -186,7 +169,7 @@ Panes are not dropped for an outage (#70), so the rule is mark stale and keep th
 because it only ever talks to one server; this is the sidebar earning the whole project.
 
 The **herd view** is a second binding away: every node, every workspace, every pane, one screen,
-with `⚑ blocked` first. It is the triage screen you cannot get at a desk. It and the fleet board take
+in the order they were made. It and the fleet board take
 the keyboard while they are up (arrows, `enter` opens, `esc` goes back, and on the board the keys of
 [docs/13](./13-fleet-runs.md#using-it)): no pane is on screen to hear it.
 
@@ -434,7 +417,7 @@ character somebody is writing, not an answer to a question behind it.
 Answering a blocked agent on another host from the sidebar is the single best thing this client can
 do that a herdr at the desk cannot.
 
-**Done when** `⚑ blocked` in the sidebar is one keystroke from reading the question and answering it.
+**Done when** a blocked pane in the sidebar is one keystroke from reading the question and answering it.
 
 ### What the surface grew after that, and what each of them was
 
