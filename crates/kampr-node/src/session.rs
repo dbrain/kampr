@@ -324,6 +324,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         peer,
         label,
         caller,
+        visits: crate::visits::Told::default(),
         panes: HashMap::new(),
         parked: HashMap::new(),
         conversations: crate::conversations::Conversations::default(),
@@ -351,6 +352,8 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
     // never been given. `state.rs` calls out the same trap one file over.
     let mut herd_rx = node.subscribe_herd();
     let greeting = herd_rx.borrow_and_update().clone();
+    let mut visits_rx = node.visits.subscribe();
+    visits_rx.borrow_and_update();
     session.greet(&greeting).await;
     let herd_task = tokio::spawn(herd_updates(herd_rx, greeting, wire.clone()));
     let _herd_guard = crate::mesh::AbortOnDrop(herd_task.abort_handle());
@@ -425,6 +428,12 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
                     break;
                 }
                 session.publish_approvals();
+            }
+            changed = visits_rx.changed(), if session.hears_visits() => {
+                if changed.is_err() {
+                    break;
+                }
+                session.publish_visits();
             }
             lost = lost.recv() => session.lost(&lost),
             (pane, clip) = copied.recv() => session.copied(pane, &clip),
@@ -691,6 +700,8 @@ struct Session {
     peer: String,
     label: Option<String>,
     caller: Caller,
+    /// The visits this client has been told of.
+    visits: crate::visits::Told,
     panes: HashMap<String, PaneHandle>,
     parked: HashMap<String, parked::Parked>,
     /// The conversations this socket has open, by the pane it watches them under.
@@ -785,7 +796,7 @@ impl Session {
     ///
     /// The book is last because it is the only one of the four that is not about this device: it
     /// is the node's, so that it is the same list on the operator's phone and on their desktop.
-    async fn greet(&self, herd: &crate::herd::HerdModel) {
+    async fn greet(&mut self, herd: &crate::herd::HerdModel) {
         self.wire.send_json(&hello(&self.node, &self.device, self.caller));
         self.wire.send(&herd.message());
         self.wire.send_json(&self.stored_prefs().await);
@@ -793,7 +804,49 @@ impl Session {
         if self.caller != Caller::Hub {
             self.publish_approvals();
         }
+        if self.hears_visits() {
+            self.publish_visits();
+        }
         self.audit("session.opened", None, None);
+    }
+
+    /// What somebody looked at, and when, is for their own devices.
+    fn hears_visits(&self) -> bool {
+        self.caller == Caller::Client && self.device.role != Role::Agent
+    }
+
+    fn publish_visits(&mut self) {
+        let frame = self.node.visits.frame(&mut self.visits);
+        self.wire.send_json(&frame);
+    }
+
+    /// Refused on its ack alone: a client says this on every session it opens, and an `error`
+    /// is a strip across it.
+    async fn visit(&self, op: &ManageOp, rid: Option<&Value>) {
+        let mut ack = json!({ "t": "managed", "op": op.op, "ok": true });
+        let at = op.at.as_deref().unwrap_or_default();
+        let refused = match (self.device.role.writes() && self.hears_visits(), at.is_empty()) {
+            (false, _) => Some((
+                ErrorCode::NotWriter,
+                "this device's visits are not kept".to_string(),
+            )),
+            (true, true) => Some((ErrorCode::BadRequest, "herd.visit needs `at`, a pane".to_string())),
+            // A session that closed under its reader is left like any other, and has no visit to keep.
+            (true, false) if self.node.herd().pane(at).is_none() => None,
+            (true, false) => match self.node.visits.record(at, kampr_auth::now()).await {
+                Ok(()) => None,
+                Err(e) => Some((ErrorCode::BadRequest, e.to_string())),
+            },
+        };
+        if let Some((code, message)) = refused {
+            ack["ok"] = json!(false);
+            ack["code"] = json!(code);
+            ack["message"] = json!(message);
+        }
+        if let Some(rid) = rid {
+            ack["rid"] = rid.clone();
+        }
+        self.wire.send_json(&ack);
     }
 
     async fn publish_book(&self) {
@@ -2945,6 +2998,10 @@ impl Session {
             );
             return;
         };
+        if op.op.trim() == crate::visits::OP {
+            self.visit(&op, rid.as_ref()).await;
+            return;
+        }
         // A refused op is acknowledged too: a client that clears its in-flight state on the ack —
         // which is what the protocol tells it to do — hangs forever on an `error` alone.
         if !self.device.role.writes() && !crate::history::reads(&op.op) && op.op != crate::search::CONVOS {
@@ -3653,6 +3710,7 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     value["caps"]["docker.watch"] = json!(true);
     if caller == Caller::Client {
         value["caps"]["notices"] = json!(true);
+        value["caps"]["herd.visits"] = json!(device.role != Role::Agent);
     }
     // A hub reads this to decide whether it may keep an `att` on a block it relays. It is said
     // only to a hub because `att.fetch` is answered only for one: a browser has the HTTP route,

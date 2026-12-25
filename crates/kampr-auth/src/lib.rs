@@ -21,6 +21,7 @@ pub mod ratelimit;
 pub mod secret;
 pub mod store;
 pub mod tier;
+pub mod visits;
 
 pub use audit::{AuditLog, Entry, Refusals};
 pub use book::{FLEET_RECENT, FleetBook, FleetCommand};

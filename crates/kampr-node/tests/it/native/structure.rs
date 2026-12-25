@@ -353,3 +353,18 @@ async fn a_structure_op_is_kamprs_unless_it_names_herdr_or_something_of_herdrs()
         "a herdr that is on was reported off: {tried}"
     );
 }
+
+#[tokio::test]
+async fn a_session_says_when_it_was_made_before_and_after_a_restart() {
+    let h = Harness::start().await;
+    let mut client = h.client().await;
+    let before = kampr_auth::now();
+    let id = client.create(&["cat"], json!({})).await;
+    let made = client.pane(&id, |_| true).await["created_unix"].clone();
+    let at = made.as_i64().expect("a time");
+    assert!((before..=kampr_auth::now()).contains(&at), "{made}");
+    drop(client);
+    let h = h.restart().await;
+    let mut client = h.client().await;
+    assert_eq!(client.pane(&id, |_| true).await["created_unix"], made);
+}

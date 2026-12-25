@@ -60,6 +60,7 @@ hostname would buy (findings §3.7).
             "paste.chunk": true,   // a `paste` may come as `paste.open` and chunks
             "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
             "herd.tags": true,     // it takes the `herd.tags` op; a client offers no machine tags without it
+            "herd.visits": true,   // it keeps visits; `false` to an agent, and a client without it keeps its own
             "reflow": true,        // a hub may relay a reflowed watch as a view; see "Relay, and backpressure per hop"
             "docker": true },      // ABSENT without a docker source; see "Docker containers"
   "device": { "id": "01J...", "name": "pixel", "expires_at": 1788000000 },
@@ -88,10 +89,11 @@ on a LAN IP is not. `caps.push` says whether this *node* can actually send one: 
 path most likely to be interrupted. `GET /api/push` carries the same value for clients that want
 it without a socket.
 
-**The greeting is four frames, in this order: `hello`, `herd`, `prefs`, `fleet.book`.** The last
+**The greeting opens with four frames, in this order: `hello`, `herd`, `prefs`, `fleet.book`.** The last
 two are pushed unasked so a client can restore per-pane zoom and view before it paints, and offer
 the commands this node remembers without asking for them — see `prefs` and `fleet.book` below. A
-client that has never heard of `fleet.book` ignores it, as it ignores any unknown `t`.
+client that has never heard of `fleet.book` ignores it, as it ignores any unknown `t`. `approvals` and
+`visits` follow them.
 
 ### The machines' order
 
@@ -121,6 +123,36 @@ directly sees that peer's order.
 `node` names the machine tagged and is never routed to. Tags follow `pane.tags`' grammar; a
 missing `node` or a bad tag is `bad_request`. The hub stamps them on `NodeEntry.tags` and clears
 whatever a peer claimed for itself.
+
+### When a session was made
+
+`created_unix` is what a client lists sessions by, oldest first and then by id, so none moves for what it is
+doing. A Kampr session, a fleet run and a headless Claude carry the time they were started. Herdr and muffit
+say none, so the node gives the time it first saw the pane, or the pane's `updated_at` then if that was
+earlier, and keeps it in `created.json` over a restart. A hub does the same for a peer too old to send one.
+A client given none at all lists the pane last.
+
+### `visits`: when each session was last looked at
+
+[docs/36](./36-sections.md) §3. Kept by the hub the client dialled, so every device agrees.
+
+```jsonc
+{ "t":"manage", "op":"herd.visit", "at":"01J…/w1:p1" }   // client → hub: somebody is looking at this one
+{ "t":"visits", "at": { "01J…/w1:p1": 1788000000 },      // hub → client, in unix seconds
+  "rests": [[1787960000, 1787995000]] }                  // ABSENT unless it grew, or in the greeting
+```
+
+- The first `visits` follows `approvals` in the greeting and holds every one, `{}` included. Each later one
+  holds only what changed, and a client merges it into what that greeting gave it.
+- `rests` is every stretch of more than four hours between one visit and the next, from and to, oldest first
+  and the newest 60. It is the whole list whenever it is sent. Time inside one does not count when a client
+  works out how long ago a session was looked at ([docs/36](./36-sections.md) §2).
+- The hub stamps the time. The op is never relayed, whichever machine the session is on, and is not audited.
+- It is refused `not_writer` to a read-only device and to an agent, on the ack alone with no `error` beside
+  it. One naming a pane the herd does not have is `ok` and keeps nothing: it closed under its reader.
+- A visit is forgotten once its session has been missing for an hour from a machine that is there to list
+  it. A machine that is away, or a herdr that is down, says nothing about its sessions. 2048 are kept.
+- Neither a hub's own link nor an agent is sent `visits`.
 
 ### `role` — this device's role changed mid-connection
 
@@ -205,6 +237,7 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "tile": { "group": "01J.../w3:t1",    // ABSENT on a pane in no tree — see "Tiles"
                          "path": [ { "split": "right", "ratio": 600, "second": true },
                                    { "split": "down",  "ratio": 300 } ] },
+               "created_unix": 1787233440,           // when the session was made — see "When a session was made"
                "updated_at": "2026-08-20T13:44:02Z" } ] }   // stamped by the node; Herdr's snapshot carries no time
 ```
 
@@ -3182,7 +3215,7 @@ herd does not serve — and each carries the `rid` it was sent with. A refusal t
 frames and `ping` do not wait for an ack. `pane.size` and `pane.clear` are answered
 before anything sent after them is read, because what follows is ordered against them: a release names the
 lease the claim before it took, and keys typed after a clear land on the cleared screen. So are the ops
-that are only this node's own files: the fleet book's, `herd.order`, `herd.tags` and `claude.hooks.*`.
+that are only this node's own files: the fleet book's, `herd.order`, `herd.tags`, `herd.visit` and `claude.hooks.*`.
 
 Every other op of one socket runs in the order it was sent, one at a time, in one of six lines: the
 `layout.*` ops, the `docker.start`, `stop`, `restart` and `remove` ops, `docker.kill`, which a stop that is

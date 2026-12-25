@@ -5,6 +5,7 @@
 //! phone on a bad link must not be able to grow the node's memory. And the style table is per
 //! connection, because the protocol only promises id stability for the life of a socket.
 
+mod absent;
 pub mod adopt;
 mod answer_api;
 pub mod approvals;
@@ -23,6 +24,7 @@ pub mod config;
 pub mod conversations;
 pub mod convo;
 pub mod copy;
+mod created;
 pub mod desk;
 pub mod device_watch;
 pub mod docker;
@@ -74,6 +76,7 @@ pub mod update;
 pub mod upload;
 pub mod upload_peer;
 pub mod upload_route;
+pub mod visits;
 pub mod wake;
 pub mod warm;
 pub mod wire;

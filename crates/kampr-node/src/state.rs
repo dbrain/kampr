@@ -83,6 +83,7 @@ pub struct Node {
     caps: crate::caps::Caps,
     herd: watch::Sender<Arc<HerdModel>>,
     reads: Arc<crate::reads::Reads>,
+    pub visits: Arc<crate::visits::Visits>,
     /// Bumped whenever the fleet book changes, so a save made on the phone reaches the desktop
     /// that is looking at the same node right now rather than at its next connection.
     book: watch::Sender<u64>,
@@ -117,6 +118,7 @@ impl Node {
 
         let (herd, _) = watch::channel(Arc::new(HerdModel::default()));
         let reads = Arc::new(crate::reads::Reads::load(state_dir.join("reads.json")));
+        let visits = crate::visits::Visits::load(auth.clone()).await?;
         let (book, _) = watch::channel(0u64);
         let (order, ordered) = watch::channel(0u64);
         let home = config.journal_home();
@@ -141,6 +143,8 @@ impl Node {
                 herd: herd.clone(),
                 reads: reads.clone(),
                 order: crate::order::Order::new(auth.clone(), ordered),
+                created: crate::created::Created::open(state_dir),
+                visits: visits.clone(),
             },
             journals.clone(),
             ledger,
@@ -197,6 +201,7 @@ impl Node {
             caps: crate::caps::Caps::default(),
             herd,
             reads,
+            visits,
             book,
             order,
             identity: OnceLock::new(),
@@ -452,6 +457,8 @@ struct HerdOut {
     herd: watch::Sender<Arc<HerdModel>>,
     reads: Arc<crate::reads::Reads>,
     order: crate::order::Order,
+    created: crate::created::Created,
+    visits: Arc<crate::visits::Visits>,
 }
 
 /// What moves the herd besides its sessions and the mesh.
@@ -528,6 +535,8 @@ async fn refresh_herd(
         );
         out.order.arrange(&mut model.nodes).await;
         settle(&mut stamps, &out.reads, &mut model);
+        out.created.fill(&mut model, kampr_auth::now());
+        out.visits.forget_the_gone(&model).await;
         publish(&out.herd, model);
 
         // A transcript appearing on disk is signalled by nothing but the file, so the directories

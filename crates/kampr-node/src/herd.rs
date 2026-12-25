@@ -244,6 +244,7 @@ fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
         && a.tags == b.tags
         && a.fleet == b.fleet
         && a.ports == b.ports
+        && a.created_unix == b.created_unix
 }
 
 #[cfg(test)]

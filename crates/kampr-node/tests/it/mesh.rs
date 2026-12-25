@@ -22,6 +22,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 mod order;
 mod reflow;
+mod visits;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
