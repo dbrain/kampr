@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -44,7 +45,9 @@ fun DiffCard(
 
     Surface(modifier.fitContent(), background = palette.codeGround, radius = tokens.radii.md) {
         Column {
-            DiffHeader(path?.substringAfterLast('/') ?: "diff", null, counts, open = open, onFold = { open = !open })
+            DiffHeader(path?.substringAfterLast('/') ?: "diff", null, counts, open = open, onFold = { open = !open }) {
+                CopyGlyph(text, "patch", Modifier.offset(x = 8.dp))
+            }
             // A fold hides what a search has found in it, so a search holds it open.
             if (open || query.isNotEmpty()) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(palette.rule))

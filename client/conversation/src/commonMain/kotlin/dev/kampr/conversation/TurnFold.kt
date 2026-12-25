@@ -138,6 +138,7 @@ fun TurnHeader(
     onToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
     offers: (@Composable () -> Unit)? = null,
+    copy: String? = null,
 ) {
     val tokens = Kampr.tokens
     val held = headerLabel(skin, stamp, gist, parts)
@@ -172,6 +173,7 @@ fun TurnHeader(
             }
             offers?.invoke()
             if (onToggle != null) {
+                if (!copy.isNullOrEmpty()) CopyGlyph(copy, "message")
                 IconGlyph(
                     foldIcon(open = !folded),
                     12.dp,

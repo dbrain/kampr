@@ -2,7 +2,9 @@ package dev.kampr.conversation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +12,7 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.LIVE_THOUGHT
@@ -78,23 +81,27 @@ fun ThoughtRow(block: Block.Think, expanded: Boolean, onToggle: () -> Unit, modi
         LaunchedEffect(open, id, reader, reader.thoughts.opening) { if (open) reader.open(id) }
     }
     Column(modifier) {
-        ToolLine(
-            if (id == null || reader == null) {
-                Modifier.touchable(LANDSCAPE_TOUCH).named(said)
-            } else {
-                Modifier.touchable(LANDSCAPE_TOUCH).action(
-                    if (open) "Hide the thinking, $said" else "Show the thinking, $said",
-                    {
-                        if (open) reader.close(id)
-                        onToggle()
-                    },
-                    selected = open,
-                )
-            },
-        ) {
-            ToolGlyph(ConversationIcons.thought, if (block.running) tokens.color.working else tokens.color.dim)
-            KText(said, tokens.type.caption, tokens.color.dim)
-            if (id != null) FoldGlyph(open)
+        val words = if (open) reader?.thoughts?.get(id)?.lines.orEmpty().joinToString("\n").trim() else ""
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ToolLine(
+                if (id == null || reader == null) {
+                    Modifier.touchable(LANDSCAPE_TOUCH).named(said)
+                } else {
+                    Modifier.touchable(LANDSCAPE_TOUCH).action(
+                        if (open) "Hide the thinking, $said" else "Show the thinking, $said",
+                        {
+                            if (open) reader.close(id)
+                            onToggle()
+                        },
+                        selected = open,
+                    )
+                },
+            ) {
+                ToolGlyph(ConversationIcons.thought, if (block.running) tokens.color.working else tokens.color.dim)
+                KText(said, tokens.type.caption, tokens.color.dim)
+                if (id != null) FoldGlyph(open)
+            }
+            if (words.isNotEmpty()) DisableSelection { CopyGlyph(words, "thinking") }
         }
         if (open) ThoughtWords(reader?.thoughts?.get(id), id == LIVE_THOUGHT)
     }

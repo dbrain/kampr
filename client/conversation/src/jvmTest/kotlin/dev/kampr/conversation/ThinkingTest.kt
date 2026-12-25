@@ -57,6 +57,7 @@ class ThinkingTest {
         tell(store, words("First the par", start = true), words("ser.\nThen the rest"))
         onNodeWithText("First the parser.", useUnmergedTree = true).assertExists()
         onNodeWithText("Then the rest", useUnmergedTree = true).assertExists()
+        onNodeWithContentDescription("Copy the thinking").assertIsDisplayed()
 
         // The next message's thinking goes on in the row the reader opened.
         tell(store, ServerMsg.ConvoLive(PANE_ID, LiveTurn()))

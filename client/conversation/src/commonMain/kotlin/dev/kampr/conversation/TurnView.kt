@@ -279,6 +279,7 @@ fun TurnView(
                 folded = folded,
                 onToggle = fold?.let { key -> { onToggle(key) } },
                 offers = offers,
+                copy = turnText(turn).trim(),
             )
 
             is TurnHead.Stamp -> StepStamp(head.text)

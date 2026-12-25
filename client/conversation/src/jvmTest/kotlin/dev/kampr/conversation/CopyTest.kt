@@ -150,6 +150,27 @@ class CopyTest {
         onNodeWithContentDescription("Copied").assertIsDisplayed()
     }
 
+    @Test
+    fun a_patch_is_copied_as_the_agent_wrote_it() = runComposeUiTest {
+        val patch = "@@ -1 +1 @@\n-old\n+new"
+        val board = HeldClipboard()
+        setContent { Screen(board, paneOf(ASKING, Turn("a-1", "assistant", null, listOf(Block.Diff("src/a.rs", patch))))) }
+        onNodeWithContentDescription("Copy the patch").performClick()
+        waitForIdle()
+        assertEquals(patch, board.held)
+    }
+
+    // A message long enough to be put away is long enough to be worth taking whole.
+    @Test
+    fun a_long_message_of_yours_is_copied_as_it_was_typed() = runComposeUiTest {
+        val typed = (1..12).joinToString("\n") { "- point $it" }
+        val board = HeldClipboard()
+        setContent { Screen(board, paneOf(ASKING.copy(blocks = listOf(Block.Md(typed))))) }
+        onNodeWithContentDescription("Copy the message").performClick()
+        waitForIdle()
+        assertEquals(typed, board.held)
+    }
+
     // What a reader copying "the answer" wants is the message the reply ended on, as the markdown
     // it was written in — not the notes the agent left on its way there, and not its tool output.
     @Test
