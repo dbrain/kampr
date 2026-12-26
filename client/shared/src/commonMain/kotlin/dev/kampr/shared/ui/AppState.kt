@@ -74,6 +74,7 @@ import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.Decision
 import dev.kampr.shared.wire.DockerAction
+import dev.kampr.shared.wire.FindMatch
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PAST
@@ -839,6 +840,11 @@ class AppState(
         find(paneId, query)
     }
 
+    fun showFound(paneId: String, hit: FindMatch) {
+        store.pane(paneId).findAt = hit
+        closeFind()
+    }
+
     fun closeFind() {
         findingOn = null
         findQuery = ""
@@ -855,7 +861,7 @@ class AppState(
     // in the herd, so its record is asked for by id to name it.
     private fun openPrinted(hit: SearchHit, query: String) {
         if (hit.ended && store.paneInfo(hit.pane) == null) filtering.history.fetch(hit.pane)
-        openPane(hit.pane)
+        openPane(hit.pane, PaneView.Terminal)
         openFind(hit.pane, query)
     }
 

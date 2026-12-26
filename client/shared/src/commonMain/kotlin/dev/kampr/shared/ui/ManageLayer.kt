@@ -220,6 +220,9 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
     // a second entry in that enum would make "which sheet is up" answerable two ways.
     state.findingOn?.let { paneId ->
         val found by state.store.found.collectAsState()
+        val history = state.store.pane(paneId).scrollback
+        // A match is counted from the live row, and a pane still printing moves that row away from it.
+        val searchedAt = remember(found) { history.fromTop + history.historyRows }
         FindSheet(
             paneId = paneId,
             subject = herd.panes.firstOrNull { it.id == paneId }?.let(::paneTitle) ?: paneId.substringAfter('/'),
@@ -228,6 +231,12 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
             onSearch = { state.find(paneId, it) },
             onDismiss = state::closeFind,
             initial = state.findQuery,
+            pick = { hit ->
+                val moved = (history.fromTop + history.historyRows - searchedAt).coerceAtLeast(0)
+                val now = hit.copy(fromBottom = hit.fromBottom + moved, endFromBottom = hit.endFromBottom + moved)
+                val held = history.historyRows + state.store.pane(paneId).cells.rows
+                { state.showFound(paneId, now) }.takeIf { surfaces.terminalShown(paneId) && now.fromBottom < held }
+            },
         )
     }
     when (val sheet = state.sheet) {
@@ -272,9 +281,10 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 onManage = state::manage,
                 onDismiss = state::closeSheet,
                 panes = herd.panes,
-                // Absent rather than present-and-failing, the same rule the passkey button follows.
+                // Absent rather than present-and-failing, the same rule the passkey button follows. Over
+                // a conversation alone the search is the transcript's own, which `tools` offers.
                 onFind = { state.openFind(pane.id) }
-                    .takeIf { state.store.hello.value?.caps?.find == true },
+                    .takeIf { state.store.hello.value?.caps?.find == true && surfaces.terminalShown(pane.id) },
                 onFiles = { state.open(FilesPlace.Dir(pane.nodeId, pane.id, pane.cwd ?: "~")) }
                     .takeIf { !state.store.readOnly },
                 onReview = repo?.let { { state.open(FilesPlace.Repo(pane.nodeId, pane.id, it.root)) } },

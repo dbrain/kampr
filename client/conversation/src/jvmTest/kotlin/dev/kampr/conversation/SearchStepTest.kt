@@ -32,12 +32,12 @@ private const val AT = "2026-08-23T09:00:00.000Z"
 private const val NEEDLE = "scrollbar"
 private const val HITS = 6
 
-private fun longTranscript(more: Boolean = false): KamprStore {
+private fun longTranscript(more: Boolean = false, needles: Int = HITS): KamprStore {
     val turns = mutableListOf<Turn>()
     for (n in 0 until 12) {
         turns += Turn("u-$n", "user", AT, listOf(Block.Md("question number $n, and a few more words to take a line")))
         val said =
-            if (n % 2 == 0) {
+            if (n % 2 == 0 && n / 2 < needles) {
                 "hit $n: the $NEEDLE column is the one it keeps back"
             } else {
                 "answer number $n, nothing to find in it"
@@ -125,6 +125,34 @@ class SearchStepTest {
         waitForIdle()
         onNodeWithContentDescription("Match $HITS of $HITS", substring = true).assertExists()
         assertTrue(shows("hit 10:"), "stepping past the oldest match did not come round")
+    }
+
+    @Test
+    fun askingForTheMatchAlreadyStoodOnGoesBackToIt() = listOf("list", "step").forEach { by ->
+        runComposeUiTest {
+            val store = longTranscript(needles = 1)
+            val find = TranscriptSearch()
+            setContent { Transcript(store, search = find) }
+            find.open = true
+            waitForIdle()
+            onNodeWithContentDescription("Search the transcript").performTextInput(NEEDLE)
+            waitForIdle()
+            assertTrue(shows("hit 0:"), "the only match is not on the screen")
+            onNodeWithContentDescription("Go to the end of the transcript").performClick()
+            waitForIdle()
+            assertTrue(!shows("hit 0:"), "the reader never left the match")
+
+            if (by == "list") {
+                onNodeWithContentDescription("List the matches").performClick()
+                waitForIdle()
+                onNodeWithContentDescription("hit 0:", substring = true).performClick()
+            } else {
+                onNodeWithContentDescription("Next match").performClick()
+            }
+            waitForIdle()
+            onNodeWithContentDescription("Back to the transcript").assertDoesNotExist()
+            assertTrue(shows("hit 0:"), "by $by: pressing the match did nothing")
+        }
     }
 
     @Test

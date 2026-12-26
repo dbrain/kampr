@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.theme.Kampr
+import dev.kampr.shared.wire.FindMatch
 import dev.kampr.shared.wire.ServerMsg
 
 // Search this pane's **whole** scrollback, which is not what is on screen and not even what this
@@ -36,6 +37,8 @@ fun FindSheet(
     onSearch: (String) -> Unit,
     onDismiss: () -> Unit,
     initial: String = "",
+    // What pressing a match does, or null for one the grid on screen cannot show.
+    pick: (FindMatch) -> (() -> Unit)? = { null },
 ) {
     val tokens = Kampr.tokens
     var query by remember(paneId, initial) { mutableStateOf(initial) }
@@ -58,13 +61,13 @@ fun FindSheet(
                 CommandButton("Search", { onSearch(query) }, KamprIcons.search, primary = true, label = "Search this pane's whole scrollback")
             }
             KText("Searches the pane's whole history, not only the rows on screen.", tokens.type.captionSmall, tokens.color.mute, maxLines = 2)
-            results(paneId, found)
+            results(paneId, found, pick)
         }
     }
 }
 
 @Composable
-private fun ColumnScope.results(paneId: String, found: ServerMsg.Found?) {
+private fun ColumnScope.results(paneId: String, found: ServerMsg.Found?, pick: (FindMatch) -> (() -> Unit)?) {
     val tokens = Kampr.tokens
     val mine = found?.takeIf { it.pane == paneId } ?: return
     if (mine.matches.isEmpty()) {
@@ -81,13 +84,13 @@ private fun ColumnScope.results(paneId: String, found: ServerMsg.Found?) {
     )
     for (hit in mine.matches) {
         val line = hit.text.trim()
-        // Read, not aimed at. Every row here carries the line it matched, so the search is
-        // answered on this screen — but the terminal surface scrolls in pixels over a laid-out
-        // grid and this list is in rows from the live row, and a tap that scrolled to roughly the
-        // right place would be worse than one that does not pretend to. The TUI, whose scroll is
-        // already in rows, does jump.
+        val go = pick(hit)
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 5.dp),
+            Modifier
+                .fillMaxWidth()
+                .then(if (go == null) Modifier else Modifier.touchable().action("Go to: $line", go))
+                .padding(vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             KText("${hit.fromBottom}↑", tokens.type.meta, tokens.color.mute)

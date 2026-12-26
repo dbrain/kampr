@@ -79,6 +79,8 @@ object FallbackSurfaces : PaneSurfaces {
 
     @Composable
     override fun Files(place: FilesPlace, nav: FilesNav, modifier: Modifier) = Unit
+
+    override fun terminalShown(paneId: String) = false
 }
 
 @Composable

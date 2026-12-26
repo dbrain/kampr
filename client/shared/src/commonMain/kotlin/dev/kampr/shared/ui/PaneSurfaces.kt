@@ -56,6 +56,9 @@ interface PaneSurfaces {
 
     @Composable
     fun Files(place: FilesPlace, nav: FilesNav, modifier: Modifier)
+
+    // Whether the pane's grid is on screen, which is the only place a scrollback match can be shown.
+    fun terminalShown(paneId: String): Boolean
 }
 
 // A surface is handed a PaneState, not the connection, so this is how a renderer answers back:

@@ -296,6 +296,18 @@ class TerminalViewState {
         return if (spent) dy else (wanted - reached).coerceIn(min(dy, 0f), max(dy, 0f))
     }
 
+    // Puts a row in the middle of what is shown. Past `ceiling` too: that keeps a hand's travel for
+    // the program, and this is asked for by name.
+    fun show(fromBottom: Int, cellHeight: Float, pan: Float?) {
+        scrolled = true
+        scrollY = ((fromBottom + 0.5f) * cellHeight - viewportHeight / 2).coerceIn(min(contentFloor, maxScroll), max(maxScroll, 0f))
+        following = atLiveEdge
+        pan?.let {
+            panX = it
+            pannedAway = true
+        }
+    }
+
     // The two ends of the surface a hand is allowed between. `contentFloor` is clamped under
     // `maxScroll` rather than trusted against it because the two are written from different points
     // of one composition, and a frame in which the content floor is a rectangle old is a frame in

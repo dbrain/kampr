@@ -30,6 +30,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -206,6 +207,8 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // of older turns arriving puts matches above the reader, and an index would quietly become a
     // different hit under them.
     var standingOn by remember { mutableStateOf<String?>(null) }
+    // Counts the presses, so one on the match already stood on still goes back to it.
+    var aims by remember { mutableIntStateOf(0) }
     // The matches on their own, instead of the transcript. Left when the search is closed, because
     // a list of hits for a query nobody is looking for any more is not a view of anything.
     var listing by remember { mutableStateOf(false) }
@@ -480,7 +483,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // — as did the keyboard's arrival, before the reader had seen the first hit at all. What that
     // reads as is a search whose arrows do nothing (#540).
     val stillness = LocalReduceMotion.current
-    LaunchedEffect(aimAt) {
+    LaunchedEffect(aimAt, aims) {
         val target = aimAt ?: return@LaunchedEffect
         following = false
         aiming = target
@@ -504,7 +507,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     // launched this: the turns list is the live one, and it is the only thing that can say whether
     // the page has landed yet.
     var reaching by remember(pane.id) { mutableStateOf(false) }
-    LaunchedEffect(standing?.turn) {
+    LaunchedEffect(standing?.turn, aims) {
         val id = standing?.turn ?: return@LaunchedEffect
         // A conversation opened on a hit has the aim before it has its first page.
         snapshotFlow { offering || pane.turns.any { it.id == id } }.first { it }
@@ -714,6 +717,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                     if (results.isNotEmpty()) {
                                         val from = if (focus >= 0) focus else results.lastIndex
                                         standingOn = results[(from + step + results.size) % results.size].turn
+                                        aims++
                                     }
                                 },
                                 onListing = { listing = it },
@@ -740,6 +744,7 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
                                 found = whole?.total,
                                 onPick = { at ->
                                     standingOn = results[at].turn
+                                    aims++
                                     listing = false
                                 },
                             )

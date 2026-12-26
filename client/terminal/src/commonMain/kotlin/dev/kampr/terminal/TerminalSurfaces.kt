@@ -58,6 +58,8 @@ class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces
         if (session.attachable) MenuRow("Attach a file", { ask(PaneTool.Attach) }, KamprIcons.link, label = "Attach a file for this pane")
     }
 
+    override fun terminalShown(paneId: String) = sessions[paneId].onScreen > 0
+
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) {
         val io = LocalPaneIo.current

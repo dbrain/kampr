@@ -739,6 +739,14 @@ fun TerminalView(
         view.minPanX = geometry.minPanX
         view.maxScroll = geometry.maxScroll
 
+        LaunchedEffect(pane.findAt) {
+            val hit = pane.findAt ?: return@LaunchedEffect
+            pane.findAt = null
+            val last = rows.total - 1
+            view.show(hit.fromBottom, metrics.height, followCursorPan(view.panX, geometry.minPanX, hit.col, metrics.width, stage.width))
+            view.selection = Selection(GridPoint(last - hit.fromBottom, hit.col), GridPoint(last - hit.endFromBottom, hit.endCol))
+        }
+
         // The review cursor is the reader's; the viewport follows it rather than the other way
         // round, so what is spoken and what is painted are the same row.
         LaunchedEffect(review.active, review.row, review.reads, geometry.originY) {

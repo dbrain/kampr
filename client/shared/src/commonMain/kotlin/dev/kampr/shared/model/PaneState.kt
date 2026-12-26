@@ -14,6 +14,7 @@ import dev.kampr.shared.wire.Control
 import dev.kampr.shared.wire.Cursor
 import dev.kampr.shared.wire.EditKeys
 import dev.kampr.shared.wire.Facets
+import dev.kampr.shared.wire.FindMatch
 import dev.kampr.shared.wire.Limits
 import dev.kampr.shared.wire.LiveTurn
 import dev.kampr.shared.wire.PaneInfo
@@ -415,6 +416,9 @@ class PaneState(val id: String, val styles: StyleTable) {
 
     // The turn this conversation was opened on from outside it, until its view has gone there.
     var landing by mutableStateOf<Landing?>(null)
+
+    // The scrollback match the grid was asked to show, until it has.
+    var findAt by mutableStateOf<FindMatch?>(null)
 
     var convoCursor by mutableStateOf<String?>(null)
         private set
