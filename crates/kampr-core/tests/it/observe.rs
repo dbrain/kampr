@@ -177,18 +177,19 @@ async fn a_herdr_that_starts_and_sends_nothing_reports_a_fault_instead_of_promis
     );
     let _watcher = registry.watch("w1:p1").await.expect("watch");
 
+    // This herdr cannot measure a pane either, and that fault can be the first one said.
+    let mut said = None;
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(20)).await;
-        let panes = provider.list_panes().await.expect("list");
-        if let Some(detail) = panes[0].detail.as_deref() {
-            assert!(
-                detail.contains("No pane on this node can show a screen"),
-                "{detail}"
-            );
+        said = provider.list_panes().await.expect("list")[0].detail.clone();
+        if said
+            .as_deref()
+            .is_some_and(|d| d.contains("No pane on this node can show a screen"))
+        {
             return;
         }
     }
-    panic!("a stream that started and sent nothing reported no fault at all");
+    panic!("a stream that started and sent nothing was never reported: {said:?}");
 }
 
 /// Probe #53: only the first frame of a stream is `full`, so every later one is a cursor-addressed
