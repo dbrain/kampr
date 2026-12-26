@@ -128,11 +128,21 @@ class BrowserMosaicDropTest {
         }
     }
 
+    // The browser hands a file's bytes over when it has read them, which on a busy machine is not soon.
     private suspend fun drop(x: Double, y: Double, names: String = "x.txt"): List<Pair<String, String?>> {
+        val wanted = names.split(',').size
         dragAt("dragover", names, x, y)
         dragAt("drop", names, x, y)
-        pause(400)
+        repeat(200) { if (node.got.size < wanted) pause(50) }
+        pause(100)
         return node.got.toList().also { node.got.clear() }
+    }
+
+    private suspend fun refused(x: Double, y: Double) {
+        dragAt("dragover", "x.txt", x, y)
+        dragAt("drop", "x.txt", x, y)
+        pause(400)
+        assertEquals(emptyList(), node.got.toList(), "at $x,$y")
     }
 
     // The bodies, the headers, and a conversation: whichever cell had the focus.
@@ -179,7 +189,7 @@ class BrowserMosaicDropTest {
         mosaic.focus(LEFT)
         covered = true
         pause(100)
-        for ((x, y) in listOf(0.2 to 0.6, 0.8 to 0.35, 0.8 to 0.8, 0.5 to 0.02)) assertEquals(emptyList(), drop(x, y), "at $x,$y")
+        for ((x, y) in listOf(0.2 to 0.6, 0.8 to 0.35, 0.8 to 0.8, 0.5 to 0.02)) refused(x, y)
         covered = false
         pause(100)
         assertEquals(listOf(RIGHT to "x.txt"), drop(0.8, 0.35))
@@ -189,6 +199,6 @@ class BrowserMosaicDropTest {
     fun aReadOnlyDeviceDropsNothingInAnyCell() = inMosaic { _ ->
         node.readOnlyDevice = true
         pause(100)
-        for ((x, y) in listOf(0.2 to 0.6, 0.8 to 0.35, 0.8 to 0.8, 0.5 to 0.02)) assertEquals(emptyList(), drop(x, y))
+        for ((x, y) in listOf(0.2 to 0.6, 0.8 to 0.35, 0.8 to 0.8, 0.5 to 0.02)) refused(x, y)
     }
 }
