@@ -58,8 +58,9 @@ pub struct DiffView {
     pub(super) mark: Option<usize>,
     find: String,
     pub(super) laid: Vec<Placed>,
-    /// What `laid` was laid for.
+    /// What `laid` was laid for, and whether it has to be laid for that again.
     laid_for: Option<(usize, Theme)>,
+    stale: bool,
     pub(super) room: usize,
 }
 
@@ -90,6 +91,7 @@ impl DiffView {
             find: String::new(),
             laid: Vec::new(),
             laid_for: None,
+            stale: false,
             room: 1,
         }
     }
@@ -111,8 +113,7 @@ impl DiffView {
         (new.wrap, new.skip, new.room) = (self.wrap, self.skip, self.room);
         new.find = std::mem::take(&mut self.find);
         let at = self.place();
-        let theme = self.laid_for.take();
-        if let Some((width, theme)) = theme {
+        if let Some((width, theme)) = self.laid_for {
             new.lay(width, &theme);
             new.return_to(at);
         }
@@ -125,7 +126,7 @@ impl DiffView {
             self.folded.insert(file);
         }
         (self.read, self.notes) = (read, notes);
-        self.laid_for = None;
+        self.stale = true;
     }
 
     pub fn patch_of(&self, file: usize) -> Option<&str> {
@@ -160,7 +161,7 @@ impl DiffView {
     }
 
     fn relay(&mut self) {
-        self.laid_for = None;
+        self.stale = true;
         self.mark = None;
     }
 
@@ -204,7 +205,7 @@ impl DiffView {
 
     pub(super) fn unfold(&mut self, file: usize) {
         self.folded.remove(&file);
-        self.laid_for = None;
+        self.stale = true;
     }
 
     /// Marks the file here as read and folds it, going on to the next, or takes the mark off.
@@ -225,9 +226,10 @@ impl DiffView {
 
     /// Lays the page again and leaves `file`'s heading on it.
     fn reveal(&mut self, file: Option<usize>) {
-        let Some((width, theme)) = self.laid_for.take() else {
+        let Some((width, theme)) = self.laid_for else {
             return;
         };
+        self.stale = true;
         self.lay(width, &theme);
         if let Some(at) = self.laid.iter().position(|p| p.head && p.file == file) {
             self.jump_to(at);
@@ -359,7 +361,7 @@ impl DiffView {
 
     pub(super) fn lay(&mut self, width: usize, t: &Theme) {
         let now = (width, *t);
-        if self.laid_for.as_ref() == Some(&now) {
+        if !self.stale && self.laid_for.as_ref() == Some(&now) {
             return;
         }
         let look = Look {
@@ -410,7 +412,7 @@ impl DiffView {
                 note,
             }));
         }
-        self.laid_for = Some(now);
+        (self.laid_for, self.stale) = (Some(now), false);
     }
 
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, t: &Theme) {

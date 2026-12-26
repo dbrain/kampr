@@ -472,6 +472,7 @@ mod tests {
     use super::*;
     use crate::diff::Mode;
     use crate::theme::PHOSPHOR;
+    use std::collections::HashSet;
 
     const PATCH: &str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n+a line that is far too long for half of the page it is on\n c\n@@ -20 +21 @@\n-d\n+D\n";
 
@@ -537,6 +538,25 @@ mod tests {
         assert!(view.pointing());
         assert_eq!(view.hunk_here(), Some((0, 1)));
         assert!(view.step_out() && !view.pointing());
+    }
+
+    /// Both can land between two draws.
+    #[test]
+    fn a_page_told_of_its_comments_and_read_again_at_once_is_where_it_was() {
+        for keys in ["nn", "nnv"] {
+            let [alone, told] = [false, true].map(|told| {
+                let mut view = view(PATCH, Mode::Unified);
+                press(&mut view, keys);
+                if told {
+                    view.told(HashSet::new(), Vec::new());
+                }
+                view.again(PATCH);
+                draw(&mut view);
+                (view.target(), view.pointing())
+            });
+            assert_eq!(told, alone, "{keys}");
+            assert_eq!(told.1, keys.ends_with('v'), "{keys}");
+        }
     }
 
     #[test]
