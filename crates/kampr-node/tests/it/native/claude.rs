@@ -323,17 +323,7 @@ async fn a_terminal_claude_is_left_running_when_no_headless_claude_can_start() {
     let id = "66666666-6666-4666-8666-666666666666";
     let claude = fake_claude(&f.h.work(), "idle");
     let mut client = f.h.client().await;
-    let terminal = client
-        .create(
-            &[&claude.display().to_string(), &f.home.display().to_string(), id],
-            json!({ "cwd": f.h.work().display().to_string() }),
-        )
-        .await;
-    client
-        .pane(&terminal, |p| {
-            p["converses"] == json!(true) && p["agent_status"] == "idle"
-        })
-        .await;
+    let terminal = terminal_claude(&f, &mut client, &claude, id).await;
     std::fs::rename(f.fake().join("fake-claude.py"), f.fake().join("moved.py")).unwrap();
 
     let ack = client
@@ -366,6 +356,16 @@ async fn terminal_claude(f: &Headless, client: &mut Client, claude: &std::path::
             p["agent"] == "claude" && p["converses"] == json!(true)
         })
         .await;
+    // The pane says as much from the process alone, and the node knows the session by its marker.
+    let sessions = f.home.join(".claude/sessions");
+    pumped(client, "the marker of its session", || {
+        std::fs::read_dir(&sessions)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|m| m.contains(id) && m.ends_with('}')))
+    })
+    .await;
     terminal
 }
 

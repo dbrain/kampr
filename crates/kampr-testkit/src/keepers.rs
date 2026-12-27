@@ -42,11 +42,29 @@ pub fn stop_keepers(root: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while let Some(left) = sessions.iter().find(|s| s.alive()) {
         if Instant::now() >= deadline {
-            let left = left.path().display();
-            assert!(std::thread::panicking(), "the keeper of {left} outlived its test");
-            eprintln!("the keeper of {left} outlived its test");
+            let left = format!(
+                "the keeper of {} outlived its test: {}",
+                left.path().display(),
+                state_of(left)
+            );
+            assert!(std::thread::panicking(), "{left}");
+            eprintln!("{left}");
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn state_of(session: &kampr_keep::SessionDir) -> String {
+    let Some(keeper) = session.keeper() else {
+        return "it has no keeper.json".into();
+    };
+    let pids = format!("{},{}", keeper.keeper, keeper.child);
+    std::process::Command::new("ps")
+        .args(["-o", "pid,ppid,pgid,stat,wchan,command", "-p", &pids])
+        .output()
+        .map_or_else(
+            |e| e.to_string(),
+            |out| String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
 }
