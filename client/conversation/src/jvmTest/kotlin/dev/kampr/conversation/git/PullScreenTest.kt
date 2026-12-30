@@ -54,6 +54,11 @@ class PullScreenTest {
         waitForIdle()
     }
 
+    private fun ComposeUiTest.scrollTo(label: String) {
+        waitUntilAtLeastOneExists(hasContentDescription(label), 5_000)
+        onNodeWithContentDescription(label).performScrollTo()
+    }
+
     private fun ComposeUiTest.find(label: String) {
         onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(label))
     }
@@ -77,7 +82,7 @@ class PullScreenTest {
     @Test
     fun openingItOnGitHubIsOnePressFromTheChangesAndFromThePageAndFromEachThing() {
         screen(nav = Stack(REPO)) {
-            onNodeWithContentDescription("Open pull request 228 in the browser, open").performScrollTo()
+            scrollTo("Open pull request 228 in the browser, open")
             press("Open pull request 228 in the browser, open")
             assertEquals(0, count("Open a pull request for"))
         }
@@ -232,18 +237,21 @@ class PullScreenTest {
     @Test
     fun readingItAgainAsksGitHubAgain() {
         screen(nav = Stack(REPO)) { desk ->
+            waitUntil(timeoutMillis = 5_000) { desk.pullAsks.isNotEmpty() }
             press("Read the repository again")
             assertEquals(listOf(false, true), desk.pullAsks.map { it.fresh })
         }
         screen { desk ->
+            waitUntil(timeoutMillis = 5_000) { desk.pullAsks.isNotEmpty() }
+            waitForIdle()
             press("Ask GitHub again")
             assertEquals(listOf(false, true), desk.pullAsks.map { it.fresh })
         }
         screen(RecordingDesk(hub = "H", pull = null) { GitAnswer(ok = true, url = "$PULL_URL") }, Stack(REPO)) { desk ->
-            onNodeWithContentDescription("Open a pull request for review-ui").performScrollTo()
+            scrollTo("Open a pull request for review-ui")
             press("Open a pull request for review-ui")
             press("Open the pull request")
-            assertEquals(true, desk.pullAsks.last().fresh)
+            waitUntil(timeoutMillis = 5_000) { desk.pullAsks.last().fresh }
         }
     }
 }
