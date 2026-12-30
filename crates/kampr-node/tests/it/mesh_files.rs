@@ -59,6 +59,9 @@ impl Joined {
         config.herdr.socket = state.path().join("no-herdr.sock").display().to_string();
         config.native.root = state.path().join("native").display().to_string();
         config.herdr.sessions = Some(Vec::new());
+        // Unset, a session is kept by a systemd unit running this test binary, which it restarts for good.
+        config.native.keeper = kampr_testkit::keeper().display().to_string();
+        config.native.launch = "detached".into();
         tweak(&mut config);
         let peer = Node::start(config, state.path()).await.expect("a peer");
 
