@@ -62,6 +62,10 @@ pub(crate) struct Board {
     pub(super) checkouts: Checkouts,
     /// Moves each time GitHub has been read.
     reads: watch::Sender<u64>,
+    /// Moves each time the list may read differently.
+    pub(super) moved: watch::Sender<u64>,
+    /// How many clients are showing it.
+    pub(super) watched: watch::Sender<usize>,
 }
 
 #[derive(Serialize)]
@@ -195,11 +199,17 @@ impl Board {
             ones: Ones::default(),
             checkouts: Checkouts::default(),
             reads: watch::Sender::new(0),
+            moved: watch::Sender::new(0),
+            watched: watch::Sender::new(0),
         }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.reads.subscribe()
+    }
+
+    pub fn watchers(&self) -> watch::Receiver<usize> {
+        self.watched.subscribe()
     }
 
     pub fn is_able(&self, node: &Node) -> bool {
@@ -309,21 +319,39 @@ impl Board {
 
     /// `fresh` reads GitHub again, as the logins last stood.
     pub async fn list(&self, node: &Node, fresh: bool) -> Pulls {
+        self.within(node, if fresh { JUST_NOW } else { FRESH }).await
+    }
+
+    /// As it stands, however old. GitHub is read where nothing is held or the logins have changed.
+    pub(super) async fn standing(&self, node: &Node) -> Pulls {
+        self.within(node, Duration::MAX).await
+    }
+
+    /// Read again though it was only just read: the feed says it moved since.
+    pub async fn reread(&self, node: &Node) {
+        self.within(node, Duration::ZERO).await;
+    }
+
+    async fn within(&self, node: &Node, stands: Duration) -> Pulls {
         let mut held = self.held.lock().await;
         let tokens = self.tokens(node, false).await;
-        let stands = if fresh { JUST_NOW } else { FRESH };
         let still = |t: &Told| t.tokens == tokens && t.at.elapsed() < stands;
         let told = match held.told.take().filter(still) {
             Some(told) => told,
             None => {
                 let told = told(node, tokens).await;
                 self.reads.send_modify(|n| *n = n.wrapping_add(1));
+                self.stir();
                 told
             }
         };
         let pulls = self.pulls(&told);
         held.told = Some(told);
         pulls
+    }
+
+    pub(super) fn stir(&self) {
+        self.moved.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     fn pulls(&self, told: &Told) -> Pulls {

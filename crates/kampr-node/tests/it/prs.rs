@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 mod branch;
 mod checkouts;
 mod logins;
+mod watch;
 
 /// Answers as GitHub did on 2026-12-30: a search says nothing of an organisation the token was not
 /// let in to, and only REST's list names it.

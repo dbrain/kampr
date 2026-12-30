@@ -12,6 +12,7 @@ mod one;
 mod read;
 mod rules;
 mod store;
+mod watch;
 
 use crate::git::{self, Tools};
 use crate::manage::{ManageError, ManageOp};
@@ -20,6 +21,7 @@ pub(crate) use hub::Board;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use store::Level;
+pub(crate) use watch::watch;
 
 pub const LOGINS: &str = "prs.logins";
 pub const READ: &str = "prs.read";
@@ -27,6 +29,7 @@ pub const NEWS: &str = "prs.news";
 pub const LIST: &str = "prs.list";
 pub const LOOK: &str = "prs.look";
 pub const ONE: &str = "prs.one";
+pub const WATCH: &str = "prs.watch";
 const NOTIFY: &str = "prs.notify";
 const SEEN: &str = "prs.seen";
 
@@ -105,5 +108,7 @@ pub(crate) async fn run(node: &Node, op: &ManageOp) -> Result<Value, ManageError
                 .map_err(ManageError::BadRequest);
         }
     };
-    changed.map(|()| json!({})).map_err(ManageError::BadRequest)
+    changed.map_err(ManageError::BadRequest)?;
+    node.prs.stir();
+    Ok(json!({}))
 }

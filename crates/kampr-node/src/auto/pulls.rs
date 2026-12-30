@@ -11,6 +11,8 @@ use tokio::time::Instant;
 const LOOK: Duration = Duration::from_secs(60);
 /// Checks that fail are in no feed.
 const REGARDLESS: Duration = Duration::from_secs(600);
+/// The same, while somebody is showing the list.
+const WATCHED: Duration = Duration::from_secs(300);
 /// An organisation newly let in brings everything that ever happened there.
 const NEWS_FOR: i64 = 3 * 86_400;
 
@@ -31,8 +33,11 @@ impl Engine {
 
     /// Whether anybody would hear of it, or anything be done.
     async fn wanted(&self, node: &Node) -> bool {
+        if !node.prs.is_able(node) {
+            return false;
+        }
         let (listens, does) = self.listens();
-        listens && node.prs.is_able(node) && (does || node.push.heard(node.auth.store()).await)
+        *node.prs.watchers().borrow() > 0 || listens && (does || node.push.heard(node.auth.store()).await)
     }
 
     fn read(&self, read: Vec<(String, Vec<Fact>)>) {
@@ -54,9 +59,9 @@ impl Engine {
 }
 
 pub(crate) async fn follow(weak: Weak<Node>) {
-    let Some((mut reads, mut rules)) = weak
+    let Some((mut reads, mut watchers, mut rules)) = weak
         .upgrade()
-        .map(|node| (node.prs.subscribe(), node.auto.subscribe()))
+        .map(|node| (node.prs.subscribe(), node.prs.watchers(), node.auto.subscribe()))
     else {
         return;
     };
@@ -72,16 +77,24 @@ pub(crate) async fn follow(weak: Weak<Node>) {
                 continue;
             }
             moved = rules.changed() => if moved.is_err() { return },
+            moved = watchers.changed() => if moved.is_err() { return },
             () = tokio::time::sleep(LOOK) => {}
         }
         let Some(node) = weak.upgrade() else { return };
         if !node.auto.wanted(&node).await {
             continue;
         }
-        let due = asked.is_none_or(|at| at.elapsed() >= REGARDLESS);
-        if due || node.prs.has_news(&node).await {
-            asked = Some(Instant::now());
+        let every = match *watchers.borrow() {
+            0 => REGARDLESS,
+            _ => WATCHED,
+        };
+        if asked.is_none_or(|at| at.elapsed() >= every) {
             node.prs.list(&node, true).await;
+        } else if node.prs.has_news(&node).await {
+            node.prs.reread(&node).await;
+        } else {
+            continue;
         }
+        asked = Some(Instant::now());
     }
 }

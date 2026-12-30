@@ -61,6 +61,7 @@ hostname would buy (findings §3.7).
             "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
             "herd.tags": true,     // it takes the `herd.tags` op; a client offers no machine tags without it
             "prs.list": true,      // it lists the herd's pull requests (docs/37); a client shows no screen for them without it
+            "prs.watch": true,     // and pushes that list after one `prs.watch`, as `prs` frames, until `prs.unwatch`
             "prs.one": true,       // and answers for one branch's own pull request, with its threads and failing checks
             "autos": true,         // it keeps automations (docs/38); a client shows no screen for them without it
             "herd.visits": true,   // it keeps visits; `false` to an agent, and a client without it keeps its own

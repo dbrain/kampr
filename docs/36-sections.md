@@ -8,6 +8,7 @@ Every control the old layout had is reachable in the new one.
 
 ## 2. The list
 Two views of the same sessions, the last one used remembered per device: **Sessions** and **Machines**.
+The app has a third, **PRs**, which lists no sessions (docs/37 §5).
 No row is ever placed by its status, in either view, on either client.
 Order is creation, oldest first, then id.
 

@@ -4,6 +4,7 @@ mod lanes;
 pub(crate) mod managing;
 mod notices;
 mod parked;
+mod pulls;
 
 use crate::convo::{self, ConvoCtx};
 use crate::herd::Reach;
@@ -336,6 +337,7 @@ pub(crate) async fn run_on_watched<O: Outgoing, I: Incoming>(
         forwarding: HashMap::new(),
         docker_watches: HashMap::new(),
         notices: None,
+        pulls: None,
         pastes: chunked_paste::Pastes::default(),
         lanes: lanes::Lanes::default(),
         boot_holds: HashMap::new(),
@@ -728,6 +730,7 @@ struct Session {
     forwarding: HashMap<u64, crate::forward::peer::Forwarding>,
     docker_watches: HashMap<u64, crate::mesh::AbortOnDrop>,
     notices: Option<crate::mesh::AbortOnDrop>,
+    pulls: Option<crate::mesh::AbortOnDrop>,
     pastes: chunked_paste::Pastes,
     lanes: lanes::Lanes,
     /// The pane's boot episode, by global id: the inputs it is holding and the task flushing
@@ -1011,6 +1014,10 @@ impl Session {
             Some("docker.watch") => self.docker_watch(&value),
             Some("notices.watch") if self.device.role != Role::Agent => self.watch_notices().await,
             Some("notices.unwatch") => self.notices = None,
+            Some(crate::prs::WATCH) if self.caller == Caller::Client && self.device.role != Role::Agent => {
+                self.watch_pulls();
+            }
+            Some("prs.unwatch") => self.pulls = None,
             Some("docker.unwatch") => {
                 if let Some(rid) = value["rid"].as_u64() {
                     self.docker_watches.remove(&rid);
@@ -3750,6 +3757,7 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     value["caps"]["docker.watch"] = json!(true);
     if caller == Caller::Client {
         value["caps"]["notices"] = json!(true);
+        value["caps"][crate::prs::WATCH] = json!(true);
         value["caps"]["herd.visits"] = json!(device.role != Role::Agent);
     }
     // A hub reads this to decide whether it may keep an `att` on a block it relays. It is said

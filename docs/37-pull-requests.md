@@ -93,7 +93,14 @@ after. A client's `mode: "fresh"`, here or on `prs.one`, asks them all again unl
 sees it. The hub's own reads (docs/38 §6) never do. A machine that did not say is asked again after 5 minutes.
 
 **Cost.** GitHub is asked only when a client asks, and an answer under a minute old is given again. `mode: "fresh"` asks
-regardless. A client asks as the screen opens and every two minutes while it is shown. Everybody asking at once waits on one read.
+regardless. Everybody asking at once waits on one read.
+
+**Kept up to date.** `hello.caps["prs.watch"]`. A client that is showing the list, and is itself on screen, sends `{ "t": "prs.watch" }`
+and is sent `{ "t": "prs", "pulls": { … } }`, `pulls` as above: what the hub holds at once, then the whole list whenever it reads differently,
+until `prs.unwatch` or the socket goes. So a row opened or a setting changed on one device is on the others straight away. While anybody
+watches, the hub looks at each chosen login's notifications feed as the watch starts and every minute (`prs.news`, which costs nothing where it has not moved) and reads GitHub
+when it has, or after 5 minutes regardless, because checks are in no feed. An agent's grant may not watch. A client whose hub has no such cap
+asks as the page opens and every two minutes while it is shown, as the terminal does.
 
 **The rules.** A *person* is any account that is not a bot. *Your last act* is your newest commit, comment, review,
 merge or close.
@@ -133,6 +140,8 @@ sends it when a row is opened. Both are kept by the hub in `prs.json`, so every 
 ## 5. In the clients
 
 - **Way in:** "Pull requests" in the app's search and in the go-to box, and `prefix ctrl+p` in the terminal.
+- **Beside Sessions and Machines** in the app, a third view, **PRs**, with the number of loud rows. It is there once a machine has a login, and
+  Appearance turns it off on that device, which also stops the watch. A row there leads to the session with its branch checked out, or else to the page. The folded groups are one line each and lead there too.
 - A loud row carries a mark. A row says why it is there: "your review was dismissed · 22 Dec", "you and 6 others asked".
 - Opening a row opens its page on GitHub and marks it seen.
 - The setting for a repository or its organisation is on its rows.
