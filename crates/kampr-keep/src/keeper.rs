@@ -650,7 +650,7 @@ impl Keeper<'_> {
                 (&stream).write_all(reply.as_bytes())
             }
             ("write", line) => {
-                let reply = match self.write_line(line, log) {
+                let reply = match self.write_line(line, log, buf) {
                     Ok(()) => "ok\n".to_string(),
                     Err(e) => format!("error {}\n", e.to_string().replace('\n', " ")),
                 };
@@ -660,7 +660,7 @@ impl Keeper<'_> {
         }
     }
 
-    fn write_line(&self, line: &str, log: &mut Log) -> io::Result<()> {
+    fn write_line(&self, line: &str, log: &mut Log, buf: &mut [u8]) -> io::Result<()> {
         let mut bytes = line.as_bytes().to_vec();
         bytes.push(b'\n');
         if self.mode == Mode::Pty {
@@ -670,9 +670,51 @@ impl Keeper<'_> {
         let in_ = self
             .child_in
             .ok_or_else(|| io::Error::other("this session has no child stdin"))?;
-        write_all(in_, &bytes)?;
         if let Log::Pipe(pipe) = log {
+            self.write_listening(in_, &bytes, pipe, buf)?;
             pipe.append_in(line)?;
+        }
+        Ok(())
+    }
+
+    /// Reads what the program says for as long as it takes to be written to: one with more to say
+    /// than a pipe holds reads nothing until it has said it.
+    fn write_listening(
+        &self,
+        in_: BorrowedFd<'_>,
+        mut bytes: &[u8],
+        log: &mut PipeLog,
+        buf: &mut [u8],
+    ) -> io::Result<()> {
+        let mut talking = true;
+        while !bytes.is_empty() {
+            let mut fds = [
+                PollFd::new(&in_, PollFlags::OUT),
+                PollFd::new(&self.out, PollFlags::IN),
+            ];
+            let watched = if talking { 2 } else { 1 };
+            match poll(&mut fds[..watched], None) {
+                Ok(_) => {}
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            }
+            if talking && !fds[1].revents().is_empty() {
+                match rustix::io::read(self.out, &mut *buf) {
+                    Ok(0) => talking = false,
+                    Ok(n) => log.append_out(&buf[..n])?,
+                    Err(Errno::INTR | Errno::AGAIN) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            if !fds[0].revents().is_empty() {
+                // No more than this is sure to fit without waiting.
+                let next = &bytes[..bytes.len().min(libc::PIPE_BUF)];
+                match rustix::io::write(in_, next) {
+                    Ok(n) => bytes = &bytes[n..],
+                    Err(Errno::INTR | Errno::AGAIN) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         Ok(())
     }

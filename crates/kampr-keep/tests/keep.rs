@@ -742,6 +742,20 @@ fn the_client_refuses_an_overlong_write() {
 }
 
 #[test]
+fn a_write_to_a_program_that_is_talking_lets_it_finish() {
+    let root = root();
+    let mut spec = sh("sleep 0.5; head -c 400000 /dev/zero | tr '\\0' x; echo; exec cat");
+    spec.mode = Mode::Pipe;
+    let live = Live::spawn(root.path(), spec, Launch::Detached);
+    // More than a pipe holds, so the last of them waits on a program that has not begun to read.
+    for part in ["a", "b", "c"] {
+        write(&live.session, &part.repeat(60_000)).expect("a line taken while it talks");
+    }
+    close(&live.session).expect("close");
+    live.exit(SOON);
+}
+
+#[test]
 fn a_write_at_the_server_boundary_round_trips() {
     let root = root();
     let mut spec = sh("exec cat");
