@@ -258,7 +258,7 @@ async fn with_every_key_moved_nothing_drawn_names_a_default() {
     says(&mut at.app, &format!("{} help", chord("help")));
     press(&mut at.app, &chord("help"));
     let mut help = String::new();
-    for _ in 0..10 {
+    for _ in 0..12 {
         help.push_str(&says(&mut at.app, "the prefix is ctrl+alt+f1"));
         at.app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     }

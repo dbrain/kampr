@@ -52,11 +52,22 @@ impl Desk {
     }
 
     pub(crate) async fn start(nodes: Value, panes: Value, dir: Option<&std::path::Path>) -> Self {
+        Self::able(nodes, panes, dir, "full", &[]).await
+    }
+
+    /// One whose device is a `role`, on a node that also promises `able`.
+    pub(crate) async fn able(
+        nodes: Value,
+        panes: Value,
+        dir: Option<&std::path::Path>,
+        role: &str,
+        able: &[&str],
+    ) -> Self {
         let mut fake = Fake::start().await;
         let client = Arc::new(fake.client_waiting(std::time::Duration::from_secs(5)));
         let mut events = client.events();
         let mut conn = fake.accept().await;
-        conn.greet(nodes, panes, "full");
+        conn.greet_able(nodes, panes, role, able);
         until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
         let mut app = App::new(client.clone(), Options::default(), Images::default());
         if let Some(dir) = dir {
@@ -72,6 +83,12 @@ impl Desk {
             _client: client,
             _fake: fake,
         }
+    }
+
+    /// The node goes, and comes back as it was.
+    pub(crate) async fn redial(&mut self, nodes: Value, panes: Value, able: &[&str]) {
+        self.conn = self._fake.accept().await;
+        self.conn.greet_able(nodes, panes, "full", able);
     }
 
     /// A fresh client on the same herd, reading what `dir` keeps.

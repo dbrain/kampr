@@ -65,6 +65,20 @@ pub fn rects(popup: Rect, top: usize, count: usize) -> Vec<Rect> {
         .collect()
 }
 
+/// Where each run of lines of a box [`draw`] drew is, as much of it as is on screen.
+pub fn blocks(popup: Rect, top: usize, runs: Vec<Range<usize>>) -> Vec<Rect> {
+    let rows = rects(
+        popup,
+        top,
+        runs.iter().map(|run| run.end).max().unwrap_or_default(),
+    );
+    let block = |run: Range<usize>| {
+        let shown = rows[run].iter().filter(|r| r.height > 0);
+        shown.copied().reduce(|a, b| a.union(b)).unwrap_or_default()
+    };
+    runs.into_iter().map(block).collect()
+}
+
 /// Scrolled to show line `at`, the one being written or chosen. Answers the box and the line it
 /// begins at.
 pub fn draw(

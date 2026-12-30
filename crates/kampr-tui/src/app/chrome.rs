@@ -70,6 +70,8 @@ pub struct Layout {
     pub goto: Option<Rect>,
     /// The line at the foot of the sidebar that says what has changed.
     pub news: Option<Rect>,
+    /// How many automations wait on whoever is here, at the end of the news.
+    pub autos: Option<Rect>,
     pub pair: Option<Rect>,
     /// The `prefix g` box while it is up, and the row each of its panes is on.
     pub switcher: Option<(Rect, Vec<(Rect, crate::switcher::Pick)>)>,
@@ -139,6 +141,8 @@ impl App {
         self.tick_docker();
         self.settle_media();
         self.settle_away();
+        self.settle_pulls();
+        self.settle_autos();
         self.tick_files();
         self.graphics.begin();
         let area = frame.area();
@@ -251,7 +255,7 @@ impl App {
             None => area,
         };
         let area = self.draw_filters(frame, area, &mut layout.filters);
-        let area = self.draw_news(frame, area, &mut layout.news);
+        let area = self.draw_news(frame, area, layout);
         let rows = self.rows();
         let height = area.height as usize;
         let selected = matches!(self.router.mode(), Mode::Navigate).then_some(self.pick);

@@ -72,13 +72,13 @@ fn title(name: &str, entry: Option<&ContainerEntry>, t: &Theme) -> Line<'static>
     Line::from(spans)
 }
 
-fn actions(entry: Option<&ContainerEntry>, t: &Theme) -> Line<'static> {
+fn actions(entry: Option<&ContainerEntry>, automates: bool, t: &Theme) -> Line<'static> {
     let Some(e) = entry else {
         return Line::default();
     };
     let power = if alive(e) { "stop" } else { "start" };
     let adopt = if e.child.is_some() { "release" } else { "adopt" };
-    let all = [
+    let ops = [
         (Op::Shell, "s", "shell"),
         (Op::Restart, "r", "restart"),
         (Op::Power, "x", power),
@@ -86,8 +86,10 @@ fn actions(entry: Option<&ContainerEntry>, t: &Theme) -> Line<'static> {
         (Op::Remove, "D", "remove"),
         (Op::Adopt, "a", adopt),
     ];
+    let ops = ops.into_iter().filter(|(op, ..)| op.applies(e));
+    let ops = ops.map(|(_, key, word)| (key, word));
     let mut spans = Vec::new();
-    for (_, key, word) in all.into_iter().filter(|(op, ..)| op.applies(e)) {
+    for (key, word) in ops.chain(automates.then_some(("A", "automate"))) {
         if !spans.is_empty() {
             spans.push(Span::styled(" · ", Style::default().fg(t.mute)));
         }
@@ -133,7 +135,7 @@ impl Detail {
         let body_h = rect.height.saturating_sub(2 + CHROME) as usize;
         let name = entry.as_ref().map_or(self.id.clone(), |e| e.name.clone());
         let mut shown = vec![
-            actions(entry.as_ref(), t),
+            actions(entry.as_ref(), self.automates, t),
             tabs(self.tab, t),
             Line::from(Span::styled("─".repeat(inner_w), Style::default().fg(t.line))),
         ];

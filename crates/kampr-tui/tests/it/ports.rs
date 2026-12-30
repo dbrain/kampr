@@ -48,24 +48,45 @@ fn asked(hub: &Hub) -> Vec<Value> {
     forwards.map(|(_, body)| body.clone()).collect()
 }
 
+type Way = fn(&mut Hub);
+
 #[tokio::test]
 async fn a_port_on_another_machine_opens_through_the_forward_from_every_way_in() {
-    let ways: [fn(&mut Hub); 3] = [
-        |hub| hub.click(" :5173"),
-        |hub| {
-            hub.prefixed('i');
-            hub.painted();
-            hub.code(KeyCode::Enter);
-        },
-        |hub| hub.app.open_link("http://localhost:5173/app", Some("01JPEER")),
+    let ways: [(Way, &str); 4] = [
+        (|hub| hub.click(" :5173"), "/"),
+        (
+            |hub| {
+                hub.prefixed('i');
+                hub.painted();
+                hub.code(KeyCode::Enter);
+            },
+            "/",
+        ),
+        (
+            |hub| {
+                hub.app
+                    .open_link("http://localhost:5173/app/?a=%2F#top", Some("01JPEER"))
+            },
+            "/app/?a=%2F#top",
+        ),
+        (
+            |hub| {
+                hub.app
+                    .open_link("https://192.168.1.9:5173/somedir", Some("01JNODE"))
+            },
+            "/somedir",
+        ),
     ];
-    for way in ways {
+    for (way, path) in ways {
         OPENED.take();
         let mut hub = serving("full", "01JPEER", false).await;
         way(&mut hub);
         hub.shows("opened :5173 on devbox").await;
         assert_eq!(opened(), [MINTED]);
-        assert_eq!(asked(&hub), [json!({ "node": "01JPEER", "port": 5173 })]);
+        assert_eq!(
+            asked(&hub),
+            [json!({ "node": "01JPEER", "port": 5173, "path": path })]
+        );
     }
 }
 
@@ -109,7 +130,10 @@ async fn over_ssh_the_address_goes_to_the_clipboard_and_no_browser_is_started() 
     hub.click(" :5173");
     hub.shows("on your clipboard").await;
     assert_eq!(opened(), [""; 0]);
-    assert_eq!(asked(&hub), [json!({ "node": "01JNODE", "port": 5173 })]);
+    assert_eq!(
+        asked(&hub),
+        [json!({ "node": "01JNODE", "port": 5173, "path": "/" })]
+    );
 }
 
 #[tokio::test]

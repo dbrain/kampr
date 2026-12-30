@@ -1,6 +1,7 @@
 mod act;
 mod admin;
 mod approvals;
+mod autos;
 mod away;
 mod board;
 mod chrome;
@@ -15,8 +16,10 @@ mod history;
 mod host;
 mod layouts;
 mod media;
+mod notices;
 mod overlay;
 mod ports;
+mod pulls;
 mod read;
 mod searches;
 mod strip;
@@ -204,6 +207,8 @@ pub(super) enum Asker {
     Summary {
         pane: String,
     },
+    Pulls(pulls::About),
+    Autos(autos::About),
 }
 
 pub(super) struct Acked {
@@ -226,6 +231,9 @@ pub struct App {
     hushing: admin::Hushing,
     pictures: crate::picture::Reader,
     alerts: crate::alert::Alerts,
+    /// `notices.watch` has been sent on this connection.
+    watching_notices: bool,
+    autos_waiting: usize,
     /// The transcript's own search, which is a different history from the one `find` asks about.
     search: crate::convo::Search,
     pub mouse: Mouse,
@@ -315,7 +323,8 @@ pub struct App {
     /// attacker-influenceable, so nothing here is navigated on a click.
     offered: Option<Offered>,
     port: Option<ports::Opening>,
-    kept: crate::away::Kept,
+    kept: crate::kept::Kept<Vec<kampr_client::AwayAgent>>,
+    pulls: crate::pulls::Held,
     opener: fn(&str) -> bool,
     /// This terminal is at the far end of an ssh, where a browser would open for nobody.
     remote: bool,
@@ -388,6 +397,8 @@ impl App {
             hushing: None,
             pictures: crate::picture::system(),
             alerts: crate::alert::Alerts::new(options.toast, options.toast_delay),
+            watching_notices: false,
+            autos_waiting: 0,
             search: crate::convo::Search::default(),
             mouse: Mouse::new(),
             images,
@@ -448,7 +459,8 @@ impl App {
             noted: std::time::Instant::now(),
             offered: None,
             port: None,
-            kept: crate::away::Kept::default(),
+            kept: crate::kept::Kept::new("away.json"),
+            pulls: crate::pulls::Held::default(),
             opener: open_url,
             remote: crate::sound::over_ssh(),
             copying: None,
@@ -493,7 +505,8 @@ impl App {
 
     pub fn remember_in(&mut self, config_dir: std::path::PathBuf) {
         self.prefs = crate::prefs::Prefs::load(&config_dir);
-        self.kept = crate::away::Kept::load(&config_dir);
+        self.kept.load(&config_dir);
+        self.pulls.load(&config_dir);
         self.read_standing();
         self.read_focus();
         self.read_theme();
@@ -631,6 +644,14 @@ impl App {
                 .router
                 .keys
                 .commands()
+                .filter(|(bind, ..)| {
+                    use crate::keymap::{Action, Bind};
+                    match bind {
+                        Bind::Do(Action::Pulls) => self.lists_pulls(),
+                        Bind::Do(Action::Automations) => self.offers_autos(),
+                        _ => true,
+                    }
+                })
                 .map(|(bind, name, keys)| crate::switcher::Item {
                     to: crate::switcher::Pick::Run(bind),
                     name: name.replace('-', " "),
@@ -745,6 +766,8 @@ impl App {
                 true => items.insert(usize::from(next.is_some()).min(items.len()), self.away_item()),
                 false => items.push(self.away_item()),
             }
+            items.extend(self.lists_pulls().then(Self::pulls_item));
+            items.extend(self.offers_autos().then(Self::autos_item));
             items.extend(self.found_items());
         }
         items
@@ -836,6 +859,9 @@ impl App {
                 self.asking = None;
                 self.declined = None;
                 self.settling = None;
+                self.pulls_lost();
+                self.autos_lost();
+                self.notices_lost();
                 self.note(reason.clone());
                 self.convo.absorb(event);
                 self.absorb_declared(event);
@@ -878,6 +904,7 @@ impl App {
                     self.show_match(pane, from_bottom);
                 }
             }
+            Event::Notice(note) => self.noticed(note),
             Event::Pasted(answer) => self.picture_answered(answer),
             Event::Copied(copied) => self.program_copied(copied),
             Event::Grid {
@@ -932,12 +959,6 @@ impl App {
             Screen::Panes if self.files.is_none() => self.mosaic(),
             _ => Vec::new(),
         }
-    }
-
-    fn watch_alerts(&mut self) {
-        let on_screen = self.on_screen();
-        let state = self.client.state();
-        self.alerts.herd(&state.herd, &on_screen);
     }
 
     /// The toasts that are due, said by the caller: the loop owns the terminal's output, and a test
@@ -1023,6 +1044,7 @@ impl App {
             Click::Order => self.list(self.prefs.list.flip()),
             Click::Goto => self.open_goto(),
             Click::News => self.open_away(),
+            Click::Automations => self.open_autos(),
             Click::Go(crate::switcher::Pick::Everywhere) => self.toggle_everywhere(),
             Click::Go(to) => {
                 self.switcher.close();
@@ -1076,7 +1098,7 @@ impl App {
             Click::Edge { width, done } => self.edge(width, done),
             Click::Sidebar(hit) => self.hit(hit),
             Click::Unfilter(term) => self.unfilter(term),
-            Click::Port(node, port) => self.open_port(kampr_client::forward::Target { node, port }),
+            Click::Port(node, port) => self.open_port(kampr_client::forward::Target::front_page(node, port)),
             Click::Files(col, row) => self.with_files(|files| files.click(col, row)),
             Click::FilesDrag(row) => self.with_files(|files| files.drag(row)),
             Click::FilesWheel(up) => self.with_files(|files| files.wheel(up)),

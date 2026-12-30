@@ -55,7 +55,7 @@ async fn an_agent_off_screen_that_blocks_is_toasted_once_after_the_debounce_and_
     assert_eq!(
         toasts,
         vec![Toast {
-            pane: "01JNODE/w2:p2".into(),
+            pane: Some("01JNODE/w2:p2".into()),
             title: "codex needs attention".into(),
             body: "backfill the events · beta · comingclean".into(),
         }],
@@ -84,9 +84,9 @@ async fn an_agent_off_screen_that_blocks_is_toasted_once_after_the_debounce_and_
 #[test]
 fn the_terminal_is_asked_the_way_herdr_asks_it() {
     let toast = Toast {
-        pane: "p".into(),
+        pane: Some("p".into()),
         title: "codex needs attention".into(),
-        body: "beta \u{1b}]0;x\u{7}".into(),
+        body: "beta\n \u{1b}]0;x\u{7}\u{9b}".into(),
     };
     assert_eq!(
         kampr_tui::alert::osc99(&toast),

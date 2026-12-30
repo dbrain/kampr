@@ -32,6 +32,19 @@ pub fn unix(at: &str) -> Option<i64> {
     Some(stamp - zone? as i64 * 60)
 }
 
+/// `14:05` today, `22 Dec` this year and `22 Dec 2025` before it.
+pub fn day(at: i64) -> String {
+    let local = local_offset().unwrap_or_default() as i64 * 60;
+    let (y, m, d, hh, mm) = civil_from(at + local);
+    let (ty, tm, td, _, _) = civil_from(now() + local);
+    let month = MONTHS[(m - 1) as usize];
+    match (y == ty, (m, d) == (tm, td)) {
+        (true, true) => format!("{hh:02}:{mm:02}"),
+        (true, false) => format!("{d} {month}"),
+        (false, _) => format!("{d} {month} {y}"),
+    }
+}
+
 /// When something started and when it stopped: the second half is a bare clock where the day is the
 /// one already said, and is not drawn at all within the same minute.
 pub fn span(from: &str, until: Option<&str>) -> Option<String> {

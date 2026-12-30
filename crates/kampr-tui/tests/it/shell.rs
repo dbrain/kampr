@@ -44,6 +44,10 @@ impl Conn {
             .expect("the scripted node still has a client");
     }
 
+    pub(crate) fn hang_up(&self) {
+        self.to_client.send(Message::Close(None)).expect("a client");
+    }
+
     /// Everything the client wrote in the window a loopback socket needs, so "nothing was sent"
     /// is an assertion about frames rather than about timing.
     pub(crate) async fn heard(&mut self) -> Vec<Value> {
@@ -68,10 +72,18 @@ impl Conn {
     }
 
     pub(crate) fn greet(&self, nodes: Value, panes: Value, role: &str) {
+        self.greet_able(nodes, panes, role, &[]);
+    }
+
+    pub(crate) fn greet_able(&self, nodes: Value, panes: Value, role: &str, able: &[&str]) {
+        let mut caps =
+            json!({ "push": false, "scrollback": true, "conversation": true, "manage": true, "find": true });
+        for cap in able {
+            caps[cap] = json!(true);
+        }
         self.send(json!({
             "t": "hello", "protocol": 1, "node_id": "01JNODE", "node_name": "comingclean",
-            "build": "0.1.29", "role": role,
-            "caps": { "push": false, "scrollback": true, "conversation": true, "manage": true, "find": true }
+            "build": "0.1.29", "role": role, "caps": caps
         }));
         self.send(json!({ "t": "herd", "nodes": nodes, "panes": panes }));
         self.send(json!({ "t": "prefs", "panes": {} }));

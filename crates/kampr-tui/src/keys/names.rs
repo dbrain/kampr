@@ -130,6 +130,8 @@ pub fn action_name(action: Action) -> String {
         Themes => "theme",
         Layouts => "layouts",
         Away => "away",
+        Pulls => "pull-requests",
+        Automations => "automations",
     };
     fixed.into()
 }

@@ -152,6 +152,10 @@ pub enum Action {
     Layouts,
     /// What every agent did since this desk was last looked at (docs/35).
     Away,
+    /// docs/37. Its key is unbound in #289's table too.
+    Pulls,
+    /// docs/38. Its key is unbound in #289's table too.
+    Automations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

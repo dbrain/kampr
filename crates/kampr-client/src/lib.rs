@@ -16,6 +16,8 @@
 //! authoritative.
 
 pub mod admin;
+pub mod argv;
+pub mod autos;
 pub mod away;
 pub mod client;
 pub mod convo;
@@ -29,12 +31,18 @@ pub mod herd;
 pub mod history;
 pub mod hooks;
 pub mod http;
+pub mod notices;
 pub mod pair;
 pub mod pane;
 mod pastes;
 pub mod profile;
+pub mod pulls;
 pub mod resolve;
 
+pub use autos::{
+    AutoAbout, AutoAct, AutoDone, AutoField, AutoKind, AutoList, AutoRule, AutoTrigger, AutoWaiting,
+    AutoWhen, AutoWould,
+};
 pub use away::{AwayAgent, AwaySummary};
 pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
@@ -46,7 +54,9 @@ pub use frames::{
 pub use herd::{Gone, Herd, NodeGroup};
 pub use history::{HistoryEntry, SearchHit};
 pub use http::{Address, Api};
+pub use notices::{Notice, NoticeAct, NoticePane};
 pub use pair::{Minted, PairError, Paired, Redeemed, mint, pair, redeem, set_grant_mode};
 pub use pane::PaneState;
 pub use profile::{AgentGrant, ClientConfig, Profile};
+pub use pulls::{Pull, PullAccount, PullBot, PullList};
 pub use resolve::{HubOffer, ResolveError, Resolved, Session, Via, hostname, resolve};

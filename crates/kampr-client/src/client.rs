@@ -675,6 +675,11 @@ impl Inner {
                 self.emit(Event::ConvoUpdate { pane, update });
             }
             "docker.detail" | "docker.error" => self.emit(Event::Docker(message)),
+            "notice" => {
+                if let Ok(note) = serde_json::from_value(message["note"].clone()) {
+                    self.emit(Event::Notice(Box::new(note)));
+                }
+            }
             "hold.lost" => {
                 if let Some(pane) = message["pane"].as_str() {
                     self.emit(Event::HoldLost {

@@ -489,7 +489,7 @@ scrolls kampr's own scrollback, and over a full-screen program with none, such a
 `less` or `vim`, it scrolls the program.
 
 An agent off screen that starts needing you, or finishes, raises a desktop notification the way
-herdr's `[ui.toast]` does. kampr's own `[toast]` in `tui.toml` (`delivery = "off" | "terminal" |
+herdr's `[ui.toast]` does, and so does anything else your automations are set to tell you. kampr's own `[toast]` in `tui.toml` (`delivery = "off" | "terminal" |
 "system"`, `delay_seconds`) says how; on a desk with herdr and no such section, herdr's `[ui.toast]`
 is followed; with neither it is a terminal notification after a second. `KAMPR_TUI_TOAST` overrides
 the delivery. `ctrl+v` sends the clipboard's picture to

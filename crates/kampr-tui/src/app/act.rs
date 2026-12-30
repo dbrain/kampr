@@ -679,6 +679,15 @@ impl App {
             Progress::Make(making, node) => self.make(making, &node),
             Progress::Browse { node, ask } => self.browse(&node, ask),
             Progress::Port(target) => self.open_port(target),
+            Progress::Automate(pane) => {
+                let named = self
+                    .client
+                    .state()
+                    .herd
+                    .pane(&pane)
+                    .map(|p| sidebar::row_name(p, false));
+                self.automate(&pane, &named.unwrap_or_default(), None);
+            }
             Progress::Copy(text) => {
                 self.clip(&text);
                 self.note(format!("copied {text}"));
@@ -896,6 +905,14 @@ impl App {
                     self.away_summarised(&pane, ack);
                     continue;
                 }
+                Asker::Pulls(about) => {
+                    self.pulls_told(about, ack);
+                    continue;
+                }
+                Asker::Autos(about) => {
+                    self.autos_told(about, ack);
+                    continue;
+                }
                 Asker::History { node } => {
                     self.ended.insert(node, ack.history.unwrap_or_default());
                     continue;
@@ -1034,6 +1051,8 @@ impl App {
             Changes => self.browse_here(true),
             Ports => self.ports_here(),
             Away => self.open_away(),
+            Pulls => self.open_pulls(),
+            Automations => self.open_autos(),
             CycleArea(by) => self.cycle_area(by),
             HostMenu => self.host_on_pick(),
             FocusMachine => self.focus_machine_on_pick(),

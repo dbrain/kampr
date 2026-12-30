@@ -76,6 +76,15 @@ impl App {
         match detail.key(key) {
             Took::Stay => {}
             Took::Close => self.detail = None,
+            Took::Automate => {
+                let (node, id) = (detail.node.clone(), detail.id.clone());
+                let herd = self.container(&node, &id);
+                match self.detail.as_ref().and_then(|d| d.entry(herd.as_ref())) {
+                    // As a notification names one: a container made again is the same one to a rule.
+                    Some(e) => self.automate(&format!("{node}/docker:{}", e.name), &e.name, None),
+                    None => self.note("that container has gone"),
+                }
+            }
             Took::Act(op) => {
                 let (node, id) = (detail.node.clone(), detail.id.clone());
                 let herd = self.container(&node, &id);
@@ -239,7 +248,9 @@ impl App {
         };
         let herd = self.container(&node, &id);
         let theme = self.options.theme;
+        let automates = self.automates();
         if let Some(detail) = self.detail.as_mut() {
+            detail.automates = automates;
             detail.render(herd.as_ref(), unix_now(), area, buf, &theme);
         }
     }

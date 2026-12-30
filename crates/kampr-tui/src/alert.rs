@@ -1,6 +1,10 @@
+mod rules;
+
 use kampr_client::Herd;
 use kampr_client::admin::{ALL_PANES, PushRule};
 use kampr_core::provider::AgentStatus;
+use kampr_core::wire::PaneEntry;
+use rules::Rules;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -55,21 +59,31 @@ pub fn env() -> Option<Delivery> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
-    pub pane: String,
+    pub pane: Option<String>,
     pub title: String,
     pub body: String,
 }
 
+struct Waiting {
+    /// What its pane has to go on being, for one about an agent.
+    status: Option<AgentStatus>,
+    at: Instant,
+    toast: Toast,
+}
+
 /// An agent off screen that started needing the operator or finished, said once it has stayed
 /// that way for herdr's debounce — the same toast herdr raises for a background workspace, for
-/// every node in the herd.
+/// every node in the herd. Which of them, and what else, is the hub's rules' to say where it tells
+/// this client (docs/38 §5).
 pub struct Alerts {
     pub delivery: Delivery,
     pub delay: Duration,
     /// This device's mutes, as the node keeps them.
     pub hushed: Vec<PushRule>,
     seen: Option<HashMap<String, AgentStatus>>,
-    waiting: HashMap<String, (AgentStatus, Instant, Toast)>,
+    /// By pane for an agent, and by its tag for anything else.
+    waiting: HashMap<String, Waiting>,
+    rules: Rules,
 }
 
 impl Alerts {
@@ -80,6 +94,7 @@ impl Alerts {
             hushed: Vec::new(),
             seen: None,
             waiting: HashMap::new(),
+            rules: Rules::default(),
         }
     }
 
@@ -102,52 +117,33 @@ impl Alerts {
             .filter(|p| p.agent.is_some())
             .map(|p| (p.id.clone(), p.agent_status))
             .collect();
-        if let Some(seen) = &self.seen {
+        if self.rules.follows {
+            self.judge(herd, &now, on_screen);
+            self.seen = Some(now);
+            return;
+        }
+        if let Some(seen) = self.seen.take() {
             for pane in herd.panes.iter().filter(|p| p.agent.is_some()) {
                 let was = seen.get(&pane.id).copied();
                 let status = pane.agent_status;
                 if was == Some(status) || on_screen.contains(&pane.id) {
                     continue;
                 }
-                let agent = pane.agent.as_deref().unwrap_or("agent");
-                let title = match status {
-                    AgentStatus::Blocked => format!("{agent} needs attention"),
-                    AgentStatus::Done => format!("{agent} finished"),
-                    _ => {
-                        self.waiting.remove(&pane.id);
-                        continue;
-                    }
-                };
-                let node = herd
-                    .node(&pane.node_id)
-                    .map(|n| n.name.as_str())
-                    .unwrap_or_default();
-                let body = [
-                    crate::sidebar::row_name(pane, false),
-                    pane.workspace.clone().unwrap_or_default(),
-                    node.to_string(),
-                ]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-                self.waiting.insert(
-                    pane.id.clone(),
-                    (
-                        status,
-                        Instant::now() + self.delay,
-                        Toast {
-                            pane: pane.id.clone(),
-                            title,
-                            body,
-                        },
-                    ),
-                );
+                match about(herd, pane) {
+                    Some(toast) => self.hold(pane.id.clone(), Some(status), toast),
+                    None => drop(self.waiting.remove(&pane.id)),
+                }
             }
         }
         self.waiting
-            .retain(|pane, (status, _, _)| now.get(pane) == Some(status) && !on_screen.contains(pane));
+            .retain(|pane, held| now.get(pane) == held.status.as_ref() && !on_screen.contains(pane));
+        self.rules.stands(&now);
         self.seen = Some(now);
+    }
+
+    fn hold(&mut self, key: String, status: Option<AgentStatus>, toast: Toast) {
+        let at = Instant::now() + self.delay;
+        self.waiting.insert(key, Waiting { status, at, toast });
     }
 
     /// The toasts whose debounce has run out, each said once.
@@ -161,23 +157,23 @@ impl Alerts {
         let due: Vec<String> = self
             .waiting
             .iter()
-            .filter(|(_, (_, at, _))| *at <= now)
+            .filter(|(_, held)| held.at <= now)
             .map(|(pane, _)| pane.clone())
             .collect();
         let clock = crate::app::unix_now();
         let due: Vec<Toast> = due
             .into_iter()
-            .filter_map(|pane| self.waiting.remove(&pane).map(|(_, _, toast)| toast))
+            .filter_map(|pane| self.waiting.remove(&pane).map(|held| held.toast))
             .collect();
         due.into_iter()
-            .filter(|toast| !self.hushes(&toast.pane, clock))
+            .filter(|toast| !self.hushes(toast.pane.as_deref(), clock))
             .collect()
     }
 
-    fn hushes(&self, pane: &str, now: i64) -> bool {
+    fn hushes(&self, pane: Option<&str>, now: i64) -> bool {
         self.hushed
             .iter()
-            .any(|rule| (rule.pane_id == ALL_PANES || rule.pane_id == pane) && rule.holds(now))
+            .any(|rule| (rule.pane_id == ALL_PANES || Some(rule.pane_id.as_str()) == pane) && rule.holds(now))
     }
 
     pub fn raise(&self, toast: &Toast) {
@@ -206,6 +202,7 @@ impl Alerts {
                         vec![
                             "--app-name".into(),
                             "kampr".into(),
+                            "--".into(),
                             toast.title.clone(),
                             toast.body.clone(),
                         ],
@@ -222,10 +219,31 @@ impl Alerts {
     }
 }
 
+fn about(herd: &Herd, pane: &PaneEntry) -> Option<Toast> {
+    let agent = pane.agent.as_deref()?;
+    let title = match pane.agent_status {
+        AgentStatus::Blocked => format!("{agent} needs attention"),
+        AgentStatus::Done => format!("{agent} finished"),
+        _ => return None,
+    };
+    let node = herd.node(&pane.node_id).map(|n| n.name.clone());
+    let parts = [
+        crate::sidebar::row_name(pane, false),
+        pane.workspace.clone().unwrap_or_default(),
+        node.unwrap_or_default(),
+    ];
+    let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    Some(Toast {
+        pane: Some(pane.id.clone()),
+        title,
+        body: parts.join(" · "),
+    })
+}
+
 /// What herdr writes for `delivery = "terminal"` (#615): kitty's desktop notification protocol,
 /// the title chunk then the body, under one id.
 pub fn osc99(toast: &Toast) -> String {
-    let clean = |text: &str| text.replace(['\u{1b}', '\u{7}'], "");
+    let clean = |text: &str| text.replace(char::is_control, "");
     format!(
         "\u{1b}]99;i=1:d=0;{}\u{1b}\\\u{1b}]99;i=1:p=body;{}\u{1b}\\",
         clean(&toast.title),

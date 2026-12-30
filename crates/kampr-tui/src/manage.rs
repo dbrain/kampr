@@ -54,6 +54,8 @@ pub enum Progress {
     },
     Port(ForwardTo),
     Copy(String),
+    /// The rules about this pane.
+    Automate(String),
     Cancelled,
 }
 
@@ -110,6 +112,7 @@ enum Next {
     Browse(String, crate::files::Ask),
     Port(ForwardTo),
     Copy(String),
+    Automate(String),
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +185,8 @@ pub struct Manage {
     /// with `interrupt`. Kept apart from `inflight` because the `error` that follows a refusal
     /// may land before the ack does and take that.
     handing: Option<Value>,
+    /// This device may make rules on the node it is connected to.
+    automates: bool,
 }
 
 impl Manage {
@@ -208,6 +213,7 @@ impl Manage {
         if !caps.manage || !role.writes() {
             return None;
         }
+        self.automates = automates(caps, role);
         let entry = pane.and_then(|id| herd.pane(id));
         let next = self.plan(action, herd, entry)?;
         let title = title_of(action);
@@ -241,6 +247,7 @@ impl Manage {
                 rows.extend(file_rows(entry));
                 rows.extend(port_rows(entry));
                 rows.extend(tag_row(herd, entry));
+                rows.extend(automates(caps, role).then(|| automate_row(entry)));
                 rows.extend(kept_rows(herd, entry).into_iter().map(|row| Row {
                     key: row.key.filter(|k| *k != 'h'),
                     ..row
@@ -281,10 +288,7 @@ impl Manage {
                     key: None,
                     label: format!(":{}", p.port),
                     note: said.into_iter().flatten().collect::<Vec<_>>().join(" · "),
-                    next: Next::Port(ForwardTo {
-                        node: node.into(),
-                        port: p.port,
-                    }),
+                    next: Next::Port(ForwardTo::front_page(node, p.port)),
                 }
             })
             .collect();
@@ -324,6 +328,10 @@ impl Manage {
             Taken::Next(Next::Port(target)) => {
                 self.open = None;
                 Progress::Port(target)
+            }
+            Taken::Next(Next::Automate(pane)) => {
+                self.open = None;
+                Progress::Automate(pane)
             }
             Taken::Next(Next::Copy(text)) => {
                 self.open = None;
@@ -662,6 +670,10 @@ impl Manage {
             });
         }
         rows.extend(entry.into_iter().flat_map(|e| arranging(herd, e)));
+        rows.extend(entry.filter(|_| self.automates).map(|e| Row {
+            key: None,
+            ..automate_row(e)
+        }));
         Next::Pick {
             title: "manage".into(),
             rows,
@@ -1584,6 +1596,19 @@ fn file_rows(entry: &PaneEntry) -> [Row; 2] {
     ]
 }
 
+fn automates(caps: &Caps, role: Role) -> bool {
+    caps.autos && role == Role::Full
+}
+
+fn automate_row(entry: &PaneEntry) -> Row {
+    Row {
+        key: Some('a'),
+        label: "automate".into(),
+        note: "rules about this session".into(),
+        next: Next::Automate(entry.id.clone()),
+    }
+}
+
 fn port_rows(entry: &PaneEntry) -> Vec<Row> {
     let ports = entry.ports.iter().flatten();
     ports
@@ -1591,10 +1616,7 @@ fn port_rows(entry: &PaneEntry) -> Vec<Row> {
             key: None,
             label: format!("open :{port}"),
             note: "what it is serving, in your browser".into(),
-            next: Next::Port(ForwardTo {
-                node: entry.node_id.clone(),
-                port: *port,
-            }),
+            next: Next::Port(ForwardTo::front_page(entry.node_id.clone(), *port)),
         })
         .collect()
 }
@@ -2000,6 +2022,7 @@ fn stage_of(next: Next) -> Stage {
         Next::Browse(..) => unreachable!("the file browser is a screen of its own"),
         Next::Port(target) => unreachable!("{target:?} is opened, not asked about"),
         Next::Copy(text) => unreachable!("{text} is copied, not asked about"),
+        Next::Automate(_) => unreachable!("rules have a page of their own"),
     }
 }
 

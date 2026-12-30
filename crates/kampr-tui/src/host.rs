@@ -29,6 +29,7 @@ pub enum Took {
     Tags,
     Files,
     Ports,
+    Automate,
 }
 
 /// What a host offers beyond `New…`: a Claude with no terminal where the node runs headless
@@ -40,6 +41,7 @@ pub struct Offers<'a> {
     pub tags: bool,
     pub files: bool,
     pub ports: bool,
+    pub autos: bool,
     pub records: &'a [resume::Record],
     pub folded: bool,
 }
@@ -98,6 +100,7 @@ fn entries(offers: &Offers<'_>) -> Vec<(char, &'static str, &'static str)> {
             "words #tag finds it and its sessions by",
             offers.tags,
         ),
+        ('a', "Automate", "rules about this machine", offers.autos),
     ]
     .into_iter()
     .filter(|(.., on)| *on)
@@ -145,6 +148,7 @@ impl HostMenu {
             KeyCode::Char('u') if offers.muffit => Took::Muffit,
             KeyCode::Char('i') if offers.mcp => Took::InstallMcp,
             KeyCode::Char('t') if offers.tags => Took::Tags,
+            KeyCode::Char('a') if offers.autos => Took::Automate,
             KeyCode::Up => {
                 self.at = self.at.saturating_sub(1);
                 Took::Stay

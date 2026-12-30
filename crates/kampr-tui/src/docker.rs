@@ -83,6 +83,7 @@ pub enum Took {
     Stay,
     Close,
     Act(Op),
+    Automate,
 }
 
 pub struct Detail {
@@ -103,6 +104,8 @@ pub struct Detail {
     rid: Option<u64>,
     /// The node cannot push this container, so the panel asks every few seconds.
     asking: bool,
+    /// This device may make rules about it.
+    pub automates: bool,
 }
 
 impl Detail {
@@ -122,6 +125,7 @@ impl Detail {
             bottom: 0,
             rid: None,
             asking: false,
+            automates: false,
         }
     }
 
@@ -231,6 +235,7 @@ impl Detail {
             KeyCode::Char('K') => return Took::Act(Op::Kill),
             KeyCode::Char('D') => return Took::Act(Op::Remove),
             KeyCode::Char('a') => return Took::Act(Op::Adopt),
+            KeyCode::Char('A') if self.automates => return Took::Automate,
             KeyCode::Char(c @ '1'..='5') => self.show(Tab::ALL[c as usize - '1' as usize]),
             KeyCode::Char('l') | KeyCode::Tab => self.show(self.tab.step(1)),
             KeyCode::Char('h') | KeyCode::BackTab => self.show(self.tab.step(-1)),

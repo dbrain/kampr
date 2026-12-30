@@ -155,6 +155,7 @@ impl App {
             tags: self.tags_machines(),
             files: self.writes(),
             ports: self.listens(&node),
+            autos: self.automates(),
             records: &records,
             folded: self.prefs.hosts.resumes_folded(&node),
         };
@@ -215,6 +216,11 @@ impl App {
                 self.router.leave();
                 self.open_machine_tags(&node);
             }
+            Took::Automate => {
+                self.router.leave();
+                let named = self.client.state().herd.node(&node).map(|n| n.name.clone());
+                self.automate(&node, &named.unwrap_or_default(), None);
+            }
             Took::Ports => {
                 self.router.leave();
                 self.list_ports(&node, &[]);
@@ -242,6 +248,7 @@ impl App {
             tags: self.tags_machines(),
             files: self.writes(),
             ports: self.listens(&menu.node),
+            autos: self.automates(),
             records: self
                 .resumes
                 .get(&menu.node)

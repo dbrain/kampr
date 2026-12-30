@@ -12,7 +12,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
 
 /// Nobody at the keyboard for this long is somebody who was away.
 const ABSENCE: i64 = 30 * 60;
@@ -55,46 +54,6 @@ impl Seen {
 
     pub fn since(&self, herd: &str, now: i64) -> i64 {
         self.since.get(herd).copied().unwrap_or(now - FIRST)
-    }
-}
-
-/// What was last told of each herd, by its origin, so the page is drawn before anything is asked.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Kept(BTreeMap<String, Vec<AwayAgent>>);
-
-impl Kept {
-    fn path(config_dir: &Path) -> PathBuf {
-        config_dir.join("away.json")
-    }
-
-    /// Anything unreadable is as good as nothing kept: the machines are asked either way.
-    pub fn load(config_dir: &Path) -> Self {
-        std::fs::read(Self::path(config_dir))
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self, config_dir: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(config_dir)?;
-        let path = Self::path(config_dir);
-        crate::replace::whole(&path, &serde_json::to_string(self)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // It quotes what was said in every session.
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
-    }
-
-    pub fn of(&self, herd: &str) -> Vec<AwayAgent> {
-        self.0.get(herd).cloned().unwrap_or_default()
-    }
-
-    pub fn keep(&mut self, herd: &str, agents: Vec<AwayAgent>) {
-        self.0.insert(herd.into(), agents);
     }
 }
 

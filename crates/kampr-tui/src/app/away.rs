@@ -43,7 +43,10 @@ impl App {
     pub(super) fn open_away(&mut self) {
         let herd = self.origin();
         let left = self.prefs.away.since(&herd, unix_now());
-        self.ask_away(Box::new(Away::new(left, self.kept.of(&herd))));
+        self.ask_away(Box::new(Away::new(
+            left,
+            self.kept.of(&herd).cloned().unwrap_or_default(),
+        )));
     }
 
     fn ask_away(&mut self, mut away: Box<Away>) {

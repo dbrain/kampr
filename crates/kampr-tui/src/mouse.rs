@@ -37,6 +37,7 @@ pub enum Click {
     Goto,
     /// The line at the foot of the sidebar.
     News,
+    Automations,
     /// The sidebar's offer to pair with this machine's hub.
     Pair,
     /// A row of the `prefix g` box.
@@ -372,6 +373,9 @@ impl Mouse {
         }
         if layout.goto.is_some_and(|rect| inside(rect, at)) {
             return Click::Goto;
+        }
+        if layout.autos.is_some_and(|rect| inside(rect, at)) {
+            return Click::Automations;
         }
         if layout.news.is_some_and(|rect| inside(rect, at)) {
             return Click::News;

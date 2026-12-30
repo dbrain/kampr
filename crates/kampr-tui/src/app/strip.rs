@@ -338,7 +338,7 @@ impl App {
     }
 
     /// The foot of the sidebar: the newest change, and how many more there are.
-    pub(super) fn draw_news(&self, frame: &mut Frame, area: Rect, at: &mut Option<Rect>) -> Rect {
+    pub(super) fn draw_news(&self, frame: &mut Frame, area: Rect, layout: &mut Layout) -> Rect {
         if area.height < 3 {
             return area;
         }
@@ -349,8 +349,13 @@ impl App {
             height: 1,
             ..area
         };
-        let width = row.width as usize;
-        let line = match self.news() {
+        let asks = match self.autos_waiting() {
+            0 => String::new(),
+            n => format!("{n} waiting "),
+        };
+        let asks = Span::styled(asks, bar.fg(t.mute));
+        let width = (row.width as usize).saturating_sub(asks.width());
+        let mut line = match self.news() {
             Some(news) => {
                 let more = match news.count {
                     1 => " ".to_string(),
@@ -370,12 +375,22 @@ impl App {
                     Span::styled(more, bar.fg(t.mute)),
                 ]
             }
-            None => vec![Span::styled(" nothing new", bar.fg(t.mute))],
+            None => vec![Span::styled(
+                format!("{:<width$}", " nothing new"),
+                bar.fg(t.mute),
+            )],
         };
+        let mark = asks.width().min(row.width.into()) as u16;
+        layout.autos = (mark > 0).then_some(Rect {
+            x: row.right() - mark,
+            width: mark,
+            ..row
+        });
+        line.push(asks);
         Paragraph::new(Line::from(line))
             .style(bar)
             .render(row, frame.buffer_mut());
-        *at = Some(row);
+        layout.news = Some(row);
         Rect {
             height: area.height - 1,
             ..area

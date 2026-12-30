@@ -74,6 +74,13 @@ pub struct Caps {
     pub docker_watch: bool,
     /// The node this client is connected to serves forwards (docs/31).
     pub forward: bool,
+    /// The node this client is connected to lists pull requests (docs/37).
+    #[serde(rename = "prs.list")]
+    pub prs_list: bool,
+    /// The node this client is connected to keeps automations (docs/38).
+    pub autos: bool,
+    /// The node this client is connected to answers `notices.watch` (docs/16).
+    pub notices: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -136,6 +143,12 @@ pub struct Managed {
     /// `away.digest` and `away.summary` (docs/35).
     pub agents: Option<Vec<crate::AwayAgent>>,
     pub summary: Option<crate::AwaySummary>,
+    /// `prs.list` (docs/37).
+    pub pulls: Option<crate::PullList>,
+    /// `auto.list`, `auto.about` and `auto.try` (docs/38).
+    pub autos: Option<crate::AutoList>,
+    pub about: Option<crate::AutoAbout>,
+    pub would: Option<Vec<crate::AutoWould>>,
     pub history: Option<Vec<crate::HistoryEntry>>,
     pub more: Option<bool>,
     /// `history.search`: what it found, how many in all, what it read, and why it stopped early.
@@ -498,4 +511,6 @@ pub enum Event {
     },
     /// A `docker.detail` or `docker.error` under the `rid` of a `docker.watch`, as it came.
     Docker(Value),
+    /// What the node would have notified this device of, under `notices.watch`.
+    Notice(Box<crate::Notice>),
 }

@@ -8,6 +8,8 @@
 pub mod admin;
 pub mod alert;
 pub mod app;
+pub mod asking;
+pub mod autos;
 pub mod away;
 
 pub mod convo;
@@ -23,6 +25,7 @@ pub mod headless;
 pub mod host;
 pub mod image;
 pub mod input;
+pub mod kept;
 pub mod keymap;
 pub mod keys;
 pub mod kind;
@@ -36,6 +39,7 @@ pub mod picture;
 pub mod popup;
 pub mod prefs;
 pub mod program;
+pub mod pulls;
 pub mod render;
 mod replace;
 pub mod resume;
@@ -424,7 +428,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "in a host's menu",
-                "b its files · p its ports and addresses · c Claude without a terminal · u a muffit session, where it has them · t its tags",
+                "b its files · p its ports and addresses · c Claude without a terminal · u a muffit session, where it has them · t its tags · a rules about it",
             ),
             (
                 "{toggle-sidebar}",
@@ -439,6 +443,14 @@ static SECTIONS: &[Section] = &[
             (
                 "{away}",
                 "what needs you, answered by the key it names, then what every agent did while you were away: enter opens it, d its diff, l its link, s a summary by a small Claude model · in the go-to box too",
+            ),
+            (
+                "{pull-requests}",
+                "the pull requests that concern you, where the node lists them: enter opens one, s what its repository may say, a rules about it, r asks again · in the go-to box too",
+            ),
+            (
+                "{automations}",
+                "what is done when something happens, where the node keeps such rules: enter edits one, space switches it on or off, n makes one, p pauses all · in the go-to box too",
             ),
             (
                 "{previous-machine/next-machine}",
@@ -469,7 +481,7 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "a toast",
-                "an agent off screen needs you or finished — [toast] in tui.toml, else herdr's [ui.toast]",
+                "what your automations say to tell you — [toast] in tui.toml, else herdr's [ui.toast]",
             ),
         ],
     },

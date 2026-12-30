@@ -67,6 +67,8 @@ pub fn prefix() -> Vec<Default> {
         (Bind::Do(Themes), &["t"]),
         (Bind::Do(Layouts), &["shift+l"]),
         (Bind::Do(Away), &["shift+b"]),
+        (Bind::Do(Pulls), &["ctrl+p"]),
+        (Bind::Do(Automations), &["ctrl+w"]),
         (Bind::Do(PanReset), &["0"]),
         (Bind::Do(FocusPane(Dir::Left)), &["h"]),
         (Bind::Do(FocusPane(Dir::Down)), &["j"]),
