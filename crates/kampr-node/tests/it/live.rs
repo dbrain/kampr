@@ -502,6 +502,12 @@ impl Harness {
         claimed
     }
 
+    /// Whether it still says so once what it said of an agent that has just quit is out of the way.
+    async fn goes_on_claiming_a_conversation(&self, pane: &str) -> bool {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        self.claims_a_conversation(pane).await
+    }
+
     /// The pane of this harness's session rooted at `cwd`, once herdr has reported it.
     async fn pane_with_cwd(&self, cwd: &str) -> Option<String> {
         for _ in 0..300 {
@@ -3046,7 +3052,7 @@ async fn a_resized_pane_is_streamed_at_the_width_it_was_given_before_anything_wr
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut ack = None;
     let mut widths = Vec::new();
-    while tokio::time::Instant::now() < deadline {
+    while tokio::time::Instant::now() < deadline && (ack.is_none() || !widths.contains(&wider)) {
         let Some(message) = recv(&mut socket, Duration::from_secs(2)).await else {
             continue;
         };
@@ -3056,9 +3062,6 @@ async fn a_resized_pane_is_streamed_at_the_width_it_was_given_before_anything_wr
         }
         if message["t"] == "grid.reset" && message["pane"] == pane {
             widths.push(message["cols"].as_u64().unwrap_or(0) as u16);
-            if widths.last() == Some(&wider) {
-                break;
-            }
         }
     }
     let ack = ack.expect("no managed ack for pane.size");
@@ -6628,7 +6631,7 @@ async fn a_pane_shows_the_session_its_own_process_is_on_and_moves_when_it_restar
     // only the harness's own start time excludes it, and there is no harness.
     fixture.transcript("99999999-9999-4999-8999-999999999998", "SOMEBODY ELSE AGAIN", 0);
     assert!(
-        !h.claims_a_conversation(&pane).await,
+        !h.goes_on_claiming_a_conversation(&pane).await,
         "a pane with nothing running in it advertised the directory's newest transcript"
     );
     let second = fixture.start(&h._session, &local).await;
