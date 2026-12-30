@@ -160,13 +160,8 @@ impl Kampr {
     ) -> Result<CallToolResponse, String> {
         let link = granted!(self, ctx, said);
         let nodes = link.nodes();
-        Ok(done(
-            nodes
-                .iter()
-                .map(crate::report::node)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ))
+        let nodes = nodes.iter().map(crate::report::node);
+        Ok(done(nodes.chain(link.missing()).collect::<Vec<_>>().join("\n")))
     }
 
     #[tool(

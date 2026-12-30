@@ -1,6 +1,6 @@
 use crate::run::Run;
 use anyhow::{anyhow, bail};
-use kampr_client::{Client, Event, HistoryEntry, ManageError, Managed, Session, State};
+use kampr_client::{Client, Event, HistoryEntry, HubOffer, ManageError, Managed, Session, State};
 use kampr_core::wire::{ApprovalState, FindMatch, NodeEntry, PaneEntry};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -52,6 +52,8 @@ pub struct Link {
     herd: Session,
     grant: String,
     watched: Mutex<HashSet<String>>,
+    /// This machine's hub, when it is only this machine's own herd that is reached.
+    unpaired: Option<HubOffer>,
 }
 
 impl Link {
@@ -62,6 +64,7 @@ impl Link {
             client: Client::labelled(session, label),
             grant,
             watched: Mutex::new(HashSet::new()),
+            unpaired: None,
         };
         let mut events = link.client.events();
         let deadline = Instant::now() + GREETED;
@@ -73,6 +76,22 @@ impl Link {
             }
         }
         Ok(link)
+    }
+
+    pub fn beside(mut self, hub: Option<HubOffer>) -> Self {
+        self.unpaired = hub;
+        self
+    }
+
+    /// Why machines the operator knows are missing here, when that is so.
+    pub fn missing(&self) -> Option<String> {
+        let hub = self.unpaired.as_ref()?;
+        Some(format!(
+            "This is only this machine's own herd. Its hub is {} ({}), which the client here is not paired with, so \
+             the hub's other machines cannot be reached. The operator can get a pairing code from the hub, run \
+             `kampr connect --code <code>` on this machine, and then reconnect this MCP server.",
+            hub.name, hub.address.origin
+        ))
     }
 
     /// The herd as this agent's device reaches it, for what goes over HTTP.
@@ -104,7 +123,11 @@ impl Link {
             return Ok(node.clone());
         }
         let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
-        bail!("no node is called {wanted:?}; the herd has {}", names.join(", "))
+        let missing = self.missing().map(|why| format!(". {why}")).unwrap_or_default();
+        bail!(
+            "no node is called {wanted:?}; the herd has {}{missing}",
+            names.join(", ")
+        )
     }
 
     pub fn node_name(&self, id: &str) -> String {

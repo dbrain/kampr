@@ -72,6 +72,9 @@ enum Command {
         /// A pairing code from that node's `kampr setup`
         #[arg(long)]
         code: String,
+        /// The gate secret of a node behind `kampr gate`, or its unlock link
+        #[arg(long)]
+        gate: Option<String>,
         /// What to call this herd locally. Defaults to the host in the URL
         #[arg(long)]
         name: Option<String>,
@@ -458,6 +461,7 @@ async fn run(cli: Cli) -> Result<()> {
             dirs,
             url,
             code,
+            gate,
             name,
             device,
         } => {
@@ -472,7 +476,7 @@ async fn run(cli: Cli) -> Result<()> {
             };
             let paired = kampr_client::pair(
                 &dirs.config(),
-                &address,
+                &address.behind(gate.as_deref()),
                 &code,
                 name.as_deref(),
                 device.as_deref(),

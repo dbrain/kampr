@@ -103,6 +103,37 @@ async fn open(session: kampr_client::Session) -> Result<Arc<kampr_mcp::Link>, St
         .map_err(|e| format!("{e:#}"))
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_whose_hub_is_not_paired_with_says_what_is_missing_and_how_to_reach_it() {
+    let f = Fixture::start().await;
+    let hub = kampr_client::HubOffer {
+        name: "shed".into(),
+        address: kampr_client::Address::parse("https://herd.example.com/_gate/s3cret"),
+        config_dir: "/nowhere".into(),
+    };
+    let link = kampr_mcp::Link::open(agent_session(&f).await, "attachment".into(), None)
+        .await
+        .expect("a link")
+        .beside(Some(hub));
+    let agent = Agent::serving(f, kampr_mcp::Kampr::new(Arc::new(link))).await;
+    let nodes = agent.ok("kampr_nodes", json!({})).await;
+    let run = json!({ "node": "elsewhere", "command": "true" });
+    let (refused, failed) = agent.call("kampr_run", run).await;
+    assert!(failed, "{refused}");
+    for said in [nodes, refused] {
+        assert!(
+            said.contains("Its hub is shed (https://herd.example.com)"),
+            "{said}"
+        );
+        assert!(said.contains("kampr connect --code"), "{said}");
+        assert!(!said.contains("s3cret"), "{said}");
+    }
+
+    let paired = Agent::start().await;
+    let nodes = paired.ok("kampr_nodes", json!({})).await;
+    assert!(!nodes.contains("kampr connect"), "{nodes}");
+}
+
 /// The grant is asked as `kampr mcp` starts, before any call, and an ask that came to nothing
 /// (the card let go, the node restarting) is asked again by the next call rather than kept as
 /// that agent's answer for as long as it runs.

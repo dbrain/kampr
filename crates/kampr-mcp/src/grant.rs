@@ -37,10 +37,10 @@ pub(crate) async fn link(
     asking: &Asking,
     answers: &Answers,
 ) -> anyhow::Result<Link> {
-    let operator = kampr_client::resolve(config_dir, state_dir, false)
+    let resolved = kampr_client::resolve(config_dir, state_dir, false)
         .await
-        .context("this machine has no herd to reach")?
-        .session;
+        .context("this machine has no herd to reach")?;
+    let (operator, hub) = (resolved.session, resolved.hub);
     if let Some(saved) = saved(config_dir, &operator.origin)? {
         // The operator's address is the current one: a gate rotated since the grant was saved.
         let saved = AgentGrant {
@@ -48,14 +48,15 @@ pub(crate) async fn link(
             ..saved
         };
         match Link::open(session(&saved), saved.name.clone(), Some(asking.session.clone())).await {
-            Ok(link) => return Ok(link),
+            Ok(link) => return Ok(link.beside(hub)),
             Err(e) if e.is::<Refused>() => forget(config_dir)?,
             Err(e) => return Err(e),
         }
     }
     let mode = ask(asking, answers).await?;
     let grant = enrol(config_dir, &operator, &asking.name(), &mode).await?;
-    Link::open(session(&grant), grant.name, Some(asking.session.clone())).await
+    let link = Link::open(session(&grant), grant.name, Some(asking.session.clone())).await?;
+    Ok(link.beside(hub))
 }
 
 /// Mints an `agent` device in `mode` with the operator's credential and keeps its token for next

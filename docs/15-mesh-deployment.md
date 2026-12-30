@@ -436,7 +436,7 @@ Someone who steals a Kampr token still needs the gate secret. The secret travels
 Caddy strips both before proxying, so the node never sees the secret.
 
 **The terminal client** takes the unlock link where it takes an address: `kampr connect <unlock
-link> --code <code>` keeps the secret beside the token in `client.toml` and sends it on every
+link> --code <code>`, or `--gate <secret>` beside the plain address, keeps the secret beside the token in `client.toml` and sends it on every
 request. On a mesh peer it uses the secret its node joined with, so `kampr connect --code <code>` is
 enough. After a rotation, the unlock link typed into the "pair with" prompt is all it needs.
 

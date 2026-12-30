@@ -487,3 +487,55 @@ fn caddy_with_the_printed_config_gates_a_forward_host_and_hands_its_host_to_the_
 
     assert_unlocks(port, &host, &secret);
 }
+
+/// A node behind a gate: 404 to a request without the secret, and a refused code to one with it.
+fn gated_node(secret: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            for line in BufReader::new(&stream).lines() {
+                let line = line.unwrap_or_default().to_lowercase();
+                if line.is_empty() {
+                    break;
+                }
+                head.push(line);
+            }
+            let through = head.iter().any(|line| line.ends_with(&format!(": {secret}")));
+            let (status, body) = match through {
+                true => ("401 Unauthorized", r#"{"error":"that code is not one of ours"}"#),
+                false => ("404 Not Found", ""),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    origin
+}
+
+#[test]
+fn connect_takes_the_gate_as_a_secret_or_an_unlock_link() {
+    let cli = Cli::new();
+    let origin = gated_node("s3cret");
+    let link = format!("{origin}/_gate/s3cret");
+    let stale = format!("{origin}/_gate/old");
+    for (url, gate, through) in [
+        (&origin, None, false),
+        (&origin, Some("wrong"), false),
+        (&origin, Some("s3cret"), true),
+        (&origin, Some(link.as_str()), true),
+        (&stale, Some("s3cret"), true),
+    ] {
+        let mut args = vec!["connect", url, "--code", "123456"];
+        args.extend(gate.iter().flat_map(|gate| ["--gate", gate]));
+        let out = cli.run(&args);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{args:?}: {said}");
+        assert_eq!(said.contains("not one of ours"), through, "{args:?}: {said}");
+        assert_eq!(said.contains("--gate"), !through, "{args:?}: {said}");
+    }
+}

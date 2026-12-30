@@ -30,6 +30,12 @@ impl Address {
         }
     }
 
+    /// With this gate, given as its secret or its unlock link, over any it already has.
+    pub fn behind(mut self, gate: Option<&str>) -> Self {
+        self.gate = gate.map(kampr_mesh::dial::gate_secret).or(self.gate);
+        self
+    }
+
     /// With the gate already known for the same herd, when this names none.
     pub fn or_gate(mut self, known: &Self) -> Self {
         if self.gate.is_none() && self.origin == known.origin.trim_end_matches('/') {

@@ -17,8 +17,8 @@ pub enum PairError {
     #[error("{0} answered something this build cannot read: {1}")]
     Unread(String, String),
     #[error(
-        "{0} answered 404 to everything. If it is behind `kampr gate`, use its unlock link \
-         (https://<host>/_gate/<secret>) as the address"
+        "{0} answered 404 to everything. If it is behind `kampr gate`, pass its secret as \
+         --gate, or its unlock link (https://<host>/_gate/<secret>) as the address"
     )]
     Gated(String),
     #[error("{0} answered a pairing with no token in it")]
