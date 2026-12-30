@@ -254,7 +254,7 @@ dependencies {
 // from ${rootDir}, which for this build is client/, not the repository root.
 val kobupHelper = configValue("kobupHelperPath", "KOBUP_HELPER")
     .map { file(it) }
-    .orElse(rootProject.layout.projectDirectory.dir("../../tinyfiddler/kob/kobup/gradle").file("publish-to-kobup.gradle.kts").asFile)
+    .orElse(rootProject.layout.projectDirectory.dir("../../kob-public/kobup/gradle").file("publish-to-kobup.gradle.kts").asFile)
 if (kobupHelper.get().isFile) {
     apply(from = kobupHelper.get())
 } else {

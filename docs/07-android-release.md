@@ -1,6 +1,6 @@
 # Android release
 
-Signed release APK for `dev.kampr.app`, distributed through [kobup](../../tinyfiddler/kob/kobup).
+Signed release APK for `dev.kampr.app`, distributed through [kobup](../../kob-public/kobup).
 Everything below runs from the repository root.
 
 ```bash
