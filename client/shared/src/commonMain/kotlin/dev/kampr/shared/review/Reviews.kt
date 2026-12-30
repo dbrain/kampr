@@ -21,11 +21,11 @@ private const val FILES_TICKED = 1000
 
 private val json = Json { ignoreUnknownKeys = true }
 
-private fun <T> Prefs.map(key: String, of: KSerializer<T>): Map<String, T> = get(key)
+internal fun <T> Prefs.map(key: String, of: KSerializer<T>): Map<String, T> = get(key)
     ?.let { runCatching { json.decodeFromString(MapSerializer(String.serializer(), of), it) }.getOrNull() }
     .orEmpty()
 
-private fun <T> Prefs.keep(key: String, of: KSerializer<T>, map: Map<String, T>) = set(key, if (map.isEmpty()) null else json.encodeToString(MapSerializer(String.serializer(), of), map))
+internal fun <T> Prefs.keep(key: String, of: KSerializer<T>, map: Map<String, T>) = set(key, if (map.isEmpty()) null else json.encodeToString(MapSerializer(String.serializer(), of), map))
 
 data class ReviewKey(val node: String, val root: String, val branch: String) {
     internal val stored: String get() = "$node\n$root\n$branch"

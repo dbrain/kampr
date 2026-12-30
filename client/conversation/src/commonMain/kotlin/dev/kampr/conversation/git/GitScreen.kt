@@ -28,6 +28,7 @@ import dev.kampr.conversation.files.Load
 import dev.kampr.conversation.files.LoadGate
 import dev.kampr.conversation.files.baseName
 import dev.kampr.conversation.files.rememberLoad
+import dev.kampr.shared.model.pullOf
 import dev.kampr.shared.net.RepoSummary
 import dev.kampr.shared.net.decodeRepo
 import dev.kampr.shared.net.repoAttachmentId
@@ -40,8 +41,10 @@ import dev.kampr.shared.ui.GlyphTarget
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
 import dev.kampr.shared.ui.LocalDiffLayout
+import dev.kampr.shared.ui.LocalLooking
 import dev.kampr.shared.ui.LocalPaneIo
 import dev.kampr.shared.ui.LocalRepoDesk
+import dev.kampr.shared.ui.rememberBranchPull
 
 private val LIST = 340.dp
 
@@ -72,7 +75,10 @@ fun GitScreen(place: FilesPlace, path: String, at: String?, nav: FilesNav, modif
     val root = repo?.root ?: path
     val bar = @Composable {
         FilesBar(if (at == null) baseName(root) else "Changes", root, nav) {
-            GlyphTarget(KamprIcons.restart, "Read the repository again", tokens.color.dim, { attempt++ }, target = LANDSCAPE_TOUCH, glyph = 15.dp)
+            GlyphTarget(KamprIcons.restart, "Read the repository again", tokens.color.dim, {
+                attempt++
+                repo?.pullOf?.let { desk.pulls.ask(it, fresh = true) }
+            }, target = LANDSCAPE_TOUCH, glyph = 15.dp)
         }
     }
     Box(modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -100,6 +106,8 @@ private fun Repository(place: FilesPlace, repo: RepoSummary, at: String?, work: 
         Reading(key, book, hand, work, desk, reviews = !io.readOnly) { nav.open(FilesPlace.File(place.nodeId, place.anchor, it.change.abs)) }
     }
     val review = desk.reviews.of(key)
+    val look = rememberBranchPull(repo.pullOf, LocalLooking.current.shown)
+    LaunchedEffect(work.opened) { if (work.opened != null) repo.pullOf?.let { desk.pulls.ask(it, fresh = true) } }
     val message = rememberTextFieldState()
     val list = rememberLazyListState()
     var target by rememberSaveable { mutableStateOf(at) }
@@ -130,12 +138,14 @@ private fun Repository(place: FilesPlace, repo: RepoSummary, at: String?, work: 
                 onCommit = { nav.open(FilesPlace.Commit(place.nodeId, place.anchor, repo.root, it.sha)) },
                 onBranch = { nav.open(FilesPlace.Branch(place.nodeId, place.anchor, repo.root, it)) },
                 space,
+                look,
+                onPull = { repo.pullOf?.let { nav.open(FilesPlace.Pull(place.nodeId, place.anchor, repo.root, it, repo.base)) } },
             )
         }
 
         Column(Modifier.fillMaxSize()) {
             bar()
-            if (wide || at == null) BranchBar(repo, work, { asking = Asking.Branches }, { asking = Asking.PullRequest })
+            if (wide || at == null) BranchBar(repo, look?.pull, work, { asking = Asking.Branches }, { asking = Asking.PullRequest })
             Notices(work)
             when {
                 wide -> Row(Modifier.weight(1f)) {

@@ -6,7 +6,13 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import dev.kampr.shared.model.Lookup
+import dev.kampr.shared.model.PullOf
+import dev.kampr.shared.review.ReviewSide
 import dev.kampr.shared.wire.Attachment
+
+// Some lines of one file in a diff, by the numbers of one side of it.
+@Immutable
+data class DiffSpot(val path: String, val side: ReviewSide, val first: Int, val last: Int)
 
 sealed interface FilesPlace {
     val nodeId: String
@@ -22,7 +28,11 @@ sealed interface FilesPlace {
     data class Changes(override val nodeId: String, override val anchor: String, val repo: String, val at: String) : FilesPlace
 
     // Every commit on the branch since `base`, as one diff.
-    data class Branch(override val nodeId: String, override val anchor: String, val repo: String, val base: String) : FilesPlace
+    data class Branch(override val nodeId: String, override val anchor: String, val repo: String, val base: String, val at: DiffSpot? = null) : FilesPlace
+
+    // The branch's pull request (docs/37 §8). `base` is what its commits are counted from, where the
+    // summary says.
+    data class Pull(override val nodeId: String, override val anchor: String, val repo: String, val of: PullOf, val base: String?) : FilesPlace
     data class Commit(override val nodeId: String, override val anchor: String, val repo: String, val sha: String) : FilesPlace
     data class Record(override val nodeId: String, override val anchor: String, val att: Attachment) : FilesPlace
 }

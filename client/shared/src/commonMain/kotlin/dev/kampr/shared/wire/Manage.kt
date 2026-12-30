@@ -492,6 +492,15 @@ sealed interface ManageOp {
         }
     }
 
+    // The pull request of one branch. `repo` is as a repository's summary names it.
+    data class PullOne(val node: String, val repo: String, val branch: String, val fresh: Boolean = false) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "prs.one"
+        }
+    }
+
     // `name` is a repository or an organisation, and no mode clears what was set.
     data class PullsNotify(val node: String, val name: String, val mode: PullNotify?) : ManageOp {
         override val op: String get() = OP
@@ -787,6 +796,13 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
 
         is ManageOp.PullsList -> {
             put("node", node)
+            if (fresh) put("mode", "fresh")
+        }
+
+        is ManageOp.PullOne -> {
+            put("node", node)
+            put("name", repo)
+            put("args", strings(listOf(branch)))
             if (fresh) put("mode", "fresh")
         }
 

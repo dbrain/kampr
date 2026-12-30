@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AutoNames
 import dev.kampr.shared.model.AutosBook
 import dev.kampr.shared.model.RuleDraft
+import dev.kampr.shared.model.draftOf
+import dev.kampr.shared.model.newDraft
 import dev.kampr.shared.model.summary
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.util.plainText
@@ -45,22 +47,25 @@ fun RuleEditor(book: AutosBook, draft: RuleDraft, nodes: List<NodeInfo>, names: 
             PageNote("This one is built in. You can narrow it here or switch it off in the list, but not delete it.")
             RuleTests(draft, autos, ::change)
         } else {
+            if (draft.was.id == null) Beginning(draft, autos, names, ::change)
             PageRow { KField(draft.suggestedName(autos), draft.name, style = Kampr.tokens.type.body, label = "Name") { change(draft.copy(name = it)) } }
             RuleTriggers(draft, autos, ::change)
             RuleTests(draft, autos, ::change)
             RuleActs(draft, autos, nodes, names, picker, ::change)
             RuleStart(draft, ::change)
-            RuleLasts(draft, now, ::change)
         }
+        RuleWait(draft, ::change)
+        if (draft.does) RuleTogether(draft, ::change)
+        if (!draft.builtin) RuleLasts(draft, now, ::change)
         RuleMost(draft, ::change)
-        TryIt(book, draft, autos, now)
         val missing = draft.missing()
-        missing?.let { PageNote(it) }
+        TryIt(book, draft, autos, now, missing.isEmpty())
+        if (missing.isNotEmpty()) PageNote(missing.joinToString(" "))
         SheetActions(
             "Save",
             { book.save(draft.rule(autos), actions.onDone) },
             onCancel = actions.onDone,
-            enabled = missing == null && AutoOp.SET !in book.working,
+            enabled = missing.isEmpty() && AutoOp.SET !in book.working,
             confirmLabel = "Save this automation",
         )
         val id = draft.was.id
@@ -68,13 +73,31 @@ fun RuleEditor(book: AutosBook, draft: RuleDraft, nodes: List<NodeInfo>, names: 
     }
 }
 
+// Ready-made rules until one has been begun, and after that what it still wants.
 @Composable
-private fun TryIt(book: AutosBook, draft: RuleDraft, autos: Autos, now: Double) {
+private fun Beginning(draft: RuleDraft, autos: Autos, names: AutoNames, onDraft: (RuleDraft) -> Unit) {
+    val missing = draft.missing()
+    when {
+        draft == newDraft() -> if (autos.starters.isNotEmpty()) {
+            PageSection("Begin with one of these")
+            for (starter in autos.starters) StarterRow(starter, starter.rule.summary(autos, names)) { onDraft(draftOf(starter.rule)) }
+            PageSection("Or start from nothing")
+        }
+
+        draft.acts.isNotEmpty() && missing.isNotEmpty() -> PageRow {
+            KText("Before it can be saved", Kampr.tokens.type.bodyStrong, Kampr.tokens.color.text)
+            for (one in missing) Needed(one)
+        }
+    }
+}
+
+@Composable
+private fun TryIt(book: AutosBook, draft: RuleDraft, autos: Autos, now: Double, whole: Boolean) {
     val tokens = Kampr.tokens
     PageSection("Try it")
     PageRow {
         Quiet("Shows what this would have done lately. Nothing is started.")
-        QuietAction("Try it", { book.tryOut(draft.rule(autos)) }, enabled = draft.on.isNotEmpty(), label = "Show what this would have done lately")
+        QuietAction("Try it", { book.tryOut(draft.rule(autos)) }, enabled = whole, label = "Show what this would have done lately")
         val tried = book.tried ?: return@PageRow
         val would = tried.would
         when {

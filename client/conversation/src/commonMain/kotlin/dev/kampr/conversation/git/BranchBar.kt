@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.net.RepoPr
 import dev.kampr.shared.net.RepoSummary
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.CommandButton
@@ -22,6 +23,8 @@ import dev.kampr.shared.ui.Pill
 import dev.kampr.shared.ui.Spinner
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.edgeBottom
+import dev.kampr.shared.util.httpsUrl
+import dev.kampr.shared.wire.BranchPull
 import dev.kampr.shared.wire.GitOp
 
 private val TRUNKS = setOf("main", "master")
@@ -45,7 +48,7 @@ private fun doingWords(doing: String) = when (doing) {
 }
 
 @Composable
-internal fun BranchBar(repo: RepoSummary, work: RepoWork, onBranches: () -> Unit, onPr: () -> Unit) {
+internal fun BranchBar(repo: RepoSummary, pull: BranchPull?, work: RepoWork, onBranches: () -> Unit, onPr: () -> Unit) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val browser = LocalUriHandler.current
@@ -75,11 +78,13 @@ internal fun BranchBar(repo: RepoSummary, work: RepoWork, onBranches: () -> Unit
             }
             if (work.can(GitOp.FETCH)) CommandButton("Fetch", work::fetch)
         }
-        repo.pr?.let { pr ->
+        val known = pull?.let { RepoPr(it.number.toInt(), it.url, it.state) } ?: repo.pr
+        known?.let { pr ->
             val state = if (pr.draft) "draft" else pr.state.lowercase()
-            CommandButton("#${pr.number} $state".trim(), { browser.openUri(pr.url) }, icon = KamprIcons.open, label = "Open pull request ${pr.number} in the browser, $state")
+            val url = httpsUrl(pr.url) ?: return@let
+            CommandButton("#${pr.number} $state".trim(), { browser.openUri(url) }, icon = KamprIcons.open, label = "Open pull request ${pr.number} in the browser, $state")
         }
-        if (repo.pr == null && repo.branch != null && repo.branch !in TRUNKS && work.can(GitOp.PR)) CommandButton("Open PR", onPr, label = "Open a pull request for $branch")
+        if (known == null && repo.branch != null && repo.branch !in TRUNKS && work.can(GitOp.PR)) CommandButton("Open PR", onPr, label = "Open a pull request for $branch")
         drift(repo)?.let { KText(it, tokens.type.captionSmall, tokens.color.mute, Modifier.announce(it)) }
     }
 }

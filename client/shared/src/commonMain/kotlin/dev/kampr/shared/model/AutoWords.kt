@@ -8,6 +8,7 @@ import dev.kampr.shared.wire.ACT_RUN
 import dev.kampr.shared.wire.AUTO_TAP
 import dev.kampr.shared.wire.AutoAct
 import dev.kampr.shared.wire.AutoField
+import dev.kampr.shared.wire.AutoQueued
 import dev.kampr.shared.wire.AutoRule
 import dev.kampr.shared.wire.AutoTest
 import dev.kampr.shared.wire.AutoTrigger
@@ -38,11 +39,20 @@ fun AutoRule.summary(autos: Autos, names: AutoNames): String {
     return listOfNotNull(
         starts,
         "if $tests".takeIf { tests.isNotEmpty() },
+        wait?.takeIf { it > 0 }?.let { "once nothing has changed for ${spanWord(it)}" },
         if (start == AUTO_TAP) "ask me first, then $acts" else acts,
     ).joinToString(", ")
 }
 
+private val YES_OR_NO = setOf("yes", "no")
+
 private fun AutoTest.words(fields: List<AutoField>): String {
+    val asked = fields.firstOrNull { it.name == field }
+    if (asked?.values?.toSet() == YES_OR_NO && value in YES_OR_NO && (`is` == "is" || `is` == "not")) {
+        val so = (value == "yes") == (`is` == "is")
+        if (field == "ok") return if (so) "it succeeded" else "it failed"
+        return (if (so) "" else "not ") + fields.word(field).lowerFirst()
+    }
     val wanted = value.split(',').map { plainText(it) }.filter { it.isNotEmpty() }.either()
     val how = when (`is`) {
         "is", "like" -> "is"
@@ -58,11 +68,11 @@ fun AutoAct.words(autos: Autos, names: AutoNames): String = when (act) {
 
     ACT_RUN -> listOfNotNull(
         "run ${displayFilled(args)}",
-        node?.let { "on ${plainText(names.machine(it))}" },
+        "on ${if (node.isNullOrEmpty()) "a machine you choose" else plainText(names.machine(node))}",
         cwd?.let { "in ${plainText(it)}" },
     ).joinToString(" ")
 
-    ACT_PROMPT -> "prompt ${pane?.let { plainText(names.pane(it)) } ?: "a session"}: ${plainText(text.orEmpty())}"
+    ACT_PROMPT -> "prompt ${if (pane.isNullOrEmpty()) "a session you choose" else plainText(names.pane(pane))}: ${plainText(text.orEmpty())}"
 
     else -> autos.actWord(act).lowerFirst()
 }
@@ -70,6 +80,48 @@ fun AutoAct.words(autos: Autos, names: AutoNames): String = when (act) {
 fun Autos.actWord(name: String): String = plainText(actions.firstOrNull { it.name == name }?.label.orEmpty()).ifEmpty { plainText(name) }
 
 fun displayFilled(args: List<String>): String = args.joinToString(" ") { if (FILL.matches(it)) it else displayArgv(listOf(it)) }
+
+fun spanWord(seconds: Int): String {
+    val (size, unit) = listOf(86_400 to "day", 3_600 to "hour", 60 to "minute", 1 to "second").first { seconds % it.first == 0 }
+    val n = seconds / size
+    return if (n == 1) "1 $unit" else "$n ${unit}s"
+}
+
+// How many of a rule's may be going together, where that is not the one after another it starts as.
+fun AutoRule.togetherWord(): String? = when (atOnce) {
+    null, 1 -> null
+    0 -> "All at once"
+    else -> "Up to $atOnce at once"
+}
+
+// Why something has not started yet. `next` is whether nothing of the same rule is before it.
+fun AutoQueued.whyWord(next: Boolean, now: Double): String = when (why) {
+    "wait" -> dueWord(due, now)
+    "turn" -> if (next) "next in turn" else "waiting its turn"
+    "offline" -> "waiting for ${on?.let(::plainText)?.ifEmpty { null } ?: "its machine"} to come back"
+    "paused" -> "waiting until automations are on again"
+    else -> plainText(why)
+}
+
+private fun dueWord(due: Long?, now: Double): String {
+    val left = (due ?: return "waiting for it to settle") - (now / 1000).toLong()
+    val minutes = (left + 59) / 60
+    return when {
+        left <= 0 -> "any moment now"
+        minutes < 60 -> "in $minutes min"
+        minutes % 60 == 0L -> "in ${minutes / 60} h"
+        else -> "in ${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
+// What came of a press that could not start it at once.
+fun queuedWord(why: String): String = when (why) {
+    "wait" -> "it starts once it settles"
+    "turn" -> "it starts after the ones before it"
+    "offline" -> "it starts when its machine comes back"
+    "paused" -> "it starts when automations are on again"
+    else -> plainText(why)
+}
 
 fun outcomeWord(outcome: String): String = when (outcome) {
     "done" -> "Done"
@@ -83,6 +135,7 @@ fun outcomeWord(outcome: String): String = when (outcome) {
 fun sourceWord(source: String): String = when (source) {
     "pr" -> "Pull requests"
     "agent" -> "Agents"
+    "session" -> "Sessions"
     "run" -> "Commands"
     "machine" -> "Machines"
     "container" -> "Containers"
@@ -93,7 +146,7 @@ fun sourceWord(source: String): String = when (source) {
 
 fun thingWord(source: String): String = when (source) {
     "pr" -> "pull request"
-    "agent" -> "session"
+    "agent", "session" -> "session"
     "machine" -> "machine"
     "container" -> "container"
     else -> "one"

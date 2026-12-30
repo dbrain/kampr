@@ -1,12 +1,15 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.model.Together
 import dev.kampr.shared.model.aloneRule
 import dev.kampr.shared.model.draftOf
 import dev.kampr.shared.model.newDraft
+import dev.kampr.shared.model.starters
 import dev.kampr.shared.model.whenPushed
 import dev.kampr.shared.model.widerRule
 import dev.kampr.shared.wire.AutoAbout
 import dev.kampr.shared.wire.AutoAct
+import dev.kampr.shared.wire.AutoRule
 import dev.kampr.shared.wire.AutoTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -30,7 +33,7 @@ class RuleDraftTest {
     @Test
     fun whatIsMissingIsSaidUntilNothingIs() {
         var draft = newDraft()
-        fun says(what: String?) = assertEquals(what, draft.missing())
+        fun says(what: String?) = assertEquals(what, draft.missing().firstOrNull())
         says("Choose when it starts.")
         draft = draft.pick("pr.asked")
         says("Choose what it does.")
@@ -48,9 +51,53 @@ class RuleDraftTest {
         says("Type what to say to it.")
         draft = draft.act(prompt, AutoAct("prompt", pane = "S/n:4", text = "go"))
         says(null)
-        for ((most, ok) in listOf("0" to false, "x" to false, "7" to true, "" to true)) assertEquals(ok, draft.copy(most = most).missing() == null, most)
+        for ((most, ok) in listOf("0" to false, "x" to false, "7" to true, "" to true)) assertEquals(ok, draft.copy(most = most).missing().isEmpty(), most)
         assertEquals("You're asked for a review", draft.rule(AUTOS).name)
         assertNull(draft.rule(AUTOS).most)
+    }
+
+    @Test
+    fun everythingAStarterLeavesOpenIsSaidAtOnce() {
+        val draft = draftOf(AUTO_STARTERS.first().rule)
+        assertEquals(listOf("Choose the machine to run on."), draft.missing())
+        val both = draft.addAct(AutoAct("prompt", pane = ""))
+        assertEquals(listOf("Choose the machine to run on.", "Choose the session to prompt.", "Type what to say to it."), both.missing())
+    }
+
+    @Test
+    fun whenAndHowManyGoBackAsTheyWereChosen() {
+        for (rule in listOf(REVIEW.copy(wait = 90, atOnce = 0), REVIEW.copy(atOnce = 3), REVIEW)) assertEquals(rule, draftOf(rule).rule(AUTOS))
+        assertEquals(REVIEW, draftOf(REVIEW.copy(wait = 0, atOnce = 1)).rule(AUTOS), "what is so anyway is left out")
+        val several = draftOf(REVIEW).copy(together = Together.Several)
+        for ((typed, ok) in listOf("2" to true, "50" to true, "51" to false, "1" to false, "x" to false, "" to false)) assertEquals(ok, several.copy(several = typed).missing().isEmpty(), typed)
+    }
+
+    @Test
+    fun aNotificationOfWhatIsSoNowDoesNotWait() {
+        val told = AutoRule(id = "R", name = "Told", on = listOf("agent.done"), `do` = listOf(AutoAct("notify")))
+        val cases = listOf(
+            told to false,
+            told.copy(on = listOf("agent.done", "pr.asked")) to true,
+            told.copy(on = listOf("pr.asked")) to true,
+            told.copy(once = true) to true,
+            told.copy(start = "tap") to true,
+            told.copy(`do` = REVIEW.`do`) to true,
+        )
+        for ((rule, waits) in cases) {
+            val draft = draftOf(rule).copy(wait = 60)
+            assertEquals(waits, draft.waits, rule.toString())
+            assertEquals(60.takeIf { waits }, draft.rule(AUTOS).wait)
+        }
+    }
+
+    @Test
+    fun aStarterIsOfferedForAThingOfItsKindAndNarrowedToIt() {
+        val pr = AutoAbout("pr", "klaxon#228", mapOf("repo" to JsonPrimitive("megaport/klaxon")))
+        val autos = AUTOS.copy(starters = AUTO_STARTERS)
+        assertEquals(listOf(listOf(AutoTest("marked", "is", "yes"), AutoTest("repo", "is", "megaport/klaxon")), listOf(AutoTest("repo", "is", "megaport/klaxon"))), pr.starters(autos).map { it.rule.`when` })
+        val narrowed = AUTO_STARTERS.take(1).map { it.copy(rule = it.rule.copy(`when` = listOf(AutoTest("repo", "like", "a/*")))) }
+        assertEquals(listOf(AutoTest("repo", "like", "a/*")), pr.starters(autos.copy(starters = narrowed)).single().rule.`when`, "its own word on it stands")
+        assertEquals(emptyList(), AutoAbout("machine", "sand").starters(autos))
     }
 
     @Test

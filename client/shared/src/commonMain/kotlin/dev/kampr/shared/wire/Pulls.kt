@@ -35,6 +35,8 @@ data class PullRequest(
     val checks: String? = null,
     val bot: PullBot? = null,
     val loud: Boolean = false,
+    // The sessions whose directory has its branch checked out.
+    @Serializable(with = StringList::class) val panes: List<String> = emptyList(),
 )
 
 @Immutable

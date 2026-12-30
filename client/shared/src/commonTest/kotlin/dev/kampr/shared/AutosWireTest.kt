@@ -2,6 +2,7 @@ package dev.kampr.shared
 
 import dev.kampr.shared.wire.AutoAct
 import dev.kampr.shared.wire.AutoOp
+import dev.kampr.shared.wire.AutoQueued
 import dev.kampr.shared.wire.AutoRule
 import dev.kampr.shared.wire.AutoTest
 import dev.kampr.shared.wire.ClientMsg
@@ -18,6 +19,8 @@ private const val LISTED = """{"t":"managed","op":"auto.list","ok":true,"rid":"r
 "triggers":[{"name":"pr.asked","source":"pr","label":"You're asked for a review","fields":[{"name":"repo","label":"Repository"},{"name":"url","label":"Address"},{"name":"title","label":"Title"},{"name":"marked","label":"Marked in the list","values":["yes","no"]}]},{"label":"no name"}],
 "fills":["url","repo"],"actions":[{"name":"notify","label":"Notify me"},{"name":"run","label":"Run a command"},{"name":"prompt","label":"Prompt an agent"}],
 "rules":[{"id":"prs","name":"Pull requests that need you","on":["pr.asked"],"when":[{"field":"marked","is":"is","value":"yes","weight":2}],"do":[{"act":"notify","sound":"bell"}],"enabled":true,"builtin":true,"start":"auto","most":20,"newer":{"a":1}},"nonsense"],
+"queue":[{"id":"Q1","rule":"R1","name":"Review it","says":"sam asked","title":"klaxon#230","at":5,"does":"Run it","why":"offline","on":"sand","due":9},{"why":"turn"}],
+"starters":[{"label":"Review it","rule":{"name":"R","on":["pr.asked"],"do":[{"act":"run","node":"","args":["x"]}],"start":"tap","wait":600,"at_once":3,"odd":1}},{"rule":{}}],
 "waiting":[{"id":"W1","rule":"R1","name":"Review it","title":"klaxon#228","at":1798597119,"does":"Run llm-pr-review","url":"https://x.test/1"}],
 "log":[{"at":1798597119,"rule":"R1","name":"Review it","title":"klaxon#228","outcome":"exploded","why":"odd","pane":"n/f:3"}]}}"""
 
@@ -30,11 +33,13 @@ private val NEW = AutoRule(
     once = true,
     until = 9,
     about = "https://x.test/1",
+    wait = 600,
+    atOnce = 0,
 )
 
 private const val NEW_FRAME =
     """{"name":"Review it","on":["pr.asked"],"when":[{"field":"repo","is":"like","value":"megaport/*"}],"do":[{"act":"run","node":"S","args":["llm-pr-review","{url}"],"cwd":"~/src"},""" +
-        """{"act":"prompt","pane":"S/n:4","text":"Look"}],"enabled":true,"start":"tap","once":true,"until":9,"about":"https://x.test/1"}"""
+        """{"act":"prompt","pane":"S/n:4","text":"Look"}],"enabled":true,"start":"tap","once":true,"until":9,"about":"https://x.test/1","wait":600,"at_once":0}"""
 
 class AutosWireTest {
     private fun listed() = assertNotNull((Wire.decode(LISTED) as ServerMsg.Managed).autos)
@@ -49,6 +54,11 @@ class AutosWireTest {
         assertTrue(autos.rules.single().builtin)
         assertEquals("exploded", autos.log.single().outcome)
         assertEquals("W1", autos.waiting.single().id)
+        assertEquals(AutoQueued("Q1", "R1", "Review it", "sam asked", "klaxon#230", 5, "Run it", "offline", due = 9, on = "sand"), autos.queue.single())
+        val starter = autos.starters.single()
+        assertEquals("Review it" to "", starter.label to starter.rule.`do`.single().node)
+        assertEquals(600 to 3, starter.rule.wait to starter.rule.atOnce)
+        assertEquals(setOf("odd"), starter.rule.rest.keys, "it is kept whole")
     }
 
     @Test
@@ -84,6 +94,7 @@ class AutosWireTest {
         val tried = Wire.decode("""{"t":"managed","op":"auto.try","ok":true,"would":[{"title":"t","at":5,"does":"d"},7]}""") as ServerMsg.Managed
         assertEquals(listOf("d"), tried.would?.map { it.does })
         assertEquals("S/n:9", (Wire.decode("""{"t":"managed","op":"auto.now","ok":true,"pane":"S/n:9"}""") as ServerMsg.Managed).pane)
+        assertEquals("turn", (Wire.decode("""{"t":"managed","op":"auto.run","ok":true,"queued":"turn"}""") as ServerMsg.Managed).queued)
         for ((caps, offered) in listOf("""{"manage":true,"autos":true}""" to true, """{"manage":true}""" to false)) {
             val hello = Wire.decode("""{"t":"hello","protocol":1,"node_id":"H","caps":$caps}""") as ServerMsg.Hello
             assertEquals(offered, hello.caps.autos)

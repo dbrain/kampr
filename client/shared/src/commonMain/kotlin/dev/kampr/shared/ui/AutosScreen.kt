@@ -9,8 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AutoNames
 import dev.kampr.shared.model.AutosBook
+import dev.kampr.shared.model.queuedWord
+import dev.kampr.shared.model.summary
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.AutoRule
+import dev.kampr.shared.wire.AutoStarter
 
 class AutosActions(
     val onBack: () -> Unit,
@@ -18,6 +21,7 @@ class AutosActions(
     val onEdit: (AutoRule) -> Unit,
     val onPane: (String) -> Unit,
     val onUrl: (String) -> Unit,
+    val onStarter: (AutoStarter) -> Unit,
 )
 
 @Composable
@@ -47,8 +51,18 @@ fun AutosScreen(book: AutosBook, names: AutoNames, now: Double, actions: AutosAc
             PageSection("Waiting on you · ${autos.waiting.size}")
             for (one in autos.waiting) key(one.id) { WaitingRow(one, book, now, actions.onUrl) }
         }
-        PageSection("Automations")
-        if (autos.rules.isEmpty()) PageNote("None yet. Press + to make one.")
+        if (autos.queue.isNotEmpty()) {
+            PageSection("Up next · ${autos.queue.size}")
+            for (one in autos.queue) key(one.id) { QueuedRow(one, autos, book, now, actions.onUrl) }
+        }
+        val first = book.changes && autos.starters.isNotEmpty() && autos.rules.all { it.builtin }
+        if (first) {
+            PageSection("Make your first one")
+            for (starter in autos.starters) StarterRow(starter, starter.rule.summary(autos, names)) { actions.onStarter(starter) }
+            NavRow(KamprIcons.plus, "Start from nothing", "Choose when it starts and what it does", "Start a new automation from nothing", actions.onNew)
+        }
+        PageSection(if (first) "Built in" else "Automations")
+        if (autos.rules.isEmpty()) PageNote(if (book.changes) "None yet. Press + to make one." else "None yet.")
         for (rule in autos.rules) key(rule.id) { RuleRow(rule, autos, names, now, book, { actions.onEdit(rule) }) }
         if (autos.log.isNotEmpty()) {
             PageSection("Lately")
@@ -66,8 +80,8 @@ internal fun AutoNews(book: AutosBook, onPane: (String) -> Unit) {
     book.did?.let { did ->
         PageRow {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val said = listOf("Done", did.what).filter { it.isNotEmpty() }.joinToString(" · ")
-                KText(said, tokens.type.caption, tokens.color.done, Modifier.weight(1f).announce(said), maxLines = 2)
+                val said = listOf(if (did.queued == null) "Done" else "Not started yet", did.what, did.queued?.let(::queuedWord).orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+                KText(said, tokens.type.caption, if (did.queued == null) tokens.color.done else tokens.color.text, Modifier.weight(1f).announce(said), maxLines = 3)
                 did.pane?.let { QuietAction("Open the session", { onPane(it) }) }
             }
         }

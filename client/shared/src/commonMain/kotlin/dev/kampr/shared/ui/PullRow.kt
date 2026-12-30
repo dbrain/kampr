@@ -30,6 +30,7 @@ import dev.kampr.shared.wire.Pulls
 private val MARK = 8.dp
 private val MARK_ROOM = 17.dp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PullRow(row: PullRequest, pulls: Pulls, book: PullsBook, now: Double, actions: PullsActions) {
     val tokens = Kampr.tokens
@@ -39,8 +40,21 @@ internal fun PullRow(row: PullRequest, pulls: Pulls, book: PullsBook, now: Doubl
         Row(Modifier.fillMaxWidth()) {
             PullWords(row, name, now, Modifier.weight(1f), actions.onOpen)
             if (actions.onNotify != null && row.repo.isNotEmpty()) {
-                val said = if (setting) "Hide what $name may interrupt with" else "Choose what $name may interrupt with"
+                val said = if (setting) "Less about $name" else "More about $name"
                 GlyphTarget(KamprIcons.ellipsis, said, tokens.color.dim, { setting = !setting }, Modifier.padding(top = 4.dp, end = 4.dp))
+            }
+        }
+        val sessions = actions.sessions(row)
+        if (sessions.isNotEmpty()) {
+            FlowRow(
+                Modifier.padding(start = PAGE_EDGE + MARK_ROOM, end = PAGE_EDGE, bottom = 13.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (session in sessions) {
+                    val where = listOf(session.name, session.machine).map(::plainText).filter { it.isNotEmpty() }.joinToString(" on ")
+                    CommandButton(where, { actions.onSession(session.pane) }, KamprIcons.shell, label = "Open the session $where, which has $name checked out")
+                }
             }
         }
         if (setting && actions.onNotify != null) {

@@ -13,6 +13,8 @@ import dev.kampr.shared.model.AutosBook
 import dev.kampr.shared.model.acts
 import dev.kampr.shared.model.aloneRule
 import dev.kampr.shared.model.promptNow
+import dev.kampr.shared.model.starters
+import dev.kampr.shared.model.summary
 import dev.kampr.shared.model.thingWord
 import dev.kampr.shared.model.value
 import dev.kampr.shared.model.whenPushed
@@ -52,6 +54,7 @@ fun AutoThingScreen(key: String, book: AutosBook, names: AutoNames, now: Double,
         about.whenPushed(autos, thing.key)?.let {
             NavRow(KamprIcons.branch, "When it has new commits, prompt…", "Once, and only for this ${thingWord(about.source)}", "When it has new commits, prompt an agent") { actions.onEdit(it) }
         }
+        for (starter in about.starters(autos)) StarterRow(starter, starter.rule.summary(autos, names)) { actions.onEdit(starter.rule) }
         NewRules(about, autos, thing.key, actions.onEdit)
         PageSection("Automations that fit")
         val fitting = autos.rules.filter { it.id in about.rules }

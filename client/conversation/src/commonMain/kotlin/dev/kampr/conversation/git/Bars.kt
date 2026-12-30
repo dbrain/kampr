@@ -29,7 +29,7 @@ import dev.kampr.shared.ui.edgeTop
 import dev.kampr.shared.wire.GitOp
 
 @Composable
-private fun Foot(content: @Composable RowScope.() -> Unit) {
+internal fun Foot(content: @Composable RowScope.() -> Unit) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     Row(
@@ -102,7 +102,7 @@ internal fun Notices(work: RepoWork) {
 }
 
 @Composable
-private fun Said(text: String, action: @Composable () -> Unit) {
+internal fun Said(text: String, action: @Composable () -> Unit) {
     val tokens = Kampr.tokens
     Row(
         Modifier.fillMaxWidth().background(tokens.color.accentSoft).padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),

@@ -88,6 +88,10 @@ class Reading(
         picking.picked = picking.picked.pressed(spot.entry, spot.ref, spot.half)
     }
 
+    fun pick(picked: Picked) {
+        picking.picked = picked
+    }
+
     fun drag(from: Spot, to: Spot) {
         picking.picked = Picked(from.entry, from.ref, to.ref, from.half)
     }

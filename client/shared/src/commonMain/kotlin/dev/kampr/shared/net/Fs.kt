@@ -95,6 +95,8 @@ data class RepoSummary(
     // from a node that cannot answer the diff since it.
     val base: String? = null,
     val pr: RepoPr? = null,
+    // What `prs.one` calls this repository. Absent where its remote is not a host and a path of two.
+    val repo: String? = null,
 )
 
 @Serializable

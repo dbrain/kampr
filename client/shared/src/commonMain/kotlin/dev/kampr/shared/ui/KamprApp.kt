@@ -390,6 +390,7 @@ private fun ScaffoldBody(
                         onPairingCode = auth.onPairingCode,
                         onDevices = { state.go(Screen.Devices) },
                         onAgents = { state.go(Screen.Agents) }.takeIf { state.store.decides },
+                        onPulls = state::openPulls.takeIf { state.listsPulls },
                         onAutomations = { state.go(Screen.Automations) }.takeIf { state.listsAutos },
                         onAppearance = { state.go(Screen.Appearance) },
                         onNotifications = { state.go(Screen.Notifications) },
@@ -494,6 +495,7 @@ private fun ScaffoldBody(
                     backLabel = when (screen.from) {
                         Screen.Fleet -> "Back to Fleet"
                         Screen.Away -> "Back to what happened"
+                        Screen.Pulls -> "Back to pull requests"
                         Screen.Automations -> "Back to automations"
                         else -> "Back to the herd"
                     },

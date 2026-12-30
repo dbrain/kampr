@@ -16,6 +16,11 @@ val PatchRow.Line.changed: Boolean get() = kind != LineKind.Context
 // A line both sides have is the new side's.
 val PatchRow.Line.ref: LineRef? get() = if (kind == LineKind.Removed) old?.let { LineRef(ReviewSide.Old, it) } else new?.let { LineRef(ReviewSide.New, it) }
 
+// The line of one side that carries this number, one both sides have included.
+fun List<PatchRow>.lineAt(side: ReviewSide, number: Int): PatchRow.Line? = firstNotNullOfOrNull { row ->
+    (row as? PatchRow.Line)?.takeIf { if (side == ReviewSide.New) it.new == number else it.old == number }
+}
+
 // `half` is the column of a side-by-side diff the lines were picked in, which holds only its own.
 data class Picked(val entry: String, val from: LineRef, val to: LineRef, val half: ReviewSide? = null)
 

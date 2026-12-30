@@ -31,6 +31,7 @@ internal fun AutosRoute(state: AppState, herd: Herd, now: Double) {
             onEdit = { state.editRule(draftOf(it)) },
             onPane = state::openPane,
             onUrl = { url -> httpsUrl(url)?.let(browser::openUri) },
+            onStarter = { state.editRule(draftOf(it.rule)) },
         ),
     )
 }

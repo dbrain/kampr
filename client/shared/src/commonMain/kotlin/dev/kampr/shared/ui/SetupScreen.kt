@@ -144,6 +144,7 @@ fun SetupScreen(
     onNotifications: () -> Unit,
     onKeyboard: () -> Unit = {},
     onAgents: (() -> Unit)? = null,
+    onPulls: (() -> Unit)? = null,
     onAutomations: (() -> Unit)? = null,
     confirmRisky: Boolean = false,
     onConfirmRisky: ((Boolean) -> Unit)? = null,
@@ -191,7 +192,7 @@ fun SetupScreen(
                             }
                             Column(Modifier.width(column)) {
                                 MachinesBlock(nodes)
-                                DeviceBlock(status, security, onDevices, onAgents, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                                DeviceBlock(status, security, onDevices, onAgents, onPulls, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                             }
                         }
                     } else {
@@ -204,7 +205,7 @@ fun SetupScreen(
                         )
                         LadderBlock(security, onPasskeys, onInstall)
                         MachinesBlock(nodes)
-                        DeviceBlock(status, security, onDevices, onAgents, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                        DeviceBlock(status, security, onDevices, onAgents, onPulls, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                     }
                     Box(Modifier.size(18.dp))
                 }
@@ -400,6 +401,7 @@ private fun DeviceBlock(
     security: Security,
     onDevices: () -> Unit,
     onAgents: (() -> Unit)?,
+    onPulls: (() -> Unit)?,
     onAutomations: (() -> Unit)?,
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
@@ -418,6 +420,9 @@ private fun DeviceBlock(
         )
         if (onAgents != null) {
             NavRow(KamprIcons.fleet, "Agents", "What Claude may do here, and what it has asked", "Agents — what Claude may do on this herd", onAgents)
+        }
+        if (onPulls != null) {
+            NavRow(KamprIcons.branch, "Pull requests", "Yours, and the ones waiting on you", "Pull requests — yours, and the ones waiting on you", onPulls)
         }
         if (onAutomations != null) {
             NavRow(KamprIcons.bolt, "Automations", "When something happens, do something about it", "Automations — what starts by itself", onAutomations)

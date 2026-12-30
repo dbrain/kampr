@@ -319,6 +319,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 onDismiss = state::closeSheet,
                 desk = herd.hasDesk(pane.nodeId),
                 tags = herd.nodes.any { it.id == pane.nodeId && ManageOp.PaneTags.OP in it.ops },
+                onAutomate = { state.automate(pane.id) }.takeIf { state.automates },
             )
         }
 

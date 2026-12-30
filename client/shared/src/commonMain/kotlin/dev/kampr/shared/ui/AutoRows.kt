@@ -10,15 +10,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AutoNames
 import dev.kampr.shared.model.AutosBook
+import dev.kampr.shared.model.acts
 import dev.kampr.shared.model.outcomeWord
 import dev.kampr.shared.model.summary
+import dev.kampr.shared.model.togetherWord
+import dev.kampr.shared.model.whyWord
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.util.dayFace
 import dev.kampr.shared.util.httpsUrl
 import dev.kampr.shared.util.localOffsetMillis
 import dev.kampr.shared.util.plainText
 import dev.kampr.shared.wire.AutoLogged
+import dev.kampr.shared.wire.AutoQueued
 import dev.kampr.shared.wire.AutoRule
+import dev.kampr.shared.wire.AutoStarter
 import dev.kampr.shared.wire.AutoWaiting
 import dev.kampr.shared.wire.Autos
 
@@ -38,19 +43,50 @@ internal fun RuleRow(rule: AutoRule, autos: Autos, names: AutoNames, now: Double
             }
             if (book.changes) GlyphTarget(KamprIcons.pencil, "Edit $name", tokens.color.dim, onEdit)
         }
-        val limits = listOfNotNull("Just once".takeIf { rule.once }, rule.until?.let { "until ${faceOf(it, now)}" }).joinToString(", ")
+        val limits = listOfNotNull("Just once".takeIf { rule.once }, rule.until?.let { "until ${faceOf(it, now)}" }, rule.togetherWord()?.takeIf { rule.acts }).joinToString(", ")
         if (limits.isNotEmpty()) KText(limits, tokens.type.captionSmall, tokens.color.mute)
         if (onNow != null) QuietAction("Run now", onNow, enabled = rule.id !in book.working, label = "Run $name now")
     }
 }
 
 @Composable
+internal fun StarterRow(starter: AutoStarter, detail: String, onPick: () -> Unit) {
+    val label = plainText(starter.label)
+    NavRow(KamprIcons.bolt, label, detail, "Begin with: $label", onPick)
+}
+
+@Composable
+private fun PendingWords(title: String, name: String, facts: List<String>, url: String?, onUrl: (String) -> Unit) {
+    val page = url?.let(::httpsUrl)
+    val shown = plainText(title).ifEmpty { name }
+    Column(if (page == null) Modifier else Modifier.touchable().action("Open $shown", { onUrl(page) })) {
+        Words(shown, facts.filter { it.isNotEmpty() }.joinToString(" · "), lines = 4)
+    }
+}
+
+// What goes by itself once it can, unless somebody says otherwise first.
+@Composable
+internal fun QueuedRow(one: AutoQueued, autos: Autos, book: AutosBook, now: Double, onUrl: (String) -> Unit) {
+    val name = plainText(one.name)
+    val next = autos.queue.firstOrNull { it.why == one.why && it.rule == one.rule } == one
+    PageRow {
+        PendingWords(one.title, name, listOf(plainText(one.says), plainText(one.does), name), one.url, onUrl)
+        KText(one.whyWord(next, now).replaceFirstChar(Char::uppercase), Kampr.tokens.type.captionSmall, Kampr.tokens.color.text, maxLines = 2)
+        if (book.changes) {
+            val idle = one.id !in book.working
+            Joined {
+                QuietAction("Drop", { book.dismiss(one.id) }, enabled = idle, label = "Drop: $name")
+                QuietAction("Run now", { book.run(one.id) }, enabled = idle, label = "Run now: $name")
+            }
+        }
+    }
+}
+
+@Composable
 internal fun WaitingRow(one: AutoWaiting, book: AutosBook, now: Double, onUrl: (String) -> Unit) {
     val name = plainText(one.name)
-    val url = one.url?.let(::httpsUrl)
     PageRow {
-        val opens = if (url == null) Modifier else Modifier.touchable().action("Open ${plainText(one.title).ifEmpty { url }}", { onUrl(url) })
-        Column(opens) { Words(plainText(one.title).ifEmpty { name }, listOf(plainText(one.says), plainText(one.does), name, faceOf(one.at, now)).filter { it.isNotEmpty() }.joinToString(" · "), lines = 4) }
+        PendingWords(one.title, name, listOf(plainText(one.says), plainText(one.does), name, faceOf(one.at, now)), one.url, onUrl)
         if (book.changes) {
             val idle = one.id !in book.working
             Joined {

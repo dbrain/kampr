@@ -6,6 +6,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalUriHandler
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Herd
+import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.util.httpsUrl
 import dev.kampr.shared.wire.PullRequest
 import kotlinx.coroutines.delay
@@ -33,8 +34,16 @@ internal fun PullsRoute(state: AppState, herd: Herd, now: Double) {
             },
             onNotify = book::notify.takeIf { !state.store.readOnly },
             onAutomate = { row: PullRequest -> state.automate(row.url) }.takeIf { state.automates },
+            onSession = state::openPane,
+            sessions = herd::sessionsOf,
         ),
     )
+}
+
+// One that has gone since the hub looked has nowhere to lead.
+internal fun Herd.sessionsOf(row: PullRequest): List<PullSession> = row.panes.mapNotNull { id ->
+    val pane = panes.firstOrNull { it.id == id } ?: return@mapNotNull null
+    PullSession(id, paneTitle(pane), nodes.firstOrNull { it.id == pane.nodeId }?.name.orEmpty())
 }
 
 @Composable

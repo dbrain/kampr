@@ -61,9 +61,7 @@ internal fun ReviewSheet(
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             for (comment in review.ordered()) CommentLine(comment, wordsOf(comment)) { onRemove(comment) }
             TextArea("An overall note, if there is one", note, lines = 2..6, label = "Overall note")
-            LabelText("Send to", tokens.type.micro, tokens.color.mute)
-            if (reviewers.isEmpty()) KText("No agent is running on a machine this device can reach.", tokens.type.captionSmall, tokens.color.dim, maxLines = 3)
-            Column { for (reviewer in reviewers) AgentRow(reviewer, reviewer.pane == chosen) { chosen = reviewer.pane } }
+            SendTo(reviewers, chosen) { chosen = it }
             if (stuck) KText("Not sent: there is no connection to the node. The review is kept.", tokens.type.captionSmall, tokens.color.blocked, maxLines = 3)
         }
         SheetActions(
@@ -88,6 +86,14 @@ private fun CommentLine(comment: ReviewComment, words: String?, onRemove: () -> 
         }
         GlyphTarget(KamprIcons.cross, "Take out the comment on ${comment.where}", tokens.color.mute, onRemove, target = LANDSCAPE_TOUCH, glyph = 14.dp)
     }
+}
+
+@Composable
+internal fun SendTo(reviewers: List<Reviewer>, chosen: String?, onChoose: (String) -> Unit) {
+    val tokens = Kampr.tokens
+    LabelText("Send to", tokens.type.micro, tokens.color.mute)
+    if (reviewers.isEmpty()) KText("No agent is running on a machine this device can reach.", tokens.type.captionSmall, tokens.color.dim, maxLines = 3)
+    Column { for (reviewer in reviewers) AgentRow(reviewer, reviewer.pane == chosen) { onChoose(reviewer.pane) } }
 }
 
 @Composable

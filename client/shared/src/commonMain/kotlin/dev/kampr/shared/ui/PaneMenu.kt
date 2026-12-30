@@ -58,6 +58,7 @@ fun PaneMenu(
     onDismiss: () -> Unit,
     desk: Boolean = false,
     tags: Boolean = false,
+    onAutomate: (() -> Unit)? = null,
 ) {
     val title = paneTitle(pane)
     var refusal by remember { mutableStateOf<String?>(null) }
@@ -77,6 +78,7 @@ fun PaneMenu(
         MenuRow("Open", onOpen, KamprIcons.open, label = "Open $title")
         if (pane.hasTerminal) MenuRow("Rename…", { step = MenuStep.Rename }, KamprIcons.pencil, label = "Rename $title")
         if (tags) MenuRow("Tags…", { step = MenuStep.Tags }, KamprIcons.pencil, label = "Tags on $title")
+        onAutomate?.let { AutomateRow(title, it) }
         actions.filterNot { it.confirm }.forEach { action ->
             MenuRow(action.verb.replaceFirstChar(Char::uppercase), { onManage(action.op) }, KamprIcons.desk, label = action.spoken)
         }

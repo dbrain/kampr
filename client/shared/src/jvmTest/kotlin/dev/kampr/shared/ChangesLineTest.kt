@@ -9,52 +9,70 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.BranchPulls
+import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.Looking
 import dev.kampr.shared.model.PaneState
+import dev.kampr.shared.model.PullOf
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.repoAttachmentId
+import dev.kampr.shared.theme.Ground
 import dev.kampr.shared.theme.LocalTokens
 import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.ui.CHANGES_EVERY_MS
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.LANDSCAPE_TOUCH
+import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalLooking
 import dev.kampr.shared.ui.LocalManage
 import dev.kampr.shared.ui.LocalOpenPlace
 import dev.kampr.shared.ui.LocalPaneIo
+import dev.kampr.shared.ui.LocalRepoDesk
+import dev.kampr.shared.ui.NoRepoDesk
 import dev.kampr.shared.ui.PANE_LINE
+import dev.kampr.shared.ui.PULL_EVERY_MS
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
 import dev.kampr.shared.ui.PaneView
+import dev.kampr.shared.wire.BranchPull
 import dev.kampr.shared.wire.ClientMsg
+import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
+import dev.kampr.shared.wire.PullCheck
+import dev.kampr.shared.wire.PullThread
+import dev.kampr.shared.wire.ServerMsg
 import kotlinx.coroutines.CompletableDeferred
+import org.jetbrains.skia.Image
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 private const val PANE_ID = "01JNODE/w1:p1"
 private const val CWD = "/home/dbrain/dev/kampr/client"
 private const val ROOT = "/home/dbrain/dev/kampr"
 private const val CHANGED = """{"path":"a","abs":"$ROOT/a","staged":" ","unstaged":"M"}"""
 
-private fun summary(added: Long?, removed: Long?, changes: String = CHANGED) = AttachmentBytes.Ok(
-    """{"root":"$ROOT","changes":[$changes]${added?.let { ""","added":$it""" }.orEmpty()}${removed?.let { ""","removed":$it""" }.orEmpty()}}""".encodeToByteArray(),
+private fun summary(added: Long?, removed: Long?, changes: String = CHANGED, branch: String? = null) = AttachmentBytes.Ok(
+    """{"root":"$ROOT","changes":[$changes]${branch?.let { ""","repo":"github.com/megaport/klaxon","branch":"$it","base":"origin/main"""" }.orEmpty()}${added?.let { ""","added":$it""" }.orEmpty()}${removed?.let { ""","removed":$it""" }.orEmpty()}}""".encodeToByteArray(),
     "application/json",
 )
 
@@ -92,6 +110,14 @@ private class Stage(val bar: Bar, val io: Repo) {
     var covered by mutableStateOf(false)
     var stale by mutableStateOf(false)
     val opened = mutableListOf<FilesPlace>()
+    val asks = mutableListOf<ClientMsg.Manage>()
+    var hub: String? = null
+    var live by mutableStateOf(true)
+    private val desk = object : NoRepoDesk() {
+        override val pulls = BranchPulls({ hub }) { asks += it as ClientMsg.Manage }
+    }
+
+    fun told(pull: BranchPull?) = desk.pulls.acked(ServerMsg.Managed("prs.one", true, null, rid = asks.last().rid, pull = pull))
 
     @Composable
     fun Screen() {
@@ -113,6 +139,8 @@ private class Stage(val bar: Bar, val io: Repo) {
             LocalLooking provides looking,
             LocalCovered provides covered,
             LocalOpenPlace provides { opened += it },
+            LocalRepoDesk provides desk,
+            LocalConnectionStatus provides if (live) ConnectionStatus.Live("full") else ConnectionStatus.Idle,
         ) {
             if (bar.desktop) {
                 PaneScreenDesktop(pane, info, PaneView.Terminal, BlankSurfaces, io.readOnly, onView = {}, modifier = Modifier.fillMaxSize())
@@ -124,11 +152,11 @@ private class Stage(val bar: Bar, val io: Repo) {
 }
 
 @OptIn(ExperimentalTestApi::class)
-private fun on(bar: Bar, io: Repo = Repo(), body: SkikoComposeUiTest.(Stage) -> Unit) {
-    val stage = Stage(bar, io)
+private fun on(bar: Bar, io: Repo = Repo(), hub: String? = null, ground: Ground = Ground.Dark, body: SkikoComposeUiTest.(Stage) -> Unit) {
+    val stage = Stage(bar, io).also { it.hub = hub }
     runSkikoComposeUiTest(Size(bar.width.value, bar.height.value), Density(1f)) {
         mainClock.autoAdvance = false
-        setContent { CompositionLocalProvider(LocalTokens provides phoneTokens()) { Box(Modifier.fillMaxSize()) { stage.Screen() } } }
+        setContent { CompositionLocalProvider(LocalTokens provides tokensFor(themeOf("soft"), if (bar.desktop) TypeScale.Desk else TypeScale.Phone, ground)) { Box(Modifier.fillMaxSize()) { stage.Screen() } } }
         mainClock.advanceTimeBy(200)
         body(stage)
     }
@@ -276,6 +304,89 @@ class ChangesLineTest {
         reads("+2,233")
     }
 
+    private val branched = summary(2233, 354, branch = "feat/ospf")
+    private val pull = BranchPull(
+        number = 228,
+        state = "open",
+        checks = "fail",
+        review = "changes",
+        failing = listOf(PullCheck("test"), PullCheck("lint")),
+        threads = listOf(PullThread("a"), PullThread("b"), PullThread("c", resolved = true)),
+    )
+    private val said = "Pull request #228, 2 checks failing, changes requested, 2 unresolved threads"
+
+    private fun SkikoComposeUiTest.told(stage: Stage, pull: BranchPull?) {
+        stage.told(pull)
+        mainClock.advanceTimeBy(200)
+    }
+
+    private fun SkikoComposeUiTest.says(what: String) = onAllNodes(hasContentDescription(what, substring = true)).fetchSemanticsNodes().any { it.layoutInfo.isPlaced }
+
+    @Test
+    fun thePullRequestStandsBesideTheCountsAndOpens() {
+        for (bar in listOf(DESKTOP, LANDSCAPE, TABLET)) {
+            on(bar, Repo(branched), "H") { stage ->
+                assertEquals<Any>(ManageOp.PullOne("H", "github.com/megaport/klaxon", "feat/ospf"), stage.asks.single().request)
+                assertFalse(says("Pull request"), "nothing until it is known")
+                told(stage, pull)
+                reads("#228")
+                reads("2 failing")
+                reads("2 threads")
+                onNode(hasContentDescription(said)).performClick()
+                mainClock.advanceTimeBy(500)
+                assertEquals(listOf<FilesPlace>(FilesPlace.Pull("01JNODE", PANE_ID, ROOT, PullOf("github.com/megaport/klaxon", "feat/ospf"), "origin/main")), stage.opened)
+            }
+        }
+    }
+
+    @Test
+    fun itStandsWithNothingUncommittedAndIsNotThereWithNone() = on(DESKTOP, Repo(summary(0, 0, changes = "", branch = "feat/ospf")), "H") { stage ->
+        told(stage, pull)
+        assertEquals(true to false, says(said) to offered())
+        stage.looking = stage.looking.turned(false)
+        mainClock.advanceTimeBy(1_000)
+        stage.looking = stage.looking.turned(true)
+        mainClock.advanceTimeBy(1_000)
+        told(stage, null)
+        assertFalse(says("Pull request"))
+    }
+
+    @Test
+    fun nobodyIsAskedWhereNobodyCanSay() {
+        val cases = mapOf(
+            "an older hub" to (branched to null),
+            "no remote" to (summary(1, 1) to "H"),
+            "the default branch" to (summary(1, 1, branch = "main") to "H"),
+        )
+        for ((name, case) in cases) on(DESKTOP, Repo(case.first), case.second) { assertEquals(emptyList(), it.asks, name) }
+    }
+
+    @Test
+    fun itIsAskedAgainEveryMinuteWhereThereIsOneAndOnComingBack() = on(DESKTOP, Repo(branched), "H") { stage ->
+        fun after(ms: Long): Int {
+            mainClock.advanceTimeBy(ms)
+            return stage.asks.size
+        }
+        told(stage, null)
+        assertEquals(1, after(PULL_EVERY_MS * 5), "none, so nobody waits on it")
+        stage.covered = true
+        after(1_000)
+        stage.covered = false
+        assertEquals(2, after(1_000))
+        told(stage, pull)
+        assertEquals(3, after(PULL_EVERY_MS))
+        stage.looking = stage.looking.turned(false)
+        after(1_000)
+        assertEquals(3, after(PULL_EVERY_MS * 5))
+        stage.looking = stage.looking.turned(true)
+        assertEquals(4, after(1_000))
+        stage.live = false
+        after(1_000)
+        assertEquals(4, after(PULL_EVERY_MS * 2))
+        stage.live = true
+        assertEquals(5, after(1_000))
+    }
+
     @Test
     fun theLineRenders() {
         val boards = mapOf(
@@ -288,6 +399,13 @@ class ChangesLineTest {
             val stage = Stage(bar, Repo()).also { it.status = "working" }
             val scale = if (bar.desktop) TypeScale.Desk else TypeScale.Phone
             render(bar.width, bar.height, themeOf("soft"), scale, File("build/artboards/$name.png")) { stage.Screen() }
+            for (ground in Ground.entries) {
+                on(bar, Repo(branched), "H", ground) {
+                    if (it.asks.isNotEmpty()) told(it, pull)
+                    val image = onRoot().captureToImage().asSkiaBitmap()
+                    File("build/artboards/$name-pull-${ground.name.lowercase()}.png").writeBytes(requireNotNull(Image.makeFromBitmap(image).encodeToData()).bytes)
+                }
+            }
         }
     }
 }

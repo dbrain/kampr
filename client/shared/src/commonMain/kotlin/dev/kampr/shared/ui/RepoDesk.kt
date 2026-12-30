@@ -3,6 +3,7 @@ package dev.kampr.shared.ui
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.kampr.shared.model.AgentStatus
+import dev.kampr.shared.model.BranchPulls
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.newSendId
 import dev.kampr.shared.model.paints
@@ -10,6 +11,7 @@ import dev.kampr.shared.model.paneTitle
 import dev.kampr.shared.model.reply
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.wallClockMillis
+import dev.kampr.shared.review.PullPicking
 import dev.kampr.shared.review.Reviews
 import dev.kampr.shared.review.Viewed
 import dev.kampr.shared.wire.ClientMsg
@@ -35,6 +37,10 @@ interface RepoDesk {
     val reviews: Reviews
     val viewed: Viewed
 
+    // docs/37 §8: the pull requests of branches, and what of each is picked to be sent.
+    val pulls: BranchPulls
+    val picks: PullPicking
+
     // The `git.*` ops this device may send that node, by name.
     fun offers(nodeId: String): Set<String>
     suspend fun run(op: GitOp): GitAnswer
@@ -47,6 +53,8 @@ interface RepoDesk {
 open class NoRepoDesk : RepoDesk {
     override val reviews = Reviews()
     override val viewed = Viewed()
+    override val pulls = BranchPulls({ null }) {}
+    override val picks = PullPicking()
     override fun offers(nodeId: String): Set<String> = emptySet()
     override suspend fun run(op: GitOp) = GitAnswer(ok = false, message = "This device is not connected to a node.")
     override fun reviewers(nodeId: String, root: String): List<Reviewer> = emptyList()
@@ -60,6 +68,8 @@ private const val DROPPED = "The connection dropped before the machine answered,
 internal class AppRepoDesk(private val state: AppState) : RepoDesk {
     override val reviews: Reviews get() = state.reviews
     override val viewed: Viewed get() = state.viewed
+    override val pulls: BranchPulls get() = state.branchPulls
+    override val picks: PullPicking get() = state.pullPicks
 
     override fun offers(nodeId: String): Set<String> {
         if (!state.store.canManage) return emptySet()

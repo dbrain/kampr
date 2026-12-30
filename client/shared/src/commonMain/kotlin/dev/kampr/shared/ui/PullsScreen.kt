@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +33,13 @@ class PullsActions(
     // Null on a device that may not write.
     val onNotify: ((String, PullNotify?) -> Unit)?,
     val onAutomate: ((PullRequest) -> Unit)? = null,
+    val onSession: (String) -> Unit = {},
+    val sessions: (PullRequest) -> List<PullSession> = { emptyList() },
 )
+
+// A session with a pull request's branch checked out.
+@Immutable
+class PullSession(val pane: String, val name: String, val machine: String)
 
 @Composable
 fun PullsScreen(book: PullsBook, machines: Map<String, String>, now: Double, actions: PullsActions, modifier: Modifier = Modifier) {
@@ -60,7 +67,7 @@ fun PullsScreen(book: PullsBook, machines: Map<String, String>, now: Double, act
         val sections = pulls.sections()
         for (section in sections) key(section.group) { Section(section, pulls, book, now, actions) }
         if (pulls.accounts.isEmpty()) {
-            PageNote("No machine in this herd has gh logged in")
+            PageNote("No machine in this herd has GitHub's gh logged in. Install gh on one of them, run gh auth login in a terminal there, then ask again.")
         } else if (sections.isEmpty()) {
             PageNote("No pull requests to show")
         }
@@ -70,6 +77,12 @@ fun PullsScreen(book: PullsBook, machines: Map<String, String>, now: Double, act
             PageSection("Accounts")
             Column(Modifier.padding(horizontal = PAGE_EDGE, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (line in accounts) KText(line, tokens.type.caption, tokens.color.dim, maxLines = 4)
+                if (pulls.accounts.any { it.trouble != null }) {
+                    KText("Where a login no longer works, run gh auth login in a terminal on that machine.", tokens.type.captionSmall, tokens.color.mute, maxLines = 4)
+                }
+                if (pulls.accounts.any { it.blocked.isNotEmpty() }) {
+                    KText("One machine is enough: run gh auth refresh there, and authorise the organisation when GitHub asks.", tokens.type.captionSmall, tokens.color.mute, maxLines = 4)
+                }
             }
         }
     }

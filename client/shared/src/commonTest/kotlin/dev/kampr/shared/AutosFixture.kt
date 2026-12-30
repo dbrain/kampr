@@ -5,7 +5,9 @@ import dev.kampr.shared.wire.AutoAct
 import dev.kampr.shared.wire.AutoAction
 import dev.kampr.shared.wire.AutoField
 import dev.kampr.shared.wire.AutoLogged
+import dev.kampr.shared.wire.AutoQueued
 import dev.kampr.shared.wire.AutoRule
+import dev.kampr.shared.wire.AutoStarter
 import dev.kampr.shared.wire.AutoTest
 import dev.kampr.shared.wire.AutoTrigger
 import dev.kampr.shared.wire.AutoWaiting
@@ -30,11 +32,11 @@ internal val AUTOS = Autos(
     triggers = listOf(
         AutoTrigger("pr.asked", "pr", "You're asked for a review", PR),
         AutoTrigger("pr.replied", "pr", "Someone answered yours", PR + AutoField("how", "How", listOf("approved", "changes", "replied"))),
-        AutoTrigger("pr.pushed", "pr", "New commits on one you reviewed", PR),
+        AutoTrigger("pr.pushed", "pr", "Someone pushes to one you reviewed", PR),
         AutoTrigger("agent.blocked", "agent", "An agent needs you", AGENT),
         AutoTrigger("agent.done", "agent", "An agent finished", AGENT),
         AutoTrigger("machine.offline", "machine", "A machine drops off", listOf(MACHINE)),
-        AutoTrigger("run.finished", "run", "A command ends", listOf(MACHINE, AutoField("command", "Command"), AutoField("ok", "Worked", listOf("yes", "no")))),
+        AutoTrigger("run.finished", "run", "A command ends", listOf(MACHINE, AutoField("command", "Command"), AutoField("ok", "Succeeded", listOf("yes", "no")))),
         AutoTrigger("tide.turned", "tide", "The tide turned", listOf(AutoField("height", "Height"))),
     ),
     actions = listOf(AutoAction("notify", "Notify me"), AutoAction("run", "Run a command"), AutoAction("prompt", "Prompt an agent"), AutoAction("lights", "Turn the lights on")),
@@ -53,6 +55,23 @@ internal val AUTOS = Autos(
         AutoLogged(AUTO_NOW - 90_100, "R1", "Review it", "klaxon#226", "unknown"),
         AutoLogged(AUTO_NOW - 90_200, "R1", "Review it", "klaxon#225", "exploded"),
     ),
+)
+
+// As the hub sends them: a machine and a session left for the person to choose.
+internal val AUTO_STARTERS = listOf(
+    AutoStarter(
+        "Have an agent review what I'm asked to",
+        AutoRule(name = "Review what I'm asked to", on = listOf("pr.asked"), `when` = listOf(AutoTest("marked", "is", "yes")), `do` = listOf(AutoAct("run", node = "", args = listOf("claude", "Review {url}. Post nothing to GitHub."))), start = "tap"),
+    ),
+    AutoStarter("Have an agent look again when there are new commits", AutoRule(name = "Look at the new commits", on = listOf("pr.pushed"), `do` = listOf(AutoAct("prompt", pane = "", text = "Look at {url}.")), start = "tap", wait = 600)),
+    AutoStarter("Tell me when a command fails", AutoRule(name = "A command failed", on = listOf("run.finished"), `when` = listOf(AutoTest("ok", "is", "no")), `do` = listOf(AutoAct("notify")))),
+)
+
+internal val AUTO_QUEUE = listOf(
+    AutoQueued("Q1", "R1", "Review it", "sam asked for your review", "klaxon#230 one", AUTO_NOW - 60, "Run llm-pr-review on claude-sandbox", "offline", on = "claude-sandbox", url = KLAXON),
+    AutoQueued("Q2", "R1", "Review it", "mo asked for your review", "klaxon#231 two", AUTO_NOW - 50, "Run llm-pr-review on claude-sandbox", "turn"),
+    AutoQueued("Q3", "R1", "Review it", "mo asked for your review", "klaxon#232 three", AUTO_NOW - 40, "Run llm-pr-review on claude-sandbox", "turn"),
+    AutoQueued("Q4", "R2", "Look again", "sam pushed to it", "klaxon#228 decode OSPF traps", AUTO_NOW - 30, "Prompt claude · klaxon", "wait", due = AUTO_NOW + 220),
 )
 
 internal val NAMES = AutoNames({ if (it == "S") "claude-sandbox" else it }, { if (it == "S/n:4") "claude · klaxon" else it })

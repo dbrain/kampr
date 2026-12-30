@@ -26,9 +26,11 @@ import dev.kampr.shared.ui.LocalPageWide
 import dev.kampr.shared.ui.PullsActions
 import dev.kampr.shared.ui.PullsRoute
 import dev.kampr.shared.ui.PullsScreen
+import dev.kampr.shared.ui.sessionsOf
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.NodeInfo
+import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PullAccount
 import dev.kampr.shared.wire.PullBot
 import dev.kampr.shared.wire.PullNotify
@@ -70,6 +72,11 @@ private val PULLS = Pulls(
     notify = mapOf("megaport" to "named", "acme/noisy" to "muted"),
 )
 
+private val CHECKED_OUT = Herd(
+    nodes = listOf(NodeInfo("A", "comingclean"), NodeInfo("S", "claude-sandbox")),
+    panes = listOf(PaneInfo(id = "S/n:4", nodeId = "S", label = "ospf traps"), PaneInfo(id = "A/n:1", nodeId = "A", label = "retries")),
+)
+
 @OptIn(ExperimentalTestApi::class)
 class PullsArtboardTest {
     private val sent = mutableListOf<ClientMsg.Manage>()
@@ -83,7 +90,14 @@ class PullsArtboardTest {
         for (ground in Ground.entries) {
             for (frame in Frame.entries) {
                 val book = make()
-                val actions = PullsActions({ pressed += "close" }, { pressed += "refresh" }, { pressed += "open ${it.number}" }, book::notify.takeIf { !readOnly })
+                val actions = PullsActions(
+                    { pressed += "close" },
+                    { pressed += "refresh" },
+                    { pressed += "open ${it.number}" },
+                    book::notify.takeIf { !readOnly },
+                    onSession = { pressed += "session $it" },
+                    sessions = CHECKED_OUT::sessionsOf,
+                )
                 val file = shoot("pulls-$name", frame, ground, act) {
                     CompositionLocalProvider(LocalPageWide provides (frame == Frame.Desktop)) { PullsScreen(book, mapOf("A" to "comingclean"), NOW * 1000.0, actions) }
                 }
@@ -103,11 +117,25 @@ class PullsArtboardTest {
             assertEquals(1, count("Open iflix/app#1201"), "a group from a newer hub")
             assertEquals(1, count("megaport needs SSO on every machine logged in as dbrain"))
             assertEquals(1, count("dbrain on comingclean · the keyring token has expired"))
+            assertEquals(1 to 1, count("run gh auth refresh there") to count("run gh auth login in a terminal on that machine"))
             tap("Open megaport/klaxon#228")
             tap("Ask GitHub again")
             tap("Close pull requests")
         }
         assertEquals(setOf("open 228", "refresh", "close"), pressed)
+    }
+
+    @Test
+    fun aRowLeadsToTheSessionsThatHaveItCheckedOut() {
+        val pressed = mutableSetOf<String>()
+        val (first, second) = PULLS.prs
+        screen("sessions", { told(PULLS.copy(prs = listOf(first.copy(panes = listOf("S/n:4")), second.copy(panes = listOf("S/n:4", "A/n:1", "A/gone")), PULLS.prs[2].copy(panes = listOf("A/gone"))))) }, pressed = pressed) {
+            assertEquals(2, count("which has megaport/terraform-provider-megaport#91 checked out"), "several are a choice, and one that is gone is not one")
+            assertEquals(3, count("Open the session"))
+            tap("on claude-sandbox, which has megaport/klaxon#228")
+            tap("on comingclean, which has megaport/terraform")
+        }
+        assertEquals(setOf("session S/n:4", "session A/n:1"), pressed)
     }
 
     @Test
@@ -120,7 +148,7 @@ class PullsArtboardTest {
     @Test
     fun aRowsSettings() {
         screen("settings") {
-            tap("Choose what megaport/klaxon#228 may interrupt with")
+            tap("More about megaport/klaxon#228")
             assertEquals(1, count("In force: Named, set for megaport."))
             tap("Muted for megaport/klaxon")
         }
@@ -138,12 +166,12 @@ class PullsArtboardTest {
 
     @Test
     fun aReadOnlyDeviceHasNoSettings() = screen("readonly", readOnly = true) {
-        assertEquals(0, count("may interrupt with"))
+        assertEquals(0, count("More about"))
         assertEquals(0, count("Unmute"))
     }
 
     @Test
-    fun nobodyLoggedIn() = screen("no-accounts", { told(Pulls(at = NOW)) }) { assertEquals(1, count("No machine in this herd has gh logged in")) }
+    fun nobodyLoggedIn() = screen("no-accounts", { told(Pulls(at = NOW)) }) { assertEquals(1, count("Install gh on one of them, run gh auth login")) }
 
     @Test
     fun aRefusalStandsOverTheLastAnswer() = screen("refused", {

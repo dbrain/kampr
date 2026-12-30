@@ -14,11 +14,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.conversation.diff.LayoutChoice
+import dev.kampr.conversation.diff.PatchRow
+import dev.kampr.conversation.diff.SplitRow
 import dev.kampr.shared.review.ReviewComment
 import dev.kampr.shared.review.message
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.Chip
+import dev.kampr.shared.ui.DiffSpot
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.LocalDiffLayout
 
@@ -31,6 +34,33 @@ internal fun GoTo(target: String?, sheets: List<Sheet>, list: LazyListState, lea
         list.scrollToItem(start + lead)
         if (list.firstVisibleItemIndex == start + lead || sheets.all { it.patch != null }) onThere()
     }
+}
+
+// The same for some lines of one file, which are picked so that they are plain to see.
+@Composable
+internal fun GoToLines(spot: DiffSpot?, state: Reading, sheets: List<Sheet>, list: LazyListState, lead: Int, split: Boolean, onThere: () -> Unit) {
+    LaunchedEffect(spot, sheets) {
+        val sheet = spot?.let { sheets.firstOrNull { sheet -> sheet.entry.path == it.path } } ?: return@LaunchedEffect
+        if (sheet.folded) return@LaunchedEffect state.fold(sheet.entry, false)
+        if (sheet.patch == null) return@LaunchedEffect
+        val last = sheet.rows.lineAt(spot.side, spot.last)
+        val first = sheet.rows.lineAt(spot.side, spot.first) ?: last
+        val at = sheet.pieces.indexOfFirst { it.holds(first) }.coerceAtLeast(0)
+        val from = first?.ref
+        val to = last?.ref
+        if (from != null && to != null) state.pick(Picked(sheet.entry.id, from, to, spot.side.takeIf { split }))
+        list.scrollToItem((startOf(sheets, sheet.entry.id) ?: 0) + lead + (at - LINES_OVER).coerceAtLeast(0))
+        onThere()
+    }
+}
+
+// What stays above the lines gone to, the file's own header being over the first of them.
+private const val LINES_OVER = 2
+
+private fun Piece.holds(line: PatchRow.Line?): Boolean = line != null && when (this) {
+    is Piece.One -> row === line
+    is Piece.Two -> (row as? SplitRow.Pair)?.let { it.left === line || it.right === line } == true
+    else -> false
 }
 
 @Composable

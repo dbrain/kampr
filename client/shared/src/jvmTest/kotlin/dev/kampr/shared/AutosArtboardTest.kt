@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -51,6 +52,7 @@ import kotlin.test.assertTrue
 private const val NOW = AUTO_NOW * 1000.0
 private val NODES = listOf(NodeInfo("H", "comingclean"), NodeInfo("S", "claude-sandbox"))
 private val ABOUT = AutoAbout("pr", "megaport/klaxon#228 decode OSPF state change traps", mapOf("repo" to JsonPrimitive("megaport/klaxon"), "url" to JsonPrimitive(KLAXON)), listOf("prs", "R1", "R2"))
+private val BEGINNER = AUTOS.copy(rules = AUTOS.rules.take(2), waiting = emptyList(), log = emptyList(), starters = AUTO_STARTERS)
 private val PICKS: PickPane = { onPick, _ -> LaunchedEffect(Unit) { onPick("S/n:4") } }
 
 @OptIn(ExperimentalTestApi::class)
@@ -68,7 +70,7 @@ class AutosArtboardTest {
 
     private fun list(name: String, make: () -> AutosBook = ::told, went: MutableSet<String> = mutableSetOf(), act: SkikoComposeUiTest.() -> Unit = {}) = each { frame, ground ->
         val book = make()
-        val actions = AutosActions({ went += "back" }, { went += "new" }, { went += "edit ${it.id}" }, { went += "pane $it" }, { went += "url $it" })
+        val actions = AutosActions({ went += "back" }, { went += "new" }, { went += "edit ${it.id}" }, { went += "pane $it" }, { went += "url $it" }, { went += "starter ${it.rule.name}" })
         shoot("autos-$name", frame, ground, act) {
             CompositionLocalProvider(LocalPageWide provides (frame == Frame.Desktop)) { AutosScreen(book, NAMES, NOW, actions) }
         }
@@ -142,6 +144,89 @@ class AutosArtboardTest {
     }) { assertEquals(1, count("Not done · that is no longer waiting")) }
 
     @Test
+    fun whatIsInLineSaysWhyAndIsRunOrDropped() {
+        val queued = AUTOS.copy(queue = AUTO_QUEUE)
+        list("queue", { told(queued) }) {
+            for (said in listOf("Up next · 4", "Waiting for claude-sandbox to come back", "In 4 min")) assertEquals(1, count(said), said)
+            assertEquals(1 to 1, count("Next in turn") to count("Waiting its turn"))
+            tap("Run now: Look again")
+            assertEquals<Any>(AutoOp.Run("H", "Q4"), lastWrite())
+            tap("Drop: Review it")
+        }
+        assertEquals<Any>(AutoOp.Dismiss("H", "Q1"), lastWrite())
+        list("queue-readonly", { told(queued, writes = false) }) {
+            assertEquals(1, count("Next in turn"))
+            assertEquals(0, count("Run now: ") + count("Drop: "))
+        }
+    }
+
+    @Test
+    fun aPressThatHasToWaitIsNotCalledDone() = list("queued", {
+        told().apply {
+            run("W1")
+            sent.last().let { acked(ServerMsg.Managed("auto.run", true, null, rid = it.rid, queued = "offline")) }
+        }
+    }) {
+        assertEquals(1, count("Not started yet · Look again · it starts when its machine comes back"))
+        assertEquals(0, count("Done · Look again"))
+    }
+
+    @Test
+    fun aFirstRuleBeginsFromOneReadyMade() {
+        val went = mutableSetOf<String>()
+        list("starters", { told(BEGINNER) }, went) {
+            assertEquals(1, count("Make your first one"))
+            assertEquals(1, count("on a machine you choose"))
+            tap("Begin with: Have an agent review")
+            tap("Start a new automation from nothing")
+        }
+        assertEquals(setOf("starter Review what I'm asked to", "new"), went)
+        list("own", { told(AUTOS.copy(starters = AUTO_STARTERS, rules = AUTOS.rules.map { if (it.id == REVIEW.id) it.copy(atOnce = 2) else it })) }) {
+            assertEquals(1, count("Up to 2 at once"))
+            assertEquals(0, count("Begin with: "), "somebody with a rule of their own")
+        }
+        list("starters-readonly", { told(BEGINNER, writes = false) }) { assertEquals(0, count("Begin with: ")) }
+    }
+
+    @Test
+    fun aStarterIsKeptOnceItsMachineIsChosen() {
+        editor("starter", newDraft(), { told(BEGINNER) }) {
+            tap("Begin with: Have an agent review")
+            assertEquals(0, count("Begin with: "), "one has been begun")
+            assertEquals(1, count("Before it can be saved"))
+            onNodeWithContentDescription("Save this automation").assertIsNotEnabled()
+            onNodeWithContentDescription("Show what this would have done lately").assertIsNotEnabled()
+            tap("Run on claude-sandbox")
+            onNodeWithContentDescription("Show what this would have done lately").assertIsEnabled()
+            assertEquals(0, count("Before it can be saved") + count("Choose the machine to run on."))
+            tap("Save this automation")
+        }
+        assertEquals<Any>(AutoOp.SetRule("H", AUTO_STARTERS[0].rule.let { it.copy(`do` = listOf(it.`do`.single().copy(node = "S"))) }), lastWrite())
+    }
+
+    @Test
+    fun whenAndHowManyAreChosenInPlainWords() {
+        editor("limits", draftOf(REVIEW.copy(wait = 90))) {
+            assertEquals(1, count("Wait for 90 seconds of quiet"), "one set elsewhere")
+            tap("Wait for 5 minutes of quiet")
+            tap("Up to 2 at once")
+            type("How many at once", "3")
+            tap("Save this automation")
+        }
+        assertEquals<Any>(AutoOp.SetRule("H", REVIEW.copy(wait = 300, atOnce = 3)), lastWrite())
+        editor("limits-all", draftOf(REVIEW.copy(wait = 300, atOnce = 3))) {
+            tap("Don't wait")
+            tap("All at once")
+            tap("Save this automation")
+        }
+        assertEquals<Any>(AutoOp.SetRule("H", REVIEW.copy(atOnce = 0)), lastWrite())
+        editor("limits-told", draftOf(AUTOS.rules[0].copy(id = "R7", builtin = false))) {
+            assertEquals(0, count("of quiet") + count("One at a time"))
+            assertEquals(1, count("shows how things are now"))
+        }
+    }
+
+    @Test
     fun aRuleIsMadeFromWhatTheHubAnnounces() {
         editor("new", newDraft()) {
             assertEquals(1, count("The tide turned"), "a trigger this app has never heard of")
@@ -162,7 +247,7 @@ class AutosArtboardTest {
             tap("Put in {url}")
             type("Folder to run it in", "~/src")
             tap("Add: Prompt an agent")
-            tap("Choose the session to prompt")
+            tap("Choose the session to prompt", substring = false)
             type("What to say", "Look at {title}")
             assertEquals(1, count("{title} can't be filled in here."))
             type("What to say", "Look at {url}")
@@ -239,6 +324,16 @@ class AutosArtboardTest {
         assertEquals<Any>(AutoOp.Drop("H", "R1"), lastWrite())
     }
 
+    @Test
+    fun aPullRequestIsWhereAReviewingRuleBegins() {
+        val edited = mutableListOf<AutoRule>()
+        thing("thing-starters", autos = AUTOS.copy(starters = AUTO_STARTERS), edited = edited) {
+            assertEquals(0, count("Tell me when a command fails"), "one about something else")
+            tap("Begin with: Have an agent review")
+        }
+        assertEquals(listOf(AutoTest("marked", "is", "yes"), AutoTest("repo", "is", "megaport/klaxon")), edited.single().`when`)
+    }
+
     private fun thing(name: String, about: AutoAbout = ABOUT, key: String = KLAXON, autos: Autos = AUTOS, edited: MutableList<AutoRule> = mutableListOf(), act: SkikoComposeUiTest.() -> Unit) = each { frame, ground ->
         val book = told(autos).apply {
             look(key)
@@ -305,7 +400,11 @@ class AutosArtboardTest {
             }
             assertTrue(file.length() > 0)
         }
-        page("list", 1500.dp) { AutosScreen(told(), NAMES, NOW, AutosActions({}, {}, {}, {}, {})) }
+        page("list", 1500.dp) { AutosScreen(told(), NAMES, NOW, AutosActions({}, {}, {}, {}, {}, {})) }
+        page("queue", 1500.dp) { AutosScreen(told(AUTOS.copy(queue = AUTO_QUEUE)), NAMES, NOW, AutosActions({}, {}, {}, {}, {}, {})) }
+        page("starters", 1500.dp) { AutosScreen(told(BEGINNER), NAMES, NOW, AutosActions({}, {}, {}, {}, {}, {})) }
+        page("beginning", 1700.dp) { RuleEditor(told(BEGINNER), newDraft(), NODES, NAMES, NOW, RuleEditorActions({}, {}, {}), PICKS) }
+        page("starter", 2300.dp) { RuleEditor(told(BEGINNER), draftOf(AUTO_STARTERS[0].rule), NODES, NAMES, NOW, RuleEditorActions({}, {}, {}), PICKS) }
         page("editor", 2500.dp) { RuleEditor(told(), edited, NODES, NAMES, NOW, RuleEditorActions({}, {}, {}), PICKS) }
         page("thing", 1200.dp) { AutoThingScreen(KLAXON, about, NAMES, NOW, AutoThingActions({}, {}, {}), PICKS) }
     }

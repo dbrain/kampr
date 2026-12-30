@@ -131,6 +131,7 @@ private fun Parts(place: FilesPlace, what: Committed, parts: CommitParts, attemp
     val review = desk.reviews.of(key)
     val list = rememberLazyListState()
     var target by rememberSaveable { mutableStateOf<String?>(null) }
+    var reached by rememberSaveable { mutableStateOf(false) }
     var finishing by rememberSaveable { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -149,6 +150,7 @@ private fun Parts(place: FilesPlace, what: Committed, parts: CommitParts, attemp
             }
         }
         GoTo(target, sheets, list, head.size) { target = null }
+        GoToLines((place as? FilesPlace.Branch)?.at.takeUnless { reached }, state, sheets, list, head.size, split) { reached = true }
 
         Column(Modifier.fillMaxSize()) {
             bar()

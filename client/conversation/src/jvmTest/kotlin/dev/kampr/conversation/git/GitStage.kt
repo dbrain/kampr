@@ -3,6 +3,9 @@ package dev.kampr.conversation.git
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.kampr.conversation.files.text
+import dev.kampr.shared.model.BranchPulls
+import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.PullOf
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.branchAttachmentId
 import dev.kampr.shared.net.commitAttachmentId
@@ -13,13 +16,21 @@ import dev.kampr.shared.net.stagedAttachmentId
 import dev.kampr.shared.net.unstagedAttachmentId
 import dev.kampr.shared.ui.FilesPlace
 import dev.kampr.shared.ui.GitAnswer
+import dev.kampr.shared.ui.LocalConnectionStatus
 import dev.kampr.shared.ui.LocalRepoDesk
 import dev.kampr.shared.ui.NoRepoDesk
 import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.Reviewer
+import dev.kampr.shared.wire.BranchPull
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.GitOp
+import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PanePrefs
+import dev.kampr.shared.wire.PullCheck
+import dev.kampr.shared.wire.PullNote
+import dev.kampr.shared.wire.PullSaid
+import dev.kampr.shared.wire.PullThread
+import dev.kampr.shared.wire.ServerMsg
 
 internal const val NODE = "01JNODE"
 internal const val ROOT = "/home/u/dev/kampr"
@@ -99,6 +110,39 @@ internal fun answers(): MutableMap<String, AttachmentBytes> = mutableMapOf(
     showAttachmentId("$ROOT/src/fold.rs", SHA) to text((1..60).joinToString("\n") { "// fold $it" }),
 )
 
+internal const val PULL_URL = "https://github.com/megaport/klaxon/pull/228"
+internal const val BRANCHED = ""","repo":"github.com/megaport/klaxon","base":"main""""
+internal val PULL_PLACE = FilesPlace.Pull(NODE, REPO.anchor, ROOT, PullOf("github.com/megaport/klaxon", "review-ui"), "main")
+
+private const val SAID_AT = 1_730_000_000L
+
+private fun thread(id: String, path: String, line: Int?, who: String, text: String, bot: Boolean = false) = PullThread(id, path, line, url = "$PULL_URL#$id", said = listOf(PullSaid(who, bot, SAID_AT, text = text)))
+
+internal val PULL = BranchPull(
+    at = SAID_AT,
+    url = PULL_URL,
+    number = 228,
+    title = "PLAT-4003: feat(rules) decode OSPF state change traps",
+    author = "SKKapalavai",
+    state = "open",
+    review = "changes",
+    checks = "fail",
+    passed = 12,
+    pending = 1,
+    failing = listOf(PullCheck("test / unit", "https://github.com/megaport/klaxon/actions/runs/1", "3 failed", listOf(PullNote("src/fold.rs", 42, "assertion `left == right` failed\n  left: 3\n right: 2")))),
+    threads = listOf(
+        thread("T1", "src/fold.rs", 42, "sam", "Why four here, when the line above says three? The old code folded at two and the test for it still says so.").let {
+            it.copy(from = 41, said = it.said + PullSaid("mo", false, SAID_AT + 60, text = "Three was a guess. I will name it."))
+        },
+        thread("T2", "src/fold.rs", 41, "sam", "This one was right before.").copy(side = "old"),
+        thread("T3", "src/elsewhere.rs", 9, "sam", "Does this need the same change?").copy(outdated = true),
+        thread("T4", "src/more.rs", null, "copilot-pull-request-reviewer", "Consider sorting the imports.", bot = true),
+        thread("T5", "src/more.rs", 2, "mo", "Settled long ago.").copy(resolved = true),
+    ),
+    said = listOf(PullSaid("sam", false, SAID_AT, "changes", "Nearly there. The fold needs a name, and the test wants to say why.", "$PULL_URL#r1")),
+    more = mapOf("threads" to 3),
+)
+
 internal class GitNode(val answers: MutableMap<String, AttachmentBytes> = answers(), override val readOnly: Boolean = false) : PaneIo {
     val asked = mutableListOf<String>()
     override fun send(msg: ClientMsg) = Unit
@@ -116,8 +160,19 @@ internal class RecordingDesk(
     private val offered: Set<String> = EVERY_OP,
     private val agents: List<Reviewer> = listOf(CLAUDE, CODEX),
     private val connected: Boolean = true,
+    private val hub: String? = null,
+    var pull: BranchPull? = PULL,
+    var refusal: String? = null,
     private val answer: (GitOp) -> GitAnswer = { GitAnswer(ok = true, sha = "c0ffee12345") },
 ) : NoRepoDesk() {
+    val pullAsks = mutableListOf<ManageOp.PullOne>()
+    override val pulls: BranchPulls = BranchPulls({ hub }) { told(it as ClientMsg.Manage) }
+
+    private fun told(ask: ClientMsg.Manage) {
+        pullAsks += ask.request as ManageOp.PullOne
+        pulls.acked(ServerMsg.Managed(ask.request.op, refusal == null, null, rid = ask.rid, message = refusal, pull = pull.takeIf { refusal == null }))
+    }
+
     val ran = mutableListOf<GitOp>()
     val sent = mutableListOf<Pair<String, String>>()
     override fun offers(nodeId: String) = offered
@@ -133,4 +188,4 @@ internal class RecordingDesk(
 }
 
 @Composable
-internal fun WithDesk(desk: RecordingDesk, content: @Composable () -> Unit) = CompositionLocalProvider(LocalRepoDesk provides desk, content = content)
+internal fun WithDesk(desk: RecordingDesk, content: @Composable () -> Unit) = CompositionLocalProvider(LocalRepoDesk provides desk, LocalConnectionStatus provides ConnectionStatus.Live("full"), content = content)

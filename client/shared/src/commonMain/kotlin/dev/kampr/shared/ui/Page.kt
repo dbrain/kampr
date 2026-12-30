@@ -117,8 +117,8 @@ internal fun NavRow(icon: Icon, title: String, detail: String, label: String, on
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             IconGlyph(icon, 17.dp, tokens.color.dim)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                KText(title, tokens.type.bodyStrong, tokens.color.text)
-                KText(detail, tokens.type.captionSmall, tokens.color.dim, maxLines = 2)
+                KText(title, tokens.type.bodyStrong, tokens.color.text, maxLines = 2)
+                KText(detail, tokens.type.captionSmall, tokens.color.dim, maxLines = 5)
             }
             IconGlyph(KamprIcons.chevronRight, 13.dp, tokens.color.mute)
         }

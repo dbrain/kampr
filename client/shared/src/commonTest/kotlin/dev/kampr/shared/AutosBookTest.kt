@@ -1,5 +1,6 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.model.AutoDid
 import dev.kampr.shared.model.AutosBook
 import dev.kampr.shared.wire.AutoAbout
 import dev.kampr.shared.wire.AutoOp
@@ -73,6 +74,17 @@ class AutosBookTest {
         assertNull(book.did)
         answer(last())
         assertEquals("Review it", book.did?.what)
+    }
+
+    @Test
+    fun aPressThatHasToWaitSaysWhatFor() {
+        book.ask()
+        answer(sent.last()) { copy(autos = AUTOS.copy(queue = AUTO_QUEUE)) }
+        for ((id, name) in listOf("W1" to "Look again", "Q1" to "Review it")) {
+            book.run(id)
+            answer(last()) { copy(queued = "offline") }
+            assertEquals(AutoDid(name, null, "offline"), book.did)
+        }
     }
 
     @Test

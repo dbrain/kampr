@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AutoNames
 import dev.kampr.shared.model.DraftAct
+import dev.kampr.shared.model.NO_MACHINE
+import dev.kampr.shared.model.NO_SESSION
 import dev.kampr.shared.model.RuleDraft
 import dev.kampr.shared.model.actWord
 import dev.kampr.shared.model.fills
@@ -78,7 +80,8 @@ internal fun RuleActs(draft: RuleDraft, autos: Autos, nodes: List<NodeInfo>, nam
 @Composable
 private fun RunAct(row: DraftAct, nodes: List<NodeInfo>, fills: Fills, onAct: (AutoAct) -> Unit, onType: (String) -> Unit) {
     val act = row.act
-    val listed = nodes.map { it.id to it.name } + listOfNotNull(act.node?.takeIf { id -> nodes.none { it.id == id } }?.let { it to it })
+    val listed = nodes.map { it.id to it.name } + listOfNotNull(act.node?.takeIf { id -> id.isNotEmpty() && nodes.none { it.id == id } }?.let { it to it })
+    if (act.node.isNullOrEmpty()) Needed(NO_MACHINE)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((id, name) in listed) Chip(plainText(name), id == act.node, { onAct(act.copy(node = id)) }, label = "Run on ${plainText(name)}")
     }
@@ -92,7 +95,9 @@ private fun RunAct(row: DraftAct, nodes: List<NodeInfo>, fills: Fills, onAct: (A
 private fun PromptAct(row: DraftAct, names: AutoNames, fills: Fills, picker: PickPane, onAct: (AutoAct) -> Unit) {
     var picking by rememberSaveable { mutableStateOf(false) }
     val act = row.act
-    ChosenPane(act.pane?.let(names.pane)) { picking = true }
+    val pane = act.pane?.ifEmpty { null }
+    if (pane == null) Needed(NO_SESSION)
+    ChosenPane(pane?.let(names.pane)) { picking = true }
     PromptField(act.text.orEmpty(), fills) { onAct(act.copy(text = it)) }
     if (picking) {
         picker({
@@ -130,6 +135,10 @@ private fun FillsRow(text: String, fills: Fills, onText: (String) -> Unit) {
         }
     }
 }
+
+// Something a rule cannot be kept without.
+@Composable
+internal fun Needed(text: String) = KText(text, Kampr.tokens.type.captionSmall, Kampr.tokens.color.working, maxLines = 2)
 
 @Composable
 internal fun Quiet(text: String) = KText(text, Kampr.tokens.type.captionSmall, Kampr.tokens.color.mute, maxLines = 3)

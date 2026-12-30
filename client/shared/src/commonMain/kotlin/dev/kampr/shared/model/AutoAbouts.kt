@@ -6,6 +6,7 @@ import dev.kampr.shared.wire.AUTO_START
 import dev.kampr.shared.wire.AutoAbout
 import dev.kampr.shared.wire.AutoAct
 import dev.kampr.shared.wire.AutoRule
+import dev.kampr.shared.wire.AutoStarter
 import dev.kampr.shared.wire.AutoTest
 import dev.kampr.shared.wire.Autos
 import kotlinx.serialization.json.JsonArray
@@ -41,6 +42,14 @@ fun AutoAbout.aloneRule(autos: Autos, key: String): AutoRule? {
     val tests = tests(ALONE[source].orEmpty()).ifEmpty { return null }
     return AutoRule(on = triggers(autos), `when` = tests, start = AUTO_START, once = true, about = key)
 }
+
+// The hub's own beginnings for a thing like this one, narrowed as `widerRule` is.
+fun AutoAbout.starters(autos: Autos): List<AutoStarter> = autos.starters
+    .filter { one -> one.rule.on.isNotEmpty() && one.rule.on.all { autos.trigger(it)?.source == source } }
+    .map { one ->
+        val tested = one.rule.`when`.map { it.field }
+        one.copy(rule = one.rule.copy(`when` = one.rule.`when` + tests(WIDER[source].orEmpty()).filter { it.field !in tested }))
+    }
 
 fun AutoAbout.whenPushed(autos: Autos, key: String): AutoRule? {
     if (autos.trigger(PUSHED)?.source != source) return null

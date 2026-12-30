@@ -305,7 +305,7 @@ fun PaneScreenMobile(
         // Never more of the window than leaves a reply box standing. The terminal is unaffected:
         // it paints edge to edge and insets its own scrollable content by what it measures.
         val inset = guessed.coerceAtMost((maxHeight - REPLY_ROOM).coerceAtLeast(0.dp))
-        val changes = if (landscape || maxWidth >= ROOMY_BAR) changesExtra(info, if (landscape) LANDSCAPE_TOUCH else 40.dp) else null
+        val changes = if (landscape || maxWidth >= ROOMY_BAR) repoExtras(info, if (landscape) LANDSCAPE_TOUCH else 40.dp) else emptyList()
         CompositionLocalProvider(LocalPaneChrome provides chrome?.let(::PaneChrome), LocalCovered provides (programsOpen || LocalCovered.current)) {
             when (shown) {
                 PaneView.Conversation -> TopEdgeHeldAbove {
@@ -338,7 +338,7 @@ fun PaneScreenMobile(
             ) {
                 if (landscape) {
                     BackAction(backLabel, onBack, target = LANDSCAPE_TOUCH)
-                    LineRoom(listOfNotNull(tabs, ports) + paneExtras(pane, info, readOnly, gone, shown, openPrograms) + listOfNotNull(changes), Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
+                    LineRoom(listOfNotNull(tabs, ports) + paneExtras(pane, info, readOnly, gone, shown, openPrograms) + changes, Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
                         LineName(info, paneName(named, pane), presence)
                     }
                     if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
@@ -372,7 +372,7 @@ fun PaneScreenMobile(
                             WatchersTag(presence.others, glyph = 13.dp, standalone = true)
                         }
                     }
-                    changes?.draw()
+                    for (extra in changes) extra.draw()
                     listOfNotNull(tabs, ports).takeIf { it.isNotEmpty() }?.let { extras ->
                         val here = tab.indexOfFirst { it.id == pane.id }
                         LineMore(extras, if (tabs != null) "${here + 1}/${tab.size}" else ports?.words.orEmpty().substringBefore(' '), tokens.color.dim, thumb = true)
@@ -558,7 +558,7 @@ fun PaneScreenDesktop(
                 LineRoom(
                     listOfNotNull(tabExtra(tab, pane.id, onTab, onSideBySide), portExtra(info)) +
                         paneExtras(pane, info, readOnly, gone, shown) { programsOpen = true } +
-                        listOfNotNull(changesExtra(info, PANE_LINE)),
+                        repoExtras(info, PANE_LINE),
                     Modifier.weight(1f).height(PANE_LINE),
                     place = place.takeIf { it.isNotEmpty() }?.let { { KText(it, tokens.type.captionSmall, tokens.color.mute, overflow = ELIDE_MIDDLE) } },
                 ) { LineName(info, paneName(named, pane), presence) }

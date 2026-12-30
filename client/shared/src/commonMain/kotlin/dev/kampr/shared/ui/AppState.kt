@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import dev.kampr.shared.model.Area
 import dev.kampr.shared.model.AutosBook
 import dev.kampr.shared.model.AwayBook
+import dev.kampr.shared.model.BranchPulls
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.ContainerWatch
 import dev.kampr.shared.model.Dismissed
@@ -63,6 +64,7 @@ import dev.kampr.shared.push.KIND_RULE
 import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
+import dev.kampr.shared.review.PullPicking
 import dev.kampr.shared.review.Reviews
 import dev.kampr.shared.review.Viewed
 import dev.kampr.shared.theme.CodeFont
@@ -331,6 +333,10 @@ class AppState(
 
     val pulls = PullsBook(prefs, { store.hello.value?.nodeId?.takeIf { listsPulls } }, { !store.readOnly }) { connection.send(it) }
 
+    private val readsPull: Boolean get() = store.hello.value?.caps?.let { it.manage && it.prsOne } == true
+
+    val branchPulls = BranchPulls({ store.hello.value?.nodeId?.takeIf { readsPull } }) { connection.send(it) }
+
     private var beforePulls: Screen = Screen.Herd
 
     // Neither page is ever where the other closes to, or the two would lead to each other for good.
@@ -338,6 +344,7 @@ class AppState(
         when (val here = screen.beneathRules()) {
             Screen.Pulls -> Unit
             Screen.Away -> beforePulls = beforeAway
+            is Screen.Pane if here.from == Screen.Pulls -> beforePulls = here.copy(from = Screen.Herd)
             else -> beforePulls = here
         }
         go(Screen.Pulls)
@@ -417,6 +424,8 @@ class AppState(
     val copies = RemoteCopies(prefs)
 
     val reviews = Reviews(prefs)
+
+    val pullPicks = PullPicking(prefs)
 
     val viewed = Viewed(prefs)
 
@@ -1104,7 +1113,7 @@ class AppState(
 
     private fun origin(): Screen = when (val here = screen) {
         is Screen.Pane -> here.from
-        Screen.Fleet, Screen.Mosaic, Screen.Away, Screen.Automations -> here
+        Screen.Fleet, Screen.Mosaic, Screen.Away, Screen.Pulls, Screen.Automations -> here
         else -> Screen.Herd
     }
 
@@ -1338,6 +1347,7 @@ class AppState(
                     filtering.disconnected()
                     away.dropped()
                     pulls.dropped()
+                    branchPulls.dropped()
                     autos.dropped()
                 } else {
                     containers.reconnected()
@@ -1397,6 +1407,7 @@ class AppState(
         scope.launch { store.acks.collect(filtering::acked) }
         scope.launch { store.acks.collect(away::acked) }
         scope.launch { store.acks.collect(pulls::acked) }
+        scope.launch { store.acks.collect(branchPulls::acked) }
         scope.launch { store.acks.collect(autos::acked) }
     }
 }

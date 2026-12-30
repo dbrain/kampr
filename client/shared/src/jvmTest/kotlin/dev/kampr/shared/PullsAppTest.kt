@@ -86,6 +86,9 @@ class PullsAppTest {
     @Test
     fun onlyANodeThatSaysSoIsAsked() {
         for (caps in listOf("""{"manage":true}""", """{"prs.list":true}""")) connected(caps = caps) { app, _ -> assertEquals(false, app.listsPulls, caps) }
+        for ((caps, offered) in listOf("""{"manage":true,"prs.one":true}""" to true, """{"manage":true,"prs.list":true}""" to false, """{"prs.one":true}""" to false)) {
+            connected(caps = caps) { app, _ -> assertEquals(offered, app.branchPulls.offered, caps) }
+        }
     }
 
     @Test
@@ -104,6 +107,15 @@ class PullsAppTest {
         app.openAway(0.0)
         app.closeAway()
         assertEquals(pane, app.screen)
+        app.openPulls()
+        app.openPane("n/q")
+        assertEquals(Screen.Pulls, (app.screen as Screen.Pane).from)
+        app.back()
+        assertEquals(Screen.Pulls, app.screen)
+        app.openPane("n/q")
+        app.openPulls()
+        app.closePulls()
+        assertEquals(Screen.Herd, (app.screen as Screen.Pane).from, "the page never closes into what it opened")
         scope.cancel()
     }
 

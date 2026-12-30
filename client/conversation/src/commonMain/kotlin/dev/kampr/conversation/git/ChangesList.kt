@@ -15,6 +15,7 @@ import dev.kampr.conversation.files.EntryRow
 import dev.kampr.conversation.files.FilesIcons
 import dev.kampr.conversation.files.SectionLabel
 import dev.kampr.conversation.files.gitWord
+import dev.kampr.shared.model.PullLook
 import dev.kampr.shared.net.RepoCommit
 import dev.kampr.shared.net.RepoSummary
 import dev.kampr.shared.net.wallClockMillis
@@ -36,11 +37,15 @@ internal fun ChangesList(
     onCommit: (RepoCommit) -> Unit,
     onBranch: (base: String) -> Unit,
     modifier: Modifier = Modifier,
+    look: PullLook? = null,
+    onPull: () -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     val safe = LocalSafeArea.current
     val now = remember(repo) { wallClockMillis() }
     LazyColumn(modifier, contentPadding = PaddingValues(start = 12.dp + safe.left, end = 8.dp, bottom = 12.dp)) {
+        // There before there is anything to say: put in later, it would be scrolled past.
+        if (look != null) item(key = "pull") { PullEntry(look, onPull) }
         if (entries.isEmpty()) {
             item(key = "clean") {
                 KText("Nothing has changed since ${repo.head ?: "HEAD"}.", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(vertical = 12.dp))

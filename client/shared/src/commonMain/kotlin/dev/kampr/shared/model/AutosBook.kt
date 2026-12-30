@@ -23,7 +23,7 @@ data class AutoThing(val key: String, val about: AutoAbout? = null, val failed: 
 data class AutoTried(val would: List<AutoWould>? = null, val failed: String? = null)
 
 @Immutable
-data class AutoDid(val what: String, val pane: String?)
+data class AutoDid(val what: String, val pane: String?, val queued: String? = null)
 
 // docs/38 on this device. `hub` is null where the node this device is connected to keeps none.
 @Stable
@@ -117,10 +117,11 @@ class AutosBook(
 
     fun drop(id: String, dropped: () -> Unit) = write(id, { AutoOp.Drop(it, id) }) { dropped() }
 
-    fun now(rule: AutoRule, key: String) = write(rule.id ?: AutoOp.NOW, { AutoOp.Now(it, rule, key) }) { did = AutoDid(plainText(rule.name), it.pane) }
+    fun now(rule: AutoRule, key: String) = write(rule.id ?: AutoOp.NOW, { AutoOp.Now(it, rule, key) }) { did = AutoDid(plainText(rule.name), it.pane, it.queued) }
 
     fun run(id: String) = write(id, { AutoOp.Run(it, id) }) { ack ->
-        did = AutoDid(plainText(autos?.waiting?.firstOrNull { it.id == id }?.name.orEmpty()), ack.pane)
+        val name = autos?.waiting?.firstOrNull { it.id == id }?.name ?: autos?.queue?.firstOrNull { it.id == id }?.name
+        did = AutoDid(plainText(name.orEmpty()), ack.pane, ack.queued)
     }
 
     fun dismiss(id: String) = write(id, { AutoOp.Dismiss(it, id) })

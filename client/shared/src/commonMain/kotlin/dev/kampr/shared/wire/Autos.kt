@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.json.JsonElement
@@ -23,6 +24,9 @@ data class Autos(
     @Serializable(with = AutoRuleList::class) val rules: List<AutoRule> = emptyList(),
     @Serializable(with = AutoWaitingList::class) val waiting: List<AutoWaiting> = emptyList(),
     @Serializable(with = AutoLogList::class) val log: List<AutoLogged> = emptyList(),
+    // What starts by itself once it can.
+    @Serializable(with = AutoQueueList::class) val queue: List<AutoQueued> = emptyList(),
+    @Serializable(with = AutoStarterList::class) val starters: List<AutoStarter> = emptyList(),
 )
 
 @Immutable
@@ -64,6 +68,9 @@ data class AutoRule(
     val once: Boolean = false,
     val until: Long? = null,
     val about: String? = null,
+    // Seconds of quiet first, and how many may be going together: absent is one, and 0 any number.
+    val wait: Int? = null,
+    @SerialName("at_once") val atOnce: Int? = null,
     val rest: JsonObject = NOTHING,
 )
 
@@ -101,6 +108,28 @@ data class AutoWaiting(
     val url: String? = null,
     val says: String = "",
 )
+
+// `on` is the name of the machine it waits for, and `due` when its quiet is over.
+@Immutable
+@Serializable
+data class AutoQueued(
+    val id: String,
+    val rule: String? = null,
+    val name: String = "",
+    val says: String = "",
+    val title: String = "",
+    val at: Long = 0,
+    val does: String = "",
+    val why: String = "",
+    val due: Long? = null,
+    val on: String? = null,
+    val url: String? = null,
+)
+
+// A whole rule but for a `node` or a `pane` that is empty, for the person to choose.
+@Immutable
+@Serializable
+data class AutoStarter(val label: String, @Serializable(with = WholeAutoRule::class) val rule: AutoRule)
 
 @Immutable
 @Serializable
@@ -174,6 +203,10 @@ object AutoTestList : LenientList<AutoTest>(WholeAutoTest)
 object AutoActList : LenientList<AutoAct>(WholeAutoAct)
 
 object AutoWaitingList : LenientList<AutoWaiting>(AutoWaiting.serializer())
+
+object AutoQueueList : LenientList<AutoQueued>(AutoQueued.serializer())
+
+object AutoStarterList : LenientList<AutoStarter>(AutoStarter.serializer())
 
 object AutoLogList : LenientList<AutoLogged>(AutoLogged.serializer())
 

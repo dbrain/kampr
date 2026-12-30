@@ -85,7 +85,8 @@ class AutosAppTest {
         Entry("a Claude with no terminal", "H/c:1", Screen.Pane("H/c:1", PaneView.Conversation)) { it.openSheet(Sheet.Actions("H/c:1")) },
         Entry("a container", "H/docker:redis", Screen.Herd) { it.openContainer("H", "c0ffee") },
         Entry("a machine", "H", Screen.Herd) { onNodeWithContentDescription("More for hub").performClick() },
-        Entry("a pull request", KLAXON, Screen.Pulls) { onNodeWithContentDescription("Choose what megaport/klaxon#228 may interrupt with").performClick() },
+        Entry("a pull request", KLAXON, Screen.Pulls) { onNodeWithContentDescription("More about megaport/klaxon#228").performClick() },
+        Entry("a session in the list", "H/n:1", Screen.Herd) { it.openSheet(Sheet.Menu("H/n:1", null)) },
     )
 
     private fun ComposeUiTest.shows(app: AppState) = setContent {
@@ -214,21 +215,25 @@ class AutosAppTest {
     }
 
     @Test
-    fun aLinkOpensThePageAndSettingsLeadsToAutomationsOnlyWhereTheyAreKept() {
+    fun aLinkOpensThePagesAndSettingsLeadsToEachOnlyWhereTheHubHasIt() {
         for ((link, title) in listOf("automations" to "Automations", "pulls" to "Pull requests")) {
             app(hello()) { app -> runComposeUiTest { scaffold(app, DeepLink(screen = link)) { onAllNodes(hasText(title))[0].assertExists(link) } } }
         }
-        for ((greeting, rows) in listOf(hello() to 1, hello(role = "readonly") to 1, hello(caps = """{"manage":true}""") to 0)) {
-            app(greeting) { app ->
-                app.go(Screen.Setup)
-                runComposeUiTest {
-                    scaffold(app, null) {
-                        val row = onAllNodes(hasContentDescription("Automations — what starts by itself"))
-                        assertEquals(rows, row.fetchSemanticsNodes().size, greeting)
-                        if (rows == 0) return@scaffold
-                        row[0].performScrollTo().performClick()
-                        waitForIdle()
-                        assertEquals(Screen.Automations, app.screen)
+        val greetings = listOf(hello() to 1, hello(role = "readonly") to 1, hello(caps = """{"manage":true}""") to 0)
+        val pages = listOf("Automations — what starts by itself" to Screen.Automations, "Pull requests — yours, and the ones waiting on you" to Screen.Pulls)
+        for ((greeting, rows) in greetings) {
+            for ((label, page) in pages) {
+                app(greeting) { app ->
+                    app.go(Screen.Setup)
+                    runComposeUiTest {
+                        scaffold(app, null) {
+                            val row = onAllNodes(hasContentDescription(label))
+                            assertEquals(rows, row.fetchSemanticsNodes().size, greeting)
+                            if (rows == 0) return@scaffold
+                            row[0].performScrollTo().performClick()
+                            waitForIdle()
+                            assertEquals(page, app.screen)
+                        }
                     }
                 }
             }

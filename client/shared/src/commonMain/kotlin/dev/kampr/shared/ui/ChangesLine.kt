@@ -3,6 +3,7 @@ package dev.kampr.shared.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
+import dev.kampr.shared.model.brief
+import dev.kampr.shared.model.name
+import dev.kampr.shared.model.pullOf
+import dev.kampr.shared.model.standing
 import dev.kampr.shared.model.statusOf
 import dev.kampr.shared.net.AttachmentBytes
 import dev.kampr.shared.net.RepoSummary
@@ -29,6 +34,7 @@ import dev.kampr.shared.net.nowMillis
 import dev.kampr.shared.net.repoAttachmentId
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.util.grouped
+import dev.kampr.shared.wire.BranchPull
 import dev.kampr.shared.wire.PaneInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -39,13 +45,21 @@ internal const val CHANGES_EVERY_MS = 10_000L
 // A machine that takes long to answer is asked less often, so it is never at this most of the time.
 private const val REST_PER_ASK = 10
 
-// The uncommitted changes where a pane is working, which open to be reviewed. Null with none, and
-// from a node that does not count them.
+private val TRUNKS = setOf("main", "master")
+
+// What the branch a pane is on has to show: what is not committed, and how its pull request stands.
 @Composable
-internal fun changesExtra(info: PaneInfo?, height: Dp): LineExtra? {
-    val repo = rememberChanges(info) ?: return null
+internal fun repoExtras(info: PaneInfo?, height: Dp): List<LineExtra> {
+    val repo = rememberChanges(info)
+    if (info == null || repo == null) return emptyList()
+    return listOfNotNull(changesExtra(info, repo, height), pullExtra(info, repo, height))
+}
+
+// Null with none, and from a node that does not count them.
+@Composable
+private fun changesExtra(info: PaneInfo, repo: RepoSummary, height: Dp): LineExtra? {
     val (added, removed) = (repo.added ?: return null) to (repo.removed ?: return null)
-    if (info == null || repo.changes.isEmpty()) return null
+    if (repo.changes.isEmpty()) return null
     val open = LocalOpenPlace.current
     val files = if (repo.changes.size == 1) "1 file" else "${grouped(repo.changes.size.toLong())} files"
     val said = "Review changes: $files, ${grouped(added)} added, ${grouped(removed)} removed"
@@ -57,19 +71,43 @@ internal fun changesExtra(info: PaneInfo?, height: Dp): LineExtra? {
 }
 
 @Composable
+private fun pullExtra(info: PaneInfo, repo: RepoSummary, height: Dp): LineExtra? {
+    val key = repo.pullOf?.takeIf { it.branch !in TRUNKS }
+    val pull = rememberBranchPull(key, LocalLooking.current.shown && !LocalCovered.current)?.pull
+    if (key == null || pull == null) return null
+    val open = LocalOpenPlace.current
+    val said = (listOf("Pull request ${pull.name}") + pull.standing().map { it.text }).joinToString(", ")
+    return LineExtra(
+        said,
+        draw = { PullButton(said, pull, height) { open(FilesPlace.Pull(info.nodeId, info.id, repo.root, key, repo.base)) } },
+        spare = true,
+    )
+}
+
+@Composable
+private fun PullButton(said: String, pull: BranchPull, height: Dp, onClick: () -> Unit) {
+    val tokens = Kampr.tokens
+    LineSays(said, height, onClick) {
+        KText(pull.name, tokens.type.meta, tokens.color.dim)
+        for (fact in pull.brief()) KText(fact.text, tokens.type.meta, if (fact.bad) tokens.color.blocked else tokens.color.dim)
+    }
+}
+
+@Composable
 private fun ChangesButton(said: String, files: String, added: Long, removed: Long, height: Dp, onClick: () -> Unit) {
     val tokens = Kampr.tokens
-    Box(Modifier.height(height).action(said, onClick, RoundedCornerShape(tokens.radii.sm)), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            IconGlyph(KamprIcons.branch, 14.dp, tokens.color.dim)
-            if (added > 0) KText("+${grouped(added)}", tokens.type.meta, tokens.color.done)
-            if (removed > 0) KText("−${grouped(removed)}", tokens.type.meta, tokens.color.blocked)
-            if (added == 0L && removed == 0L) KText(files, tokens.type.meta, tokens.color.dim)
-        }
+    LineSays(said, height, onClick) {
+        IconGlyph(KamprIcons.branch, 14.dp, tokens.color.dim)
+        if (added > 0) KText("+${grouped(added)}", tokens.type.meta, tokens.color.done)
+        if (removed > 0) KText("−${grouped(removed)}", tokens.type.meta, tokens.color.blocked)
+        if (added == 0L && removed == 0L) KText(files, tokens.type.meta, tokens.color.dim)
+    }
+}
+
+@Composable
+private fun LineSays(said: String, height: Dp, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    Box(Modifier.height(height).action(said, onClick, RoundedCornerShape(Kampr.tokens.radii.sm)), contentAlignment = Alignment.Center) {
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
         Hint(said)
     }
 }
