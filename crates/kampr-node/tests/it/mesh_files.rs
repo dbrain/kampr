@@ -31,6 +31,7 @@ impl Drop for Joined {
             task.abort();
         }
         self.peer.shutdown();
+        kampr_testkit::stop_keepers(&self._state.path().join("native"));
     }
 }
 
