@@ -68,11 +68,12 @@ internal fun Page(
     title: String,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    aside: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize().background(Kampr.tokens.color.bg)) {
-        PageBar(title, onBack, actions = actions)
+        PageBar(title, onBack, aside, actions)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = PAGE_MAX).fillMaxWidth()) {
                 content()

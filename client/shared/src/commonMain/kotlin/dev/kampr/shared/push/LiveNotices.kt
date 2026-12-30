@@ -56,7 +56,10 @@ class LiveNotices(
         val panes = notice.panes.mapTo(mutableSetOf()) { it.pane }
         val question = notice.answer?.id
         heard[notice.tag] = Heard(panes, question)
-        if (notice.count == 0 || (panes.isNotEmpty() && watching().containsAll(panes))) return close(notice.tag)
+        // A rule's tag never comes back, so nothing is kept for one that is over.
+        if (notice.count == 0 && notice.kind == KIND_RULE) heard -= notice.tag
+        val seen = notice.act == null && panes.isNotEmpty() && watching().containsAll(panes)
+        if (notice.count == 0 || seen) return close(notice.tag)
         val missed = before != null &&
             ((panes - before.panes).isNotEmpty() || (question != null && before.question != null && question != before.question))
         val sounds = notice.alert || missed
@@ -69,7 +72,7 @@ class LiveNotices(
                 title = notice.title,
                 body = notice.body,
                 sounds = sounds,
-                choices = notice.answer?.options.orEmpty().filter { !it.text || shade.takesWords },
+                choices = (notice.act?.choices ?: notice.answer?.options.orEmpty()).filter { !it.text || shade.takesWords },
                 onChoice = { key, text ->
                     showing -= notice.tag
                     answer(notice, key, text)
@@ -86,7 +89,7 @@ class LiveNotices(
     // Beside the notice rather than over it: the question may have been replaced meanwhile.
     fun failed(notice: Notice, why: String) = shade.show(
         "${notice.tag}.failed",
-        Shown("Not answered: ${notice.title}", why, sounds = true, onOpen = { open(notice) }),
+        Shown(notice.notTaken, why, sounds = true, onOpen = { open(notice) }),
     )
 
     fun close(slot: String) {

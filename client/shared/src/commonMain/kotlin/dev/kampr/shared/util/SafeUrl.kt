@@ -5,6 +5,8 @@ package dev.kampr.shared.util
 // stays inert text.
 private val SAFE_SCHEME = Regex("^(https?|mailto):", RegexOption.IGNORE_CASE)
 
+fun httpsUrl(raw: String): String? = safeUrl(raw)?.takeIf { it.startsWith("https://", ignoreCase = true) }
+
 fun safeUrl(raw: String): String? {
     val url = raw.trim()
     if (url.isEmpty() || url.any { it.isWhitespace() || it.code < 0x20 }) return null

@@ -130,7 +130,7 @@ class MosaicArtboardTest {
         fixture.mosaic.remove(DOGE)
         val file = File(OUT, "mosaic-picker.png")
         renderArtboard(DESKTOP.first, DESKTOP.second, SoftTheme, TypeScale.Desk, file) {
-            PanePicker(
+            AddPanePicker(
                 herd = fixture.store.herd.value,
                 sections = Sections(regulars = listOf(SUNGROW), moved = listOf(DOGE)),
                 heat = { Heat.Recent },

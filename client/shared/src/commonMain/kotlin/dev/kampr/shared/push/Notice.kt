@@ -16,7 +16,21 @@ data class Notice(
     val alert: Boolean = true,
     val approval: String? = null,
     val answer: NoticeAnswer? = null,
+    // Where a tap goes when there is no pane to go to: https alone, then a screen of this app.
+    val url: String? = null,
+    val screen: String? = null,
+    val act: NoticeAct? = null,
 )
+
+// A rule's notice (docs/38). Its tag is its own, so two of them are two notifications.
+const val KIND_RULE = "rule"
+
+// The one thing waiting that a rule's notice can start or put away.
+@Serializable
+data class NoticeAct(val id: String, val choices: List<NoticeChoice> = emptyList())
+
+// What a press that was refused is said under.
+val Notice.notTaken: String get() = if (act == null) "Not answered: $title" else "Not done: $title"
 
 @Serializable
 data class NoticePane(val pane: String)

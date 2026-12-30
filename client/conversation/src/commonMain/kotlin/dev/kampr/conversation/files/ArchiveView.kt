@@ -21,6 +21,7 @@ import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.announce
+import dev.kampr.shared.util.grouped
 
 @Composable
 fun ArchiveView(listing: ZipListing.Ok, modifier: Modifier = Modifier) {
@@ -73,5 +74,3 @@ private fun archiveSummary(listing: ZipListing.Ok): String {
 }
 
 private fun plural(n: Int, word: String) = "${grouped(n.toLong())} $word${if (n == 1) "" else "s"}"
-
-private fun grouped(n: Long): String = n.toString().reversed().chunked(3).joinToString(",").reversed()

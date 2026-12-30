@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
@@ -134,6 +135,8 @@ fun KamprApp(
         },
     )
 
+    val browser = LocalUriHandler.current
+    SideEffect { state.browse = browser::openUri }
     val deck = remember(state) { CommandDeck(state, mosaic.available) }
     val looking by state.store.looking.collectAsState()
     LaunchedEffect(state, looking) { if (looking.shown) state.away.look(now()) }
@@ -170,12 +173,14 @@ fun KamprApp(
                             canCreate = state.store.canManage,
                             canBrowse = !state.store.readOnly,
                             filter = state.filtering.filters.active,
+                            pulls = state.listsPulls,
+                            autos = state.listsAutos,
                         )
                     },
                     onPick = { target ->
                         when (target) {
                             is PaletteTarget.OpenPane -> state.openPane(target.paneId)
-                            is PaletteTarget.Go -> if (target.screen == Screen.Away) state.openAway(now()) else state.go(target.screen)
+                            is PaletteTarget.Go -> state.visit(target.screen, now())
                             is PaletteTarget.NewOn -> state.openSheet(Sheet.New(target.nodeId, null))
                             is PaletteTarget.Files -> state.open(target.place)
                             is PaletteTarget.Container -> state.openContainer(target.nodeId, target.containerId)
@@ -195,6 +200,12 @@ fun KamprApp(
             }
         }
     }
+}
+
+internal fun AppState.visit(screen: Screen, now: Double) = when (screen) {
+    Screen.Away -> openAway(now)
+    Screen.Pulls -> openPulls()
+    else -> go(screen)
 }
 
 // The node's auth surface as one screen sees it. Eight parameters threaded through two layouts
@@ -322,16 +333,7 @@ private fun ScaffoldBody(
     SideEffect { state.compact = breakpoint != Breakpoint.Desktop }
 
     LaunchedEffect(breakpoint, herd.known, deepLink) {
-        val target = when (deepLink?.screen) {
-            "setup" -> Screen.Setup
-            "devices" -> Screen.Devices
-            "agents" -> Screen.Agents
-            "appearance" -> Screen.Appearance
-            "notifications" -> Screen.Notifications
-            "keyboard" -> Screen.Keyboard
-            "herd" -> Screen.Herd
-            else -> null
-        }
+        val target = screenNamed(deepLink?.screen)
         val view = when (deepLink?.view) {
             "terminal" -> PaneView.Terminal
             "conversation" -> PaneView.Conversation
@@ -345,7 +347,7 @@ private fun ScaffoldBody(
             ?: state.store.triage().firstOrNull { it.pane.fleet == null }?.pane
             ?: herd.groups().firstNotNullOfOrNull { it.panes.firstOrNull() }
         when {
-            target != null -> state.go(target)
+            target != null -> state.visit(target, now())
 
             (deepLink?.view != null || deepLink?.pane != null) && chosen != null ->
                 state.openPane(chosen.id, view)
@@ -388,6 +390,7 @@ private fun ScaffoldBody(
                         onPairingCode = auth.onPairingCode,
                         onDevices = { state.go(Screen.Devices) },
                         onAgents = { state.go(Screen.Agents) }.takeIf { state.store.decides },
+                        onAutomations = { state.go(Screen.Automations) }.takeIf { state.listsAutos },
                         onAppearance = { state.go(Screen.Appearance) },
                         onNotifications = { state.go(Screen.Notifications) },
                         onKeyboard = { state.go(Screen.Keyboard) },
@@ -458,6 +461,14 @@ private fun ScaffoldBody(
                         wide,
                     )
 
+                    Screen.Pulls -> PullsRoute(state, herd, now())
+
+                    Screen.Automations -> AutosRoute(state, herd, now())
+
+                    is Screen.Automate -> AutoThingRoute(state, screen, herd, now(), breakpoint)
+
+                    is Screen.RuleEditor -> RuleEditorRoute(state, screen, herd, now(), breakpoint)
+
                     Screen.Keyboard -> KeyboardScreen(LocalCommandDeck.current, onBack = { state.go(Screen.Setup) })
 
                     Screen.Herd, Screen.Mosaic -> home()
@@ -483,6 +494,7 @@ private fun ScaffoldBody(
                     backLabel = when (screen.from) {
                         Screen.Fleet -> "Back to Fleet"
                         Screen.Away -> "Back to what happened"
+                        Screen.Automations -> "Back to automations"
                         else -> "Back to the herd"
                     },
                     onView = state::setPaneView,

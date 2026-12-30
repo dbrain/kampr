@@ -27,3 +27,7 @@ const val ADOPTION_NOTIFICATION_ID = 3
 
 const val APPROVAL_CHANNEL = TAG_APPROVAL
 const val APPROVAL_NOTIFICATION_ID = 4
+
+// One channel for every rule, and one id told apart by each notice's own tag (docs/38).
+const val RULE_CHANNEL = TAG_RULE
+const val RULE_NOTIFICATION_ID = 5

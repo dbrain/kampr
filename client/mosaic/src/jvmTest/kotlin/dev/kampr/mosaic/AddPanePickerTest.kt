@@ -28,7 +28,7 @@ private fun tokens() = KamprFonts(FontFamily.Default, FontFamily.Monospace, Font
     .let { KamprTokens(SoftTheme, it, typography(it, SoftTheme.label, TypeScale.Desk)) }
 
 @OptIn(ExperimentalTestApi::class)
-class PanePickerTest {
+class AddPanePickerTest {
     private fun named(id: String) = PaneInfo(id = "n/$id", nodeId = "n", label = id)
 
     private val herd = Herd(nodes = listOf(NodeInfo("n", "shed", "local", true)), panes = listOf("tides", "notes", "imports", "bulk").map(::named))
@@ -39,7 +39,7 @@ class PanePickerTest {
         val picked = mutableListOf<String>()
         setContent {
             CompositionLocalProvider(LocalTokens provides tokens()) {
-                PanePicker(herd, sections, { Heat.Recent }, 0.0, Breakpoint.Desktop, listOf("n/notes"), full = false, onPick = { picked += it }, onDismiss = {})
+                AddPanePicker(herd, sections, { Heat.Recent }, 0.0, Breakpoint.Desktop, listOf("n/notes"), full = false, onPick = { picked += it }, onDismiss = {})
             }
         }
         waitForIdle()
@@ -54,7 +54,7 @@ class PanePickerTest {
     fun aFullWallOffersNothing() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides tokens()) {
-                PanePicker(herd, sections, { Heat.Recent }, 0.0, Breakpoint.Portrait, listOf("n/notes"), full = true, onPick = {}, onDismiss = {})
+                AddPanePicker(herd, sections, { Heat.Recent }, 0.0, Breakpoint.Portrait, listOf("n/notes"), full = true, onPick = {}, onDismiss = {})
             }
         }
         waitForIdle()

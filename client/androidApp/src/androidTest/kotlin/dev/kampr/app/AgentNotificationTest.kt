@@ -2,14 +2,17 @@ package dev.kampr.app
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Intent
 import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.kampr.shared.push.Notice
+import dev.kampr.shared.push.NoticeAct
 import dev.kampr.shared.push.NoticeAnswer
 import dev.kampr.shared.push.NoticeChoice
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +33,7 @@ class AgentNotificationTest {
     }
 
     @After
-    fun clear() = NoteKind.entries.forEach { manager.cancel(it.id) }
+    fun clear() = manager.cancelAll()
 
     @Test
     fun aBlockedPaneReachesTheShade() {
@@ -102,6 +105,7 @@ class AgentNotificationTest {
     fun theNewestNotificationOfAKindReplacesTheLastRatherThanStacking() {
         for (kind in NoteKind.entries) {
             postAgentNotification(context, kind, "first", "one", "pane-1")
+            pace()
             postAgentNotification(context, kind, "second", "two", "pane-2")
 
             assertEquals("second", shade(kind, "second").notification.extras.getString("android.title"))
@@ -120,6 +124,50 @@ class AgentNotificationTest {
         assertEquals(listOf("Apple", "Pear", "Type something"), actions.map { it.title })
         assertEquals(1, actions.last().remoteInputs.size)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) assertTrue(actions.all { it.isAuthenticationRequired })
+    }
+
+    private fun ruled(tag: String, url: String? = null, pane: String? = null) = Notice(
+        kind = "rule",
+        title = tag,
+        body = "klaxon#228",
+        tag = "kampr.rule.$tag",
+        pane = pane,
+        url = url,
+        screen = "automations",
+        act = NoticeAct("W-$tag", listOf(NoticeChoice("run", "Run"), NoticeChoice("dismiss", "Not now"))),
+    )
+
+    private fun post(notice: Notice) = postAgentNotification(context, NoteKind.Rule, notice.title, notice.body, notice.pane, notice = notice)
+
+    @Test
+    fun eachRulesNoticeIsItsOwnAndComesDownAlone() {
+        val (first, second) = listOf(ruled("a", pane = "n/a"), ruled("b", pane = "n/b"))
+        post(first)
+        post(second)
+        val a = shade(NoteKind.Rule, "a")
+        val b = shade(NoteKind.Rule, "b")
+        assertEquals(listOf("kampr.rule.a", "kampr.rule.b"), listOf(a.tag, b.tag))
+        assertEquals(NoteKind.Rule.channel, a.notification.channelId)
+        assertEquals(listOf("Run", "Not now"), a.notification.actions.map { it.title })
+        assertNotEquals("one would open the other's pane", a.notification.contentIntent, b.notification.contentIntent)
+        assertNotEquals("one would run the other's rule", a.notification.actions[0].actionIntent, b.notification.actions[0].actionIntent)
+
+        clearAgentNotification(context, NoteKind.Rule, first)
+        repeat(50) { if (ours(NoteKind.Rule).size > 1) Thread.sleep(100) }
+        assertEquals(listOf("kampr.rule.b"), ours(NoteKind.Rule).map { it.tag })
+    }
+
+    @Test
+    fun aRulesNoticeOpensItsPaneElseItsHttpsAddressElseItsScreen() {
+        val url = "https://github.com/megaport/klaxon/pull/228"
+        assertEquals("n/a", openingRule(context, ruled("a", url, "n/a")).getStringExtra("pane"))
+        val out = openingRule(context, ruled("a", url))
+        assertEquals(Intent.ACTION_VIEW to url, out.action to out.dataString)
+        for (unsafe in listOf(null, "http://github.com/x", "intent://x")) {
+            val within = openingRule(context, ruled("a", unsafe))
+            assertEquals("automations", within.getStringExtra("screen"))
+            assertEquals(context.packageName, within.component?.packageName)
+        }
     }
 
     // The defect this guards: a prompt answered at the desk used to sit on the phone until somebody
@@ -149,6 +197,7 @@ class AgentNotificationTest {
     fun aResyncRewritesANotificationThatIsStillShowing() {
         postAgentNotification(context, NoteKind.Blocked, "2 agents need you", "one · two", null)
         shade(NoteKind.Blocked, "2 agents need you")
+        pace()
 
         postAgentResync(context, NoteKind.Blocked, "codex needs you", "Apply the patch?", "pane-2")
 
@@ -191,6 +240,9 @@ class AgentNotificationTest {
             shade(NoteKind.Blocked).notification.extras.getString("android.title"),
         )
     }
+
+    // Android drops an update to a notification already up once an app posts about five a second.
+    private fun pace() = Thread.sleep(1000)
 
     private fun ours(kind: NoteKind): List<StatusBarNotification> = manager.activeNotifications.filter { it.id == kind.id }
 

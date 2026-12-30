@@ -1,5 +1,9 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.wire.AutoAct
+import dev.kampr.shared.wire.AutoOp
+import dev.kampr.shared.wire.AutoRule
+import dev.kampr.shared.wire.AutoTest
 import dev.kampr.shared.wire.ClientMsg
 import dev.kampr.shared.wire.DockerAction
 import dev.kampr.shared.wire.HooksScope
@@ -37,6 +41,23 @@ class ManageWireTest {
     }
 
     private val ops: Map<String, ManageOp> = mapOf(
+        "auto.set" to AutoOp.SetRule(
+            "01JNODE",
+            AutoRule(
+                name = "Review it",
+                on = listOf("pr.asked"),
+                `when` = listOf(AutoTest("repo", "like", "megaport/*")),
+                `do` = listOf(
+                    AutoAct("notify"),
+                    AutoAct("run", node = "01JFAR", args = listOf("llm-pr-review", "{url}"), cwd = "~/src"),
+                    AutoAct("prompt", pane = "01JFAR/n:4", text = "Look at {url}"),
+                ),
+                start = "tap",
+                once = true,
+                until = 4102444800,
+                about = "https://github.com/a/b/pull/1",
+            ),
+        ),
         "workspace.create" to ManageOp.WorkspaceCreate(
             node = "01JNODE",
             label = "kampr",

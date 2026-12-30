@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.PaneGone
 import dev.kampr.shared.model.PaneState
@@ -85,6 +86,9 @@ private val PHONE_HEADER: Dp = 56.dp
 private val PHONE_TITLE: Dp = 48.dp
 
 private val PHONE_TITLE_INSET: Dp = 28.dp
+
+// An upright bar this wide, a tablet's, holds the changes and still a whole title.
+private val ROOMY_BAR: Dp = 600.dp
 
 // Why this pane will never paint, when there is nothing on its surface to read instead. The
 // node's own refusal about this pane stands in where the herd entry says nothing: a failure the
@@ -231,7 +235,7 @@ fun portExtra(info: PaneInfo?): LineExtra? {
             for (port in info.ports) {
                 MenuRow(":$port", {
                     close()
-                    forwards.open(info.nodeId, port, browser)
+                    forwards.open(ForwardTarget(info.nodeId, port), browser)
                 }, KamprIcons.open, label = "Open port $port on ${forwards.nameOf(info.nodeId)}")
             }
         },
@@ -301,6 +305,7 @@ fun PaneScreenMobile(
         // Never more of the window than leaves a reply box standing. The terminal is unaffected:
         // it paints edge to edge and insets its own scrollable content by what it measures.
         val inset = guessed.coerceAtMost((maxHeight - REPLY_ROOM).coerceAtLeast(0.dp))
+        val changes = if (landscape || maxWidth >= ROOMY_BAR) changesExtra(info, if (landscape) LANDSCAPE_TOUCH else 40.dp) else null
         CompositionLocalProvider(LocalPaneChrome provides chrome?.let(::PaneChrome), LocalCovered provides (programsOpen || LocalCovered.current)) {
             when (shown) {
                 PaneView.Conversation -> TopEdgeHeldAbove {
@@ -333,7 +338,7 @@ fun PaneScreenMobile(
             ) {
                 if (landscape) {
                     BackAction(backLabel, onBack, target = LANDSCAPE_TOUCH)
-                    LineRoom(listOfNotNull(tabs, ports) + paneExtras(pane, info, readOnly, gone, shown, openPrograms), Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
+                    LineRoom(listOfNotNull(tabs, ports) + paneExtras(pane, info, readOnly, gone, shown, openPrograms) + listOfNotNull(changes), Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
                         LineName(info, paneName(named, pane), presence)
                     }
                     if (info.paints) ZoomSlot(pane, surfaces, shown, Modifier.height(LANDSCAPE_TOUCH))
@@ -367,6 +372,7 @@ fun PaneScreenMobile(
                             WatchersTag(presence.others, glyph = 13.dp, standalone = true)
                         }
                     }
+                    changes?.draw()
                     listOfNotNull(tabs, ports).takeIf { it.isNotEmpty() }?.let { extras ->
                         val here = tab.indexOfFirst { it.id == pane.id }
                         LineMore(extras, if (tabs != null) "${here + 1}/${tab.size}" else ports?.words.orEmpty().substringBefore(' '), tokens.color.dim, thumb = true)
@@ -551,7 +557,8 @@ fun PaneScreenDesktop(
                 val place = placeOf(info)
                 LineRoom(
                     listOfNotNull(tabExtra(tab, pane.id, onTab, onSideBySide), portExtra(info)) +
-                        paneExtras(pane, info, readOnly, gone, shown) { programsOpen = true },
+                        paneExtras(pane, info, readOnly, gone, shown) { programsOpen = true } +
+                        listOfNotNull(changesExtra(info, PANE_LINE)),
                     Modifier.weight(1f).height(PANE_LINE),
                     place = place.takeIf { it.isNotEmpty() }?.let { { KText(it, tokens.type.captionSmall, tokens.color.mute, overflow = ELIDE_MIDDLE) } },
                 ) { LineName(info, paneName(named, pane), presence) }

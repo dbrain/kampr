@@ -82,6 +82,9 @@ data class RepoSummary(
     val ahead: Int = 0,
     val behind: Int = 0,
     val changes: List<RepoChange> = emptyList(),
+    // The lines of `changes`. Absent from a node that predates them.
+    val added: Long? = null,
+    val removed: Long? = null,
     val log: List<RepoCommit> = emptyList(),
     // docs/33. `doing` is the merge, rebase, cherry-pick or revert the repository is part way
     // through, and all of these are absent from a node that predates them.

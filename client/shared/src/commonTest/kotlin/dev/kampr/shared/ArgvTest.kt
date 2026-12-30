@@ -4,6 +4,7 @@ import dev.kampr.shared.util.bypassesSafety
 import dev.kampr.shared.util.commandLine
 import dev.kampr.shared.util.displayArgv
 import dev.kampr.shared.util.parseArgs
+import dev.kampr.shared.util.typedArgs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -28,6 +29,13 @@ class ArgvTest {
             "--x \"unclosed" to listOf("--x", "unclosed"),
         )
         for ((typed, expected) in cases) assertEquals(expected, parseArgs(typed), "typed: $typed")
+    }
+
+    @Test
+    fun argumentsAreWrittenSoThatReadingThemGivesTheSameOnes() {
+        val cases = listOf(emptyList(), listOf("make"), listOf("llm-pr-review", "{url}"), listOf("sh", "-c", "a && b"), listOf(""), listOf("it's"), listOf("say \"hi\""), listOf("both \" and '", "\"", "x"))
+        for (args in cases) assertEquals(args, parseArgs(typedArgs(args)), typedArgs(args))
+        assertEquals("sh -c \"a && b\"", typedArgs(listOf("sh", "-c", "a && b")))
     }
 
     // What the sheet prints back, so the operator reads the launch rather than trusting it.

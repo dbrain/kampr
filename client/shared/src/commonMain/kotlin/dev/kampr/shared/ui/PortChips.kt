@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
@@ -28,7 +29,7 @@ fun PortChips(info: PaneInfo?) {
     if (info == null || info.ports.isEmpty() || !forwards.enabled) return
     val machine = forwards.nameOf(info.nodeId)
     for (port in info.ports) {
-        Chip(":$port", selected = false, onClick = { forwards.open(info.nodeId, port, browser) }, label = openLabel(port, machine))
+        Chip(":$port", selected = false, onClick = { forwards.open(ForwardTarget(info.nodeId, port), browser) }, label = openLabel(port, machine))
     }
 }
 
@@ -62,7 +63,7 @@ fun ColumnScope.NodePorts(node: NodeInfo, close: () -> Unit, back: () -> Unit) {
                 listen.port.toString(),
                 {
                     close()
-                    forwards.open(node.id, listen.port, browser)
+                    forwards.open(ForwardTarget(node.id, listen.port), browser)
                 },
                 KamprIcons.open,
                 label = openLabel(listen.port, node.name),

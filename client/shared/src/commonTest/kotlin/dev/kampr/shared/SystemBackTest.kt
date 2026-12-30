@@ -5,6 +5,7 @@ import dev.kampr.shared.ui.PaneView
 import dev.kampr.shared.ui.Screen
 import dev.kampr.shared.ui.Tab
 import dev.kampr.shared.ui.backTarget
+import dev.kampr.shared.ui.lineage
 import dev.kampr.shared.ui.tabFor
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,6 +18,10 @@ private val EVERY_SCREEN = listOf(
     Screen.Mosaic,
     Screen.Fleet,
     Screen.Away,
+    Screen.Pulls,
+    Screen.Automations,
+    Screen.Automate("k", Screen.Pulls),
+    Screen.RuleEditor(Screen.Automate("k", PANE)),
     PANE,
     Screen.Setup,
     Screen.Devices,
@@ -65,7 +70,7 @@ class SystemBackTest {
     // Back walks the ladder it was led down: the settings rungs go up to Setup, never straight out.
     @Test
     fun aSettingsRungLeadsBackToSettings() {
-        for (screen in listOf(Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard)) {
+        for (screen in listOf(Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard, Screen.Automations)) {
             assertEquals(Screen.Setup, backTarget(screen, Breakpoint.Portrait, paired = true), "$screen")
         }
     }
@@ -86,10 +91,19 @@ class SystemBackTest {
         }
     }
 
+    @Test
+    fun aRuleLeadsBackThroughTheThingItIsAboutToWhereThatWasFound() {
+        val thing = Screen.Automate("k", PANE)
+        assertEquals(listOf(Screen.RuleEditor(thing), thing, PANE, Screen.Herd), lineage(Screen.RuleEditor(thing)))
+        assertEquals(PANE, backTarget(thing, Breakpoint.Desktop, paired = true))
+        assertEquals(Tab.Settings, tabFor(Screen.RuleEditor(Screen.Automations)))
+        assertEquals(Tab.Herd, tabFor(Screen.RuleEditor(thing)))
+    }
+
     // Neither of the herd's other two places is a rung under it, and both were reached from it.
     @Test
     fun theMosaicAndAFleetRunLeadBackToTheHerd() {
-        for (screen in listOf(Screen.Mosaic, Screen.Fleet, Screen.Away)) {
+        for (screen in listOf(Screen.Mosaic, Screen.Fleet, Screen.Away, Screen.Pulls)) {
             assertEquals(Screen.Herd, backTarget(screen, Breakpoint.Portrait, paired = true), "$screen")
         }
     }

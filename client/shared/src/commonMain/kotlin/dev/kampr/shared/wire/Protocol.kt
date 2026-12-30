@@ -109,6 +109,10 @@ data class Caps(
     @SerialName("docker.watch") val dockerWatch: Boolean = false,
     // docs/16: `notices.watch` is answered.
     val notices: Boolean = false,
+    // docs/37: this node answers `prs.list` for its whole herd.
+    @SerialName("prs.list") val prsList: Boolean = false,
+    // docs/38: this node keeps the automations of its herd.
+    val autos: Boolean = false,
 )
 
 // What the client may offer is decided here, never by inspecting the URL: an affordance that
@@ -1036,6 +1040,14 @@ sealed interface ServerMsg {
         // `away.digest`'s and `away.summary`'s (docs/35).
         val agents: List<AwayAgent>? = null,
         val summary: AwaySummary? = null,
+        // `prs.list`'s (docs/37).
+        val pulls: Pulls? = null,
+        // `auto.list`'s, `auto.about`'s and `auto.try`'s, and the session `auto.now` or `auto.run`
+        // started (docs/38).
+        val autos: Autos? = null,
+        val about: AutoAbout? = null,
+        val would: List<AutoWould>? = null,
+        val pane: String? = null,
     ) : ServerMsg
 
     // Somebody else took a pane this session was holding at a view's size (ADR 0013).

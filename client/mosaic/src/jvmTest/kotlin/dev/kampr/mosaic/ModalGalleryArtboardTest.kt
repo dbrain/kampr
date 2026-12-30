@@ -62,10 +62,10 @@ class ModalGalleryArtboardTest {
         val herd = fixture.store.herd.value
         for (frame in Frame.entries) {
             shoot("pane-picker", frame) {
-                PanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX), full = false, onPick = {}, onDismiss = {})
+                AddPanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX), full = false, onPick = {}, onDismiss = {})
             }
             shoot("pane-picker-full", frame) {
-                PanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX, SUNGROW, DOGE), full = true, onPick = {}, onDismiss = {})
+                AddPanePicker(herd, Sections(), { Heat.Recent }, 0.0, frame.breakpoint, listOf(CLAUDE, CODEX, SUNGROW, DOGE), full = true, onPick = {}, onDismiss = {})
             }
         }
     }

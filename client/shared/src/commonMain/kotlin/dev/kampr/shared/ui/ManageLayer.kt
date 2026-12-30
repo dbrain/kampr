@@ -68,6 +68,10 @@ interface ManageIo {
     val installsMcp: Boolean get() = false
     fun installMcp(nodeId: String) = Unit
 
+    // docs/38: what this herd does about one machine, session, container or pull request.
+    val automates: Boolean get() = false
+    fun automate(key: String) = Unit
+
     // The whole New sheet, aimed at one machine.
     fun newOn(nodeId: String) = Unit
 
@@ -129,6 +133,10 @@ class AppManage(private val state: AppState) : ManageIo {
     override val installsMcp: Boolean get() = enabled && state.store.decides
 
     override fun installMcp(nodeId: String) = state.installMcp(nodeId)
+
+    override val automates: Boolean get() = state.automates
+
+    override fun automate(key: String) = state.automate(key)
 
     override fun newOn(nodeId: String) {
         state.openSheet(Sheet.New(nodeId, null))
@@ -295,6 +303,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 onCreated = state::opening,
                 onAsk = { op, rid -> state.connection.send(ClientMsg.Manage(op, rid)) },
                 start = sheet.start,
+                onAutomate = { state.automate(pane.id) }.takeIf { state.automates },
             )
         }
 
@@ -328,6 +337,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 now = wallClockMillis() + state.clockOffsetMs,
                 onManage = state.containers::act,
                 onDismiss = state::closeSheet,
+                onAutomate = { state.automate("${node.id}/docker:${container.name}") }.takeIf { state.automates },
             )
         }
     }

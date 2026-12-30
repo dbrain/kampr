@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Bundle
 import dev.kampr.shared.push.ADOPTION_CHANNEL
 import dev.kampr.shared.push.ADOPTION_NOTIFICATION_ID
@@ -16,7 +17,11 @@ import dev.kampr.shared.push.BLOCKED_CHANNEL
 import dev.kampr.shared.push.BLOCKED_NOTIFICATION_ID
 import dev.kampr.shared.push.DONE_CHANNEL
 import dev.kampr.shared.push.DONE_NOTIFICATION_ID
+import dev.kampr.shared.push.KIND_RULE
 import dev.kampr.shared.push.Notice
+import dev.kampr.shared.push.RULE_CHANNEL
+import dev.kampr.shared.push.RULE_NOTIFICATION_ID
+import dev.kampr.shared.util.httpsUrl
 
 // The kinds the node sends, and the slots they land in. `wire` is the word in the payload
 // (`kampr_push::note::Kind`); a payload with no `kind` at all is from a node that only ever sent
@@ -37,7 +42,11 @@ enum class NoteKind(
     Done("done", DONE_CHANNEL, DONE_NOTIFICATION_ID, "Finished agents", NotificationManager.IMPORTANCE_DEFAULT),
     Adoption("adoption", ADOPTION_CHANNEL, ADOPTION_NOTIFICATION_ID, "Container adoptions", NotificationManager.IMPORTANCE_DEFAULT),
     Approval("approval", APPROVAL_CHANNEL, APPROVAL_NOTIFICATION_ID, "Agent approvals", NotificationManager.IMPORTANCE_DEFAULT),
+    Rule(KIND_RULE, RULE_CHANNEL, RULE_NOTIFICATION_ID, "Automations", NotificationManager.IMPORTANCE_DEFAULT),
     ;
+
+    // Null for a kind that is one notification; a rule's notices are each their own.
+    fun slot(notice: Notice?): String? = notice?.tag.takeIf { this == Rule }
 
     companion object {
         fun of(wire: String?): NoteKind = entries.firstOrNull { it.wire == wire } ?: Blocked
@@ -52,12 +61,13 @@ fun postAgentResync(context: Context, kind: NoteKind, title: String, body: Strin
     // A resync corrects a notification; it never conjures one. Somebody who swiped it away has
     // already dealt with it, and posting a quieter copy of what they dismissed is the app arguing
     // with them.
-    if (manager.activeNotifications.none { it.id == kind.id }) return
+    val slot = kind.slot(notice)
+    if (manager.activeNotifications.none { it.id == kind.id && it.tag == slot }) return
     post(context, manager, kind, title, body, pane, approval, notice, alert = false)
 }
 
-fun clearAgentNotification(context: Context, kind: NoteKind) {
-    context.getSystemService(NotificationManager::class.java)?.cancel(kind.id)
+fun clearAgentNotification(context: Context, kind: NoteKind, notice: Notice? = null) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(kind.slot(notice), kind.id)
 }
 
 fun postAgentNotification(context: Context, kind: NoteKind, title: String, body: String, pane: String?, approval: String? = null, notice: Notice? = null) {
@@ -85,12 +95,12 @@ private fun post(
     // answered from without leasing a terminal, and the view a finished one's work is read in. No
     // pane opens the triage list, because picking one of three for the user would be picking
     // wrong two times in three.
-    val intent = opening(context)
-    when {
-        kind == NoteKind.Approval && approval != null -> intent.putExtra("approval", approval)
-        kind == NoteKind.Approval -> intent.putExtra("screen", "agents")
-        pane != null -> intent.putExtra("pane", pane).putExtra("view", "conversation")
-        else -> intent.putExtra("screen", "herd")
+    val intent = when {
+        kind == NoteKind.Rule && notice != null -> openingRule(context, notice)
+        kind == NoteKind.Approval && approval != null -> opening(context).putExtra("approval", approval)
+        kind == NoteKind.Approval -> opening(context).putExtra("screen", "agents")
+        pane != null -> opening(context).putExtra("pane", pane).putExtra("view", "conversation")
+        else -> opening(context).putExtra("screen", "herd")
     }
     val builder = Notification.Builder(context, kind.channel)
         .setContentTitle(title)
@@ -107,16 +117,16 @@ private fun post(
                 // Per kind: two PendingIntents that differ only in their extras and share a
                 // request code are the *same* intent to the system, so the second `notify`
                 // would deep-link to the first one's pane.
-                kind.id,
+                requestCode(kind, notice),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ),
         )
     // A node that says how the question can be answered is answered in place (docs/16); an approval
     // from one that does not opens the app with the decision in hand.
-    if (notice?.answer != null) {
+    if (notice?.asked != null) {
         for (action in answers(context, kind, notice)) builder.addAction(action)
-        builder.addExtras(Bundle().apply { putString(QUESTION, notice.answer?.id) })
+        builder.addExtras(Bundle().apply { putString(QUESTION, notice.asked) })
     } else if (kind == NoteKind.Approval && approval != null) {
         for ((index, decision) in listOf("allow" to "Allow", "deny" to "Deny").withIndex()) {
             val answer = opening(context).putExtra("approval", approval).putExtra("decision", decision.first)
@@ -129,10 +139,27 @@ private fun post(
             builder.addAction(Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_kampr_notification), decision.second, pending).build())
         }
     }
-    manager.notify(kind.id, builder.build())
+    manager.notify(kind.slot(notice), kind.id, builder.build())
 }
 
 private const val ACTION_CODES = 100
+
+// Clear of every kind's own small codes.
+private const val RULE_CODES = 1 shl 30
+
+internal fun requestCode(kind: NoteKind, notice: Notice?): Int = kind.slot(notice)?.let { it.hashCode() or RULE_CODES } ?: kind.id
+
+// What the notice asks, whichever kind of question it is.
+internal val Notice.asked: String? get() = act?.id ?: answer?.id
+
+// A pane, else the address, else a screen. The action is what keeps two notices whose tags share a
+// request code apart.
+internal fun openingRule(context: Context, notice: Notice): Intent {
+    val url = notice.url?.let(::httpsUrl)
+    if (notice.pane == null && url != null) return Intent(Intent.ACTION_VIEW, Uri.parse(url)).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val open = opening(context).setAction(notice.tag)
+    return if (notice.pane != null) open.putExtra("pane", notice.pane) else open.putExtra("screen", notice.screen ?: "herd")
+}
 
 internal fun opening(context: Context): Intent = Intent(context, MainActivity::class.java)
     .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

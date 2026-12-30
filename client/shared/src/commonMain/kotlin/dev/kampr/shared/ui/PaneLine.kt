@@ -52,6 +52,8 @@ class LineExtra(
     val rows: @Composable ColumnScope.(close: () -> Unit) -> Unit = {
         KText(words, Kampr.tokens.type.caption, tone ?: Kampr.tokens.color.dim, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), maxLines = 3)
     },
+    // Offered elsewhere too, so it takes only room nothing else wants and is left out without it.
+    val spare: Boolean = false,
 )
 
 // Everything on the line but the controls, which stand outside it: whatever arrives or leaves here,
@@ -59,11 +61,12 @@ class LineExtra(
 // arriving moves none before it, and what does not fit is behind a count at their left.
 @Composable
 fun LineRoom(
-    extras: List<LineExtra>,
+    offered: List<LineExtra>,
     modifier: Modifier = Modifier,
     place: (@Composable () -> Unit)? = null,
     name: @Composable () -> Unit,
 ) {
+    val (spares, extras) = offered.partition { it.spare }
     SubcomposeLayout(modifier) { constraints ->
         val gap = GAP.roundToPx()
         val height = constraints.maxHeight
@@ -87,7 +90,13 @@ fun LineRoom(
         val drawn = shown.map { at -> subcompose("extra-$at") { Box { extras[at].draw() } }.single().measure(loose) }
         val hidden = extras.filterIndexed { at, _ -> at !in shown }
         val more = if (hidden.isEmpty()) null else subcompose("more") { MoreExtras(hidden) }.single().measure(loose)
-        val taken = drawn.sumOf { it.width + gap } + (more?.let { it.width + gap } ?: 0)
+        val kept = drawn.sumOf { it.width + gap } + (more?.let { it.width + gap } ?: 0)
+        var spareRoom = room - kept
+        val spared = spares.indices.filter { at ->
+            val wants = widthOf("spare-width-$at", spares[at].draw) + gap
+            (wants <= spareRoom).also { if (it) spareRoom -= wants }
+        }.map { at -> subcompose("spare-$at") { Box { spares[at].draw() } }.single().measure(loose) }
+        val taken = kept + spared.sumOf { it.width + gap }
         val named = called.measure(Constraints(maxWidth = (constraints.maxWidth - taken).coerceAtLeast(0), maxHeight = height))
         val rest = constraints.maxWidth - taken - named.width - gap * 2
         val placed = place?.takeIf { rest >= LEAST_PLACE.roundToPx() }
@@ -101,7 +110,14 @@ fun LineRoom(
                 x -= extra.width + gap
                 extra.at(x)
             }
-            more?.let { it.at(x - it.width - gap) }
+            more?.let {
+                x -= it.width + gap
+                it.at(x)
+            }
+            for (extra in spared) {
+                x -= extra.width + gap
+                extra.at(x)
+            }
         }
     }
 }

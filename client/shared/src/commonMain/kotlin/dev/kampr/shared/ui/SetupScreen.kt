@@ -144,6 +144,7 @@ fun SetupScreen(
     onNotifications: () -> Unit,
     onKeyboard: () -> Unit = {},
     onAgents: (() -> Unit)? = null,
+    onAutomations: (() -> Unit)? = null,
     confirmRisky: Boolean = false,
     onConfirmRisky: ((Boolean) -> Unit)? = null,
     onPasskeys: (() -> Unit)? = null,
@@ -190,7 +191,7 @@ fun SetupScreen(
                             }
                             Column(Modifier.width(column)) {
                                 MachinesBlock(nodes)
-                                DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                                DeviceBlock(status, security, onDevices, onAgents, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                             }
                         }
                     } else {
@@ -203,7 +204,7 @@ fun SetupScreen(
                         )
                         LadderBlock(security, onPasskeys, onInstall)
                         MachinesBlock(nodes)
-                        DeviceBlock(status, security, onDevices, onAgents, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
+                        DeviceBlock(status, security, onDevices, onAgents, onAutomations, onAppearance, onNotifications, onKeyboard, confirmRisky, onConfirmRisky)
                     }
                     Box(Modifier.size(18.dp))
                 }
@@ -399,6 +400,7 @@ private fun DeviceBlock(
     security: Security,
     onDevices: () -> Unit,
     onAgents: (() -> Unit)?,
+    onAutomations: (() -> Unit)?,
     onAppearance: () -> Unit,
     onNotifications: () -> Unit,
     onKeyboard: () -> Unit,
@@ -416,6 +418,9 @@ private fun DeviceBlock(
         )
         if (onAgents != null) {
             NavRow(KamprIcons.fleet, "Agents", "What Claude may do here, and what it has asked", "Agents — what Claude may do on this herd", onAgents)
+        }
+        if (onAutomations != null) {
+            NavRow(KamprIcons.bolt, "Automations", "When something happens, do something about it", "Automations — what starts by itself", onAutomations)
         }
         NavRow(KamprIcons.gear, "Appearance", "Four skins, light or dark ground, terminal font", "Appearance — themes, ground and terminal font", onAppearance)
         if (LocalHardKeyboard.current) {

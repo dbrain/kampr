@@ -69,6 +69,7 @@ fun PaneActionsSheet(
     // A hand-over carries a rid so that a second refusal, equal to the first, is still an ack.
     onAsk: (ManageOp, rid: String) -> Unit = { op, _ -> onManage(op) },
     start: ActionStart? = null,
+    onAutomate: (() -> Unit)? = null,
 ) {
     val compact = breakpoint != Breakpoint.Portrait
     var refusal by remember { mutableStateOf<String?>(null) }
@@ -116,7 +117,7 @@ fun PaneActionsSheet(
     }
 
     val back = { step = null }
-    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, onReview, tools)
+    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, onReview, onAutomate, tools)
     BottomSheet(breakpoint, onDismiss, wideWidth = if (step == null && scopes.size > 1) SHEET_WIDE_WIDTH else DIALOG_WIDTH) {
         when (val at = step) {
             is ActionStep.Rename -> RenamePage(at.kind, if (at.at == pane.id) paneTitle(pane) else at.name, at.name, at.clearable, compact, back, onDismiss) { send(ManageOp.Rename(at.at, it)) }
@@ -215,6 +216,7 @@ private fun paneScopes(
     onFind: (() -> Unit)?,
     onFiles: (() -> Unit)?,
     onReview: (() -> Unit)?,
+    onAutomate: (() -> Unit)?,
     tools: @Composable () -> Unit,
 ): List<Scope> {
     val native = pane.isNative || pane.isMuffit
@@ -238,6 +240,7 @@ private fun paneScopes(
         onReview?.let {
             MenuRow("Review changes", leaving(it), KamprIcons.branch, label = "Review the changes in the repository this $kind is working in")
         }
+        onAutomate?.let { AutomateRow("this $kind", leaving(it)) }
         if (!pane.isMuffit) tools()
         if (pane.clears(ops)) {
             MenuRow(
@@ -295,7 +298,7 @@ private fun paneScopes(
         val facts = if (native && !pane.isMuffit) nativeFacts(pane) else emptyList()
         if (facts.isNotEmpty()) Note(facts.joinToString(" · "))
     }
-    if (pane.isHeadlessClaude) return listOf(headlessScope(pane, name, handing, send, ask))
+    if (pane.isHeadlessClaude) return listOf(headlessScope(pane, name, handing, send, ask, onAutomate?.let(::leaving)))
     if (pane.isMuffit) return listOf(own)
     // A Kampr session's tab and workspace are its node's own, so they close and rename as herdr's
     // do, and only herdr's can be put on the desk.
@@ -352,6 +355,9 @@ private fun FocusRow(kind: String, name: String, at: String, ask: (ActionStep) -
 }
 
 @Composable
+internal fun AutomateRow(what: String, onAutomate: () -> Unit) = MenuRow("Automate…", onAutomate, KamprIcons.bolt, label = "Automate something about $what")
+
+@Composable
 private fun RenameRow(kind: String, name: String, at: String, clearable: Boolean, ask: (ActionStep) -> Unit) {
     MenuRow("Rename $kind…", { ask(ActionStep.Rename(kind, name, at, clearable)) }, KamprIcons.pencil, label = "Rename this $kind")
 }
@@ -405,7 +411,7 @@ private fun stopFirst(ack: ServerMsg.Managed, pane: PaneInfo): ActionStep.Hand {
 }
 
 // A Claude with no terminal has no tab, workspace or desk: it moves to a terminal or it ends.
-private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: (ManageOp) -> Unit, ask: (ActionStep) -> Unit): Scope = {
+private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: (ManageOp) -> Unit, ask: (ActionStep) -> Unit, onAutomate: (() -> Unit)?): Scope = {
     SheetSection("This conversation")
     MenuRow(
         "Open in terminal",
@@ -415,6 +421,7 @@ private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: 
         enabled = handing == null,
         busy = handing == ManageOp.ClaudeToTerminal.OP,
     )
+    onAutomate?.let { AutomateRow("this conversation", it) }
     CloseRow(closeStep(pane, desk = false), ask)
 }
 

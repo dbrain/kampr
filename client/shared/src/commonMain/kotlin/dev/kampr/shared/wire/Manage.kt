@@ -483,6 +483,32 @@ sealed interface ManageOp {
         }
     }
 
+    // docs/37. `fresh` asks GitHub however new the last answer is.
+    data class PullsList(val node: String, val fresh: Boolean = false) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "prs.list"
+        }
+    }
+
+    // `name` is a repository or an organisation, and no mode clears what was set.
+    data class PullsNotify(val node: String, val name: String, val mode: PullNotify?) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "prs.notify"
+        }
+    }
+
+    data class PullsSeen(val node: String, val urls: List<String>) : ManageOp {
+        override val op: String get() = OP
+
+        companion object {
+            const val OP = "prs.seen"
+        }
+    }
+
     // Replaces the pane's tags whole, so an empty list is how they are cleared.
     data class PaneTags(val at: String, val tags: List<String>) : ManageOp {
         override val op: String get() = OP
@@ -759,12 +785,30 @@ fun ManageOp.fields(): JsonObject = buildJsonObject {
             put("since", since.toString())
         }
 
+        is ManageOp.PullsList -> {
+            put("node", node)
+            if (fresh) put("mode", "fresh")
+        }
+
+        is ManageOp.PullsNotify -> {
+            put("node", node)
+            put("name", name)
+            opt("mode", mode?.wire)
+        }
+
+        is ManageOp.PullsSeen -> {
+            put("node", node)
+            put("args", strings(urls))
+        }
+
         is ManageOp.PaneTags -> {
             put("at", at)
             put("tags", strings(tags))
         }
 
         is GitOp -> git(this@fields)
+
+        is AutoOp -> auto(this@fields)
     }
 }
 

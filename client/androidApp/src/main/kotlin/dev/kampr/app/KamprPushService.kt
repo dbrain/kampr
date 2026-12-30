@@ -46,7 +46,7 @@ class KamprPushService : PushService() {
         // A payload with no `count` is a v1 node's, and v1 only ever sent news. `optInt` cannot
         // tell an absent field from a zero, so the field is read as text.
         if (note?.text("count") == "0") {
-            clearAgentNotification(applicationContext, kind)
+            clearAgentNotification(applicationContext, kind, notice)
             return
         }
         // Likewise `alert`: absent means v1, and v1 was always news.

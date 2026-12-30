@@ -211,6 +211,11 @@ object Wire {
                 url = obj.str("url"),
                 agents = obj["agents"]?.let { obj.decodeList<AwayAgent>("agents") },
                 summary = obj.decode<AwaySummary>("summary"),
+                pulls = obj.decode<Pulls>("pulls"),
+                autos = obj.decode<Autos>("autos"),
+                about = obj.decode<AutoAbout>("about"),
+                would = obj["would"]?.let { json.decodeFromJsonElement(AutoWouldList, it) },
+                pane = obj.str("pane"),
             )
 
             "hold.lost" -> ServerMsg.HoldLost(obj.str("pane") ?: return null)

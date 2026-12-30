@@ -49,6 +49,7 @@ fun KField(
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     onSubmit: ((String) -> Unit)? = null,
     onEdit: InputTransformation? = null,
+    lines: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
 ) {
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.sm)
@@ -67,7 +68,7 @@ fun KField(
         }
         BasicTextField(
             state = state,
-            lineLimits = TextFieldLineLimits.SingleLine,
+            lineLimits = lines,
             textStyle = style.copy(color = tokens.color.text),
             cursorBrush = SolidColor(tokens.color.accent),
             keyboardOptions = if (onSubmit == null) keyboard else keyboard.copy(imeAction = ImeAction.Go),
@@ -91,6 +92,7 @@ fun KField(
     label: String? = null,
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     onSubmit: ((String) -> Unit)? = null,
+    lines: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
     onText: (String) -> Unit,
 ) {
     val state = remember { TextFieldState(text) }
@@ -124,7 +126,7 @@ fun KField(
             }
         }
     }
-    KField(hint, state, modifier, style, label, keyboard, onSubmit, telling)
+    KField(hint, state, modifier, style, label, keyboard, onSubmit, telling, lines)
 }
 
 private class Told(var text: String)
@@ -191,13 +193,19 @@ fun EnvEditor(
                 )
             }
         }
-        Row(
-            Modifier.touchable(LANDSCAPE_TOUCH).action("Add a variable", onAdd).padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            IconGlyph(KamprIcons.plus, 12.dp, tokens.color.accent)
-            DisableSelection { KText("Add a variable", tokens.type.captionSmall, tokens.color.accent) }
-        }
+        AddAction("Add a variable", onAdd)
+    }
+}
+
+@Composable
+internal fun AddAction(text: String, onAdd: () -> Unit) {
+    val tokens = Kampr.tokens
+    Row(
+        Modifier.touchable(LANDSCAPE_TOUCH).action(text, onAdd).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IconGlyph(KamprIcons.plus, 12.dp, tokens.color.accent)
+        DisableSelection { KText(text, tokens.type.captionSmall, tokens.color.accent) }
     }
 }

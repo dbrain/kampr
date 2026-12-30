@@ -141,7 +141,7 @@ class MosaicStreamFaultTest {
     fun anEmptyMachineWithNoHerdrIsPickedFromAsOneWithNoPanes() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalTokens provides cellTokens()) {
-                PanePicker(
+                AddPanePicker(
                     Herd(nodes = listOf(NATIVE_NODE), panes = emptyList()),
                     Sections(),
                     { Heat.Recent },

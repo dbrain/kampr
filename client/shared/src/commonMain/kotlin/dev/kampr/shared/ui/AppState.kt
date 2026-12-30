@@ -5,16 +5,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.kampr.shared.model.Area
+import dev.kampr.shared.model.AutosBook
 import dev.kampr.shared.model.AwayBook
 import dev.kampr.shared.model.ConnectionStatus
 import dev.kampr.shared.model.ContainerWatch
 import dev.kampr.shared.model.Dismissed
 import dev.kampr.shared.model.Fold
 import dev.kampr.shared.model.Folds
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.model.Landing
+import dev.kampr.shared.model.PullsBook
 import dev.kampr.shared.model.ResumeOffers
+import dev.kampr.shared.model.RuleDraft
 import dev.kampr.shared.model.SearchKind
 import dev.kampr.shared.model.SeenDone
 import dev.kampr.shared.model.SessionBook
@@ -55,6 +59,7 @@ import dev.kampr.shared.net.deviceName
 import dev.kampr.shared.net.wallClockMillis
 import dev.kampr.shared.platform.Prefs
 import dev.kampr.shared.platform.createPrefs
+import dev.kampr.shared.push.KIND_RULE
 import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.PushPlatform
 import dev.kampr.shared.push.createPushPlatform
@@ -69,6 +74,7 @@ import dev.kampr.shared.theme.codeFontOf
 import dev.kampr.shared.theme.modeOf
 import dev.kampr.shared.theme.terminalFontOf
 import dev.kampr.shared.theme.themeOf
+import dev.kampr.shared.util.httpsUrl
 import dev.kampr.shared.util.isoOfUnix
 import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.ClientMsg
@@ -117,9 +123,11 @@ fun screenFor(tab: Tab): Screen = when (tab) {
 }
 
 fun tabFor(screen: Screen): Tab = when (screen) {
-    Screen.Setup, Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard -> Tab.Settings
+    Screen.Setup, Screen.Devices, Screen.Agents, Screen.Appearance, Screen.Notifications, Screen.Keyboard, Screen.Automations -> Tab.Settings
+    is Screen.Automate -> tabFor(screen.from)
+    is Screen.RuleEditor -> tabFor(screen.from)
     Screen.Fleet -> Tab.Fleet
-    Screen.Herd, Screen.Mosaic, Screen.Away, is Screen.Pane -> Tab.Herd
+    Screen.Herd, Screen.Mosaic, Screen.Away, Screen.Pulls, is Screen.Pane -> Tab.Herd
 }
 
 // Two panes of one tab, in the order and the shape the split left them: the source, then the
@@ -138,6 +146,9 @@ sealed interface Screen {
     // What every agent did since this device was last looked at (docs/35).
     data object Away : Screen
 
+    // The pull requests that concern the person whose herd this is (docs/37).
+    data object Pulls : Screen
+
     // `from` is the screen that opened it, so back from a run opened off Fleet returns to Fleet.
     data class Pane(val paneId: String, val view: PaneView, val from: Screen = Herd) : Screen
     data object Setup : Screen
@@ -149,6 +160,20 @@ sealed interface Screen {
     data object Appearance : Screen
     data object Notifications : Screen
     data object Keyboard : Screen
+
+    // The rules of docs/38, what waits on somebody, and what they did.
+    data object Automations : Screen
+
+    // What this herd does about one thing: `key` is what `auto.about` takes.
+    data class Automate(val key: String, val from: Screen) : Screen
+    data class RuleEditor(val from: Screen) : Screen
+}
+
+// The screen a rule was reached from, past the ones that only lead back to it.
+private fun Screen.beneathRules(): Screen = when (this) {
+    is Screen.Automate -> from.beneathRules()
+    is Screen.RuleEditor -> from.beneathRules()
+    else -> this
 }
 
 // The herd-management surfaces, which float over whatever screen is showing rather than
@@ -287,8 +312,10 @@ class AppState(
 
     fun openAway(now: Double) {
         away.open(now)
-        when (val here = screen) {
+        when (val here = screen.beneathRules()) {
             Screen.Away -> Unit
+
+            Screen.Pulls -> beforeAway = beforePulls
 
             // Opened from the page, so closing the page must not lead back into it.
             is Screen.Pane if here.from == Screen.Away -> beforeAway = here.copy(from = Screen.Herd)
@@ -299,6 +326,50 @@ class AppState(
     }
 
     fun closeAway() = go(beforeAway)
+
+    val listsPulls: Boolean get() = store.hello.value?.caps?.let { it.manage && it.prsList } == true
+
+    val pulls = PullsBook(prefs, { store.hello.value?.nodeId?.takeIf { listsPulls } }, { !store.readOnly }) { connection.send(it) }
+
+    private var beforePulls: Screen = Screen.Herd
+
+    // Neither page is ever where the other closes to, or the two would lead to each other for good.
+    fun openPulls() {
+        when (val here = screen.beneathRules()) {
+            Screen.Pulls -> Unit
+            Screen.Away -> beforePulls = beforeAway
+            else -> beforePulls = here
+        }
+        go(Screen.Pulls)
+    }
+
+    fun closePulls() = go(beforePulls)
+
+    val listsAutos: Boolean get() = store.hello.value?.caps?.let { it.manage && it.autos } == true
+
+    // Every op but the reads is a full device's alone.
+    val automates: Boolean get() = listsAutos && store.decides
+
+    val autos = AutosBook({ store.hello.value?.nodeId?.takeIf { listsAutos } }, { store.decides }) { connection.send(it) }
+
+    var drafting: RuleDraft? by mutableStateOf(null)
+        private set
+
+    fun automate(key: String) {
+        autos.forgetNews()
+        go(Screen.Automate(key, screen.beneathRules()))
+    }
+
+    fun editRule(draft: RuleDraft) {
+        autos.forgetNews()
+        autos.forgetTry()
+        drafting = draft
+        go(Screen.RuleEditor(screen))
+    }
+
+    fun draft(next: RuleDraft) {
+        drafting = next
+    }
 
     private fun askResumes(herd: Herd) {
         if (store.status.value is ConnectionStatus.Live && store.canManage) resumes.herd(herd.nodes)
@@ -468,10 +539,17 @@ class AppState(
         )
     }
 
-    private fun openNotice(notice: Notice) = when {
-        notice.kind == "approval" -> go(Screen.Agents)
-        notice.pane != null -> openPane(notice.pane, PaneView.Conversation)
-        else -> go(Screen.Herd)
+    // Opens an address in the browser, which only the window can.
+    var browse: (String) -> Unit = {}
+
+    private fun openNotice(notice: Notice) {
+        val url = notice.url?.let(::httpsUrl)
+        when {
+            notice.kind == "approval" -> go(Screen.Agents)
+            notice.pane != null -> openPane(notice.pane, PaneView.Conversation.takeIf { notice.kind != KIND_RULE })
+            url != null -> browse(url)
+            else -> visit(screenNamed(notice.screen) ?: Screen.Herd, wallClockMillis() + clockOffsetMs)
+        }
     }
 
     fun install() {
@@ -615,10 +693,10 @@ class AppState(
         return AttachmentApi(http, target).call()
     }
 
-    fun forward(nodeId: String, port: Int, open: (String) -> Unit, refused: () -> Unit = {}) {
+    fun forward(to: ForwardTarget, open: (String) -> Unit, refused: () -> Unit = {}) {
         val target = endpoint ?: return refused()
         scope.launch {
-            val outcome = ForwardApi(http, target).open(nodeId, port)
+            val outcome = ForwardApi(http, target).open(to)
             when (outcome) {
                 is Forwarded.Opened -> open(outcome.url)
 
@@ -1026,7 +1104,7 @@ class AppState(
 
     private fun origin(): Screen = when (val here = screen) {
         is Screen.Pane -> here.from
-        Screen.Fleet, Screen.Mosaic, Screen.Away -> here
+        Screen.Fleet, Screen.Mosaic, Screen.Away, Screen.Automations -> here
         else -> Screen.Herd
     }
 
@@ -1259,6 +1337,8 @@ class AppState(
                     resumes.disconnected()
                     filtering.disconnected()
                     away.dropped()
+                    pulls.dropped()
+                    autos.dropped()
                 } else {
                     containers.reconnected()
                     askResumes(store.herd.value)
@@ -1316,6 +1396,8 @@ class AppState(
         scope.launch { store.acks.collect(::mcpInstalled) }
         scope.launch { store.acks.collect(filtering::acked) }
         scope.launch { store.acks.collect(away::acked) }
+        scope.launch { store.acks.collect(pulls::acked) }
+        scope.launch { store.acks.collect(autos::acked) }
     }
 }
 

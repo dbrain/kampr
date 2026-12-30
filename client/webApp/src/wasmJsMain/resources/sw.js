@@ -12,9 +12,13 @@ const CACHE = 'kampr-warm-v1';
 const DB = 'kampr';
 const STORE = 'auth';
 
+// What this worker can read, said with every subscription; the same as Kotlin's
+// `PUSH_PAYLOAD_VERSION`.
+const PAYLOAD_VERSION = 7;
+
 // Notifications are tagged per kind — `kampr.blocked`, `kampr.done`, `kampr.adoption` and
 // `kampr.approval`, matching
-// `kampr_push::note::Kind::tag` — so the newest of a kind replaces the last of that kind rather
+// `kampr_push::note::Kind::tag`, and a rule's each have one of their own (docs/38) — so the newest of a kind replaces the last of that kind rather
 // than stacking a column of stale prompts on a phone that was away, while leaving the other
 // kind's slot alone. The tag arrives in the payload; this is only what a payload too broken to
 // carry one falls back to, and a node that sends no tag at all is one that only ever sent
@@ -151,12 +155,14 @@ async function handlePush(data) {
   // `answer` is on a note only where the agent itself said what it asks and the body holds all of
   // it (docs/16). An approval from a node that sends none opens the app with the decision.
   const approval = note.kind === 'approval' ? note.approval || null : null;
-  const answer = answerable(note);
+  const answer = answerable(note.answer && { id: note.answer.id, choices: note.answer.options });
+  const act = answerable(note.act);
+  const buttons = act || answer;
   await self.registration.showNotification(note.title, {
     body: note.body || '',
     tag,
-    actions: answer
-      ? answer.options.map((o) => ({ action: PRESS + o.key, title: o.label }))
+    actions: buttons
+      ? buttons.choices.map((o) => ({ action: PRESS + o.key, title: o.label }))
       : approval
         ? [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }]
         : [],
@@ -170,10 +176,13 @@ async function handlePush(data) {
     data: {
       kind: note.kind || null,
       approval,
-      answer: answer && { id: answer.id, options: answer.options },
+      answer,
+      act,
       tag,
       title: note.title,
       pane: note.pane || null,
+      url: note.url || null,
+      screen: note.screen || null,
       count: note.count || (note.panes || []).length || 1,
     },
   });
@@ -181,22 +190,25 @@ async function handlePush(data) {
 
 const PRESS = 'press:';
 
-// What this browser can offer of a question: no browser takes typed words in a notification, and
+// What this browser can offer of a question or a rule that asks: no browser takes typed words in a notification, and
 // each draws only so many buttons. The body still opens the rest.
-function answerable(note) {
-  const answer = note.answer;
-  if (!answer || !answer.id) return null;
+function answerable(asked) {
+  if (!asked || !asked.id) return null;
   const most = (self.Notification && self.Notification.maxActions) || 2;
-  const options = (answer.options || []).filter((o) => !o.text).slice(0, most);
-  return options.length ? { id: answer.id, options } : null;
+  const choices = (asked.choices || []).filter((o) => !o.text).slice(0, most);
+  return choices.length ? { id: asked.id, choices } : null;
+}
+
+function answering(data, key) {
+  if (data.act) return ['/api/act', { id: data.act.id, key }];
+  if (data.approval) return ['/api/approve', { id: data.answer.id, decision: key }];
+  return ['/api/answer', { pane: data.pane, id: data.answer.id, key }];
 }
 
 // Answers the question the notification was about, by its id: a press on a stale one is refused by
 // the node, and the operator is told rather than left thinking it was answered.
 async function press(data, key) {
-  const [url, body] = data.approval
-    ? ['/api/approve', { id: data.answer.id, decision: key }]
-    : ['/api/answer', { pane: data.pane, id: data.answer.id, key }];
+  const [url, body] = answering(data, key);
   let why = 'The node could not be reached. Tap to open Kampr.';
   try {
     const bearer = await token.get();
@@ -214,13 +226,13 @@ async function press(data, key) {
     why = said.error || 'The node refused it (' + response.status + ').';
   } catch (_) {
   }
-  await self.registration.showNotification('Not answered: ' + data.title, {
+  await self.registration.showNotification((data.act ? 'Not done: ' : 'Not answered: ') + data.title, {
     body: why,
     // A slot of its own: the question may have been replaced by the next one meanwhile.
     tag: data.tag + '.failed',
     icon: '/icons/kampr-192.png',
     badge: '/icons/kampr-192.png',
-    data: { kind: data.kind, approval: data.approval, pane: data.pane },
+    data: { kind: data.kind, approval: data.approval, pane: data.pane, url: data.url, screen: data.screen },
   });
 }
 
@@ -311,7 +323,7 @@ async function warmFirst(request) {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const pressed = (event.action || '').startsWith(PRESS) && data.answer;
+  const pressed = (event.action || '').startsWith(PRESS) && (data.act || data.answer);
   event.waitUntil(pressed ? press(data, event.action.slice(PRESS.length)) : open(target(data, event.action)));
 });
 
@@ -325,12 +337,28 @@ function target(data, action) {
     return '/?approval=' + encodeURIComponent(data.approval) + decision;
   }
   if (data.kind === 'approval') return '/?screen=agents';
+  if (data.kind === 'rule') return ruled(data);
   return data.pane
     ? '/?pane=' + encodeURIComponent(data.pane) + '&view=conversation'
     : '/?screen=herd';
 }
 
+function ruled(data) {
+  if (data.pane) return '/?pane=' + encodeURIComponent(data.pane);
+  if (outside(data.url)) return data.url;
+  return '/?screen=' + encodeURIComponent(data.screen || 'herd');
+}
+
+function outside(url) {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch (_) {
+    return false;
+  }
+}
+
 async function open(url) {
+  if (outside(url)) return self.clients.openWindow(url);
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const client of clients) {
     if ('focus' in client) {
@@ -366,7 +394,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
           { 'Content-Type': 'application/json' },
           bearer ? { Authorization: 'Bearer ' + bearer } : {},
         ),
-        body: JSON.stringify(subscription.toJSON()),
+        body: JSON.stringify(Object.assign(subscription.toJSON(), { v: PAYLOAD_VERSION })),
       });
     } catch (_) {
     }

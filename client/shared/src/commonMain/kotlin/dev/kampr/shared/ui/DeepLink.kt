@@ -17,6 +17,20 @@ data class DeepLink(
     val decision: String? = null,
 )
 
+// A screen as a link or a notification names it.
+internal fun screenNamed(name: String?): Screen? = when (name) {
+    "setup" -> Screen.Setup
+    "devices" -> Screen.Devices
+    "agents" -> Screen.Agents
+    "appearance" -> Screen.Appearance
+    "notifications" -> Screen.Notifications
+    "keyboard" -> Screen.Keyboard
+    "automations" -> Screen.Automations
+    "pulls" -> Screen.Pulls
+    "herd" -> Screen.Herd
+    else -> null
+}
+
 private val APPROVAL_KEYS = setOf("approval", "decision")
 
 private fun pairs(source: String): List<Pair<String, String>> = source.split('&')

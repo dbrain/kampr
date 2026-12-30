@@ -91,7 +91,7 @@ class MosaicSurfaces : MosaicHost {
         }
 
         if (picking) {
-            PanePicker(
+            AddPanePicker(
                 herd = herd,
                 sections = state.sessions.sections,
                 heat = state.sessions::heat,

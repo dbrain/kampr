@@ -49,7 +49,7 @@ data class PaletteItem(
 // Nine, because a result is picked by its digit and there is no tenth digit to press.
 const val PALETTE_SHOWN = 9
 
-fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boolean, filter: Filter = Filter()): List<PaletteItem> {
+fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boolean, filter: Filter = Filter(), pulls: Boolean = false, autos: Boolean = false): List<PaletteItem> {
     val nodes = herd.orderedNodes()
     val names = nodes.associate { it.id to it.name }
     val listed = herd.groups().flatMap { it.panes }
@@ -62,6 +62,8 @@ fun paletteItems(herd: Herd, mosaic: Boolean, canCreate: Boolean, canBrowse: Boo
     val places = buildList {
         add(place("Fleet", "one command across the herd", Screen.Fleet, "fleet run broadcast"))
         add(place("What happened", "questions, and what every agent did", Screen.Away, "while you were away digest summary news done changed"))
+        if (pulls) add(place("Pull requests", "yours, and the ones waiting on you", Screen.Pulls, "prs github review gh merge"))
+        if (autos) add(place("Automations", "when something happens, do something", Screen.Automations, "rules automate triggers autos when if"))
         if (mosaic) add(place("Mosaic", "several panes at once", Screen.Mosaic, "grid tile split"))
         add(place("Settings", "address, pairing, machines", Screen.Setup, "setup nodes machines pair"))
         add(place("Devices", "paired devices", Screen.Devices, "tokens revoke"))

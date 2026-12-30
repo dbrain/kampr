@@ -2,6 +2,7 @@ package dev.kampr.shared
 
 import dev.kampr.shared.push.LiveNotices
 import dev.kampr.shared.push.Notice
+import dev.kampr.shared.push.NoticeAct
 import dev.kampr.shared.push.NoticeAnswer
 import dev.kampr.shared.push.NoticeChoice
 import dev.kampr.shared.push.NoticePane
@@ -81,6 +82,28 @@ class LiveNoticesTest {
         assertEquals(emptyList(), takes(asking("a")))
         assertEquals(listOf("sound a+b"), takes(asking("a", "b")), "the other one still is")
         assertEquals(listOf("close"), takes(asking("a", alert = false)))
+    }
+
+    private fun ruled(tag: String, count: Int = 1, alert: Boolean = true, pane: String? = null, act: String? = "W1") = Notice(
+        kind = "rule",
+        title = tag,
+        tag = "kampr.rule.$tag",
+        count = count,
+        pane = pane,
+        panes = listOfNotNull(pane).map(::NoticePane),
+        alert = alert,
+        act = act?.let { NoticeAct(it, listOf(NoticeChoice("run", "Run"), NoticeChoice("dismiss", "Not now"))) },
+    )
+
+    @Test
+    fun eachRulesNoticeStandsOnItsOwnAndComesDownAlone() {
+        assertEquals(listOf("sound a", "sound b"), takes(ruled("a"), ruled("b")))
+        assertEquals(listOf("Run", "Not now"), shade.shown.getValue("kampr.rule.a").choices.map { it.label })
+        assertEquals(listOf("close"), takes(ruled("a", count = 0, alert = false)))
+        assertEquals(setOf("kampr.rule.b"), shade.shown.keys)
+        watching = setOf("p")
+        assertEquals(listOf("sound c"), takes(ruled("c", pane = "p")), "it asks something, so seeing the pane is not enough")
+        assertEquals(emptyList(), takes(ruled("d", pane = "p", act = null)))
     }
 
     @Test

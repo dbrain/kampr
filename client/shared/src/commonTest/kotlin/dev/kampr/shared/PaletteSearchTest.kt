@@ -37,7 +37,7 @@ private val HERD = Herd(
     ),
 )
 
-private fun search(query: String, mosaic: Boolean = true, canCreate: Boolean = true, canBrowse: Boolean = true): List<PaletteItem> = paletteSearch(paletteItems(HERD, mosaic, canCreate, canBrowse), query)
+private fun search(query: String, mosaic: Boolean = true, canCreate: Boolean = true, canBrowse: Boolean = true, pulls: Boolean = true, autos: Boolean = true): List<PaletteItem> = paletteSearch(paletteItems(HERD, mosaic, canCreate, canBrowse, pulls = pulls, autos = autos), query)
 
 private fun PaletteItem.paneId() = (target as? PaletteTarget.OpenPane)?.paneId
 
@@ -85,6 +85,10 @@ class PaletteSearchTest {
     fun placesAreOnlyOfferedWhereTheyExist() {
         assertEquals(PaletteTarget.Go(Screen.Mosaic), search("mosaic").first().target)
         assertTrue(search("mosaic", mosaic = false).none { it.target == PaletteTarget.Go(Screen.Mosaic) })
+        for (query in listOf("pull requests", "github", "prs")) assertEquals(PaletteTarget.Go(Screen.Pulls), search(query).first().target, query)
+        assertTrue(search("pull requests", pulls = false).none { it.target == PaletteTarget.Go(Screen.Pulls) })
+        for (query in listOf("automations", "rules")) assertEquals(PaletteTarget.Go(Screen.Automations), search(query).first().target, query)
+        assertTrue(search("automations", autos = false).none { it.target == PaletteTarget.Go(Screen.Automations) })
         assertEquals(PaletteTarget.NewOn("01JNAS"), search("new threnody").first().target)
         assertTrue(search("new", canCreate = false).none { it.target is PaletteTarget.NewOn })
     }

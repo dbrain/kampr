@@ -69,6 +69,7 @@ fun DockerSheet(
     now: Double,
     onManage: (ManageOp) -> Unit,
     onDismiss: () -> Unit,
+    onAutomate: (() -> Unit)? = null,
 ) {
     val tokens = Kampr.tokens
     var tab by remember(container.id) { mutableStateOf(DockerTab.Overview) }
@@ -93,6 +94,7 @@ fun DockerSheet(
                 } else {
                     CommandButton("Adopt", { send(DockerAction.Adopt) }, KamprIcons.link, label = "Adopt: run kampr inside it")
                 }
+                onAutomate?.let { CommandButton("Automate…", it, KamprIcons.bolt, label = "Automate something about this container") }
                 if (alive) CommandButton("Kill", { send(DockerAction.Kill) }, KamprIcons.bolt, danger = true)
                 if (!alive) CommandButton("Remove…", { removing = true }, KamprIcons.forget, danger = true, label = "Remove this container")
             }

@@ -12,6 +12,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import dev.kampr.shared.push.Notice
 import dev.kampr.shared.push.UnifiedPushEndpoints
+import dev.kampr.shared.push.notTaken
 import dev.kampr.shared.wire.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,14 +31,14 @@ private const val MOST_ACTIONS = 3
 private const val FAILED_IDS = 10_000
 
 internal fun answers(context: Context, kind: NoteKind, notice: Notice): List<Notification.Action> {
-    val options = notice.answer?.options.orEmpty()
+    val options = notice.act?.choices ?: notice.answer?.options.orEmpty()
     val words = options.firstOrNull { it.text }
     val pressed = options.filterNot { it.text }.take(MOST_ACTIONS - if (words == null) 0 else 1)
     val icon = Icon.createWithResource(context, R.drawable.ic_kampr_notification)
     return (pressed + listOfNotNull(words)).map { choice ->
         val intent = Intent(context, AnswerReceiver::class.java)
             // Two intents that differ only in their extras are one to the system.
-            .setAction("${notice.answer?.id}/${choice.key}")
+            .setAction("${notice.asked}/${choice.key}")
             .putExtra(NOTICE, Wire.json.encodeToString(Notice.serializer(), notice))
             .putExtra(KIND, kind.name)
             .putExtra(KEY, choice.key)
@@ -47,7 +48,7 @@ internal fun answers(context: Context, kind: NoteKind, notice: Notice): List<Not
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
             else -> 0
         }
-        val pending = PendingIntent.getBroadcast(context, kind.id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
+        val pending = PendingIntent.getBroadcast(context, requestCode(kind, notice), intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
         Notification.Action.Builder(icon, choice.label, pending).apply {
             if (choice.text) addRemoteInput(RemoteInput.Builder(WORDS).setLabel(choice.label).build())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAuthenticationRequired(true)
@@ -79,24 +80,26 @@ class AnswerReceiver : BroadcastReceiver() {
 
     private fun settled(context: Context, kind: NoteKind, notice: Notice, why: String?) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val standing = manager.activeNotifications.firstOrNull { it.id == kind.id }?.notification?.extras?.getString(QUESTION)
-        if (standing == notice.answer?.id) manager.cancel(kind.id)
+        val slot = kind.slot(notice)
+        val standing = manager.activeNotifications.firstOrNull { it.id == kind.id && it.tag == slot }?.notification?.extras?.getString(QUESTION)
+        if (standing == notice.asked) manager.cancel(slot, kind.id)
         if (why == null) return
-        val open = opening(context)
-        when (val pane = notice.pane) {
-            null -> open.putExtra("screen", "agents")
-            else -> open.putExtra("pane", pane).putExtra("view", "conversation")
+        val open = when {
+            kind == NoteKind.Rule -> openingRule(context, notice)
+            notice.pane == null -> opening(context).putExtra("screen", "agents")
+            else -> opening(context).putExtra("pane", notice.pane).putExtra("view", "conversation")
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         manager.notify(
+            slot,
             kind.id + FAILED_IDS,
             Notification.Builder(context, kind.channel)
-                .setContentTitle("Not answered: ${notice.title}")
+                .setContentTitle(notice.notTaken)
                 .setContentText(why)
                 .setStyle(Notification.BigTextStyle().bigText(why))
                 .setSmallIcon(R.drawable.ic_kampr_notification)
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, kind.id + FAILED_IDS, open, flags))
+                .setContentIntent(PendingIntent.getActivity(context, requestCode(kind, notice) + FAILED_IDS, open, flags))
                 .build(),
         )
     }

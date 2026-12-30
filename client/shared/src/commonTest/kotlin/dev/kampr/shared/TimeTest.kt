@@ -1,6 +1,7 @@
 package dev.kampr.shared
 
 import dev.kampr.shared.util.clockFace
+import dev.kampr.shared.util.dayFace
 import dev.kampr.shared.util.isoIsZoned
 import dev.kampr.shared.util.parseIsoMillis
 import kotlin.test.Test
@@ -50,6 +51,14 @@ class TimeTest {
         )
         for ((stamp, want) in cases) {
             assertEquals(want, clockFace(at(stamp), now, AEST), "$stamp in AEST")
+        }
+    }
+
+    @Test
+    fun aDayIsATimeTodayAndADateOtherwise() {
+        val now = at("2026-08-24T05:00:00Z")
+        for ((stamp, want) in listOf("2026-08-24T00:04:00Z" to "10:04", "2026-08-22T22:00:00Z" to "23 Aug", "2024-12-31T13:30:00Z" to "31 Dec 2024")) {
+            assertEquals(want, dayFace(at(stamp), now, AEST), stamp)
         }
     }
 

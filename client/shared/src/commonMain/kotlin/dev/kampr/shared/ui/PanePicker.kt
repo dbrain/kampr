@@ -1,4 +1,4 @@
-package dev.kampr.mosaic
+package dev.kampr.shared.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,18 +13,9 @@ import dev.kampr.shared.model.Heat
 import dev.kampr.shared.model.Herd
 import dev.kampr.shared.model.Sections
 import dev.kampr.shared.theme.Kampr
-import dev.kampr.shared.ui.BottomSheet
-import dev.kampr.shared.ui.Breakpoint
-import dev.kampr.shared.ui.HerdLook
-import dev.kampr.shared.ui.KText
-import dev.kampr.shared.ui.LocalManage
-import dev.kampr.shared.ui.NoManage
-import dev.kampr.shared.ui.PaneRow
-import dev.kampr.shared.ui.SectionTitle
-import dev.kampr.shared.ui.SheetHeader
-import dev.kampr.shared.ui.paneSpoken
+import dev.kampr.shared.wire.PaneInfo
 
-// The sidebar's own list, less what is on the wall already.
+// The sidebar's own list, less what `offers` leaves out.
 @Composable
 fun PanePicker(
     herd: Herd,
@@ -32,8 +23,12 @@ fun PanePicker(
     heat: (String) -> Heat,
     now: Double,
     breakpoint: Breakpoint,
-    chosen: List<String>,
-    full: Boolean,
+    title: String,
+    subtitle: String?,
+    // What to say when there is nothing to pick, or null to say nothing.
+    empty: String?,
+    offers: (PaneInfo) -> Boolean,
+    spoken: (String) -> String,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -44,29 +39,23 @@ fun PanePicker(
         Breakpoint.Desktop -> HerdLook.Sidebar
     }
     val machines = herd.nodes.associate { it.id to it.name }
-    val free = if (full) emptyMap() else herd.panes.filterNot { it.id in chosen }.associateBy { it.id }
+    val free = herd.panes.filter(offers).associateBy { it.id }
     val placed = (sections.regulars + sections.moved + sections.quiet).toSet()
     val groups = listOf(
         "Regulars" to sections.regulars,
         "Moved since you looked" to sections.moved,
         "Gone quiet" to sections.quiet,
         "Other sessions" to free.keys.filterNot { it in placed },
-    ).map { (title, ids) -> title to ids.mapNotNull(free::get) }.filter { it.second.isNotEmpty() }
+    ).map { (name, ids) -> name to ids.mapNotNull(free::get) }.filter { it.second.isNotEmpty() }
     BottomSheet(breakpoint, onDismiss) {
-        SheetHeader(
-            title = "Add pane",
-            subtitle = if (full) "The mosaic is full — remove a pane first" else "${chosen.size} of $MAX_CELLS in the mosaic",
-            onBack = null,
-            onClose = onDismiss,
-            compact = breakpoint == Breakpoint.Landscape,
-        )
+        SheetHeader(title, subtitle, onBack = null, onClose = onDismiss, compact = breakpoint == Breakpoint.Landscape)
         CompositionLocalProvider(LocalManage provides NoManage) {
             Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 18.dp)) {
-                if (groups.isEmpty() && !full) {
-                    KText(if (chosen.isEmpty()) "No panes" else "Every session is in the mosaic", tokens.type.captionSmall, tokens.color.mute, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                if (groups.isEmpty() && empty != null) {
+                    KText(empty, tokens.type.captionSmall, tokens.color.mute, Modifier.padding(horizontal = 10.dp, vertical = 8.dp), maxLines = 3)
                 }
-                for ((title, panes) in groups) {
-                    SectionTitle(title, Modifier.padding(start = look.inset))
+                for ((name, panes) in groups) {
+                    SectionTitle(name, Modifier.padding(start = look.inset))
                     for (pane in panes) {
                         PaneRow(
                             pane,
@@ -75,7 +64,7 @@ fun PanePicker(
                             place = machines[pane.nodeId],
                             heat = heat(pane.id),
                             height = look.row,
-                            spoken = "Add ${paneSpoken(pane, now, heat(pane.id))}, to the mosaic",
+                            spoken = spoken(paneSpoken(pane, now, heat(pane.id))),
                         ) { onPick(pane.id) }
                     }
                 }

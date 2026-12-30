@@ -203,6 +203,12 @@ private fun ColumnScope.NodeMenu(node: NodeInfo, latency: String, close: () -> U
             manage.newOn(node.id)
         }, KamprIcons.plus, label = "New on ${node.name}, with every option")
     }
+    if (manage.automates) {
+        AutomateRow(node.name) {
+            close()
+            manage.automate(node.id)
+        }
+    }
     if (manage.installsMcp && node.isReachable) {
         MenuRow("Install Kampr MCP into Claude", {
             close()

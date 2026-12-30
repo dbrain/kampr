@@ -108,6 +108,16 @@ fun clockFace(atMillis: Double, nowMillis: Double, offsetMillis: Double): String
     return if (year == thisYear) "$stamp $clock" else "$stamp $year $clock"
 }
 
+// The time for today and the date for any other day.
+fun dayFace(atMillis: Double, nowMillis: Double, offsetMillis: Double): String {
+    val day = localDay(atMillis, offsetMillis)
+    val today = localDay(nowMillis, offsetMillis)
+    if (day == today) return clockTime(atMillis, offsetMillis)
+    val (year, month, date) = civilFromDays(day)
+    val stamp = "$date ${MONTHS[month - 1]}"
+    return if (year == civilFromDays(today).first) stamp else "$stamp $year"
+}
+
 // Just the face, with no day in front of it. What a *range* ends with: "16 Aug 13:30 → 16 Aug
 // 14:02" says the date twice for one afternoon, and the second one is never the news.
 fun clockTime(atMillis: Double, offsetMillis: Double): String {

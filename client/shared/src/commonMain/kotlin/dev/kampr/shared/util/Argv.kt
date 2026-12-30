@@ -34,6 +34,16 @@ fun parseArgs(typed: String): List<String> {
     return args
 }
 
+// The other way: text that `parseArgs` reads back to these arguments. It knows no escape, so an
+// argument holding both quotes is written as pieces side by side.
+fun typedArgs(args: List<String>): String = args.joinToString(" ") { arg ->
+    when {
+        arg.isNotEmpty() && arg.none { it.isWhitespace() || it == '"' || it == '\'' } -> arg
+        '"' !in arg -> "\"$arg\""
+        else -> arg.split('"').joinToString("'\"'") { if (it.isEmpty()) "" else "\"$it\"" }
+    }
+}
+
 // docs/25 and Rex's resume spec: a stored command is shown exactly as it would run, in the quoting a
 // shell would read back to the same argv, and with nothing left in it that a terminal or a text
 // layout would act on — a control character, a bidi override or a zero-width mark.
@@ -49,7 +59,7 @@ private fun displayArg(arg: String): String = when {
 
 private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
-private fun unseen(c: Char): Boolean = c.category in UNSEEN
+internal fun unseen(c: Char): Boolean = c.category in UNSEEN
 
 private val UNSEEN = setOf(
     CharCategory.CONTROL,

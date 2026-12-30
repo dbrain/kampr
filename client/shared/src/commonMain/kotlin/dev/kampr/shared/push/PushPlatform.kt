@@ -37,13 +37,16 @@ const val TAG_DONE = "kampr.done"
 const val TAG_ADOPTION = "kampr.adoption"
 const val TAG_APPROVAL = "kampr.approval"
 
+// The start of every rule's tag; each has the rest to itself (docs/38).
+const val TAG_RULE = "kampr.rule"
+
 // The payload version this client can read, sent with every subscription.
 //
 // It is what stops the node delivering a notification kind this build would render as a different
 // one: a client with a single notification slot posts whatever arrives into it, so a node that
 // sent it a `done` would take a live question off the phone. Raise it only alongside the code
 // that actually handles the new kind. Must match `kampr_push::note::VERSION`.
-const val PUSH_PAYLOAD_VERSION = 6
+const val PUSH_PAYLOAD_VERSION = 7
 
 // A browser's PushSubscription, in the shape `/api/push/subscribe` takes.
 data class PushEnrolment(

@@ -227,10 +227,7 @@ private fun Links(agent: AwayAgent) {
     val node = agent.pane.substringBefore('/')
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (link in agent.links) {
-            QuietAction(link.short(), {
-                val target = forwards.targetOf(node, link.url)
-                if (target != null) forwards.open(target.nodeId, target.port, browser) else browser.openUri(link.url)
-            }, label = "Open ${link.url}")
+            QuietAction(link.short(), { forwards.openLink(node, link.url, browser) }, label = "Open ${link.url}")
         }
     }
 }
