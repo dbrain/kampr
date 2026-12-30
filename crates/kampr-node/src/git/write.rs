@@ -27,7 +27,7 @@ const AT_ONCE: usize = 500;
 const SAID: usize = 8000;
 
 pub fn is_git_op(op: &str) -> bool {
-    op.starts_with("git.")
+    op.starts_with("git.") && op != super::WHERE
 }
 
 /// The ops that reach a remote, which nothing else waits behind.

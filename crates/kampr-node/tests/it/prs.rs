@@ -8,6 +8,10 @@ use kampr_auth::Role;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
+mod branch;
+mod checkouts;
+mod logins;
+
 /// Answers as GitHub did on 2026-12-30: a search says nothing of an organisation the token was not
 /// let in to, and only REST's list names it.
 const GH: &str = r#"#!/bin/sh
@@ -28,12 +32,23 @@ case "$1 $2" in
     esac
     case "$*" in *user/orgs*) printf 'iflix\nWork\n'; exit ;; esac
     body=$(cat)
+    printf '%s\n' "$body" >> "$here/bodies"
     case "$body" in
       *organizations*) cat "$here/orgs" ;;
       *) [ -f "$here/heavy" ] && { echo "invalid character '<' looking for beginning of value" >&2; exit 1; } ;;
     esac
     case "$body" in
       *organizations*) ;;
+      *headRefName:*)
+        sleep "$(cat "$here/slow" 2>/dev/null || echo 0)"
+        cat "$here/branch" 2>/dev/null && exit
+        echo "gh: Could not resolve to a Repository with the name 'Work/klaxon'." >&2; exit 1 ;;
+      *'"after":"more"'*reviewThreads*|*reviewThreads*'"after":"more"'*) cat "$here/threads2" ;;
+      *reviewThreads*) cat "$here/threads" ;;
+      *'"after":"more"'*contexts*StatusContext*|*contexts*StatusContext*'"after":"more"'*) cat "$here/checks2" ;;
+      *contexts*StatusContext*) cat "$here/checks" ;;
+      *annotations*) cat "$here/notes" ;;
+      *remarks*) cat "$here/said" ;;
       *user-review-requested:@me*) cat "$here/direct" 2>/dev/null || echo "$NONE" ;;
       *reviewed-by:@me*) cat "$here/touched" 2>/dev/null || echo "$NONE" ;;
       *"is:open author:@me"*) cat "$here/mine" 2>/dev/null || echo "$NONE" ;;
@@ -143,6 +158,13 @@ pub(crate) struct Desk {
 
 impl Desk {
     pub(crate) async fn start() -> Self {
+        Self::start_over(|out| out).await
+    }
+
+    /// `link` wraps the hub's writing half, which is what a test cuts.
+    async fn start_over<O: kampr_mesh::Outgoing>(
+        link: impl FnOnce(kampr_mesh::transport::Sender) -> O,
+    ) -> Self {
         let (hub, peer) = (Machine::new(&["iflix"]), Machine::new(&["iflix", "Work"]));
         let (at_hub, at_peer) = (hub.env(), peer.env());
         let (socket, native) = (peer.at("hooks.sock"), peer.at("native"));
@@ -157,7 +179,7 @@ impl Desk {
                 config.native.launch = "detached".into();
                 config.native.root = native.display().to_string();
             },
-            |out| out,
+            link,
         )
         .await;
         let mut client = connect(&herd, Role::Full).await;
@@ -183,6 +205,11 @@ impl Desk {
         sent["op"] = json!(op);
         sent["node"] = json!(self.herd.c.h.node.node_id());
         self.client.manage(sent).await
+    }
+
+    /// The one login each machine has.
+    fn id(&self) -> &'static str {
+        "github.com/dana#file"
     }
 
     pub(crate) async fn list(&mut self, mode: Option<&str>) -> Value {

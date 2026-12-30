@@ -3737,6 +3737,7 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     value["caps"]["herd.order"] = json!(true);
     value["caps"]["herd.tags"] = json!(true);
     value["caps"][crate::prs::LIST] = json!(true);
+    value["caps"][crate::prs::ONE] = json!(true);
     value["caps"][crate::auto::CAP] = json!(true);
     if node.primary().muffit.is_some() {
         value["caps"]["muffit"] = json!(true);

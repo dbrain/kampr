@@ -8,6 +8,7 @@ use super::read::{News, Read};
 use super::rules::{Group, Reader, Row, ordered, row};
 use super::store::{Level, Store};
 use super::{LOGINS, NEWS, READ};
+use super::{checkouts::Checkouts, one::Held as Ones};
 use crate::auto::fact::{Fact, Fields};
 use crate::herd::HerdModel;
 use crate::state::Node;
@@ -22,27 +23,31 @@ use tokio::time::Instant;
 
 const FRESH: Duration = Duration::from_secs(60);
 /// Two who press refresh together are answered with one read.
-const JUST_NOW: Duration = Duration::from_secs(5);
+pub(super) const JUST_NOW: Duration = Duration::from_secs(5);
 const LOGINS_FOR: Duration = Duration::from_secs(30 * 60);
+const LOGINS_JUST_NOW: Duration = Duration::from_secs(15);
+/// A machine that did not say who it is logged in as.
+const UNSAID_FOR: Duration = Duration::from_secs(5 * 60);
 /// A laptop that went to sleep mid-link is not waited for as long as its op allows.
 const ANSWERS_IN: Duration = Duration::from_secs(45);
 
+/// The logins of one machine, or that it did not say.
 struct Known {
     at: Instant,
-    machines: Vec<String>,
-    tokens: Vec<Token>,
+    tokens: Option<Vec<Token>>,
 }
 
 struct Told {
     at: Instant,
     unix: i64,
+    /// What was chosen from.
+    tokens: Vec<Token>,
     reads: Vec<(Token, Read)>,
     accounts: Vec<Account>,
 }
 
 #[derive(Default)]
 struct Held {
-    known: Option<Known>,
     told: Option<Told>,
     /// How each feed stood when it was last looked at.
     feeds: BTreeMap<(String, String), String>,
@@ -50,7 +55,11 @@ struct Held {
 
 pub(crate) struct Board {
     pub store: Store,
+    /// Apart from `held`, which is not let go while GitHub is read for the list.
+    known: Mutex<BTreeMap<String, Known>>,
     held: Mutex<Held>,
+    pub(super) ones: Ones,
+    pub(super) checkouts: Checkouts,
     /// Moves each time GitHub has been read.
     reads: watch::Sender<u64>,
 }
@@ -58,13 +67,13 @@ pub(crate) struct Board {
 #[derive(Serialize)]
 pub(crate) struct Pulls {
     at: i64,
-    prs: Vec<Row>,
+    pub(super) prs: Vec<Row>,
     more: BTreeMap<&'static str, usize>,
     accounts: Vec<Account>,
     notify: BTreeMap<String, Level>,
 }
 
-async fn ask(node: &Node, machine: &str, op: Value) -> Result<Value, String> {
+pub(super) async fn ask(node: &Node, machine: &str, op: Value) -> Result<Value, String> {
     let asked = async {
         match node.route(machine) {
             Some(_) => super::here(node.sessions.git().clone(), op).await,
@@ -96,21 +105,17 @@ fn machines(node: &Node) -> Vec<String> {
     able.map(|n| n.id.clone()).collect()
 }
 
-async fn tokens(node: &Node, machines: &[String]) -> Vec<Token> {
-    let asked = machines.iter().map(|machine| async move {
-        let said = ask(node, machine, json!({ "op": LOGINS })).await;
-        let said = said
-            .inspect_err(|why| tracing::debug!(machine, why, "a machine did not say who gh is logged in as"));
-        let logins: Vec<Token> = said
-            .ok()
-            .and_then(|mut said| serde_json::from_value(said["logins"].take()).ok())
-            .unwrap_or_default();
-        logins.into_iter().map(|token| Token {
-            node: machine.clone(),
-            ..token
-        })
-    });
-    join_all(asked).await.into_iter().flatten().collect()
+async fn tokens(node: &Node, machine: &str) -> Option<Vec<Token>> {
+    let said = ask(node, machine, json!({ "op": LOGINS })).await;
+    let mut said = said
+        .inspect_err(|why| tracing::debug!(machine, why, "a machine did not say who gh is logged in as"))
+        .ok()?;
+    let logins: Vec<Token> = serde_json::from_value(said["logins"].take()).ok()?;
+    let here = |token| Token {
+        node: machine.to_string(),
+        ..token
+    };
+    Some(logins.into_iter().map(here).collect())
 }
 
 async fn read(node: &Node, tokens: Vec<Token>) -> Vec<(Token, Read)> {
@@ -146,7 +151,8 @@ fn is(a: &Token, b: &Token) -> bool {
     a.node == b.node && a.id == b.id
 }
 
-async fn told(node: &Node, mut tokens: Vec<Token>) -> Told {
+async fn told(node: &Node, given: Vec<Token>) -> Told {
+    let mut tokens = given.clone();
     let mut chosen = choose(&tokens);
     let mut reads = read(node, chosen.tokens).await;
     let failed: Vec<(Token, Read)> = reads.iter().filter(|(_, read)| read.failed()).cloned().collect();
@@ -174,6 +180,7 @@ async fn told(node: &Node, mut tokens: Vec<Token>) -> Told {
     Told {
         at: Instant::now(),
         unix: kampr_auth::now(),
+        tokens: given,
         reads,
         accounts: chosen.accounts,
     }
@@ -183,7 +190,10 @@ impl Board {
     pub fn open(state_dir: &Path) -> Self {
         Self {
             store: Store::open(state_dir),
+            known: Mutex::default(),
             held: Mutex::default(),
+            ones: Ones::default(),
+            checkouts: Checkouts::default(),
             reads: watch::Sender::new(0),
         }
     }
@@ -270,33 +280,48 @@ impl Board {
         Some((happened::title(pull), happened::fields(pull, &reader)))
     }
 
+    /// Every login on every machine, each machine asked for its own now and then, or because somebody
+    /// `pressed` refresh: they may have just logged in.
+    pub(super) async fn tokens(&self, node: &Node, pressed: bool) -> Vec<Token> {
+        let machines = machines(node);
+        let mut known = self.known.lock().await;
+        // One that goes and comes back is asked as if it were new.
+        known.retain(|machine, _| machines.contains(machine));
+        let stands = |known: &Known| {
+            let for_ = match (pressed, &known.tokens) {
+                (true, _) => LOGINS_JUST_NOW,
+                (_, Some(_)) => LOGINS_FOR,
+                (_, None) => UNSAID_FOR,
+            };
+            known.at.elapsed() < for_
+        };
+        let due = machines.iter().filter(|m| !known.get(*m).is_some_and(stands));
+        let asked = due.map(|machine| async move {
+            let tokens = tokens(node, machine).await;
+            let at = Instant::now();
+            (machine.clone(), Known { at, tokens })
+        });
+        let said = join_all(asked).await;
+        known.extend(said);
+        let all = known.values().flat_map(|known| known.tokens.iter().flatten());
+        all.cloned().collect()
+    }
+
+    /// `fresh` reads GitHub again, as the logins last stood.
     pub async fn list(&self, node: &Node, fresh: bool) -> Pulls {
         let mut held = self.held.lock().await;
-        let machines = machines(node);
-        let stands = |at: Instant, for_: Duration| at.elapsed() < if fresh { JUST_NOW } else { for_ };
-        let known = held
-            .known
-            .take()
-            .filter(|k| k.machines == machines && stands(k.at, LOGINS_FOR));
-        let same = known.is_some();
-        let known = match known {
-            Some(known) => known,
-            None => Known {
-                at: Instant::now(),
-                tokens: tokens(node, &machines).await,
-                machines,
-            },
-        };
-        let told = match held.told.take().filter(|t| same && stands(t.at, FRESH)) {
+        let tokens = self.tokens(node, false).await;
+        let stands = if fresh { JUST_NOW } else { FRESH };
+        let still = |t: &Told| t.tokens == tokens && t.at.elapsed() < stands;
+        let told = match held.told.take().filter(still) {
             Some(told) => told,
             None => {
-                let told = told(node, known.tokens.clone()).await;
+                let told = told(node, tokens).await;
                 self.reads.send_modify(|n| *n = n.wrapping_add(1));
                 told
             }
         };
         let pulls = self.pulls(&told);
-        held.known = Some(known);
         held.told = Some(told);
         pulls
     }

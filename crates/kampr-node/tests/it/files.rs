@@ -300,6 +300,27 @@ async fn the_repo_summary_names_every_change_and_the_recent_log() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_repo_summary_names_the_repository_its_branch_follows() {
+    let b = Browser::start().await;
+    let repo = a_repo();
+    let source = Source::Repo(FileRef::new(&repo.root));
+    assert!(b.fetch(&source).await.json().get("repo").is_none());
+
+    git(
+        &repo.root,
+        &["remote", "add", "aside", "git@github.com:Else/where.git"],
+    );
+    let address = "https://dana:ghp_secret@GitHub.com/Work/klaxon.git";
+    git(&repo.root, &["remote", "add", "origin", address]);
+    let summary = b.fetch(&source).await.json();
+    assert_eq!(summary["repo"], "github.com/Work/klaxon");
+    assert!(!summary.to_string().contains("ghp_secret"));
+
+    git(&repo.root, &["config", "branch.main.remote", "aside"]);
+    assert_eq!(b.fetch(&source).await.json()["repo"], "github.com/Else/where");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_file_at_a_revision_comes_back_as_it_was_then() {
     let b = Browser::start().await;
     let repo = a_repo();

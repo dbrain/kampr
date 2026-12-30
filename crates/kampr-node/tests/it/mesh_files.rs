@@ -19,7 +19,8 @@ const KEY: &str = "3333333333333333333333333333333333333333333333333333333333333
 /// A peer with a session of the hub's on it, over a link that is not a socket.
 pub(crate) struct Joined {
     pub(crate) peer: Arc<Node>,
-    device: String,
+    device: kampr_auth::Device,
+    enrolled: kampr_auth::MeshNode,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     _state: tempfile::TempDir,
 }
@@ -67,21 +68,32 @@ impl Joined {
             .create_device("hub", role, kampr_auth::now(), None, None, None)
             .await
             .expect("a device");
-        let device_id = device.id.clone();
         let store = c.h.node.auth.store().clone();
         let enrolled = store
             .mesh()
             .enrol(key, peer.node_id(), name, MeshRole::Peer, None, kampr_auth::now())
             .await
             .expect("an enrolment");
+        let mut joined = Self {
+            peer,
+            device,
+            enrolled,
+            tasks: Vec::new(),
+            _state: state,
+        };
+        joined.link(c, link).await;
+        joined
+    }
+
+    async fn link<O: Outgoing>(&mut self, c: &Client, link: impl FnOnce(Sender) -> O) {
         let (hub_side, peer_side) = pair();
         let (out, incoming) = hub_side.split();
         let out = link(out);
         let accepted = Accepted {
-            node: enrolled,
+            node: self.enrolled.clone(),
             build: "0.1.0".into(),
             enrolled: false,
-            store,
+            store: c.h.node.auth.store().clone(),
         };
         let peers = c.h.node.peers.clone();
         let serve = tokio::spawn(async move { peers.serve(accepted, out, incoming).await });
@@ -89,19 +101,15 @@ impl Joined {
         let session = tokio::spawn(session::run_on(
             out,
             incoming,
-            peer.clone(),
-            device,
+            self.peer.clone(),
+            self.device.clone(),
             "mesh:test".into(),
             Caller::Hub,
         ));
+        self.tasks = vec![serve, session];
         for _ in 0..500 {
-            if c.h.node.peers.can_serve_attachments(peer.node_id()) {
-                return Self {
-                    peer,
-                    device: device_id,
-                    tasks: vec![serve, session],
-                    _state: state,
-                };
+            if c.h.node.peers.can_serve_attachments(self.peer.node_id()) {
+                return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -149,12 +157,17 @@ impl Herd {
         self.joined.tasks[1].abort();
     }
 
+    /// The same peer again, over a link of its own.
+    pub(crate) async fn rejoin(&mut self) {
+        self.joined.link(&self.c, |out| out).await;
+    }
+
     /// Takes the hub's own device on the peer down to read-only.
     pub(crate) async fn demote(&self) {
         let store = self.peer.auth.store();
         assert!(
             store
-                .set_role(&self.joined.device, Role::Readonly)
+                .set_role(&self.joined.device.id, Role::Readonly)
                 .await
                 .expect("a demotion")
         );

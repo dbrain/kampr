@@ -24,6 +24,7 @@ fn pull(author: &str, state: &str, found: &[Search], events: Vec<Event>) -> Pull
         review: None,
         checks: None,
         branch: Some("fix".into()),
+        from: None,
         head: Some("abc".into()),
         fork: Some(false),
         asked: vec![],

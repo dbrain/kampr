@@ -5,9 +5,14 @@ mod act;
 mod asks;
 pub(crate) mod catalog;
 pub(crate) mod fact;
+mod going;
 mod herd;
 mod pulls;
+mod queue;
 mod rule;
+mod sessions;
+mod starters;
+mod still;
 mod store;
 
 use crate::herd::HerdModel;
@@ -15,6 +20,7 @@ use crate::manage::ManageOp;
 use crate::state::Node;
 use act::Stopped;
 use fact::{Fact, put};
+use going::Going;
 use kampr_core::wire::{ErrorCode, PaneEntry};
 use kampr_push::{Action, Told};
 use rule::Rule;
@@ -23,8 +29,9 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
-use store::{Logged, Store, Waiting};
-use tokio::sync::watch;
+use store::{Logged, Queued, Store, Waiting};
+use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 
 pub const CAP: &str = "autos";
 pub(crate) use rule::is_name as is_field;
@@ -35,7 +42,6 @@ const TRY: &str = "auto.try";
 const RECENT: usize = 200;
 const RUN: &str = "run";
 const DISMISS: &str = "dismiss";
-const GONE: &str = "that is no longer waiting";
 
 /// Changes nothing, so a read-only device may send it.
 pub fn reads(op: &str) -> bool {
@@ -62,6 +68,27 @@ pub struct Engine {
     prompted: Mutex<HashMap<String, String>>,
     /// Which notifications are up, by what they are about.
     told: Mutex<HashMap<String, Vec<String>>>,
+    going: Mutex<Going>,
+    /// The queue is to be looked at.
+    stirred: Notify,
+    opened: Instant,
+}
+
+/// What came of saying that something should be done.
+#[derive(Debug)]
+pub(crate) enum Went {
+    Done(Option<String>),
+    Queued(&'static str),
+}
+
+impl Went {
+    pub fn said(&self) -> Value {
+        match self {
+            Self::Done(Some(pane)) => json!({ "pane": pane }),
+            Self::Done(None) => json!({}),
+            Self::Queued(why) => json!({ "queued": why }),
+        }
+    }
 }
 
 fn tag(of: &str, about: &str) -> String {
@@ -73,6 +100,7 @@ fn tag(of: &str, about: &str) -> String {
 fn ran(outcome: Result<Option<String>, Stopped>) -> (&'static str, Option<String>, Option<String>) {
     match outcome {
         Ok(pane) => ("done", None, pane),
+        Err(Stopped::Offline(why)) => (queue::OFFLINE, Some(why), None),
         Err(Stopped::Failed(why)) => ("failed", Some(why), None),
         Err(Stopped::Unknown(why)) => ("unknown", Some(why), None),
     }
@@ -87,6 +115,9 @@ impl Engine {
             began: Mutex::default(),
             prompted: Mutex::default(),
             told: Mutex::default(),
+            going: Mutex::default(),
+            stirred: Notify::new(),
+            opened: Instant::now(),
         })
     }
 
@@ -96,11 +127,12 @@ impl Engine {
 
     fn moved(&self) {
         self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        self.stirred.notify_one();
     }
 
     /// Whether a pane belongs in the set a phone shows for `on` (docs/16).
     pub fn shows(&self, on: &str, model: &HerdModel, pane: &PaneEntry) -> bool {
-        self.keeps(&self.traced(herd::of_pane(on, model, pane), pane))
+        self.keeps(&self.traced(herd::of_pane(on, model, pane)))
     }
 
     pub fn shows_adoption(&self, model: &HerdModel, id: &str) -> bool {
@@ -136,9 +168,9 @@ impl Engine {
     }
 
     /// With the name of the rule that started it, if one did.
-    fn traced(&self, mut fact: Fact, pane: &PaneEntry) -> Fact {
-        let cohort = pane.fleet.as_ref().map(|run| run.cohort.as_str());
-        let rule = match cohort.and_then(act::rule_of) {
+    fn traced(&self, mut fact: Fact) -> Fact {
+        let pane = fact.pane.as_ref().unwrap_or(&fact.about);
+        let rule = match fact.cohort.as_deref().and_then(act::rule_of) {
             Some(id) => Some(self.began.lock().unwrap().get(id).cloned().unwrap_or_else(|| {
                 self.store.read(|kept| {
                     let rules = kept.rules.iter().map(|r| (&r.id, &r.name));
@@ -147,19 +179,16 @@ impl Engine {
                     named.map_or_else(|| "a rule".to_string(), |(_, name)| name.clone())
                 })
             })),
-            None => self.prompted.lock().unwrap().get(&pane.id).cloned(),
+            None => self.prompted.lock().unwrap().get(pane).cloned(),
         };
         put(&mut fact.fields, "rule", rule.as_deref());
         fact
     }
 
-    fn happened(self: &Arc<Self>, node: &Arc<Node>, mut fact: Fact) {
-        let herd = node.herd();
-        if let Some(pane) = fact.pane.as_deref().and_then(|id| herd.pane(id)) {
-            fact = self.traced(fact, pane);
-            if fact.on == catalog::DONE {
-                self.prompted.lock().unwrap().remove(&pane.id);
-            }
+    fn happened(&self, mut fact: Fact) {
+        fact = self.traced(fact);
+        if fact.on == catalog::DONE {
+            self.prompted.lock().unwrap().remove(&fact.about);
         }
         {
             let mut recent = self.recent.lock().unwrap();
@@ -179,7 +208,7 @@ impl Engine {
             self.expire(now);
         }
         for rule in rules {
-            self.begin(node, rule, &fact);
+            self.begin(&rule, &fact);
         }
     }
 
@@ -194,7 +223,7 @@ impl Engine {
         self.moved();
     }
 
-    fn begin(self: &Arc<Self>, node: &Arc<Node>, rule: Rule, fact: &Fact) {
+    fn begin(&self, rule: &Rule, fact: &Fact) {
         if rule.does() && !rule.chains() && fact.fields.contains_key("rule") {
             return;
         }
@@ -202,53 +231,7 @@ impl Engine {
         if !rule.does() && rule.keeps(&fact.on) {
             return;
         }
-        let looked = fact
-            .url
-            .as_deref()
-            .is_some_and(|url| node.prs.looked(url, fact.at));
-        if !rule.does() && looked {
-            return;
-        }
-        let now = kampr_auth::now();
-        let waiting = rule.asks().then(|| Waiting {
-            id: ulid::Ulid::generate().to_string(),
-            rule: rule.clone(),
-            fact: fact.clone(),
-            at: now,
-        });
-        // Written down before anything starts, so a restart cannot do it twice.
-        let may = self.store.change(|kept| {
-            if rule.does() && !kept.spend(&rule, now) {
-                let why = format!("it has already run {} times today", rule.most);
-                kept.logs(logged(&rule, fact, "skipped", Some(why), None));
-                return Ok(false);
-            }
-            if rule.once {
-                kept.rules.retain(|held| held.id != rule.id);
-            }
-            if let Some(waiting) = &waiting {
-                kept.waits(waiting.clone());
-            }
-            Ok(true)
-        });
-        match may {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(why) => {
-                tracing::error!(rule = %rule.name, why, "an automation was not started");
-                return;
-            }
-        }
-        if rule.once {
-            self.moved();
-        }
-        let (engine, node, fact) = (self.clone(), node.clone(), fact.clone());
-        tokio::spawn(async move {
-            match waiting {
-                Some(waiting) => engine.ask(&node, &waiting, None).await,
-                None => drop(engine.carry(&node, &rule, &fact).await),
-            }
-        });
+        self.queues(rule, fact);
     }
 
     /// Tells every device what a rule would do, with the buttons that decide it.
@@ -284,32 +267,43 @@ impl Engine {
 
     /// Does it, writes down how it went, and says so where the rule wants that or it went wrong.
     async fn carry(
-        &self,
+        self: &Arc<Self>,
         node: &Arc<Node>,
-        rule: &Rule,
-        fact: &Fact,
-    ) -> (&'static str, Option<String>, Option<String>) {
+        held: &Queued,
+        ticket: Option<u64>,
+    ) -> Result<Went, String> {
+        let (rule, fact) = (&held.rule, &held.fact);
+        let looked = |url| node.prs.looked(url, fact.at);
+        if !rule.does() && fact.url.as_deref().is_some_and(looked) {
+            return Ok(Went::Done(None));
+        }
         if rule.does() {
             self.began
                 .lock()
                 .unwrap()
                 .insert(rule.id.clone(), rule.name.clone());
         }
-        let (outcome, why, pane) = ran(act::done(node, rule, fact).await);
+        let (mut outcome, why, pane) = ran(act::done(node, rule, fact).await);
+        let into: Vec<_> = rule.acts.iter().filter_map(rule::Act::pane).collect();
         if outcome == "done" {
-            let into = rule.acts.iter().filter_map(|act| match act {
-                rule::Act::Prompt { pane, .. } => Some((pane.clone(), rule.name.clone())),
-                _ => None,
-            });
+            let into = into.iter().map(|pane| (pane.to_string(), rule.name.clone()));
             self.prompted.lock().unwrap().extend(into);
         }
+        if let Some(ticket) = ticket {
+            let prompted = pane.as_deref().is_some_and(|pane| into.contains(&pane));
+            self.going.lock().unwrap().went(ticket, pane.clone(), prompted);
+            self.stirred.notify_one();
+        }
+        if outcome == queue::OFFLINE {
+            let herd = node.herd();
+            if act::targets(rule).all(|id| herd.node(id).is_some()) && self.returns(held, &herd).is_ok() {
+                self.stirred.notify_one();
+                return Ok(Went::Queued(queue::OFFLINE));
+            }
+            outcome = "failed";
+        }
         // What did not start may be started again, which is not so of what nobody can speak for.
-        let again = (outcome == "failed").then(|| Waiting {
-            id: ulid::Ulid::generate().to_string(),
-            rule: rule.clone(),
-            fact: fact.clone(),
-            at: kampr_auth::now(),
-        });
+        let again = (outcome == "failed").then(|| Waiting::new(rule, fact));
         let kept = self.store.change(|kept| {
             kept.logs(logged(rule, fact, outcome, why.clone(), pane.clone()));
             if let Some(again) = &again {
@@ -345,7 +339,10 @@ impl Engine {
             }
             _ => {}
         }
-        (outcome, why, pane)
+        match outcome {
+            "done" => Ok(Went::Done(pane)),
+            _ => Err(why.unwrap_or_default()),
+        }
     }
 
     async fn tell(
@@ -424,6 +421,8 @@ impl Engine {
         let fills = catalog::FILLS.iter().map(|name| name.to_string());
         let fills: Vec<String> = fills.chain(given.iter().cloned()).collect();
         let now = kampr_auth::now();
+        let mut going = self.going.lock().unwrap();
+        going.look(herd, Instant::now());
         self.store.read(|kept| {
             let rules: Vec<&Rule> = kept.rules.iter().filter(|r| !r.over(now)).collect();
             let waiting = kept.waiting.iter().map(|w| {
@@ -441,14 +440,8 @@ impl Engine {
             json!({
                 "paused": kept.paused, "triggers": catalog::triggers(&given), "actions": catalog::actions(),
                 "fills": fills, "rules": rules, "waiting": waiting.collect::<Vec<_>>(), "log": kept.log,
+                "queue": self.queued(kept, herd, &going), "starters": starters::starters(),
             })
-        })
-    }
-
-    fn taken(&self, id: &str) -> Result<Waiting, String> {
-        self.store.change(|kept| {
-            let at = kept.waiting.iter().position(|w| w.id == id).ok_or(GONE)?;
-            Ok(kept.waiting.remove(at))
         })
     }
 
@@ -458,22 +451,15 @@ impl Engine {
         node: &Arc<Node>,
         id: &str,
         key: &str,
-    ) -> Result<Option<String>, String> {
-        if !matches!(key, RUN | DISMISS) {
-            return Err(format!("{key:?} is not something to do with it"));
-        }
-        let waiting = self.taken(id)?;
-        node.push.untell(node.auth.store(), tag(id, "")).await;
-        if key == DISMISS {
-            let logged = logged(&waiting.rule, &waiting.fact, "dismissed", None, None);
-            return self.store.change(|kept| {
-                kept.logs(logged);
-                Ok(None)
-            });
-        }
-        match self.carry(node, &waiting.rule, &waiting.fact).await {
-            ("done", _, pane) => Ok(pane),
-            (_, why, _) => Err(why.unwrap_or_default()),
+    ) -> Result<Went, String> {
+        match key {
+            RUN => {
+                let went = self.hurried(node, id).await;
+                node.push.untell(node.auth.store(), tag(id, "")).await;
+                went
+            }
+            DISMISS => self.dismissed(node, id).await,
+            _ => Err(format!("{key:?} is not something to do with it")),
         }
     }
 
@@ -522,6 +508,7 @@ impl Engine {
                 true => held.enabled = false,
                 false => kept.rules.retain(|r| r.id != id),
             }
+            kept.queue.retain(|held| held.rule.id != id);
             Ok(())
         })?;
         self.moved();
@@ -567,7 +554,6 @@ async fn run(node: &Arc<Node>, op: &ManageOp) -> Result<Value, String> {
     let id = op.id.as_deref().unwrap_or_default();
     let key = op.key.as_deref().unwrap_or_default();
     let rule = op.rule.as_ref().unwrap_or(&Value::Null);
-    let pane = |pane: Option<String>| pane.map_or_else(|| json!({}), |pane| json!({ "pane": pane }));
     match op.op.as_str() {
         LIST => Ok(json!({ "autos": engine.list(&node.herd()) })),
         ABOUT => {
@@ -617,13 +603,15 @@ async fn run(node: &Arc<Node>, op: &ManageOp) -> Result<Value, String> {
                 .await
                 .ok_or("that is not here any more")?
                 .now(rule.on.first());
-            match engine.carry(node, &rule, &fact).await {
-                ("done", _, started) => Ok(pane(started)),
-                (_, why, _) => Err(why.unwrap_or_default()),
-            }
+            let held = Queued {
+                asked: true,
+                ..Queued::new(&rule, &fact)
+            };
+            let ticket = engine.going.lock().unwrap().start(&rule.id);
+            Ok(engine.carry(node, &held, Some(ticket)).await?.said())
         }
-        "auto.run" => engine.press(node, id, RUN).await.map(pane),
-        "auto.dismiss" => engine.press(node, id, DISMISS).await.map(pane),
+        "auto.run" => engine.press(node, id, RUN).await.map(|went| went.said()),
+        "auto.dismiss" => engine.press(node, id, DISMISS).await.map(|went| went.said()),
         other => Err(format!("{other} is not something automations do")),
     }
 }
@@ -654,8 +642,18 @@ pub(crate) async fn follow(weak: Weak<Node>) {
     let mut asking = std::collections::HashSet::new();
     let mut watch = herd::Watch::new();
     loop {
-        let due = watch.due();
+        let due = {
+            let Some(node) = weak.upgrade() else { return };
+            watch.due().into_iter().chain(node.auto.due()).min()
+        };
+        let stirred = async {
+            match weak.upgrade().map(|node| node.auto.clone()) {
+                Some(engine) => engine.stirred.notified().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
+            () = stirred => {}
             moved = herd.changed() => if moved.is_err() { return },
             moved = asked.changed() => if moved.is_err() { return },
             () = async { tokio::time::sleep_until(due.expect("guarded")).await }, if due.is_some() => {}
@@ -666,8 +664,9 @@ pub(crate) async fn follow(weak: Weak<Node>) {
         let pending = node.approvals.pending(kampr_auth::now());
         facts.extend(asks::news(&mut asking, &pending, &model));
         for fact in facts {
-            node.auto.happened(&node, fact);
+            node.auto.happened(fact);
         }
+        node.auto.pump(&node);
     }
 }
 

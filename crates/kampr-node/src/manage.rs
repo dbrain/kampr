@@ -345,6 +345,7 @@ pub fn offered(
         (primary && git.contains(&"git.pr"), crate::prs::LOGINS),
         (primary && git.contains(&"git.pr"), crate::prs::READ),
         (primary && git.contains(&"git.pr"), crate::prs::NEWS),
+        (primary && git.contains(&"git.pr"), crate::prs::LOOK),
     ] {
         if on {
             ops.push(op.into());
@@ -1872,6 +1873,8 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         crate::prs::READ => &["reads"],
         crate::prs::NEWS => &["news"],
         crate::prs::LIST => &["pulls"],
+        crate::prs::LOOK | crate::prs::ONE => &["pull"],
+        crate::git::WHERE => &["where"],
         "history.list" => &["history", "more"],
         "history.search" => &["hits", "total", "scanned_bytes", "stopped"],
         _ => &[],
@@ -1880,7 +1883,8 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         .iter()
         // A field herdr would not answer for is absent rather than null: `measured_rows` is
         // `None` when `pane.get` did not answer, and a client cannot read a null as a row count.
-        .filter(|field| !reply[*field].is_null())
+        // A null `pull` is an answer: the branch has none.
+        .filter(|field| **field == "pull" || !reply[*field].is_null())
         .map(|field| (*field, reply[*field].clone()))
         .collect()
 }

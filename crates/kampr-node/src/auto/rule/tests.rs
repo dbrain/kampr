@@ -15,6 +15,7 @@ fn fact(on: &str, fields: &[(&str, &str)]) -> Fact {
         fields: fields.collect(),
         url: None,
         pane: None,
+        cohort: None,
     }
 }
 

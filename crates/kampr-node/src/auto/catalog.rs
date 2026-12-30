@@ -40,6 +40,11 @@ const PANE: &[Known] = &[
     any("pane", "Session"),
     any("rule", "Started by the rule"),
 ];
+const SESSION: &[Known] = &[
+    of("kind", "Kind", &["terminal", "command"]),
+    any("command", "Command"),
+    any("started_by", "Started by the agent"),
+];
 const RUN: &[Known] = &[
     any("command", "Command"),
     of("ok", "Succeeded", YES),
@@ -86,6 +91,8 @@ const FIRED: &[Known] = &[any("name", "Name")];
 pub const BLOCKED: &str = "agent.blocked";
 pub const ASKS: &str = "agent.asks";
 pub const DONE: &str = "agent.done";
+pub const OPENED_SESSION: &str = "session.opened";
+pub const CLOSED_SESSION: &str = "session.closed";
 pub const FINISHED: &str = "run.finished";
 pub const OFFLINE: &str = "machine.offline";
 pub const ONLINE: &str = "machine.online";
@@ -120,6 +127,18 @@ pub const TRIGGERS: &[Trigger] = &[
         fields: &[MACHINE, PANE],
     },
     Trigger {
+        name: OPENED_SESSION,
+        source: "agent",
+        label: "A session opens",
+        fields: &[SESSION, MACHINE, PANE],
+    },
+    Trigger {
+        name: CLOSED_SESSION,
+        source: "agent",
+        label: "A session closes",
+        fields: &[SESSION, MACHINE, PANE],
+    },
+    Trigger {
         name: FINISHED,
         source: "run",
         label: "A command ends",
@@ -146,7 +165,7 @@ pub const TRIGGERS: &[Trigger] = &[
     Trigger {
         name: PUSHED,
         source: "pr",
-        label: "New commits on one you reviewed",
+        label: "Someone pushes to one you reviewed",
         fields: &[PULL, MACHINE],
     },
     Trigger {

@@ -98,7 +98,11 @@ pub(crate) async fn act(
     // On its own, so a phone that hangs up does not leave it half done.
     let pressed = tokio::spawn(async move { node.auto.press(&node, &body.id, &body.key).await });
     match pressed.await.unwrap_or_else(|_| Err("it broke off".into())) {
-        Ok(pane) => private_json(json!({ "acted": true, "pane": pane })),
+        Ok(went) => {
+            let mut said = went.said();
+            said["acted"] = json!(true);
+            private_json(said)
+        }
         Err(why) => refuse(StatusCode::CONFLICT, &why),
     }
 }

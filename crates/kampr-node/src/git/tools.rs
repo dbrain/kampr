@@ -37,6 +37,7 @@ impl Tools {
             return Vec::new();
         }
         let mut ops = super::write::OPS.to_vec();
+        ops.push(super::WHERE);
         if self.gh().is_some() {
             ops.push(super::write::PR);
         }

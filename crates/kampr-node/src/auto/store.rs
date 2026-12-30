@@ -22,6 +22,49 @@ pub struct Waiting {
     pub at: i64,
 }
 
+impl Waiting {
+    pub fn new(rule: &Rule, fact: &Fact) -> Self {
+        Self {
+            id: ulid::Ulid::generate().to_string(),
+            rule: rule.clone(),
+            fact: fact.clone(),
+            at: kampr_auth::now(),
+        }
+    }
+}
+
+/// Something to be done that has to wait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queued {
+    pub id: String,
+    pub rule: Rule,
+    pub fact: Fact,
+    pub at: i64,
+    /// When it has been quiet for long enough.
+    #[serde(default)]
+    pub due: i64,
+    /// Not before this, after its machine could not be reached.
+    #[serde(default)]
+    pub again: i64,
+    /// Somebody has said to, or it has been started once: it is not asked about or counted again.
+    #[serde(default)]
+    pub asked: bool,
+}
+
+impl Queued {
+    pub fn new(rule: &Rule, fact: &Fact) -> Self {
+        Self {
+            id: ulid::Ulid::generate().to_string(),
+            rule: rule.clone(),
+            fact: fact.clone(),
+            at: kampr_auth::now(),
+            due: 0,
+            again: 0,
+            asked: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Logged {
     pub at: i64,
@@ -43,6 +86,7 @@ pub struct Kept {
     pub paused: bool,
     pub rules: Vec<Rule>,
     pub waiting: Vec<Waiting>,
+    pub queue: Vec<Queued>,
     pub log: VecDeque<Logged>,
     /// What has been acted on or was there before anybody was listening, and when it was last seen.
     known: BTreeMap<String, i64>,
@@ -65,6 +109,11 @@ impl Kept {
     pub fn waits(&mut self, waiting: Waiting) {
         self.waiting.insert(0, waiting);
         self.waiting.truncate(MOST_WAITING);
+    }
+
+    pub fn taken(&mut self, id: &str) -> Result<Waiting, String> {
+        let at = self.waiting.iter().position(|w| w.id == id);
+        Ok(self.waiting.remove(at.ok_or("that is no longer waiting")?))
     }
 
     /// Takes one of today's runs, if any is left.
@@ -90,7 +139,16 @@ impl Kept {
         news
     }
 
+    /// What a rule has queued is done as the rule now is, or not at all.
+    fn requeue(&mut self, rule: &Rule) {
+        self.queue.retain(|held| held.rule.id != rule.id || rule.enabled);
+        for held in self.queue.iter_mut().filter(|held| held.rule.id == rule.id) {
+            held.rule = rule.clone();
+        }
+    }
+
     pub fn put(&mut self, rule: Rule) -> Result<(), String> {
+        self.requeue(&rule);
         match self.rules.iter().position(|held| held.id == rule.id) {
             Some(at) => self.rules[at] = rule,
             None if self.rules.len() >= MOST_RULES => return Err(format!("at most {MOST_RULES} rules")),

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use kampr_journal::attach::{Between, Reading};
 use serde::Serialize;
 
+mod address;
 mod child;
 mod counts;
 mod github;
@@ -15,12 +16,14 @@ mod pr;
 mod remote;
 mod standing;
 mod tools;
+mod whereabouts;
 mod write;
 
 pub(crate) use github::{Github, Login};
 pub use pr::Pr;
 pub use standing::Branch;
 pub use tools::Tools;
+pub use whereabouts::{MOST as MOST_PLACES, Place, WHERE, places};
 pub(crate) use write::run as write;
 pub use write::{is_git_op, is_remote, patched, said};
 
@@ -406,6 +409,9 @@ pub struct RepoSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     pub remote: bool,
+    /// The repository that remote is, as `github.com/owner/name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doing: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -452,6 +458,7 @@ pub fn summary(tools: &Arc<Tools>, dir: &Path) -> Result<RepoSummary, GitError> 
     let branch = status.head.branch.as_deref().filter(|_| remote);
     let pr = branch.and_then(|branch| tools.pr(&status.head.root, branch));
     Ok(RepoSummary {
+        repo: standing::summed(&root, status.head.branch.as_deref()),
         head: status.head,
         changes,
         added,

@@ -17,7 +17,8 @@ There was no event bus. Notifications were four hardcoded kinds, each fed by its
 | A pull request asks, answers, moves or fails | docs/37's read | yes, through each machine's `gh` | §3 | yes |
 | A script says so | nothing did | needed a way across | its own | yes, `kampr fire` |
 | An agent asks for a grant | approvals | the node it dialled | grant, action | yes, as a set |
-| Session created or closed, ports listening, an update out | herd diff | yes | as the pane or machine | later, one differ arm each |
+| A session opens or closes | herd diff | yes | as the pane | yes |
+| Ports listening, an update out | herd diff | yes | as the pane or machine | later, one differ arm each |
 | Worktrees, commits, pushes, copies, uploads | an ack and the audit log | only what this hub relayed | path, branch, sha | later, needs a message from peers |
 | Claude's hooks | the node beside it | no | tool, error kind | later, and noisy |
 | Words in a terminal's output | nothing | no | none | not planned: a rule's own output matches it |
@@ -51,6 +52,8 @@ Every fact has `machine`. Agent and pane facts add `machine_tags`, `agent`, `wor
 | `agent.blocked` | an agent needs you | |
 | `agent.done` | an agent finished | |
 | `agent.asks` | an agent's grant waits for you to allow something (docs/28) | `agent` (the grant), `session`, `action`, `cwd`, `asks` |
+| `session.opened` | a session has been there for five seconds, or an agent is in it sooner | `kind` (terminal, command), `command`, `started_by`, `rule` |
+| `session.closed` | one that was opened has been gone for ten seconds from a machine that is still there | the same, as they last were |
 | `run.finished` | a command ended | `command`, `ok` (yes, no), `exit`, `rule` |
 | `machine.offline`, `machine.online` | gone for two minutes, and back after that | `tags` |
 | `container.crashed`, `container.unhealthy` | | `container`, `image`, `project`, `service` |
@@ -87,12 +90,37 @@ All on the hub (`node` is the connected node's id), offered by `hello.caps["auto
               "when":[{ "field":"marked", "is":"is", "value":"yes" }],
               "do":[{ "act":"notify" }],
               "enabled":true, "builtin":true, "start":"auto", "most":20 }],
+  "queue": […], "starters": […],      // below
   "waiting": [{ "id":"01J…", "rule":"01J…", "name":"Review it", "says":"sam asked for your review", "title":"klaxon#228 …", "at":1798597119,
                 "does":"Run llm-pr-review https://… on claude-sandbox", "url":"https://…" }],
   "log": [{ "at":1798597119, "rule":"01J…", "name":"Review it", "title":"klaxon#228 …",
             "outcome":"done",             // done | failed | unknown | skipped | dismissed
             "why":"…", "pane":"01J…/f:3", "url":"https://…" }] } }
 ```
+
+A rule's fields for **when and how many** apply to what it runs, prompts or notifies:
+
+| Field | Default | Means |
+|---|---|---|
+| `wait` | 0 | seconds of quiet first. It happening again about the same thing starts the wait again, and it is done once, for the newest. If by then it is no longer so (the machine is back, the agent has been answered), nothing is done. At most a day |
+| `at_once` | 1 | how many of its runs and prompts may be going together. 1 is one after another, 0 is any number |
+| `most` | 20 | runs and prompts a day |
+
+A run is going until its command ends, or an agent in it has finished or gone idle; a prompt, until that agent next has. What cannot go yet is in
+`queue`, which a restart keeps. So is what is for a machine that is offline: it goes when the machine is back, and after a day is put in `waiting`
+to be tried by hand. `why` is `wait` (until `due`), `turn`, `offline` (with `on`, the machine's name) or `paused`:
+
+```jsonc
+"queue": [{ "id":"01J…", "rule":"01J…", "name":"Review it", "says":"…", "title":"…", "at":1798597119, "does":"…",
+            "why":"offline", "on":"claude-sandbox", "url":"https://…" }]
+```
+
+`auto.run` on one of these does it now, out of turn. `auto.dismiss` drops it. `auto.now` for a machine that is offline is queued for it too. A press on something in `waiting` that has to wait its turn or for its machine answers
+`queued` with that same word, and no `pane`. A `wait` is refused on a rule that only notifies about the *standing* triggers of §5, which are what is so now.
+Dropping, switching off or changing a rule does the same to what it has queued.
+
+`starters` are rules to begin from: `[{ "label":"Review what I'm asked to", "rule":{…} }]`. Each is a whole rule but for a `node` or `pane` that is empty,
+which the person fills in before it can be kept.
 
 A rule's other fields: `"once": true` removes it after it has fired once, `"until": <unix>` removes it then, `"about"` is the key of the one thing it is
 for, and `"start"` is `auto` or `tap`. Actions:
@@ -111,8 +139,8 @@ for, and `"start"` is `auto` or `tap`. Actions:
 | `auto.about` | `key`: a pull request's address, a pane's or machine's id, or `<machine>/docker:<name>` | `about`: `{source, title, fields:{…}, rules:[ids]}` |
 | `auto.try` | `rule` | `would`: `[{title, at, does}]`, from what has happened lately. Does nothing |
 | `auto.now` | `rule` or `id`, and `key` | does its actions now, about that thing; `pane` if one was started |
-| `auto.run` | `id` of something waiting | the same |
-| `auto.dismiss` | `id` of something waiting | |
+| `auto.run` | `id` of something waiting or queued | the same, or `queued` |
+| `auto.dismiss` | `id` of something waiting or queued | |
 
 `auto.about`'s `rules` are the ones that name a trigger of that source and whose conditions do not rule the thing out. `source` is `agent`, `machine`,
 `container` or `pr`. `auto.list`, `auto.about` and `auto.try` are reads. The rest need a full device: an agent's grant never covers them.

@@ -244,6 +244,201 @@ async fn what_a_peer_fires_sets_off_a_rule_and_what_a_rule_starts_does_not() {
     assert!(left.is_empty(), "a rule for once is still there");
 }
 
+fn held(dir: &Path) -> String {
+    format!(
+        "echo \"$1\" >> {0}/began; while [ ! -e {0}/go ]; do sleep 0.05; done; echo \"$1\" >> {0}/ended",
+        dir.display()
+    )
+}
+
+fn lines(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+impl Desk {
+    /// The queue, once it looks like this.
+    async fn queue(&mut self, what: &str, is: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        for _ in 0..400 {
+            let queue = self.autos().await["queue"].as_array().expect("a queue").clone();
+            if is(&queue) {
+                return queue;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the queue was never {what}: {}", self.autos().await["queue"]);
+    }
+}
+
+async fn until_lines(path: &Path, count: usize) -> Vec<String> {
+    for _ in 0..400 {
+        if lines(path).len() >= count {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    lines(path)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_go_one_after_another_or_together_as_the_rule_says() {
+    let mut desk = Desk::start().await;
+    let node = desk.herd.peer_id();
+    for (at_once, first) in [(1, 1), (2, 2), (0, 4)] {
+        let dir = desk.peer.at(&format!("at-once-{at_once}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = json!({ "act": "run", "node": node, "args": ["sh", "-c", held(&dir), "sh", "{n}"] });
+        let rule = desk
+            .set(json!({ "name": "Hold", "on": ["fired"], "start": "auto", "at_once": at_once, "do": [run] }))
+            .await;
+        for n in 1..=4 {
+            assert_eq!(fire(&desk, "held", json!({ "n": n.to_string() })), "ok");
+        }
+        let began = dir.join("began");
+        until_lines(&began, first).await;
+        let queue = desk.queue("as long as that", |q| q.len() == 4 - first).await;
+        assert!(queue.iter().all(|q| q["why"] == "turn"), "{at_once}: {queue:?}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(lines(&began).len(), first, "{at_once} at once");
+        if at_once == 1 {
+            let last = queue.last().unwrap()["id"].clone();
+            let ack = desk.op("auto.run", json!({ "id": last })).await;
+            assert_eq!(ack["ok"], true, "{ack}");
+            assert_eq!(until_lines(&began, 2).await, ["1", "4"], "out of turn");
+            let next = desk.queue("two long", |q| q.len() == 2).await[0]["id"].clone();
+            let ack = desk.op("auto.dismiss", json!({ "id": next })).await;
+            assert_eq!(ack["ok"], true, "{ack}");
+        }
+        std::fs::write(dir.join("go"), "").unwrap();
+        let all = if at_once == 1 { 3 } else { 4 };
+        let mut ended = until_lines(&dir.join("ended"), all).await;
+        ended.sort();
+        assert_eq!(ended.len(), all, "{at_once}: {ended:?}");
+        assert_eq!(ended.contains(&"2".to_string()), at_once != 1, "{ended:?}");
+        desk.op("auto.drop", json!({ "id": rule })).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_does_not_start_lets_the_next_one_go() {
+    let mut desk = Desk::start().await;
+    let node = desk.herd.peer_id();
+    let run = json!({ "act": "run", "node": node, "args": ["true"], "cwd": "/no/such/place" });
+    let rule = desk
+        .set(json!({ "name": "Nowhere", "on": ["fired"], "start": "auto", "do": [run] }))
+        .await;
+    for _ in 0..3 {
+        assert_eq!(fire(&desk, "go", json!({})), "ok");
+    }
+    let began = std::time::Instant::now();
+    let logged = desk.logged(&rule, 3).await;
+    assert!(logged.iter().all(|l| l["outcome"] == "failed"), "{logged:?}");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_that_waits_acts_once_for_the_newest_after_it_goes_quiet() {
+    let mut desk = Desk::start().await;
+    let node = desk.herd.peer_id();
+    let dir = desk.peer.at("");
+    let run = writes(&node, &dir, "waited", "{name} {n}");
+    let rule =
+        json!({ "name": "Settle", "on": ["fired"], "start": "auto", "wait": 4, "most": 2, "do": [run] });
+    let id = desk.set(rule.clone()).await;
+    for (name, n) in [("push", "1"), ("other", "1"), ("push", "2"), ("push", "3")] {
+        assert_eq!(fire(&desk, name, json!({ "n": n })), "ok");
+    }
+    desk.queue("waiting", |q| {
+        q.len() == 2 && q.iter().all(|q| q["why"] == "wait" && q["due"].is_i64())
+    })
+    .await;
+    let mut waited = until_lines(&dir.join("waited"), 2).await;
+    waited.sort();
+    assert_eq!(waited, ["other 1", "push 3"]);
+    assert_eq!(
+        desk.logged(&id, 2).await.len(),
+        2,
+        "what was folded in is not a run of its own"
+    );
+
+    for (what, change) in [("changed", json!({ "enabled": false })), ("dropped", json!(null))] {
+        let id = desk.set(json!({ "name": "Settle", "on": ["fired"], "start": "auto", "wait": 60, "do": [run_of(&rule)] })).await;
+        fire(&desk, "push", json!({ "n": "4" }));
+        desk.queue("waiting", |q| q.len() == 1).await;
+        match change.is_null() {
+            true => drop(desk.op("auto.drop", json!({ "id": id })).await),
+            false => {
+                let off = json!({ "id": id, "name": "Settle", "on": ["fired"], "do": [run_of(&rule)], "enabled": false });
+                desk.set(off).await;
+            }
+        }
+        desk.queue(what, <[Value]>::is_empty).await;
+    }
+    let never = json!({ "name": "x", "on": ["agent.done"], "wait": 5, "do": [{ "act": "notify" }] });
+    let ack = desk.op("auto.set", json!({ "rule": never })).await;
+    assert!(
+        ack["message"].as_str().is_some_and(|m| m.contains("cannot wait")),
+        "{ack}"
+    );
+}
+
+fn run_of(rule: &Value) -> Value {
+    rule["do"][0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_for_a_machine_that_is_away_is_done_when_it_is_back() {
+    let mut desk = Desk::start().await;
+    let node = desk.herd.peer_id();
+    let dir = desk.peer.at("");
+    let rule = |name: &str, more: Value| {
+        let mut rule = json!({ "name": name, "on": ["fired"], "do": [writes(&node, &dir, "back", name)] });
+        rule.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        rule
+    };
+    let by_itself = desk
+        .set(rule("itself", json!({ "start": "auto", "wait": 2 })))
+        .await;
+    desk.set(rule("allowed", json!({ "start": "tap" }))).await;
+    assert_eq!(fire(&desk, "go", json!({})), "ok");
+    desk.queue("waiting", |q| q.len() == 1).await;
+    let waiting = desk.autos().await["waiting"][0]["id"].clone();
+    desk.herd.cut();
+
+    let queue = desk
+        .queue("held for it", |q| q.iter().any(|q| q["why"] == "offline"))
+        .await;
+    assert_eq!(queue[0]["on"], "peer", "{queue:?}");
+    let ack = desk.op("auto.run", json!({ "id": waiting })).await;
+    assert_eq!(
+        (&ack["ok"], &ack["queued"]),
+        (&json!(true), &json!("offline")),
+        "{ack}"
+    );
+    let held = desk.queue("both", |q| q.len() == 2).await;
+    let ack = desk.op("auto.run", json!({ "id": held[0]["id"] })).await;
+    assert_eq!(ack["queued"], "offline", "{ack}");
+    assert_eq!(
+        desk.autos().await["waiting"],
+        json!([]),
+        "a press is not asked for twice"
+    );
+    let now = json!({ "name": "now", "on": ["machine.online"], "do": [writes(&node, &dir, "back", "now")] });
+    let hub = desk.herd.c.h.node.node_id().to_string();
+    let ack = desk.op("auto.now", json!({ "rule": now, "key": hub })).await;
+    assert_eq!(ack["queued"], "offline", "{ack}");
+    assert!(lines(&dir.join("back")).is_empty());
+
+    desk.herd.rejoin().await;
+    let mut back = until_lines(&dir.join("back"), 3).await;
+    back.sort();
+    assert_eq!(back, ["allowed", "itself", "now"]);
+    assert_eq!(desk.logged(&by_itself, 1).await[0]["outcome"], "done");
+    desk.queue("done with", <[Value]>::is_empty).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_that_cannot_run_says_why_and_can_be_tried_again() {
     let mut desk = Desk::start().await;

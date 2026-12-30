@@ -36,6 +36,9 @@ pub struct Fact {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// The cohort of the session it happened in, which may be gone by the time that is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohort: Option<String>,
 }
 
 impl Fact {

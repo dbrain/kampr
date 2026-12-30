@@ -778,7 +778,8 @@ async fn a_peer_names_the_ops_and_writes_them_down_and_a_read_only_device_has_no
             "git.push",
             "git.stage",
             "git.switch",
-            "git.unstage"
+            "git.unstage",
+            "git.where"
         ]
     );
 

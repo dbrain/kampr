@@ -34,6 +34,7 @@ fn pull(author: &str, found: &[Search], said: &[&str]) -> Pull {
         review: None,
         checks: None,
         branch: None,
+        from: None,
         head: None,
         fork: None,
         asked: Vec::new(),

@@ -8,6 +8,8 @@ const LONGEST: usize = 4000;
 const LONGEST_VALUE: usize = 500;
 const MOST_PARTS: usize = 32;
 const MOST_A_DAY: u32 = 20;
+const LONGEST_WAIT: u32 = 86_400;
+const MOST_AT_ONCE: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +56,10 @@ fn most() -> u32 {
     MOST_A_DAY
 }
 
+fn one() -> u32 {
+    1
+}
+
 fn on() -> bool {
     true
 }
@@ -76,6 +82,12 @@ pub struct Rule {
     pub start: Start,
     #[serde(default = "most")]
     pub most: u32,
+    /// Seconds with nothing more of it before anything is done.
+    #[serde(default)]
+    pub wait: u32,
+    /// How many of its runs may be going together, and 0 for any number.
+    #[serde(default = "one")]
+    pub at_once: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +114,16 @@ fn like(pattern: &str, value: &str) -> bool {
         }
     }
     left.ends_with(tail)
+}
+
+impl Act {
+    /// The session it prompts.
+    pub fn pane(&self) -> Option<&str> {
+        match self {
+            Self::Prompt { pane, .. } => Some(pane),
+            _ => None,
+        }
+    }
 }
 
 impl Cond {
@@ -187,6 +209,14 @@ impl Rule {
         }
         if self.acts.is_empty() || self.acts.len() > 8 || self.when.len() > MOST_PARTS {
             return Err("a rule does between one and eight things".into());
+        }
+        if self.wait > LONGEST_WAIT || self.at_once > MOST_AT_ONCE {
+            return Err(format!(
+                "it can wait up to a day, and do up to {MOST_AT_ONCE} at once"
+            ));
+        }
+        if self.wait > 0 && !self.does() && self.on.iter().all(|on| self.keeps(on)) {
+            return Err("those notifications show what is so now, so they cannot wait".into());
         }
         let fires = triggers.iter().any(|t| t.name == FIRE);
         for cond in &self.when {
@@ -300,6 +330,8 @@ fn builtin(id: &str, name: &str, on: &[&str], when: Vec<Cond>) -> Rule {
         builtin: true,
         start: Start::Auto,
         most: MOST_A_DAY,
+        wait: 0,
+        at_once: 1,
         once: false,
         until: None,
         about: None,

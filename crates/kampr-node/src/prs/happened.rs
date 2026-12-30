@@ -64,6 +64,7 @@ impl Happened<'_> {
             fields,
             url: Some(pull.url.clone()),
             pane: None,
+            cohort: None,
         }
     }
 

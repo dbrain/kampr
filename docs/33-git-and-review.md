@@ -43,6 +43,9 @@ that reach a remote or run hooks take as long as they take, off the lane other o
   one), `doing` (`merge`, `rebase`, `cherry-pick`, `revert` or absent) and `pr` (`number, url, state, draft`,
   the state `open`, `closed` or `merged`) where `gh` is installed and quick to say. `remote` is a boolean. A slow `gh` is
   left out and is there on the next read.
+- The summary's `repo` is the repository its remote is, as `github.com/owner/name`: the remote the branch follows, else `origin`,
+  else the first. The host is lower case and there is never a login in it. It is absent where the address is not a host and a path of two
+  parts, and is what a branch's pull request is asked for by (docs/37 §8).
 - A change in conflict has `conflict: true`.
 - A diff may be asked for ignoring whitespace, and with more context, so a client can open the lines between hunks: a
   third field in the `diff`, `staged` and `unstaged` ids (docs/04), `w`, `u<lines>` or `w,u<lines>`. `u25` is 25 lines of

@@ -61,6 +61,7 @@ hostname would buy (findings §3.7).
             "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
             "herd.tags": true,     // it takes the `herd.tags` op; a client offers no machine tags without it
             "prs.list": true,      // it lists the herd's pull requests (docs/37); a client shows no screen for them without it
+            "prs.one": true,       // and answers for one branch's own pull request, with its threads and failing checks
             "autos": true,         // it keeps automations (docs/38); a client shows no screen for them without it
             "herd.visits": true,   // it keeps visits; `false` to an agent, and a client without it keeps its own
             "reflow": true,        // a hub may relay a reflowed watch as a view; see "Relay, and backpressure per hop"
@@ -1015,11 +1016,12 @@ rev that names nothing, an id that does not decode — is the one `404`. Past th
   "branches": [ { "name": "main", "upstream": "origin/main", "current": true } ],   // local, newest commit first, at most 200
   "base": "origin/main",           // what the branch is measured from; absent when there is nothing to
   "remote": true,                  // whether it has one
+  "repo": "github.com/dbrain/kampr",   // which repository that is (docs/33); absent where its address does not say
   "doing": "merge",                // or rebase, cherry-pick, revert; absent when none is under way
   "pr": { "number": 7, "url": "https://…", "state": "open", "draft": false } }   // the branch's, by gh; absent when there is none
 ```
 
-- `added`, `removed`, `branches`, `base`, `remote`, `doing`, `pr` and a change's `conflict: true` (absent when it is not in one) are absent
+- `added`, `removed`, `branches`, `base`, `remote`, `repo`, `doing`, `pr` and a change's `conflict: true` (absent when it is not in one) are absent
   from an older node.
 - `pr` waits 1.5 s for `gh` and is left out of a summary it is too slow for. An answer is kept for a minute, or
   until a push or a pull request made here.
@@ -2883,8 +2885,8 @@ at most 32 long and 16 to a pane, kept by the node in `<state dir>/tags.json` fo
 herdr's included; tags of a pane unseen for 7 days are dropped (a herdr that is down does not count
 as its panes unseen). Archiving copies a session's tags into its record, and `pane.tags` on an
 archived id edits the record. `away.digest` is a read of the same standing, and `away.summary` a
-write: both are in [docs/35](./35-while-away.md). `auto.*` and `pane.say` are in [docs/38](./38-automations.md). `prs.logins`, `prs.read`, `prs.news` and `prs.list` are reads, and `prs.notify` and
-`prs.seen` writes, all in [docs/37](./37-pull-requests.md); the last three are answered by the node a client is connected to. A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
+write: both are in [docs/35](./35-while-away.md). `auto.*` and `pane.say` are in [docs/38](./38-automations.md). `prs.logins`, `prs.read`, `prs.news`, `prs.look`, `git.where`, `prs.list` and `prs.one` are reads, and `prs.notify` and
+`prs.seen` writes, all in [docs/37](./37-pull-requests.md); the last four are answered by the node a client is connected to. A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
 `history.search` where output search is on.
 
 ### Muffit sessions

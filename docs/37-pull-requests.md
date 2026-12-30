@@ -1,7 +1,6 @@
 # 37. Pull requests
 
-**Status: the reads, the hub's list and both clients are built (§1–§6). Notifications (§7) and
-automations (§8) are designed and not built.**
+**Status: built, on the node, the hub and both clients.** Notifications and what a pull request can set off are docs/38.
 
 One screen of the pull requests that concern the person whose herd this is: theirs that somebody has
 answered, the ones waiting on their review, and the ones they looked at that have moved since. It is read with the `gh` each
@@ -89,7 +88,9 @@ Rows are in the order to draw them. `why` is one of `dismissed`, `asked`, `team`
 
 **Choosing machines.** For each login the hub takes the fewest tokens that between them read every organisation any of
 them can. `blocked` is what is left that none can. A token that fails to read is left out and the rest chosen
-again, once. Logins are asked for every 30 minutes.
+again, once. A machine is asked for its logins when it joins the herd or first has `gh`, and every 30 minutes
+after. A client's `mode: "fresh"`, here or on `prs.one`, asks them all again unless that was in the last 15 seconds, so somebody who has just run `gh auth login` or `gh auth refresh`
+sees it. The hub's own reads (docs/38 §6) never do. A machine that did not say is asked again after 5 minutes.
 
 **Cost.** GitHub is asked only when a client asks, and an answer under a minute old is given again. `mode: "fresh"` asks
 regardless. A client asks as the screen opens and every two minutes while it is shown. Everybody asking at once waits on one read.
@@ -141,7 +142,6 @@ sends it when a row is opened. Both are kept by the hub in `prs.json`, so every 
 ## 6. What it does not do
 
 - It cannot act on GitHub: no approving, merging or commenting.
-- It does not know which machine has a repository checked out, so a row does not lead to its diff in Kampr.
 - A pull request you were only mentioned on is not in `changed`.
 
 ## 7. Notifications and automations
@@ -149,3 +149,59 @@ sends it when a row is opened. Both are kept by the hub in `prs.json`, so every 
 [docs/38](./38-automations.md). A row that would be marked is a notification by a built-in rule, and any other rule can listen for the same things.
 `prs.news` (`args`: an etag or a dash, a space, and an id from `prs.logins`) answers `news`, each `id` with an `etag` where its notifications feed has moved. It is how the hub knows when to read
 again with nobody watching.
+
+## 8. A branch's own pull request
+
+What a branch's pull request says, beside the branch in Review changes (docs/33), and what to do about it handed to the agent working there.
+
+**The machine with the checkout is not asked.** Its `gh` may not be let in to that organisation while another machine's is. The repository summary says
+`"repo": "github.com/megaport/klaxon"`, from the remote the branch follows (lower-case host, no `.git`, no credentials; absent where the remote is not a host and a path of two parts).
+The hub then picks a token that reads that organisation, as §3 does for a list.
+
+```jsonc
+{ "t":"manage", "op":"prs.one", "node":"01JHUB", "name":"github.com/megaport/klaxon", "args":["feat/ospf"], "mode":"fresh" }   // mode is optional
+{ "t":"managed", "op":"prs.one", "ok":true, "pull": {       // null where the branch has none
+  "at":1798597119, "url":"https://github.com/megaport/klaxon/pull/228", "number":228, "title":"…", "author":"…",
+  "state":"open", "review":"changes", "checks":"fail",      // as in a row of §3
+  "passed":12, "pending":1,
+  "failing":[{ "name":"test / unit", "url":"https://…", "summary":"3 failed", "notes":[{ "path":"src/a.rs", "line":42, "text":"…" }] }],
+  "threads":[{ "id":"PRRT_…", "path":"src/a.rs", "line":42, "from":40, "side":"new", "resolved":false, "outdated":false, "url":"https://…",
+               "said":[{ "who":"sam", "bot":false, "when":1798597000, "text":"…" }] }],
+  "said":[{ "who":"sam", "bot":false, "when":1798597000, "how":"changes", "text":"…", "url":"https://…" }],
+  "more":{ "threads":3 } } }                                // how many of a list were not sent
+```
+
+- `threads` are in the order of the files, unresolved first. `line` is absent on one about a whole file or whose line is gone. `how` is `approved`, `changes` or `commented`; reviews with no text and
+  no verdict are left out.
+- An answer under 30 seconds old is given again unless `fresh`. A client asks when Review changes opens, when a pane whose branch has one is come back to, and every minute while it is on screen.
+- `hello.caps["prs.one"]` offers it. A branch whose organisation no machine reads is refused with a message that says so.
+- The machine's half is `prs.look` (`args`: a login's id, `owner/name`, the branch), answering `pull` as above. It is offered in `NodeEntry.ops` beside `prs.read`.
+
+**Which session is on it.** A row of `prs.list` has `"panes": ["01J…/n:4"]`: the sessions whose directory has that pull request's branch checked out. The hub asks each machine `git.where`
+(`args`: directories, answered `"where":[{ "dir":"…", "root":"…", "repo":"…", "branch":"…" }]`), no more than every 30 seconds, and leaves out a machine that does not say in time. A pull request from a fork is matched
+by the fork's own name.
+
+**Sending it to the agent.** The person picks threads, comments and failing checks (the unresolved threads and the failing checks are picked to begin with, a bot's are not) and they go as one message, by the pane's reply path,
+as a review of docs/33 does and with the same rules about an agent that is waiting on an answer:
+
+````
+From pull request #228 (https://github.com/megaport/klaxon/pull/228), 3 things:
+
+1. src/a.rs:40-42, sam wrote:
+> What the comment says,
+> quoted line by line.
+
+mo answered:
+> The reply.
+
+2. sam asked for changes:
+> The review's own words.
+
+3. The check "test / unit" failed: https://…
+> 3 failed
+> src/a.rs:42: what it said
+
+What the person adds, where they wrote something.
+````
+
+One thing is `1 thing`. A review with no text is `2. mo approved.`, a check with no address is `The check "lint" failed.`, and a blank line that is quoted is `>` alone. This is other people's text going to an agent, which is why somebody picks it, sees all of it and presses send: no rule can (docs/38 §7).

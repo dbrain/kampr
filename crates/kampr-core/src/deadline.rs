@@ -18,7 +18,8 @@ pub fn of(op: &str) -> Option<Duration> {
         | "docker.stop" | "docker.restart" | "docker.shell" | "docker.adopt" | "docker.release"
         | "mcp.install" | "git.stage" | "git.unstage" | "git.discard" | "git.apply" | "away.digest"
         | "away.summary" | "prs.logins" | "prs.news" | "auto.about" | "auto.try" | "auto.now"
-        | "auto.run" | "pane.say" | "prs.read" | "prs.list" | "file.copy" | "file.stat" => Some(SLOW),
+        | "auto.run" | "pane.say" | "prs.read" | "prs.list" | "prs.look" | "prs.one" | "file.copy"
+        | "file.stat" => Some(SLOW),
         _ => None,
     }
 }

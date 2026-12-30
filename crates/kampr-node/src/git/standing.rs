@@ -1,6 +1,6 @@
 //! Where a repository stands beyond its changes: its branches, a remote, a merge half done.
 
-use super::run_text;
+use super::{address, run_text};
 use serde::Serialize;
 use std::path::Path;
 
@@ -36,25 +36,49 @@ pub(super) fn branches(root: &Path) -> Vec<Branch> {
         .collect()
 }
 
+/// One line git answers with, or nothing.
+type Said<'a> = &'a dyn Fn(&[&str]) -> Option<String>;
+
+fn said(root: &Path) -> impl Fn(&[&str]) -> Option<String> {
+    move |args| {
+        let said = run_text(root, args).ok()?;
+        Some(said.trim().to_string()).filter(|s| !s.is_empty())
+    }
+}
+
+fn follows(said: Said, branch: Option<&str>) -> Option<String> {
+    said(&["config", &format!("branch.{}.remote", branch?)])
+}
+
+/// The remote to go by: the one that is followed, then `origin`, then the first there is.
+fn remote_of(said: Said, follows: Option<&str>) -> Option<String> {
+    let remotes = said(&["remote"])?;
+    let named = |name: &str| remotes.lines().find(|known| *known == name);
+    let remote = follows.and_then(named).or_else(|| named("origin"));
+    remote.or(remotes.lines().next()).map(str::to_string)
+}
+
+/// The repository the branch's remote is, as `github.com/owner/name`.
+pub(super) fn repo(said: Said, branch: Option<&str>) -> Option<String> {
+    let follows = follows(said, branch);
+    // `gh pr checkout` of a fork's branch has it follow an address, with no remote made for it.
+    follows.as_deref().and_then(address::repository).or_else(|| {
+        let remote = remote_of(said, follows.as_deref())?;
+        address::repository(&said(&["remote", "get-url", &remote])?)
+    })
+}
+
+pub(super) fn summed(root: &Path, branch: Option<&str>) -> Option<String> {
+    repo(&said(root), branch)
+}
+
 /// The default branch of the remote this one follows, or of the only one there is: `origin/main`.
 /// A clone is told which that is; anywhere else it is `main` or `master`, whichever there is. With
 /// no remote it is the local one, for any branch but itself.
 pub(super) fn base(root: &Path) -> Option<String> {
-    let said = |args: &[&str]| {
-        let said = run_text(root, args).ok()?;
-        Some(said.trim().to_string()).filter(|s| !s.is_empty())
-    };
+    let said = said(root);
     let branch = said(&["symbolic-ref", "-q", "--short", "HEAD"]);
-    let follows = branch
-        .as_ref()
-        .and_then(|branch| said(&["config", &format!("branch.{branch}.remote")]));
-    let remotes = said(&["remote"]).unwrap_or_default();
-    let remotes: Vec<&str> = remotes.lines().collect();
-    let remote = follows
-        .as_deref()
-        .and_then(|r| remotes.iter().find(|known| **known == r))
-        .or_else(|| remotes.iter().find(|r| **r == "origin"))
-        .or(remotes.first());
+    let remote = remote_of(&said, follows(&said, branch.as_deref()).as_deref());
     let there = |name: &String| {
         let full = match remote {
             Some(_) => format!("refs/remotes/{name}"),
@@ -63,7 +87,7 @@ pub(super) fn base(root: &Path) -> Option<String> {
         said(&["rev-parse", "-q", "--verify", &full]).is_some()
     };
     let usual = ["main", "master"];
-    match remote {
+    match &remote {
         Some(remote) => said(&[
             "symbolic-ref",
             "-q",

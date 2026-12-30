@@ -14,7 +14,7 @@ const TEAM_PAGE: usize = 50;
 
 const ORGS: &str = "{viewer{organizations(first:100){nodes{login}}}}";
 
-const TOLD: &str = "number title url state isDraft updatedAt headRefName headRefOid isCrossRepository \
+const TOLD: &str = "number title url state isDraft updatedAt headRefName headRefOid isCrossRepository headRepository{nameWithOwner} \
 author{__typename login} repository{nameWithOwner} \
 reviewRequests(first:30){nodes{requestedReviewer{...on User{login}}}}";
 

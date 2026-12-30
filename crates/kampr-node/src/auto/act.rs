@@ -18,6 +18,8 @@ const TAG: &str = "automation";
 const ANSWERS_IN: Duration = Duration::from_secs(150);
 
 pub enum Stopped {
+    /// Its machine is not there, and nothing was done.
+    Offline(String),
     /// It did not happen, so it may be tried again.
     Failed(String),
     /// Nobody can say whether it happened.
@@ -63,6 +65,15 @@ pub fn said(rule: &Rule, fact: &Fact, herd: &HerdModel) -> String {
     }
 }
 
+/// The machines a rule's actions are for.
+pub fn targets(rule: &Rule) -> impl Iterator<Item = &str> {
+    rule.acts.iter().filter_map(|act| match act {
+        Act::Notify => None,
+        Act::Run { node, .. } => Some(node.as_str()),
+        Act::Prompt { pane, .. } => pane.split('/').next(),
+    })
+}
+
 /// The op an action is, or why it cannot be one.
 fn op(rule: &Rule, act: &Act, fact: &Fact) -> Result<Option<Value>, String> {
     Ok(match act {
@@ -87,7 +98,7 @@ fn op(rule: &Rule, act: &Act, fact: &Fact) -> Result<Option<Value>, String> {
 
 /// Each action in turn, stopping at the first that does not go. The session that came of it, if any.
 pub async fn done(node: &Arc<Node>, rule: &Rule, fact: &Fact) -> Result<Option<String>, Stopped> {
-    let mut pane = None;
+    let (mut pane, mut began) = (None, false);
     for act in &rule.acts {
         let Some(raw) = op(rule, act, fact).map_err(Stopped::Failed)? else {
             continue;
@@ -111,8 +122,10 @@ pub async fn done(node: &Arc<Node>, rule: &Rule, fact: &Fact) -> Result<Option<S
                 return Err(Stopped::Failed(why.into()));
             }
             Err((_, why)) if why == silent() => return Err(Stopped::Unknown(why)),
+            Err((ErrorCode::NodeOffline, why)) if !began => return Err(Stopped::Offline(why)),
             Err((_, why)) => return Err(Stopped::Failed(why)),
         };
+        began = true;
         if ack["state"] == "unconfirmed" {
             return Err(Stopped::Unknown(
                 "nothing on its screen says it took the prompt".into(),

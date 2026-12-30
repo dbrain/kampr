@@ -1938,6 +1938,7 @@ mod tests {
             ("away.digest", deadline::SLOW),
             ("away.summary", deadline::SLOW),
             ("prs.read", deadline::SLOW),
+            ("prs.look", deadline::SLOW),
         ] {
             let (requests, _rx) = mpsc::channel(1);
             let link = link(requests);

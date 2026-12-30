@@ -2,7 +2,7 @@
 
 use super::catalog::ASKS;
 use super::fact::{Fact, Fields, put};
-use super::herd::machine_fields;
+use super::herd::{cohort, machine_fields};
 use crate::herd::HerdModel;
 use kampr_core::wire::Approval;
 use std::collections::HashSet;
@@ -24,6 +24,7 @@ pub fn of(approval: &Approval, herd: &HerdModel) -> Fact {
         fields,
         url: None,
         pane: approval.pane.clone(),
+        cohort: approval.pane.as_deref().and_then(|id| cohort(herd.pane(id)?)),
     }
 }
 

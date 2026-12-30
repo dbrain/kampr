@@ -25,6 +25,7 @@ pub async fn about(node: &Node, key: &str) -> Option<About> {
             fields,
             url: Some(key.into()),
             pane: None,
+            cohort: None,
         };
         return Some(About { source: "pr", fact });
     }

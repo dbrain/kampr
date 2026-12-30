@@ -88,6 +88,37 @@ pub fn choose(tokens: &[Token]) -> Chosen {
     chosen
 }
 
+/// The tokens to try, in turn, for a repository of `owner`'s: those let in to it, then any that nothing
+/// says cannot read it, since a public one needs no letting in.
+pub fn readers(tokens: &[Token], host: &str, owner: &str) -> Result<Vec<Token>, String> {
+    let owner = owner.to_lowercase();
+    let on_host = |t: &&Token| t.host.eq_ignore_ascii_case(host);
+    let held: Vec<&Token> = tokens.iter().filter(on_host).collect();
+    let works = held.iter().filter(|t| t.trouble.is_none());
+    let mut able: Vec<Token> = works
+        .filter(|t| !t.blocked.contains(&owner))
+        .map(|t| (*t).clone())
+        .collect();
+    if able.is_empty() {
+        let shut = held.iter().find(|t| t.blocked.contains(&owner));
+        let broken = held.iter().find_map(|t| t.trouble.as_deref());
+        return Err(match (shut, broken) {
+            (Some(token), _) => format!(
+                "{owner} needs SSO on every machine logged in to {host} as {}",
+                token.login
+            ),
+            (None, Some(why)) => format!("no login to {host} works: {why}"),
+            (None, None) => format!("no machine is logged in to {host}"),
+        });
+    }
+    let chosen = choose(tokens).tokens;
+    able.sort_by_key(|t| {
+        let let_in = t.orgs.contains(&owner) || t.login.eq_ignore_ascii_case(&owner);
+        (!let_in, !chosen.contains(t))
+    });
+    Ok(able)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +203,34 @@ mod tests {
             let said: Vec<&String> = chosen.accounts.iter().flat_map(|a| &a.blocked).collect();
             assert_eq!(said, blocked, "{what}");
         }
+    }
+
+    #[test]
+    fn a_repository_is_read_by_who_was_let_in_before_who_might_be_and_never_by_who_was_not() {
+        let tokens = [
+            broken("off", "dana"),
+            token("shut", "dana", &["iflix"], &["work"]),
+            token("other", "side", &["one"], &[]),
+            token("small", "dana", &["work"], &[]),
+            token("all", "dana", &["iflix", "work"], &[]),
+        ];
+        for (host, owner, wanted) in [
+            ("GitHub.com", "Work", Ok(vec!["all", "small", "other"])),
+            ("github.com", "side", Ok(vec!["other", "all", "shut", "small"])),
+            (
+                "git.example",
+                "work",
+                Err("no machine is logged in to git.example"),
+            ),
+        ] {
+            let read = readers(&tokens, host, owner);
+            let read = read.map(|tokens| tokens.into_iter().map(|t| t.node).collect::<Vec<_>>());
+            let wanted = wanted.map(|nodes| nodes.into_iter().map(String::from).collect());
+            assert_eq!(read, wanted.map_err(String::from), "{host}/{owner}");
+        }
+        let said = |tokens: &[Token]| readers(tokens, "github.com", "work").expect_err("nobody can");
+        assert!(said(&tokens[..2]).contains("work needs SSO"));
+        assert!(said(&tokens[..1]).contains("bad credentials"));
     }
 
     #[test]

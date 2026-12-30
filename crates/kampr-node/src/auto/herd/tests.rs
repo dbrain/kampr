@@ -32,7 +32,11 @@ struct Seen {
 impl Seen {
     fn new(model: &HerdModel) -> Self {
         let (mut watch, at) = (Watch::new(), Instant::now());
-        assert_eq!(watch.moved(model, at), [], "what stood already is not news");
+        assert_eq!(
+            watch.moved(&Arc::new(model.clone()), at),
+            [],
+            "what stood already is not news"
+        );
         Self {
             watch,
             at: at + PEER_SETTLING,
@@ -41,7 +45,7 @@ impl Seen {
 
     fn then(&mut self, model: &HerdModel) -> Vec<String> {
         self.watch
-            .moved(model, self.at)
+            .moved(&Arc::new(model.clone()), self.at)
             .into_iter()
             .map(|fact| fact.on)
             .collect()
@@ -131,7 +135,7 @@ fn a_run_ends_once_however_short_it_was() {
         herd(vec![node("a", "local")], vec![pane])
     };
     let mut seen = Seen::new(&herd(vec![node("a", "local")], vec![]));
-    let facts = seen.watch.moved(&run("exited", Some(2)), seen.at);
+    let facts = seen.watch.moved(&Arc::new(run("exited", Some(2))), seen.at);
     let told = |field: &str| facts[0].one(field);
     assert_eq!(
         (told("ok"), told("exit"), told("command")),
@@ -181,4 +185,38 @@ fn a_container_is_news_when_it_falls_over() {
     ] {
         assert_eq!(seen.then(&with(now.clone())), told, "{now}");
     }
+}
+
+#[test]
+fn a_machine_that_comes_back_has_its_sessions_awhile_before_any_is_called_closed() {
+    let there = |online: bool, panes: Vec<PaneEntry>| {
+        let mut a = node("a", "peer");
+        a.online = online;
+        herd(vec![a], panes)
+    };
+    let stood = pane(AgentStatus::Working);
+    let mut seen = Seen::new(&there(true, vec![stood.clone()]));
+    let sessions = |facts: Vec<String>| -> Vec<String> {
+        facts
+            .into_iter()
+            .filter(|on| on.starts_with("session."))
+            .collect()
+    };
+    let gone = Duration::from_secs(30);
+    assert_eq!(sessions(seen.then(&there(false, vec![]))), [""; 0]);
+    assert_eq!(
+        sessions(seen.after(gone, &there(true, vec![]))),
+        [""; 0],
+        "just back"
+    );
+    assert_eq!(
+        sessions(seen.after(PEER_SETTLING - Duration::from_secs(1), &there(true, vec![]))),
+        [""; 0]
+    );
+    let due = seen.watch.due().expect("something to look at again");
+    assert_eq!(due, seen.at + Duration::from_secs(1));
+    assert_eq!(
+        sessions(seen.after(Duration::from_secs(1), &there(true, vec![]))),
+        ["session.closed"]
+    );
 }

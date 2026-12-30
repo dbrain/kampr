@@ -3,7 +3,7 @@
 use super::Engine;
 use super::fact::Fact;
 use crate::state::Node;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -35,7 +35,7 @@ impl Engine {
         listens && node.prs.is_able(node) && (does || node.push.heard(node.auth.store()).await)
     }
 
-    fn read(self: &Arc<Self>, node: &Arc<Node>, read: Vec<(String, Vec<Fact>)>) {
+    fn read(&self, read: Vec<(String, Vec<Fact>)>) {
         let now = kampr_auth::now();
         for (account, facts) in read {
             let keys: Vec<String> = facts.iter().map(|fact| fact.key.clone()).collect();
@@ -46,7 +46,7 @@ impl Engine {
             });
             for fact in facts {
                 if news.contains(&fact.key) && fact.at > now - NEWS_FOR {
-                    self.happened(node, fact);
+                    self.happened(fact);
                 }
             }
         }
@@ -68,7 +68,7 @@ pub(crate) async fn follow(weak: Weak<Node>) {
                 let Some(node) = weak.upgrade() else { return };
                 asked = Some(Instant::now());
                 let read = node.prs.happened(&node.herd()).await;
-                node.auto.read(&node, read);
+                node.auto.read(read);
                 continue;
             }
             moved = rules.changed() => if moved.is_err() { return },

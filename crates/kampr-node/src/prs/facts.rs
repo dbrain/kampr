@@ -64,6 +64,9 @@ pub struct Pull {
     pub checks: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The repository its branch is in: a fork, or `repo` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The commit it is at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
@@ -87,6 +90,48 @@ fn account(of: &Value) -> Option<(String, bool)> {
     let login = of["login"].as_str()?;
     let bot = of["__typename"] == "Bot" || login.ends_with("[bot]");
     Some((login.to_string(), bot))
+}
+
+/// Whoever wrote it, GitHub's ghost standing in for an account that is gone.
+pub fn who(of: &Value) -> (String, bool) {
+    account(of).unwrap_or_else(|| ("ghost".into(), false))
+}
+
+/// `open`, `draft`, `merged` or `closed`.
+pub fn state(node: &Value) -> Option<&'static str> {
+    Some(match (node["state"].as_str()?, node["isDraft"] == true) {
+        ("OPEN", true) => "draft",
+        ("OPEN", false) => "open",
+        ("MERGED", _) => "merged",
+        _ => "closed",
+    })
+}
+
+pub fn review(node: &Value) -> Option<String> {
+    let word = match node["reviewDecision"].as_str()? {
+        "APPROVED" => "approved",
+        "CHANGES_REQUESTED" => "changes",
+        "REVIEW_REQUIRED" => "required",
+        _ => return None,
+    };
+    Some(word.into())
+}
+
+/// Of the checks on its last commit, together.
+pub fn checks(node: &Value) -> Option<String> {
+    let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+    let word = match rollup["state"].as_str()? {
+        "SUCCESS" => "pass",
+        "FAILURE" | "ERROR" => "fail",
+        "PENDING" | "EXPECTED" => "pending",
+        _ => return None,
+    };
+    Some(word.into())
+}
+
+pub fn title(node: &Value) -> Option<String> {
+    let title = node["title"].as_str()?.chars();
+    Some(title.filter(|c| !c.is_control()).collect())
 }
 
 fn event(item: &Value, author: &str) -> Option<Event> {
@@ -129,7 +174,7 @@ fn event(item: &Value, author: &str) -> Option<Event> {
         "ReopenedEvent" => (&item["actor"], &item["createdAt"], Act::Reopened),
         _ => return None,
     };
-    let (who, bot) = account(by).unwrap_or_else(|| ("ghost".into(), false));
+    let (who, bot) = who(by);
     Some(Event {
         who,
         bot,
@@ -156,14 +201,9 @@ fn interleaved(mut timeline: Vec<Event>, reviews: Vec<Event>) -> Vec<Event> {
 
 pub fn pull(node: &Value, found: Search) -> Option<Pull> {
     let url = node["url"].as_str().filter(|url| url.starts_with("https://"))?;
-    let (author, bot) = account(&node["author"]).unwrap_or_else(|| ("ghost".into(), false));
+    let (author, bot) = who(&node["author"]);
     let updated = unix(&node["updatedAt"])?;
-    let state = match (node["state"].as_str()?, node["isDraft"] == true) {
-        ("OPEN", true) => "draft",
-        ("OPEN", false) => "open",
-        ("MERGED", _) => "merged",
-        _ => "closed",
-    };
+    let state = state(node)?;
     let told = |list: &str| {
         let items = node[list]["nodes"].as_array().into_iter().flatten();
         items.filter_map(|item| event(item, &author)).collect::<Vec<_>>()
@@ -182,28 +222,17 @@ pub fn pull(node: &Value, found: Search) -> Option<Pull> {
         url: url.to_string(),
         repo: node["repository"]["nameWithOwner"].as_str()?.to_string(),
         number: node["number"].as_u64()?,
-        title: node["title"]
-            .as_str()?
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect(),
+        title: title(node)?,
         author,
         bot,
         state: state.into(),
         updated,
-        review: match node["reviewDecision"].as_str() {
-            Some("APPROVED") => Some("approved".into()),
-            Some("CHANGES_REQUESTED") => Some("changes".into()),
-            Some("REVIEW_REQUIRED") => Some("required".into()),
-            _ => None,
-        },
-        checks: match node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str() {
-            Some("SUCCESS") => Some("pass".into()),
-            Some("FAILURE" | "ERROR") => Some("fail".into()),
-            Some("PENDING" | "EXPECTED") => Some("pending".into()),
-            _ => None,
-        },
+        review: review(node),
+        checks: checks(node),
         branch: node["headRefName"].as_str().map(str::to_string),
+        from: node["headRepository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_string),
         head: node["headRefOid"].as_str().map(str::to_string),
         fork: node["isCrossRepository"].as_bool(),
         asked: asked

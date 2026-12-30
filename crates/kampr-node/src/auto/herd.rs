@@ -3,10 +3,12 @@
 
 use super::catalog::{ADOPTION, BLOCKED, CRASHED, DONE, FINISHED, FIRE, OFFLINE, ONLINE, UNHEALTHY};
 use super::fact::{Fact, Field, Fields, put, yes};
+use super::sessions::{self, Sessions};
 use crate::herd::HerdModel;
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::{ContainerEntry, NodeEntry, PaneEntry};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -37,6 +39,9 @@ struct Machine {
     down: Option<Instant>,
     /// Said to be offline, so its return is news too.
     said: bool,
+    serving: bool,
+    /// When its sessions are all back, after it was away.
+    settled: Instant,
 }
 
 /// Memory of a pane or a container outlives its absence: a peer whose link drops takes them all out
@@ -47,6 +52,14 @@ pub struct Watch {
     panes: HashMap<String, Seen>,
     containers: HashMap<String, Held>,
     fired: HashSet<String>,
+    sessions: Sessions,
+}
+
+fn there(machines: &HashMap<String, Machine>, id: &str) -> Option<sessions::Machine> {
+    machines.get(id).map(|m| sessions::Machine {
+        serving: m.serving,
+        settled: m.settled,
+    })
 }
 
 fn machine(fields: &mut Fields, node: &NodeEntry) {
@@ -97,6 +110,10 @@ pub fn container_fields(node: &NodeEntry, container: &ContainerEntry) -> Fields 
     fields
 }
 
+pub fn cohort(pane: &PaneEntry) -> Option<String> {
+    Some(pane.fleet.as_ref()?.cohort.clone())
+}
+
 pub fn of_pane(on: &str, model: &HerdModel, pane: &PaneEntry) -> Fact {
     let who = pane.agent.as_deref().unwrap_or("A session");
     let mut who: String = who.into();
@@ -117,6 +134,7 @@ pub fn of_pane(on: &str, model: &HerdModel, pane: &PaneEntry) -> Fact {
         fields: pane_fields(model, pane),
         url: None,
         pane: Some(pane.id.clone()),
+        cohort: cohort(pane),
     }
 }
 
@@ -158,6 +176,7 @@ pub fn of_container(on: &str, node: &NodeEntry, container: &ContainerEntry) -> F
         fields: container_fields(node, container),
         url: None,
         pane: None,
+        cohort: None,
     }
 }
 
@@ -177,6 +196,7 @@ pub fn of_machine(on: &str, node: &NodeEntry) -> Fact {
         fields: machine_fields(node),
         url: None,
         pane: None,
+        cohort: None,
     }
 }
 
@@ -188,17 +208,23 @@ impl Watch {
             panes: HashMap::new(),
             containers: HashMap::new(),
             fired: HashSet::new(),
+            sessions: Sessions::default(),
         }
     }
 
     /// When the herd has to be looked at again though nothing in it moved.
     pub fn due(&self) -> Option<Instant> {
         let waiting = self.machines.values().filter(|m| !m.said);
-        waiting.filter_map(|m| Some(m.down? + GONE_FOR)).min()
+        let gone = waiting.filter_map(|m| Some(m.down? + GONE_FOR)).min();
+        let sessions = self.sessions.due(|id| there(&self.machines, id));
+        gone.into_iter().chain(sessions).min()
     }
 
-    pub fn moved(&mut self, model: &HerdModel, now: Instant) -> Vec<Fact> {
+    pub fn moved(&mut self, model: &Arc<HerdModel>, now: Instant) -> Vec<Fact> {
         let mut facts = Vec::new();
+        for machine in self.machines.values_mut() {
+            machine.serving = false;
+        }
         for node in &model.nodes {
             let known = self.machine(node, now, &mut facts);
             for container in &node.containers {
@@ -225,6 +251,7 @@ impl Watch {
                     fields,
                     url: None,
                     pane: None,
+                    cohort: None,
                 });
             }
         }
@@ -235,21 +262,29 @@ impl Watch {
                 .is_some_and(|m| now >= m.known_from);
             self.pane(model, pane, known, &mut facts);
         }
+        let machines = &self.machines;
+        facts.extend(self.sessions.moved(model, |id| there(machines, id), now));
         self.forget(model);
         facts
     }
 
     fn machine(&mut self, node: &NodeEntry, now: Instant, facts: &mut Vec<Fact>) -> bool {
         let serving = node.is_serving();
+        let settling = match node.kind.as_str() {
+            "local" => SETTLING,
+            _ => PEER_SETTLING,
+        };
         let machine = self.machines.entry(node.id.clone()).or_insert(Machine {
-            known_from: now
-                + match node.kind.as_str() {
-                    "local" => SETTLING,
-                    _ => PEER_SETTLING,
-                },
+            known_from: now + settling,
             down: None,
             said: !serving,
+            serving,
+            settled: now + settling,
         });
+        machine.serving = serving;
+        if serving && machine.down.is_some() {
+            machine.settled = now + settling;
+        }
         match (serving, machine.down) {
             (true, _) => {
                 if std::mem::take(&mut machine.said) && now >= machine.known_from {

@@ -65,6 +65,12 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<Bot>,
     pub loud: bool,
+    /// The repository and branch it comes from.
+    #[serde(skip)]
+    pub head: Option<(String, String)>,
+    /// The sessions with that branch checked out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<String>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -286,6 +292,8 @@ pub fn row(pull: &Pull, reader: &Reader, level: Level, seen: Option<i64>) -> Opt
         checks: pull.checks.clone(),
         bot,
         loud: reason.loud && !looked && level == Level::Named,
+        head: pull.from.clone().zip(pull.branch.clone()),
+        panes: Vec::new(),
     })
 }
 
