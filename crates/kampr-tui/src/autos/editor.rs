@@ -7,10 +7,25 @@ use super::words;
 use super::{Around, Chose, Seed};
 use crate::field::Field;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use kampr_client::{AutoAct, AutoList, AutoRule, AutoWhen, AutoWould};
+use kampr_client::{AutoAct, AutoList, AutoRule, AutoStarter, AutoWhen, AutoWould};
 use std::time::Instant;
 
 const HOUR: i64 = 3600;
+/// The most a rule waits is a day.
+const WAITS: [u64; 11] = [
+    10,
+    30,
+    60,
+    2 * 60,
+    5 * 60,
+    10 * 60,
+    30 * 60,
+    3600,
+    3 * 3600,
+    12 * 3600,
+    24 * 3600,
+];
+const AT_ONCE: [u32; 6] = [1, 2, 3, 5, 10, 0];
 const UNTIL: [(&str, i64); 5] = [
     ("in an hour", HOUR),
     ("tomorrow", 24 * HOUR),
@@ -29,9 +44,11 @@ pub(super) enum Slot {
     Do(usize),
     AddDo,
     Start,
+    Wait,
+    AtOnce,
+    Most,
     Once,
     Until,
-    Most,
     Try,
     Save,
 }
@@ -48,6 +65,8 @@ pub(super) enum Open {
     When(Option<usize>, When),
     Act(Chooser<String>),
     Do(Option<usize>, Doing),
+    Wait(Chooser<Option<u64>>),
+    AtOnce(Chooser<Option<u32>>),
     Until(Chooser<Option<i64>>),
     Would(Vec<AutoWould>),
 }
@@ -90,6 +109,22 @@ impl Editor {
         editor
     }
 
+    /// A new one out of one ready made, at whatever is left to say of it.
+    pub fn from(starter: &AutoStarter) -> Self {
+        let mut rule = starter.rule.clone();
+        rule.id.clear();
+        rule.builtin = false;
+        if rule.name.is_empty() {
+            rule.name.clone_from(&starter.label);
+        }
+        let mut editor = Self::of(&rule);
+        if let Some((slot, why)) = editor.lacks() {
+            editor.stand(slot);
+            editor.said = Some(why.into());
+        }
+        editor
+    }
+
     /// A new one, narrowed to one thing where it is about something.
     pub fn new(list: &AutoList, about: Option<(&str, &str, Seed)>) -> Self {
         let mut editor = Self::default();
@@ -117,7 +152,7 @@ impl Editor {
         slots.push(AddWhen);
         slots.extend((0..rule.acts.len()).map(Do));
         if own {
-            slots.extend([AddDo, Start, Once, Until, Most]);
+            slots.extend([AddDo, Start, Wait, AtOnce, Most, Once, Until]);
         }
         slots.extend([Try, Save]);
         slots
@@ -153,6 +188,18 @@ impl Editor {
         rule
     }
 
+    /// What it does with no machine or agent chosen to do it.
+    fn lacks(&self) -> Option<(Slot, &'static str)> {
+        self.rule.acts.iter().enumerate().find_map(|(i, act)| {
+            let why = match act.act.as_str() {
+                "run" if act.text("node").is_empty() => "choose where it runs",
+                "prompt" if act.text("pane").is_empty() => "choose which agent",
+                _ => return None,
+            };
+            Some((Slot::Do(i), why))
+        })
+    }
+
     /// The rule as it stands, or what it still lacks.
     fn built(&self, list: &AutoList) -> Result<Box<AutoRule>, (Slot, &'static str)> {
         let mut rule = self.typed();
@@ -161,6 +208,9 @@ impl Editor {
         }
         if rule.acts.is_empty() {
             return Err((Slot::AddDo, "say what it does"));
+        }
+        if let Some(lacks) = self.lacks() {
+            return Err(lacks);
         }
         let most = self.most.text().trim();
         if !most.is_empty() && rule.most.is_none_or(|most| most == 0) {
@@ -241,7 +291,7 @@ impl Editor {
             Some(Open::On(_, chooser) | Open::Act(chooser)) => chooser.paste(text),
             Some(Open::When(_, when)) => when.paste(text),
             Some(Open::Do(_, doing)) => doing.paste(text),
-            Some(Open::Until(_) | Open::Would(_)) => {}
+            Some(Open::Wait(_) | Open::AtOnce(_) | Open::Until(_) | Open::Would(_)) => {}
             None if self.saving.is_some() => {}
             None => match self.slot() {
                 Slot::Name => self.name.insert_str(text),
@@ -277,6 +327,8 @@ impl Editor {
                 self.chose_start = true;
                 self.rule.start = if self.rule.by_itself() { "tap" } else { "auto" }.into();
             }
+            Slot::Wait => self.open = Some(Open::Wait(self.waits())),
+            Slot::AtOnce => self.open = Some(Open::AtOnce(self.at_onces())),
             Slot::Once => self.rule.once = !self.rule.once,
             Slot::Until => self.open = Some(Open::Until(self.untils(around.now))),
             Slot::Try | Slot::Save => match self.built(list) {
@@ -299,6 +351,8 @@ impl Editor {
                 self.rule.acts.remove(i);
                 self.start();
             }
+            Slot::Wait => self.rule.wait = None,
+            Slot::AtOnce => self.rule.at_once = None,
             Slot::Until => self.rule.until = None,
             _ => {}
         }
@@ -332,6 +386,27 @@ impl Editor {
         }
         rows.extend(UNTIL.map(|(said, from)| Choice::new(said, "", Some(now + from))));
         Chooser::new("Stops", "", rows).on(&self.rule.until)
+    }
+
+    fn waits(&self) -> Chooser<Option<u64>> {
+        let now = self.rule.wait.filter(|wait| *wait > 0);
+        let mut waits: Vec<u64> = WAITS.into_iter().chain(now).collect();
+        waits.sort_unstable();
+        waits.dedup();
+        let rows = waits
+            .into_iter()
+            .map(|wait| Choice::new(&words::span(wait), "", Some(wait)));
+        let none = Choice::new("straight away", "", None);
+        let rows = std::iter::once(none).chain(rows).collect();
+        Chooser::new("Wait until nothing has changed for", "", rows).on(&now)
+    }
+
+    fn at_onces(&self) -> Chooser<Option<u32>> {
+        let now = self.rule.at_once.unwrap_or(1);
+        let strange = Some(now).filter(|now| !AT_ONCE.contains(now));
+        let rows = AT_ONCE.into_iter().chain(strange);
+        let rows = rows.map(|n| Choice::new(&words::at_once(n), "", Some(n)));
+        Chooser::new("How many of them at once", "", rows.collect()).on(&Some(now))
     }
 
     /// What is open takes this, and is open still unless that ended it.
@@ -382,6 +457,16 @@ impl Editor {
                     Chose::Took(act) => self.does(at, act),
                 }
             }
+            Open::Wait(mut chooser) => match input.choose(&mut chooser) {
+                Chose::Stay => self.open = Some(Open::Wait(chooser)),
+                Chose::Back => {}
+                Chose::Took(wait) => self.rule.wait = wait,
+            },
+            Open::AtOnce(mut chooser) => match input.choose(&mut chooser) {
+                Chose::Stay => self.open = Some(Open::AtOnce(chooser)),
+                Chose::Back => {}
+                Chose::Took(at_once) => self.rule.at_once = at_once,
+            },
             Open::Until(mut chooser) => match input.choose(&mut chooser) {
                 Chose::Stay => self.open = Some(Open::Until(chooser)),
                 Chose::Back => {}

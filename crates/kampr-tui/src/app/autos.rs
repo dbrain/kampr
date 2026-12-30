@@ -35,7 +35,7 @@ impl App {
         Item {
             to: Pick::Run(Bind::Do(Action::Automations)),
             name: "Automations".into(),
-            place: "what is done when something happens".into(),
+            place: "rules: what is done when something happens".into(),
             mark: Mark::Command,
             hidden: false,
         }
@@ -102,7 +102,12 @@ impl App {
         if let Some(list) = ack.autos.as_ref().filter(|_| ack.ok) {
             self.autos_waiting = list.waiting.len();
         }
+        let around = self.around_autos();
         let why = ack.message.unwrap_or_default();
+        let done = |said: &str| match &ack.queued {
+            Some(held) => crate::autos::words::held(held),
+            None => said.to_string(),
+        };
         let mut open = match self.overlay.as_mut() {
             Some(Overlay::Autos(page)) => Some(page),
             _ => None,
@@ -112,7 +117,7 @@ impl App {
             About::List(at) => {
                 let page = open.filter(|page| page.ask.answers(at));
                 match (page, ack.autos.filter(|_| ack.ok)) {
-                    (Some(page), Some(list)) => page.told(list),
+                    (Some(page), Some(list)) => page.told(list, &around),
                     (Some(page), None) => page.ask.refused(why),
                     _ => {}
                 }
@@ -145,13 +150,13 @@ impl App {
                     page.quick_sent(at, ack.ok);
                 }
                 said.replace(match ack.ok {
-                    true => "done".to_string(),
+                    true => done("done"),
                     false => format!("not done · {why}"),
                 });
             }
-            About::Sent(Sent::Did(done)) => {
+            About::Sent(Sent::Did(did)) => {
                 said.replace(match ack.ok {
-                    true => done.to_string(),
+                    true => done(did),
                     false => format!("not done · {why}"),
                 });
             }

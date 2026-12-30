@@ -14,6 +14,9 @@ use ratatui::text::{Line, Span};
 use std::collections::HashMap;
 
 const INDENT: &str = "     ";
+const LOGIN: &str =
+    "On the machine to read them from, install GitHub's gh and run: gh auth login · then r asks again";
+const SSO: &str = "On one of those machines run: gh auth refresh · and let the organisation in where the browser asks · then r asks again";
 
 /// What the page is drawn among.
 pub struct Around {
@@ -24,7 +27,19 @@ pub struct Around {
     pub automates: bool,
     pub note: Option<String>,
     pub machines: HashMap<String, String>,
+    /// What each session is called, and where it is.
+    pub sessions: HashMap<String, String>,
     pub now: i64,
+}
+
+impl Around {
+    /// The sessions with its branch checked out that this client knows.
+    pub(super) fn open<'a>(&'a self, pull: &Pull) -> Vec<(&'a String, &'a String)> {
+        let panes = pull.panes.iter();
+        panes
+            .filter_map(|pane| self.sessions.get_key_value(pane))
+            .collect()
+    }
 }
 
 pub(crate) fn said(text: &str, tone: Color, room: usize) -> Vec<Line<'static>> {
@@ -42,7 +57,7 @@ impl Pulls {
         let entries: Vec<Entry> = list.flat_map(|l| entries(l, &self.open, around.writes)).collect();
         let at = self.cursor(&entries.iter().filter_map(Entry::stop).collect::<Vec<_>>());
         let mut stops = Vec::new();
-        let mut keys = "";
+        let mut keys = String::new();
         for entry in &entries {
             let on = entry.stop().is_some() && stops.len() == at;
             let from = lines.len();
@@ -53,17 +68,24 @@ impl Pulls {
                     lines.push(Line::default());
                     lines.push(heading(title, *count, *open, on, t));
                 }
-                Entry::Pull(pull) => lines.extend(self.row(pull, on, around.writes, room, t)),
+                Entry::Pull(pull) => lines.extend(self.row(pull, on, around, room, t)),
                 Entry::Unsent(more) => lines.extend(said(&format!("    and {more} more"), t.mute, room)),
                 Entry::Set { name, mode } => lines.push(set(name, mode, on, room, t)),
             }
             if on {
                 keys = match entry {
-                    Entry::Head { .. } => "↵ fold or open · ",
-                    Entry::Pull(_) if around.automates => "↵ open · s settings · a automate · ",
-                    Entry::Pull(_) if around.writes => "↵ open · s settings · ",
-                    Entry::Pull(_) => "↵ open · ",
-                    _ => "↵ change · ",
+                    Entry::Head { .. } => "↵ fold or open · ".into(),
+                    Entry::Pull(pull) => {
+                        let goes = !around.open(pull).is_empty();
+                        let keys = [
+                            Some("↵ open · "),
+                            goes.then_some("g go to its session · "),
+                            around.writes.then_some("s settings · "),
+                            around.automates.then_some("a automate · "),
+                        ];
+                        keys.into_iter().flatten().collect()
+                    }
+                    _ => "↵ change · ".into(),
                 };
             }
             if entry.stop().is_some() {
@@ -76,6 +98,9 @@ impl Pulls {
         let (page, top) = popup::page("Pull requests", &keys, lines, end, area, buf, t);
         if let Some(settings) = &self.settings {
             return settings.render(area, buf, t);
+        }
+        if let Some(going) = &self.going {
+            return going.render(area, buf, t);
         }
         (page, popup::blocks(page, top, stops))
     }
@@ -110,13 +135,19 @@ impl Pulls {
                 say(&line, t.blocked);
             }
         }
+        if list.accounts.iter().any(|account| !account.blocked.is_empty()) {
+            say(SSO, t.dim);
+        }
         if let Some(why) = nothing(list) {
             say(why, t.text);
+        }
+        if list.accounts.is_empty() {
+            say(LOGIN, t.dim);
         }
         out
     }
 
-    fn row(&self, pull: &Pull, on: bool, writes: bool, room: usize, t: &Theme) -> Vec<Line<'static>> {
+    fn row(&self, pull: &Pull, on: bool, around: &Around, room: usize, t: &Theme) -> Vec<Line<'static>> {
         let ground = Style::default().bg(if on { t.accent_soft } else { t.bg });
         let name = cut(&name(pull), room.saturating_sub(5));
         let left = room.saturating_sub(INDENT.len() + Span::raw(name.as_str()).width() + 2);
@@ -142,7 +173,12 @@ impl Pulls {
             let when = bot.when.map(|at| format!(" · {}", day(at))).unwrap_or_default();
             quiet(&format!("{}, a bot, commented{when}", bot.who));
         }
-        if let Some(list) = self.list.as_ref().filter(|_| on && writes) {
+        match &around.open(pull)[..] {
+            [] => {}
+            [(_, name)] => quiet(&format!("open in {}", clean(name))),
+            all => quiet(&format!("open in {} sessions", all.len())),
+        }
+        if let Some(list) = self.list.as_ref().filter(|_| on && around.writes) {
             quiet(&in_force(&pull.repo, &list.notify));
         }
         out

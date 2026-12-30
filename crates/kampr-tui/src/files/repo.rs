@@ -9,6 +9,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::load::Which;
+use super::pull_page::Github;
+
+/// The cells kept beside a pull request's title for how it stands.
+const FACTS: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
@@ -16,6 +20,8 @@ pub enum Pick {
     /// Git has nothing to compare a file it does not know with.
     File(String),
     Commit(String),
+    /// The branch's pull request.
+    Github,
     /// Every commit since the branch was made.
     Branch,
     Every(Which),
@@ -74,6 +80,7 @@ pub fn staged(repo: &Repo) -> usize {
 }
 
 enum Row {
+    Github,
     Said(String),
     Head(Section, usize),
     Change(usize, Section),
@@ -87,6 +94,7 @@ pub struct RepoView {
     rows: Vec<Row>,
     at: usize,
     top: usize,
+    github: Option<Github>,
 }
 
 impl RepoView {
@@ -122,9 +130,28 @@ impl RepoView {
             rows,
             at: 0,
             top: 0,
+            github: None,
         };
         view.step(0);
         view
+    }
+
+    /// Over everything else, with the cursor left on what it was on.
+    pub fn github(&mut self, said: Option<Github>) {
+        let had = self.github.is_some();
+        match (had, said.is_some()) {
+            (false, true) => {
+                self.rows.splice(0..0, [Row::Github, Row::Blank]);
+                self.at += 2;
+            }
+            (true, false) => {
+                self.rows.drain(..2);
+                self.at = self.at.saturating_sub(2);
+            }
+            _ => {}
+        }
+        self.github = said;
+        self.step(0);
     }
 
     /// The same repository read again, with the cursor on what it was on. A file that has left its
@@ -134,8 +161,9 @@ impl RepoView {
             Some(Row::Change(i, section)) => Some((self.repo.changes[*i].path.clone(), *section)),
             _ => None,
         };
-        let (at, top) = (self.at, self.top);
+        let (at, top, github) = (self.at, self.top, self.github.take());
         *self = Self::new(repo);
+        self.github(github);
         self.top = top;
         let same = was.as_ref().and_then(|(path, section)| {
             self.rows.iter().position(
@@ -164,7 +192,11 @@ impl RepoView {
     }
 
     fn stands(&self, at: usize) -> bool {
-        !matches!(self.rows.get(at), None | Some(Row::Blank | Row::Said(_)))
+        match self.rows.get(at) {
+            None | Some(Row::Blank | Row::Said(_)) => false,
+            Some(Row::Github) => matches!(self.github, Some(Github::Has { .. })),
+            _ => true,
+        }
     }
 
     pub fn step(&mut self, by: isize) {
@@ -193,6 +225,7 @@ impl RepoView {
             }
             Row::Commit(i) => Pick::Commit(self.repo.log[*i].sha.clone()),
             Row::Branch(_) => Pick::Branch,
+            Row::Github => Pick::Github,
             Row::Head(section, _) => Pick::Every(section.which()?),
             Row::Said(_) | Row::Blank => return None,
         })
@@ -235,6 +268,10 @@ impl RepoView {
             let caret = Span::styled(if on { "▌" } else { " " }, ground.fg(t.accent));
             let line = match &self.rows[i] {
                 Row::Blank => continue,
+                Row::Github => match &self.github {
+                    Some(said) => github(caret, said, width, ground, t),
+                    None => continue,
+                },
                 Row::Said(said) => Line::from(vec![
                     caret,
                     Span::styled(said.clone(), ground.fg(t.accent).add_modifier(Modifier::BOLD)),
@@ -293,6 +330,31 @@ impl RepoView {
             buf.set_line(area.x, y, &line, area.width);
         }
     }
+}
+
+fn github(caret: Span<'static>, said: &Github, width: usize, ground: Style, t: &Theme) -> Line<'static> {
+    let room = width.saturating_sub(2);
+    let (title, facts) = match said {
+        Github::Has { title, facts } => (title, facts),
+        Github::Trouble(why) => {
+            return Line::from(vec![
+                caret,
+                Span::styled(crate::pulls::cut(why, room), ground.fg(t.mute)),
+            ]);
+        }
+    };
+    let title = crate::pulls::cut(title, room.saturating_sub(FACTS).max(room / 3));
+    let mut used = Span::raw(title.as_str()).width() + 1;
+    let mut spans = vec![caret, Span::styled(format!(" {title}"), ground.fg(t.accent_hi))];
+    for (i, (fact, mood)) in facts.iter().enumerate() {
+        used += Span::raw(fact.as_str()).width() + 3;
+        if used > room {
+            break;
+        }
+        spans.push(Span::styled(if i == 0 { "  " } else { " · " }, ground.fg(t.mute)));
+        spans.push(Span::styled(fact.clone(), ground.fg(mood.hue(t))));
+    }
+    Line::from(spans)
 }
 
 fn changed(

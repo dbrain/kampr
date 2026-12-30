@@ -4,13 +4,26 @@ use crate::convo::stamps::day;
 use kampr_client::{Pull, PullList};
 use ratatui::text::Span;
 
-/// Nothing that moves the cursor, or turns the text after it around.
+/// Turns the text after it around, or is there and cannot be seen: what Unicode calls format characters,
+/// private use and tags, as the app drops them too.
+fn hides(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{e000}'..='\u{f8ff}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Nothing that moves the cursor either.
 pub(crate) fn clean(text: &str) -> String {
-    let turns = |c: char| matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !turns(*c))
+        .filter(|c| !c.is_control() && !hides(*c))
         .collect()
+}
+
+/// The same of text with lines of its own.
+pub(crate) fn clean_lines(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    text.split('\n').map(clean).collect::<Vec<_>>().join("\n")
 }
 
 /// Addresses and the names of settings are left as they came: they are sent back.

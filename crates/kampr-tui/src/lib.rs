@@ -446,11 +446,11 @@ static SECTIONS: &[Section] = &[
             ),
             (
                 "{pull-requests}",
-                "the pull requests that concern you, where the node lists them: enter opens one, s what its repository may say, a rules about it, r asks again · in the go-to box too",
+                "the pull requests that concern you, where the node lists them: enter opens one, g goes to the session with its branch, s what its repository may say, a rules about it, r asks again · in the go-to box too",
             ),
             (
                 "{automations}",
-                "what is done when something happens, where the node keeps such rules: enter edits one, space switches it on or off, n makes one, p pauses all · in the go-to box too",
+                "what is done when something happens, where the node keeps such rules: enter edits one, space switches it on or off, n makes one, from one ready made if you like, p pauses all · in the go-to box too",
             ),
             (
                 "{previous-machine/next-machine}",
@@ -592,6 +592,10 @@ static SECTIONS: &[Section] = &[
             (
                 "in what has changed",
                 "B all the branch has committed, as one diff · s stage · u unstage · x discard, a heading for all under it · c commit · b branches · P push · p pull · F fetch · O pull request",
+            ),
+            (
+                "its pull request",
+                "R what GitHub says of the branch: space picks a comment or a failing check, s reads the message whole and enter sends it to the agent, O on GitHub",
             ),
             (
                 "parts of a diff",

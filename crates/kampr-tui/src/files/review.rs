@@ -35,7 +35,7 @@ pub struct ReviewView {
     rows: Vec<Option<usize>>,
 }
 
-struct Agent {
+pub(super) struct Agent {
     pane: String,
     name: String,
     detail: String,
@@ -43,6 +43,12 @@ struct Agent {
     /// In the top directory of it, rather than somewhere below.
     top: bool,
     asking: bool,
+}
+
+impl Agent {
+    pub fn said(&self) -> String {
+        format!("{} · {}", self.name, self.detail)
+    }
 }
 
 fn items(draft: &Draft) -> Vec<Item> {
@@ -161,6 +167,7 @@ impl Files {
                 }
             }),
             About::Note => self.change_draft(|draft| draft.note = said),
+            About::PullNote => self.keep_pull_note(said),
             About::Commit { .. } | About::Pr { .. } => {}
         }
         if let Some(Seen::Patch(view)) = self.view() {
@@ -220,7 +227,7 @@ impl Files {
     }
 
     /// The one picked, or the only guess worth making: one that is at work here.
-    fn agent(&self) -> Option<Agent> {
+    pub(super) fn agent(&self) -> Option<Agent> {
         let picked = self.git.agent.as_deref();
         self.agents().into_iter().find(|agent| match picked {
             Some(pane) => agent.pane == pane,
@@ -228,7 +235,7 @@ impl Files {
         })
     }
 
-    fn pick_agent(&mut self) {
+    pub(super) fn pick_agent(&mut self) {
         let choices: Vec<Choice> = self
             .agents()
             .into_iter()
@@ -253,23 +260,34 @@ impl Files {
         if draft == Draft::default() {
             return self.note("nothing has been written yet");
         }
+        if let Some(pane) = self.addressee() {
+            let text = draft.message(&of.branch);
+            self.says.push(Say::Review { pane, text });
+        }
+    }
+
+    /// The pane it goes to, or nothing with what is in the way said.
+    pub(super) fn addressee(&mut self) -> Option<String> {
         let Some(agent) = self.agent() else {
-            return self.pick_agent();
+            self.pick_agent();
+            return None;
         };
         if agent.asking {
-            return self.note(format!("{} is asking something: answer that first", agent.name));
+            self.note(format!("{} is asking something: answer that first", agent.name));
+            return None;
         }
         if !self.git.client.connected() {
-            return self.note("not connected, so it is kept here");
+            self.note("not connected, so it is kept here");
+            return None;
         }
-        self.says.push(Say::Review {
-            pane: agent.pane,
-            text: draft.message(&of.branch),
-        });
+        Some(agent.pane)
     }
 
     /// The agent has it, so it is not this desk's any more.
     pub fn review_sent(&mut self) {
+        if self.reads_message() {
+            return self.message_sent();
+        }
         self.change_draft(|draft| *draft = Draft::default());
         if matches!(self.here().map(|place| &place.ask), Some(Ask::Review(_))) {
             self.back();
@@ -425,7 +443,7 @@ impl Files {
         let note = labelled("overall", note.0, note.1);
         rows.extend(note.into_iter().map(|row| (Some(count), Line::from(row))));
         let to = match agent {
-            Some(agent) => (format!("{} · {}", agent.name, agent.detail), t.text),
+            Some(agent) => (agent.said(), t.text),
             None => (
                 "no agent is at work in this repository: a picks one".into(),
                 t.mute,

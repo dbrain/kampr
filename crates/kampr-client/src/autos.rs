@@ -15,6 +15,9 @@ pub struct AutoList {
     pub fills: Vec<String>,
     pub rules: Vec<AutoRule>,
     pub waiting: Vec<AutoWaiting>,
+    pub queue: Vec<AutoQueued>,
+    /// Rules to begin a new one from.
+    pub starters: Vec<AutoStarter>,
     pub log: Vec<AutoDone>,
 }
 
@@ -58,6 +61,12 @@ pub struct AutoRule {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub builtin: bool,
     pub start: String,
+    /// Seconds of quiet before it does anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait: Option<u64>,
+    /// How many of its runs and prompts go together, and none for any number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_once: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most: Option<u32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -81,6 +90,8 @@ impl Default for AutoRule {
             enabled: true,
             builtin: false,
             start: "auto".into(),
+            wait: None,
+            at_once: None,
             most: None,
             once: false,
             until: None,
@@ -161,6 +172,26 @@ pub struct AutoWaiting {
     pub at: i64,
     pub does: String,
     pub url: Option<String>,
+}
+
+/// What cannot go yet, and goes by itself once it can.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AutoQueued {
+    #[serde(flatten)]
+    pub one: AutoWaiting,
+    pub why: String,
+    /// The machine it is for, where that is what it waits on.
+    pub on: Option<String>,
+    pub due: Option<i64>,
+}
+
+/// A whole rule but for a machine or an agent left empty for whoever takes it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AutoStarter {
+    pub label: String,
+    pub rule: AutoRule,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -262,7 +293,8 @@ mod tests {
     fn a_rule_goes_back_with_everything_it_came_with() {
         let came = json!({ "id": "r", "name": "Review it", "on": ["pr.asked"], "enabled": false, "start": "tap",
             "when": [{ "field": "repo", "is": "near", "value": "klaxon", "within": 3 }],
-            "do": [{ "act": "sing", "tune": { "key": "C" } }], "most": 5, "once": true, "until": 9, "colour": "red" });
+            "do": [{ "act": "sing", "tune": { "key": "C" } }], "wait": 60, "at_once": 0, "most": 5, "once": true, "until": 9,
+            "colour": "red" });
         let rule: AutoRule = serde_json::from_value(came.clone()).unwrap();
         assert_eq!(serde_json::to_value(&rule).unwrap(), came);
     }

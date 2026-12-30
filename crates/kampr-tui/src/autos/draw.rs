@@ -1,11 +1,11 @@
 use super::editor::{Editor, Open, Slot};
 use super::sheet::{self, Sheet};
-use super::{Around, Autos, words};
+use super::{Around, Autos, Stop, begins, words};
 use crate::popup;
 use crate::pulls::{clean, cut, heading, said};
 use crate::sidebar::ago;
 use crate::theme::Theme;
-use kampr_client::{AutoDone, AutoList, AutoRule, AutoWaiting, AutoWould};
+use kampr_client::{AutoDone, AutoList, AutoQueued, AutoRule, AutoStarter, AutoWaiting, AutoWould};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -104,6 +104,29 @@ impl<'a> Page<'a> {
         self.stop(("●", t.blocked), (&one.title, t.accent), "", &under);
     }
 
+    fn queued(&mut self, queued: &AutoQueued, now: i64) {
+        let t = self.t;
+        let one = &queued.one;
+        let holds = words::holds(queued, now);
+        let under = [
+            (one.does.clone(), t.text),
+            (
+                format!("{holds} · {} · {}", one.name, ago(one.at, now)),
+                t.working,
+            ),
+        ];
+        self.stop(("◌", t.working), (&one.title, t.text), &one.says, &under);
+    }
+
+    fn starter(&mut self, starter: &AutoStarter, list: &AutoList, around: &Around) {
+        let t = self.t;
+        let under = [
+            (words::summary(list, around, &starter.rule), t.dim),
+            (words::terms(&starter.rule), t.mute),
+        ];
+        self.stop(("+", t.accent), (&starter.label, t.text), "", &under);
+    }
+
     fn done(&mut self, one: &AutoDone, now: i64) {
         let t = self.t;
         let mark = match one.outcome.as_str() {
@@ -154,9 +177,15 @@ impl Autos {
         buf: &mut Buffer,
         t: &Theme,
     ) -> (Rect, Vec<Rect>) {
-        let at = self.cursor(&self.stops());
+        let at = self.cursor(&self.stops(around));
         let mut page = Page::new(at, area, t);
         standing(&mut page, around, self.ask.trouble());
+        if around.offered && !around.full {
+            page.say(
+                "This device only reads: a full one makes and changes them",
+                t.mute,
+            );
+        }
         if self.list.is_none() {
             if self.ask.waiting() {
                 page.say("asking…", t.mute);
@@ -170,37 +199,61 @@ impl Autos {
             page.head("Waiting for you", list.waiting.len());
         }
         list.waiting.iter().for_each(|one| page.waiting(one, around.now));
+        if !list.queue.is_empty() {
+            page.head("Coming up", list.queue.len());
+        }
+        list.queue.iter().for_each(|one| page.queued(one, around.now));
+        let begins = begins(list, around);
+        if !begins.is_empty() {
+            page.head("Begin with one of these", begins.len());
+        }
+        begins.iter().for_each(|one| page.starter(one, list, around));
         page.head("Rules", list.rules.len());
         list.rules.iter().for_each(|rule| page.rule(rule, list, around));
         if !list.log.is_empty() {
             page.head("Lately", list.log.len());
         }
         list.log.iter().for_each(|one| page.done(one, around.now));
-        let keys = self.page_keys(list, at, around);
-        page.show("Automations", &keys, area, buf)
+        let keys = self.page_keys(at, around);
+        let drawn = page.show("Automations", &keys, area, buf);
+        match &self.starting {
+            Some(chooser) => chooser.render(area, buf, t),
+            None => drawn,
+        }
     }
 
-    fn page_keys(&self, list: &AutoList, at: usize, around: &Around) -> String {
-        let rules = list.waiting.len()..list.waiting.len() + list.rules.len();
-        let log = at.checked_sub(rules.end).and_then(|i| list.log.get(i));
+    fn page_keys(&self, at: usize, around: &Around) -> String {
+        let stops = self.stops(around);
+        let stop = stops.get(at);
         let mut keys = Vec::new();
-        if let Some(done) = log {
-            let goes = done.pane.is_some() || done.url.is_some();
-            keys.extend(goes.then_some("↵ open"));
-        } else if around.full && at < rules.start {
-            keys.extend(["↵ run", "x not now"]);
-        } else if around.full && rules.contains(&at) {
-            let rule = &list.rules[at - rules.start];
-            keys.extend(["↵ edit", if rule.enabled { "space off" } else { "space on" }]);
-            keys.extend(
-                (!rule.builtin).then_some(match self.sure.as_ref() == Some(&rule.id) {
-                    true => "x again deletes it",
-                    false => "x delete",
-                }),
-            );
+        match stop {
+            Some(Stop::Done { .. }) => {
+                let goes = self
+                    .done(stop)
+                    .is_some_and(|done| done.pane.is_some() || done.url.is_some());
+                keys.extend(goes.then_some("↵ open"));
+            }
+            _ if !around.full => {}
+            Some(Stop::Waiting(_)) => keys.extend(["↵ run", "x not now"]),
+            Some(Stop::Queued(_)) => keys.extend(["↵ run now", "x drop it"]),
+            Some(Stop::Starter(_)) => keys.push("↵ begin with it"),
+            Some(Stop::Rule(_)) => {
+                let Some(rule) = self.rule(stop) else {
+                    return String::new();
+                };
+                keys.extend(["↵ edit", if rule.enabled { "space off" } else { "space on" }]);
+                keys.extend(
+                    (!rule.builtin).then_some(match self.sure.as_ref() == Some(&rule.id) {
+                        true => "x again deletes it",
+                        false => "x delete",
+                    }),
+                );
+            }
+            None => {}
         }
         if around.full {
-            keys.extend(["n new", if list.paused { "p go on" } else { "p pause all" }]);
+            let paused = self.list.as_ref().is_some_and(|list| list.paused);
+            keys.extend(["n new", if paused { "p go on" } else { "p pause all" }]);
         }
         keys.extend(["r ask again", "esc"]);
         format!(" {} ", keys.join(" · "))
@@ -322,6 +375,8 @@ impl Editor {
             Some(Open::On(_, chooser) | Open::Act(chooser)) => chooser.render(area, buf, t),
             Some(Open::When(_, when)) => when.render(area, buf, t),
             Some(Open::Do(_, doing)) => doing.render(area, buf, t),
+            Some(Open::Wait(chooser)) => chooser.render(area, buf, t),
+            Some(Open::AtOnce(chooser)) => chooser.render(area, buf, t),
             Some(Open::Until(chooser)) => chooser.render(area, buf, t),
             Some(Open::Would(would)) => tried(would, around.now, area, buf, t),
         }
@@ -332,7 +387,7 @@ impl Editor {
             Slot::Name | Slot::Most => "",
             Slot::On(_) | Slot::When(_) | Slot::Do(_) => "↵ change · x remove · ",
             Slot::AddOn | Slot::AddWhen | Slot::AddDo => "↵ add · ",
-            Slot::Start | Slot::Once | Slot::Until => "↵ change · ",
+            Slot::Start | Slot::Wait | Slot::AtOnce | Slot::Once | Slot::Until => "↵ change · ",
             Slot::Try | Slot::Save => "↵ do it · ",
         }
     }
@@ -382,6 +437,11 @@ impl Editor {
             Slot::AddDo if rule.acts.is_empty() => "+ what to do".into(),
             Slot::AddDo => "+ and then".into(),
             Slot::Start => words::start(rule),
+            Slot::Wait => match rule.wait.filter(|wait| *wait > 0) {
+                Some(wait) => format!("once nothing has changed for {}", words::span(wait)),
+                None => "straight away".into(),
+            },
+            Slot::AtOnce => words::at_once(rule.at_once.unwrap_or(1)),
             Slot::Once => match rule.once {
                 true => "just once, then it is gone".into(),
                 false => "every time".into(),
@@ -403,7 +463,7 @@ fn label(slot: Slot) -> &'static str {
         Slot::On(_) | Slot::AddOn => "When",
         Slot::When(_) | Slot::AddWhen => "Only if",
         Slot::Do(_) | Slot::AddDo => "Do",
-        Slot::Start | Slot::Once | Slot::Until | Slot::Most => "How",
+        Slot::Start | Slot::Wait | Slot::AtOnce | Slot::Most | Slot::Once | Slot::Until => "How",
         Slot::Try | Slot::Save => " ",
     }
 }

@@ -7,6 +7,9 @@ mod form;
 mod git;
 mod load;
 mod picker;
+mod pull;
+mod pull_message;
+mod pull_page;
 mod readings;
 mod repo;
 mod review;
@@ -26,6 +29,7 @@ use git::Git;
 use kampr_client::git::{Change, Reading, Repo};
 use kampr_client::{Api, Client};
 use load::{Got, Landed, Loader, route};
+use pull::PullView;
 use ratatui::layout::Rect;
 use repo::RepoView;
 use review::ReviewView;
@@ -87,6 +91,7 @@ enum Seen {
     Repo(RepoView),
     Patch(DiffView),
     Review(ReviewView),
+    Pull(PullView),
 }
 
 struct Place {
@@ -231,6 +236,10 @@ impl Files {
             self.loader.known(root.clone());
             return Seen::Review(ReviewView::default());
         }
+        if let Ask::Pull(root) = ask {
+            self.loader.known(root.clone());
+            return Seen::Pull(PullView::default());
+        }
         self.loader.ask(ticket, ask.clone());
         Seen::Waiting
     }
@@ -269,7 +278,7 @@ impl Files {
         if let Some(place) = self.places.last_mut()
             && !matches!(
                 place.seen,
-                Seen::Dir(_) | Seen::Repo(_) | Seen::Patch(_) | Seen::Review(_)
+                Seen::Dir(_) | Seen::Repo(_) | Seen::Patch(_) | Seen::Review(_) | Seen::Pull(_)
             )
         {
             place.seen = seen;
@@ -286,6 +295,7 @@ impl Files {
             self.finish(ended);
         }
         self.tick_git();
+        self.tick_pull();
         let loader = self.loader.clone();
         let Some(place) = self.places.last_mut() else {
             return;
@@ -465,7 +475,7 @@ impl Files {
                 [path] => path.clone(),
                 _ => root.clone(),
             },
-            Ask::Made { root, .. } | Ask::Review(root) => root.clone(),
+            Ask::Made { root, .. } | Ask::Review(root) | Ask::Pull(root) => root.clone(),
         })
     }
 
@@ -480,6 +490,9 @@ impl Files {
             && view.typing
         {
             return self.filter_key(key);
+        }
+        if self.reads_message() {
+            return self.message_key(key);
         }
         if key
             .modifiers
@@ -504,7 +517,10 @@ impl Files {
                 }
                 _ => self.back(),
             },
-            KeyCode::Char('r') => self.refresh(),
+            KeyCode::Char('r') => {
+                self.refresh();
+                self.ask_pull_fresh();
+            }
             KeyCode::Char(':') => self.prompt = Some((Typing::Goto, Field::default())),
             KeyCode::Char('~') => self.go(Ask::Dir("~".into())),
             KeyCode::Char('y') => self.copy_path(),
@@ -582,11 +598,16 @@ impl Files {
                     self.did(did);
                 }
             },
+            Some(Seen::Pull(_)) if key.code == KeyCode::Char(' ') => self.pull_key(key.code),
             _ if key.code == KeyCode::Backspace => self.back(),
             Some(Seen::Failed(_)) if key.code == KeyCode::Char('a') => self.other_changes(),
             Some(Seen::Review(_)) => match step {
                 Some(by) => self.review_step(by),
                 None => self.review_key(key.code),
+            },
+            Some(Seen::Pull(_)) => match step {
+                Some(by) => self.pull_step(by),
+                None => self.pull_key(key.code),
             },
             _ => {}
         }
@@ -645,6 +666,7 @@ impl Files {
                 sha: Some(sha),
                 reading: Reading::default(),
             }),
+            Some(repo::Pick::Github) => self.open_pull(),
             Some(repo::Pick::Branch) => self.since_base(),
             Some(repo::Pick::Every(which)) => self.every(which),
             None => {}
@@ -715,7 +737,7 @@ impl Files {
     fn folder(&mut self) {
         if let Some(path) = self.path() {
             let dir = match self.here().map(|place| &place.ask) {
-                Some(Ask::Repo(_) | Ask::Made { .. } | Ask::Review(_)) => path,
+                Some(Ask::Repo(_) | Ask::Made { .. } | Ask::Review(_) | Ask::Pull(_)) => path,
                 _ => parent(&path).to_owned(),
             };
             self.go(Ask::Dir(dir));
@@ -912,6 +934,8 @@ impl Files {
             return;
         }
         match self.view() {
+            Some(Seen::Pull(view)) if view.reading.is_some() => self.pull_step(by),
+            Some(Seen::Pull(_)) => self.pull_step(by.signum()),
             Some(Seen::Review(_)) => self.review_step(by.signum()),
             Some(Seen::Dir(view)) => view.step(by, &ways),
             Some(Seen::Repo(view)) => view.step(by),
@@ -952,6 +976,7 @@ impl Files {
                 self.did(did);
             }
             Some(Seen::Review(_)) => self.review_click(row),
+            Some(Seen::Pull(_)) => self.pull_click(row),
             _ => {}
         }
     }

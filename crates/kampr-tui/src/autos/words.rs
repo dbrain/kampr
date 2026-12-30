@@ -2,7 +2,7 @@
 
 use super::Around;
 use crate::pulls::clean;
-use kampr_client::{AutoAct, AutoField, AutoList, AutoRule, AutoTrigger, AutoWhen, argv};
+use kampr_client::{AutoAct, AutoField, AutoList, AutoQueued, AutoRule, AutoTrigger, AutoWhen, argv};
 
 /// The ways a condition compares, as the wire has them and in words.
 pub(super) const WAYS: [(&str, &str); 4] = [
@@ -88,6 +88,53 @@ pub(super) fn condition(list: &AutoList, on: &[String], when: &AutoWhen) -> Stri
     clean(&format!("{} {way} {}", lower(label), any.join(" or ")))
 }
 
+pub(super) fn span(seconds: u64) -> String {
+    let (n, unit) = [(86_400, "day"), (3600, "hour"), (60, "minute")]
+        .into_iter()
+        .find(|(size, _)| seconds >= *size && seconds.is_multiple_of(*size))
+        .map_or((seconds, "second"), |(size, unit)| (seconds / size, unit));
+    match n {
+        1 => format!("1 {unit}"),
+        n => format!("{n} {unit}s"),
+    }
+}
+
+pub(super) fn at_once(n: u32) -> String {
+    match n {
+        0 => "any number at once".into(),
+        1 => "one after another".into(),
+        n => format!("{n} at once"),
+    }
+}
+
+/// What something in line waits for.
+pub(super) fn holds(one: &AutoQueued, now: i64) -> String {
+    match (one.why.as_str(), &one.on, one.due) {
+        ("wait", _, Some(due)) => {
+            let left = u64::try_from(due - now).unwrap_or_default().div_ceil(60).max(1) * 60;
+            format!("in {}, if nothing more happens", span(left))
+        }
+        ("wait", ..) => "once it settles".into(),
+        ("turn", ..) => "after the ones before it".into(),
+        ("offline", Some(on), _) => format!("once {} is back", clean(on)),
+        ("offline", ..) => "once its machine is back".into(),
+        ("paused", ..) => "once automations go on again".into(),
+        (other, ..) => clean(other),
+    }
+}
+
+/// The same of one just let go ahead, which is answered with the word alone.
+pub(crate) fn held(why: &str) -> String {
+    let one = AutoQueued {
+        why: why.into(),
+        ..AutoQueued::default()
+    };
+    match why {
+        "wait" | "turn" | "offline" | "paused" => format!("it goes {}", holds(&one, 0)),
+        other => format!("in line · {}", clean(other)),
+    }
+}
+
 pub(super) fn act(list: &AutoList, around: &Around, act: &AutoAct) -> String {
     match act.act.as_str() {
         "run" => {
@@ -95,12 +142,18 @@ pub(super) fn act(list: &AutoList, around: &Around, act: &AutoAct) -> String {
                 "" => String::new(),
                 cwd => format!(" in {cwd}"),
             };
-            let machine = around.machine(act.text("node"));
+            let machine = match act.text("node") {
+                "" => "a machine you choose".into(),
+                node => around.machine(node),
+            };
             clean(&format!("run {} on {machine}{cwd}", argv::join(&act.args())))
         }
         "prompt" => clean(&format!(
             "prompt {}: {}",
-            around.pane(act.text("pane")),
+            match act.text("pane") {
+                "" => "an agent you choose".into(),
+                pane => around.pane(pane),
+            },
             act.text("text")
         )),
         other => lower(&kind(list, other)),
@@ -137,9 +190,14 @@ pub(super) fn terms(rule: &AutoRule) -> String {
     let until = rule
         .until
         .map(|at| format!("until {}", crate::convo::stamps::day(at)));
+    let wait = rule.wait.filter(|wait| *wait > 0);
+    let wait = wait.map(|wait| format!("after {} of quiet", span(wait)));
+    let together = rule.at_once.filter(|n| *n != 1).map(at_once);
     let most = rule.most.map(|most| format!("{most} a day at most"));
     let builtin = rule.builtin.then(|| "built in".to_string());
-    let terms = [builtin, start, once, until, most].into_iter().flatten();
+    let terms = [builtin, start, wait, together, once, until, most]
+        .into_iter()
+        .flatten();
     terms.collect::<Vec<_>>().join(" · ")
 }
 

@@ -12,11 +12,17 @@ use ratatui::text::{Line, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum About {
-    Commit { amend: bool },
-    Pr { draft: bool },
+    Commit {
+        amend: bool,
+    },
+    Pr {
+        draft: bool,
+    },
     Comment(Comment),
     Edit(usize),
     Note,
+    /// What follows what is picked of a pull request.
+    PullNote,
 }
 
 pub struct Form {

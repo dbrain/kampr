@@ -291,7 +291,7 @@ async fn the_help_and_the_footers_say_the_keys_as_they_are_now() {
         "{footer}"
     );
     app.press(ch('?'));
-    let help = painted(&mut app, 110, 120);
+    let help = painted(&mut app, 110, 140);
     for want in [
         "the prefix is ctrl+a · ctrl+a ctrl+a",
         "alt+g, or prefix shift+s",

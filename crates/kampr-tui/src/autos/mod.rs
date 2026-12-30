@@ -6,14 +6,15 @@ mod draw;
 mod editor;
 mod sheet;
 mod when;
-mod words;
+pub(crate) mod words;
 mod writing;
 
 use crate::asking::Asking;
 use crate::pulls::Pulls;
+pub(crate) use chooser::{Choice, Chooser};
 use crossterm::event::{KeyCode, KeyEvent};
 use editor::{Edited, Editor};
-use kampr_client::{AutoAbout, AutoDone, AutoList, AutoRule, AutoWould, autos};
+use kampr_client::{AutoAbout, AutoDone, AutoList, AutoRule, AutoStarter, AutoWould, autos};
 use serde_json::Value;
 use sheet::Sheet;
 use std::collections::BTreeMap;
@@ -23,7 +24,7 @@ const AGAIN: Duration = Duration::from_secs(20);
 
 type Seed = BTreeMap<String, String>;
 
-enum Chose<T> {
+pub(crate) enum Chose<T> {
     Stay,
     Back,
     Took(T),
@@ -86,6 +87,9 @@ pub enum Took {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stop {
     Waiting(String),
+    Queued(String),
+    /// The how manieth.
+    Starter(usize),
     Rule(String),
     /// `nth` of the ones that read the same.
     Done {
@@ -105,9 +109,17 @@ pub struct Autos {
     /// The rule `x` was pressed on once.
     sure: Option<String>,
     editor: Option<Editor>,
+    /// What a new rule is to begin from, being chosen.
+    starting: Option<Chooser<Option<usize>>>,
     sheet: Option<Sheet>,
     /// The page "Automate" was pressed on.
     pub over: Option<Box<Pulls>>,
+}
+
+/// The ones ready made are on the page itself until there is a rule of one's own.
+fn begins<'a>(list: &'a AutoList, around: &Around) -> &'a [AutoStarter] {
+    let own = list.rules.iter().any(|rule| !rule.builtin);
+    if own || !around.full { &[] } else { &list.starters }
 }
 
 impl Autos {
@@ -140,9 +152,9 @@ impl Autos {
         }
     }
 
-    pub fn told(&mut self, list: AutoList) {
+    pub fn told(&mut self, list: AutoList, around: &Around) {
         self.ask.told();
-        self.at = self.cursor(&self.stops());
+        self.at = self.cursor(&self.stops(around));
         self.list = Some(list);
     }
 
@@ -161,6 +173,7 @@ impl Autos {
 
     pub fn only_reads(&mut self) {
         self.editor = None;
+        self.starting = None;
         self.sheet = None;
     }
 
@@ -192,11 +205,13 @@ impl Autos {
         }
     }
 
-    fn stops(&self) -> Vec<Stop> {
+    fn stops(&self, around: &Around) -> Vec<Stop> {
         let Some(list) = &self.list else {
             return Vec::new();
         };
         let waiting = list.waiting.iter().map(|w| Stop::Waiting(w.id.clone()));
+        let queue = list.queue.iter().map(|q| Stop::Queued(q.one.id.clone()));
+        let starters = (0..begins(list, around).len()).map(Stop::Starter);
         let rules = list.rules.iter().map(|r| Stop::Rule(r.id.clone()));
         let same = |l: &AutoDone, o: &&AutoDone| l.at == o.at && l.rule == o.rule && l.title == o.title;
         let log = list.log.iter().enumerate().map(|(i, l)| Stop::Done {
@@ -205,7 +220,12 @@ impl Autos {
             title: l.title.clone(),
             nth: list.log[..i].iter().filter(|o| same(l, o)).count(),
         });
-        waiting.chain(rules).chain(log).collect()
+        waiting
+            .chain(queue)
+            .chain(starters)
+            .chain(rules)
+            .chain(log)
+            .collect()
     }
 
     /// Where what was picked is now, or what took its place.
@@ -223,6 +243,12 @@ impl Autos {
             }
             (None, Some(_)) => self.sheet_key(key, &list, around),
             (None, None) => {
+                let started = self.starting.as_mut().map(|chooser| chooser.key(key));
+                if let Some(chose) = started {
+                    self.started(chose, &list);
+                    self.list = Some(list);
+                    return Took::Stay;
+                }
                 self.list = Some(list);
                 return self.page_key(key, around);
             }
@@ -247,8 +273,14 @@ impl Autos {
                 false => Took::Stay,
             },
             (None, None) => {
+                let started = self.starting.as_ref().map(|chooser| chooser.choose(i));
+                if let Some(chose) = started {
+                    self.started(chose, &list);
+                    self.list = Some(list);
+                    return Took::Stay;
+                }
                 self.list = Some(list);
-                let stops = self.stops();
+                let stops = self.stops(around);
                 let again = self.cursor(&stops) == i;
                 self.pick(i, stops);
                 return match again {
@@ -266,7 +298,11 @@ impl Autos {
         match (&mut self.editor, quick) {
             (Some(editor), _) => editor.paste(text),
             (None, Some(quick)) => quick.doing.paste(text),
-            (None, None) => {}
+            (None, None) => {
+                if let Some(chooser) = self.starting.as_mut() {
+                    chooser.paste(text);
+                }
+            }
         }
     }
 
@@ -276,7 +312,7 @@ impl Autos {
     }
 
     fn page_key(&mut self, key: KeyEvent, around: &Around) -> Took {
-        let stops = self.stops();
+        let stops = self.stops(around);
         let at = self.cursor(&stops);
         let last = stops.len().saturating_sub(1);
         let sure = self.sure.take();
@@ -293,7 +329,7 @@ impl Autos {
             KeyCode::Enter => return self.enter(stops.into_iter().nth(at), around),
             _ if !around.full => return Took::Stay,
             KeyCode::Char('n') => {
-                self.editor = self.list.as_ref().map(|list| Editor::new(list, None));
+                self.begin();
                 return Took::Stay;
             }
             KeyCode::Char('p') => {
@@ -315,7 +351,7 @@ impl Autos {
                 };
                 return Took::Send(autos::set(&rule), Sent::Did(said));
             }
-            KeyCode::Char('x') => return self.away(stops.get(at), sure),
+            KeyCode::Char('x') => return self.away(stops.get(at), sure, around),
             _ => return Took::Stay,
         };
         self.pick(to, stops);
@@ -327,18 +363,60 @@ impl Autos {
         self.list.as_ref()?.rules.iter().find(|r| r.id == *id)
     }
 
+    fn done(&self, stop: Option<&Stop>) -> Option<&AutoDone> {
+        let Some(Stop::Done { at, rule, title, nth }) = stop else {
+            return None;
+        };
+        let log = self.list.iter().flat_map(|list| &list.log);
+        log.filter(|l| l.at == *at && l.rule == *rule && l.title == *title)
+            .nth(*nth)
+    }
+
+    /// A new rule: from nothing where that is all there is, or from one ready made.
+    fn begin(&mut self) {
+        let Some(list) = &self.list else { return };
+        if list.starters.is_empty() {
+            self.editor = Some(Editor::new(list, None));
+            return;
+        }
+        let ready = list.starters.iter().enumerate();
+        let mut rows: Vec<_> = ready.map(|(i, s)| Choice::new(&s.label, "", Some(i))).collect();
+        let own = list.rules.iter().any(|rule| !rule.builtin);
+        rows.insert(
+            if own { 0 } else { rows.len() },
+            Choice::new("From nothing", "", None),
+        );
+        self.starting = Some(Chooser::new("New rule", "", rows));
+    }
+
+    fn started(&mut self, chose: Chose<Option<usize>>, list: &AutoList) {
+        let from = match chose {
+            Chose::Stay => return,
+            Chose::Back => None,
+            Chose::Took(Some(i)) => list.starters.get(i).map(Editor::from),
+            Chose::Took(None) => Some(Editor::new(list, None)),
+        };
+        self.starting = None;
+        self.editor = from;
+    }
+
     fn enter(&mut self, stop: Option<Stop>, around: &Around) -> Took {
         self.picked = stop.clone();
         match &stop {
-            Some(Stop::Waiting(id)) if around.full => Took::Send(autos::run(id), Sent::Did("going ahead")),
+            Some(Stop::Starter(i)) => {
+                let starter = self.list.as_ref().and_then(|list| list.starters.get(*i));
+                self.editor = starter.map(Editor::from);
+                Took::Stay
+            }
+            Some(Stop::Waiting(id) | Stop::Queued(id)) if around.full => {
+                Took::Send(autos::run(id), Sent::Did("going ahead"))
+            }
             Some(Stop::Rule(_)) if around.full => {
                 self.editor = self.rule(stop.as_ref()).map(Editor::of);
                 Took::Stay
             }
-            Some(Stop::Done { at, rule, title, nth }) => {
-                let log = self.list.iter().flat_map(|list| &list.log);
-                let mut same = log.filter(|l| l.at == *at && l.rule == *rule && l.title == *title);
-                let done = same.nth(*nth);
+            Some(Stop::Done { .. }) => {
+                let done = self.done(stop.as_ref());
                 done.map_or(Took::Stay, |done| Took::Go {
                     pane: done.pane.clone(),
                     url: done.url.clone(),
@@ -349,13 +427,18 @@ impl Autos {
     }
 
     /// Something waiting is let go of at once, and a rule of one's own is deleted on a second press.
-    fn away(&mut self, stop: Option<&Stop>, sure: Option<String>) -> Took {
+    fn away(&mut self, stop: Option<&Stop>, sure: Option<String>, around: &Around) -> Took {
         self.picked = stop.cloned();
-        if let Some(Stop::Waiting(id)) = stop {
+        let held = match stop {
+            Some(Stop::Waiting(id)) => Some((id, "not now, then")),
+            Some(Stop::Queued(id)) => Some((id, "dropped")),
+            _ => None,
+        };
+        if let Some((id, said)) = held {
             // The next one takes its place, and may be let go of the same way.
-            self.at = self.cursor(&self.stops());
+            self.at = self.cursor(&self.stops(around));
             self.picked = None;
-            return Took::Send(autos::dismiss(id), Sent::Did("not now, then"));
+            return Took::Send(autos::dismiss(id), Sent::Did(said));
         }
         let Some(id) = self.rule(stop).filter(|r| !r.builtin).map(|r| r.id.clone()) else {
             return Took::Stay;

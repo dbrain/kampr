@@ -81,6 +81,8 @@ pub enum Ask {
     },
     /// The comments kept here for the repository at this root.
     Review(String),
+    /// What GitHub says of the branch checked out at this root.
+    Pull(String),
 }
 
 pub enum Got {
@@ -179,7 +181,7 @@ impl Loader {
             Ask::Look { path, near, line } => self.look(path, &near, line).await?,
             Ask::Repo(path) => Got::Repo(self.json(&["repo", &path]).await?),
             Ask::Made { root, sha, reading } => Got::Patch(self.made(&root, sha.as_deref(), reading).await?),
-            Ask::Review(root) => Got::Known(self.json(&["repo", &root]).await?),
+            Ask::Review(root) | Ask::Pull(root) => Got::Known(self.json(&["repo", &root]).await?),
             Ask::Changes {
                 root,
                 paths,

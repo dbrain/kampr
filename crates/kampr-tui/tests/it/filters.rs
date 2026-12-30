@@ -63,7 +63,17 @@ impl Desk {
         role: &str,
         able: &[&str],
     ) -> Self {
-        let mut fake = Fake::start().await;
+        Self::over(Fake::start().await, nodes, panes, dir, role, able).await
+    }
+
+    pub(crate) async fn over(
+        mut fake: Fake,
+        nodes: Value,
+        panes: Value,
+        dir: Option<&std::path::Path>,
+        role: &str,
+        able: &[&str],
+    ) -> Self {
         let client = Arc::new(fake.client_waiting(std::time::Duration::from_secs(5)));
         let mut events = client.events();
         let mut conn = fake.accept().await;

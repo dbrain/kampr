@@ -40,6 +40,8 @@ pub struct Pull {
     pub checks: Option<String>,
     pub bot: Option<PullBot>,
     pub loud: bool,
+    /// The sessions with its branch checked out.
+    pub panes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

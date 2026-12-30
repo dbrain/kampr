@@ -34,7 +34,7 @@ impl App {
                 self.away_took(away, took);
             }
             Some(Overlay::Pulls(mut pulls)) => {
-                let took = pulls.key(key, self.writes(), self.automates());
+                let took = pulls.key(key, &self.around_pulls());
                 self.pulls_took(pulls, took);
             }
             Some(Overlay::Autos(mut page)) => {
@@ -87,6 +87,7 @@ impl App {
         match self.overlay.as_mut() {
             Some(Overlay::Layouts(sheet)) => sheet.paste(line),
             Some(Overlay::Autos(page)) => page.paste(line),
+            Some(Overlay::Pulls(pulls)) => pulls.paste(line),
             _ => {}
         }
         self.overlay.is_some()

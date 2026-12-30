@@ -187,6 +187,8 @@ pub struct Repo {
     /// this is.
     pub base: Option<String>,
     pub remote: bool,
+    /// Where the remote the branch follows is, as `github.com/megaport/klaxon`.
+    pub repo: Option<String>,
     /// `merge`, `rebase`, `cherry-pick` or `revert`, while one is under way.
     pub doing: Option<String>,
     pub pr: Option<Pr>,

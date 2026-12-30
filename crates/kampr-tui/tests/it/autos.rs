@@ -69,7 +69,7 @@ fn everything() -> Value {
             { "name": "agent.done", "source": "agent", "label": "An agent finished",
               "fields": [field("pane", "Session"), field("machine", "Machine")] },
             { "name": "pr.asked", "source": "pr", "label": "You're asked for a review", "fields": pr },
-            { "name": "pr.pushed", "source": "pr", "label": "New commits on one you reviewed", "fields": pr },
+            { "name": "pr.pushed", "source": "pr", "label": "Someone pushes to one you reviewed", "fields": pr },
             { "name": "moon.full", "source": "sky", "label": "The moon is full",
               "fields": [{ "name": "tide", "label": "Tide", "values": ["high", "low"] }] },
             { "name": "container.crashed", "source": "container", "label": "A container crashed",
@@ -126,10 +126,6 @@ impl Desk {
 
     fn ctrl(&mut self, c: char) {
         self.hit(KeyCode::Char(c), KeyModifiers::CONTROL);
-    }
-
-    fn down(&mut self, by: usize) {
-        (0..by).for_each(|_| self.press(KeyCode::Down));
     }
 
     /// What is right of the sidebar, as if it had never been wrapped.
@@ -439,13 +435,12 @@ async fn a_rule_is_written_from_the_keyboard_out_of_what_the_hub_announces() {
     desk.enter();
     desk.words("~/src");
     desk.enter();
-    desk.walk("Ask me first");
-    desk.down(1);
+    desk.walk("every time");
     desk.enter();
-    desk.down(1);
+    desk.walk("never stops");
     desk.enter();
     desk.take("week");
-    desk.down(1);
+    desk.walk("a day at most");
     desk.words("3");
     let from = now();
     desk.ctrl('s');
@@ -879,4 +874,253 @@ async fn a_device_made_read_only_loses_the_rule_it_was_writing() {
         !screen.contains("New rule") && !screen.contains("n new"),
         "{screen}"
     );
+}
+
+#[tokio::test]
+async fn when_and_how_many_are_said_in_words_and_chosen_from_a_list() {
+    let mut desk = desk("full", &[CAP]).await;
+    let mut list = everything();
+    list["rules"][1]["wait"] = json!(90);
+    list["rules"][1]["at_once"] = json!(3);
+    desk.autos(list).await;
+    let page = desk.page();
+    assert!(
+        page.contains("after 90 seconds of quiet") && page.contains("3 at once"),
+        "{page}"
+    );
+    desk.walk("Review it");
+    desk.enter();
+    let screen = desk.screen();
+    assert!(
+        screen.contains("once nothing has changed for 90 seconds") && screen.contains("3 at once"),
+        "{screen}"
+    );
+    desk.walk("changed for");
+    desk.enter();
+    desk.take("5 minutes");
+    desk.walk("3 at once");
+    desk.enter();
+    desk.take("any number");
+    desk.ctrl('s');
+    let mut want = everything()["rules"][1].clone();
+    want["wait"] = json!(300);
+    want["at_once"] = json!(0);
+    let set = desk.one("auto.set").await;
+    assert_eq!(set["rule"], want);
+    desk.refuses(&set, "no");
+    desk.shows("not saved · no").await;
+
+    desk.walk("changed for 5 minutes");
+    desk.words("x");
+    desk.walk("any number at once");
+    desk.enter();
+    desk.take("one after another");
+    let screen = desk.screen();
+    assert!(
+        screen.contains("straight away") && screen.contains("one after another"),
+        "{screen}"
+    );
+}
+
+fn queued(id: &str, why: &str, more: Value) -> Value {
+    let mut one = json!({ "id": id, "rule": "R1", "name": "Review it", "says": "sam asked", "title": format!("klaxon#{id}"),
+        "at": now() - 60, "does": "Run llm-pr-review on threnody", "why": why });
+    one.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    one
+}
+
+#[tokio::test]
+async fn what_is_in_line_says_why_and_is_run_now_or_dropped() {
+    let mut desk = desk("full", &[CAP]).await;
+    let mut list = everything();
+    list["queue"] = json!([
+        queued("1", "wait", json!({ "due": now() + 240 })),
+        queued("2", "turn", json!({})),
+        queued("3", "offline", json!({ "on": "threnody" })),
+        queued("4", "paused", json!({})),
+        queued("5", "tides", json!({})),
+    ]);
+    list["waiting"] = json!([]);
+    desk.autos(list.clone()).await;
+    let page = desk.page();
+    for said in [
+        "Coming up 5",
+        "in 4 minutes, if nothing more happens",
+        "after the ones before it",
+        "once threnody is back",
+        "once automations go on again",
+        "tides",
+    ] {
+        assert!(page.contains(said), "no {said}:\n{page}");
+    }
+    assert!(
+        !page.contains("Waiting for you") && !desk.screen().contains("5 waiting"),
+        "{page}"
+    );
+    let screen = desk.screen();
+    assert!(
+        screen.contains("↵ run now") && screen.contains("x drop it"),
+        "{screen}"
+    );
+    desk.enter();
+    let run = desk.one("auto.run").await;
+    assert_eq!(run["id"], "1");
+    desk.answer(&run, json!({}));
+    desk.shows("going ahead").await;
+    let asked = desk.one("auto.list").await;
+    desk.answer(&asked, json!({ "autos": list }));
+    desk.walk("klaxon#3");
+    desk.words("x");
+    let dropped = desk.one("auto.dismiss").await;
+    assert_eq!(dropped["id"], "3");
+    desk.answer(&dropped, json!({}));
+    desk.shows("dropped").await;
+}
+
+#[tokio::test]
+async fn something_let_go_ahead_that_has_to_wait_says_what_for() {
+    for (word, said) in [
+        ("turn", "it goes after the ones before it"),
+        ("offline", "it goes once its machine is back"),
+        ("paused", "it goes once automations go on again"),
+        ("wait", "it goes once it settles"),
+        ("tides", "in line · tides"),
+    ] {
+        let mut desk = desk("full", &[CAP]).await;
+        desk.autos(everything()).await;
+        desk.enter();
+        let run = desk.one("auto.run").await;
+        desk.answer(&run, json!({ "queued": word }));
+        let screen = desk.shows(said).await;
+        assert!(!screen.contains("going ahead"), "{screen}");
+    }
+}
+
+fn starters() -> Value {
+    json!([
+        { "label": "Review what I'm asked to", "rule": { "name": "Review it for me", "on": ["pr.asked"],
+          "when": [{ "field": "marked", "is": "is", "value": "yes" }], "enabled": true, "start": "tap", "wait": 60,
+          "do": [{ "act": "run", "node": "", "args": ["llm-pr-review", "{url}"] }] } },
+        { "label": "Tell an agent to look", "rule": { "name": "Look", "on": ["pr.pushed"], "when": [], "enabled": true,
+          "start": "auto", "do": [{ "act": "prompt", "pane": "", "text": "Look at {url}." }] } },
+    ])
+}
+
+#[tokio::test]
+async fn a_first_rule_begins_from_one_ready_made_and_names_its_machine_before_it_is_kept() {
+    let mut desk = desk("full", &[CAP]).await;
+    let mut list = everything();
+    list["starters"] = starters();
+    list["waiting"] = json!([]);
+    list["rules"].as_array_mut().unwrap().truncate(1);
+    desk.autos(list).await;
+    let page = desk.page();
+    let (begin, rules) = (page.find("Begin with one of these 2"), page.find("Rules 1"));
+    assert!(begin.is_some() && begin < rules, "{page}");
+    assert!(page.contains("on a machine you choose"), "{page}");
+    desk.enter();
+    let screen = desk.screen();
+    assert!(
+        screen.contains("New rule") && screen.contains("Review it for me") && screen.contains("Ask me first"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("on a machine you choose") && screen.contains("choose where it runs"),
+        "{screen}"
+    );
+    desk.press(KeyCode::Up);
+    desk.ctrl('s');
+    let screen = desk.screen();
+    assert!(screen.contains("choose where it runs"), "{screen}");
+    assert!(desk.asked("auto.set").await.is_empty());
+    desk.enter();
+    desk.take("thren");
+    desk.enter();
+    desk.enter();
+    desk.ctrl('s');
+    let mut want = starters()[0]["rule"].clone();
+    want["do"][0]["node"] = json!("01JOTHER");
+    assert_eq!(desk.one("auto.set").await["rule"], want);
+}
+
+#[tokio::test]
+async fn a_later_rule_is_offered_them_after_nothing_and_an_agent_is_chosen_as_well() {
+    for (own, first) in [(true, "From nothing"), (false, "Review what I'm asked to")] {
+        let mut desk = desk("full", &[CAP]).await;
+        let mut list = everything();
+        list["starters"] = starters();
+        if !own {
+            list["rules"].as_array_mut().unwrap().truncate(1);
+        }
+        desk.autos(list).await;
+        desk.press(KeyCode::Home);
+        assert_eq!(desk.screen().contains("Begin with"), !own, "{}", desk.screen());
+        desk.words("n");
+        let screen = desk.screen();
+        let row = |line: &&str| line.contains('▸') && line.contains(first);
+        assert!(screen.lines().any(|line| row(&line)), "{screen}");
+        desk.take("tell an");
+        assert!(desk.screen().contains("choose which agent"), "{}", desk.screen());
+        desk.ctrl('s');
+        assert!(desk.asked("auto.set").await.is_empty());
+        desk.press(KeyCode::Esc);
+        desk.words("n");
+        desk.take("nothing");
+        assert!(desk.screen().contains("The moon is full"), "{}", desk.screen());
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_opens_or_closes_reads_as_a_sentence() {
+    let mut desk = desk("full", &[CAP]).await;
+    let mut list = everything();
+    let fields = json!([{ "name": "kind", "label": "Kind", "values": ["terminal", "command"] },
+                        field("command", "Command"), field("started_by", "Started by"), field("machine", "Machine")]);
+    let triggers = list["triggers"].as_array_mut().unwrap();
+    for (name, label) in [
+        ("session.opened", "A session opens"),
+        ("session.closed", "A session closes"),
+    ] {
+        triggers.push(json!({ "name": name, "source": "agent", "label": label, "fields": fields }));
+    }
+    list["rules"] = json!([{ "id": "S", "name": "Watch", "on": ["session.opened", "session.closed"],
+        "when": [{ "field": "kind", "is": "is", "value": "command" }, { "field": "started_by", "is": "not", "value": "me" }],
+        "do": [{ "act": "notify" }], "enabled": true, "start": "auto" }]);
+    desk.autos(list).await;
+    let page = desk.page();
+    let said = "When a session opens or a session closes, only if kind is command and started by is not me: notify me";
+    assert!(page.contains(said), "{page}");
+    desk.words("n");
+    desk.words("closes");
+    assert!(desk.screen().contains("A session closes"), "{}", desk.screen());
+}
+
+#[tokio::test]
+async fn a_read_only_device_is_told_that_it_only_reads() {
+    let mut desk = desk("readonly", &[CAP]).await;
+    let mut list = everything();
+    list["starters"] = starters();
+    list["queue"] = json!([queued("1", "turn", json!({}))]);
+    list["rules"] = json!([]);
+    desk.autos(list).await;
+    let page = desk.page();
+    assert!(page.contains("This device only reads"), "{page}");
+    assert!(!page.contains("Begin with"), "{page}");
+    desk.walk("klaxon#1");
+    desk.enter();
+    desk.words("xn");
+    assert!(desk.ops().await.is_empty());
+}
+
+#[tokio::test]
+async fn somebody_who_does_not_know_what_it_is_called_finds_it() {
+    let mut desk = desk("full", &[CAP, "prs.list"]).await;
+    for (typed, found) in [("rules", "Automations"), ("github", "Pull requests")] {
+        desk.goto(typed);
+        let screen = desk.screen();
+        assert!(screen.contains(found), "{typed}:\n{screen}");
+        desk.press(KeyCode::Esc);
+    }
 }

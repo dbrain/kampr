@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-pub(super) struct Choice<T> {
+pub(crate) struct Choice<T> {
     pub label: String,
     pub note: String,
     pub to: T,
@@ -27,7 +27,7 @@ impl<T> Choice<T> {
     }
 }
 
-pub(super) struct Chooser<T> {
+pub(crate) struct Chooser<T> {
     title: String,
     rows: Vec<Choice<T>>,
     /// Said where there is nothing to choose.

@@ -19,6 +19,7 @@ pub mod admin;
 pub mod argv;
 pub mod autos;
 pub mod away;
+pub mod branch_pull;
 pub mod client;
 pub mod convo;
 pub mod copy;
@@ -40,10 +41,11 @@ pub mod pulls;
 pub mod resolve;
 
 pub use autos::{
-    AutoAbout, AutoAct, AutoDone, AutoField, AutoKind, AutoList, AutoRule, AutoTrigger, AutoWaiting,
-    AutoWhen, AutoWould,
+    AutoAbout, AutoAct, AutoDone, AutoField, AutoKind, AutoList, AutoQueued, AutoRule, AutoStarter,
+    AutoTrigger, AutoWaiting, AutoWhen, AutoWould,
 };
 pub use away::{AwayAgent, AwaySummary};
+pub use branch_pull::BranchPull;
 pub use client::{Client, ManageError, Policy, State};
 pub use convo::ConvoUpdate;
 pub use dial::{DialError, ws_url};

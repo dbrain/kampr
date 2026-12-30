@@ -3,6 +3,7 @@
 use super::form::{About, Form, Keyed};
 use super::load::Which;
 use super::picker::{Choice, Of as Picking, Picked, Picker};
+use super::pull::Pulling;
 use super::repo::Section;
 use super::{Ask, Files, Place, Say, Seen};
 use crate::diff::{Holds, Target, lossy};
@@ -49,6 +50,7 @@ pub(super) struct Git {
     pub picker: Option<Picker>,
     pub report: Option<Report>,
     pub reviews: Reviews,
+    pub pulling: Pulling,
     pub repos: HashMap<String, Repo>,
     /// The pane a review here goes to, once somebody has said.
     pub agent: Option<String>,
@@ -76,6 +78,7 @@ impl Git {
             picker: None,
             report: None,
             reviews: Reviews::open(config),
+            pulling: Pulling::new(),
             repos: HashMap::new(),
             agent: None,
             kept: Vec::new(),
@@ -146,7 +149,9 @@ impl Files {
         let place = self.here()?;
         let root = match (&place.ask, &place.seen) {
             (_, Seen::Repo(view)) => &view.repo.root,
-            (Ask::Changes { root, .. } | Ask::Made { root, .. } | Ask::Review(root), _) => root,
+            (Ask::Changes { root, .. } | Ask::Made { root, .. } | Ask::Review(root) | Ask::Pull(root), _) => {
+                root
+            }
             _ => return None,
         };
         (!root.is_empty()).then(|| root.clone())
@@ -197,6 +202,9 @@ impl Files {
         match how {
             Ok(answer) => {
                 self.note(did(&op, &answer));
+                if matches!(op, Op::Push | Op::Pr { .. }) {
+                    self.ask_pull_fresh();
+                }
                 if own_form {
                     self.git.form = None;
                 }
@@ -403,6 +411,10 @@ impl Files {
     }
 
     fn pull_request(&mut self) {
+        let told = self.pulls_here().then(|| self.git.pulling.on.open()).flatten();
+        if let Some(url) = told.map(|pull| pull.url.clone()) {
+            return self.open_on_github(&url);
+        }
         let Some(repo) = self.known() else { return };
         if let Some(pr) = repo.pr.as_ref().filter(|pr| pr.state == "open") {
             let url = pr.url.clone();
@@ -448,6 +460,14 @@ impl Files {
         match c {
             'M' if repo || patch => {
                 self.open_review();
+                return true;
+            }
+            'R' if repo => {
+                self.open_pull();
+                return true;
+            }
+            'O' if repo && self.pulls_here() && self.git.pulling.on.open().is_some() => {
+                self.pull_request();
                 return true;
             }
             'B' if repo => {

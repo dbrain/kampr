@@ -5,6 +5,7 @@ use super::overlay::Overlay;
 use super::{App, Asker, NOTE_LIFETIME, unix_now};
 use crate::keymap::{Action, Bind};
 use crate::pulls::{Around, Pulls, Took, opens};
+use crate::sidebar;
 use crate::switcher::{Item, Mark, Pick};
 use kampr_client::Managed;
 use serde_json::json;
@@ -27,7 +28,7 @@ impl App {
         Item {
             to: Pick::Run(Bind::Do(Action::Pulls)),
             name: "Pull requests".into(),
-            place: "what waits on you, and yours".into(),
+            place: "GitHub: what waits on you, and yours".into(),
             mark: Mark::Command,
             hidden: false,
         }
@@ -136,6 +137,7 @@ impl App {
         match took {
             Took::Stay => {}
             Took::Back => return,
+            Took::Go(pane) => return self.go_to(Pick::Pane(pane)),
             Took::Refresh => self.ask_pulls(&mut pulls, true),
             Took::Open(url) if !opens(&url) => {
                 self.note("that one has no https address, so it is not opened")
@@ -169,7 +171,13 @@ impl App {
         let automates = self.automates();
         let note = !self.note.is_empty() && self.noted.elapsed() < NOTE_LIFETIME;
         let state = self.client.state();
-        let nodes = state.herd.nodes.iter();
+        let herd = &state.herd;
+        let nodes = herd.nodes.iter();
+        let sessions = herd.panes.iter().map(|pane| {
+            let machine = herd.node(&pane.node_id).map_or("", |node| &node.name);
+            let name = format!("{} on {machine}", sidebar::row_name(pane, false));
+            (pane.id.clone(), name)
+        });
         Around {
             connected: state.connected,
             lists: state.caps().prs_list && state.caps().manage,
@@ -177,6 +185,7 @@ impl App {
             automates,
             note: note.then(|| self.note.clone()),
             machines: nodes.map(|n| (n.id.clone(), n.name.clone())).collect(),
+            sessions: sessions.collect(),
             now: unix_now(),
         }
     }

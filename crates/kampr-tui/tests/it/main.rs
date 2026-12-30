@@ -8,6 +8,7 @@ mod approvals;
 mod arrange;
 mod autos;
 mod away;
+mod branch_pull;
 mod clipboard;
 mod copy;
 mod desk;

@@ -77,6 +77,9 @@ pub struct Caps {
     /// The node this client is connected to lists pull requests (docs/37).
     #[serde(rename = "prs.list")]
     pub prs_list: bool,
+    /// And reads the one a branch has.
+    #[serde(rename = "prs.one")]
+    pub prs_one: bool,
     /// The node this client is connected to keeps automations (docs/38).
     pub autos: bool,
     /// The node this client is connected to answers `notices.watch` (docs/16).
@@ -145,10 +148,14 @@ pub struct Managed {
     pub summary: Option<crate::AwaySummary>,
     /// `prs.list` (docs/37).
     pub pulls: Option<crate::PullList>,
+    /// `prs.one`: absent where the branch has none.
+    pub pull: Option<crate::BranchPull>,
     /// `auto.list`, `auto.about` and `auto.try` (docs/38).
     pub autos: Option<crate::AutoList>,
     pub about: Option<crate::AutoAbout>,
     pub would: Option<Vec<crate::AutoWould>>,
+    /// `auto.run`: what it waits for, where it could not go at once.
+    pub queued: Option<String>,
     pub history: Option<Vec<crate::HistoryEntry>>,
     pub more: Option<bool>,
     /// `history.search`: what it found, how many in all, what it read, and why it stopped early.

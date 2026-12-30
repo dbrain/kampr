@@ -399,9 +399,14 @@ async fn logins_that_cannot_see_everything_are_named() {
     let blocked = [
         "megaport needs SSO on every machine logged in as dbrain",
         "iflix needs SSO on every machine logged in as dbrain",
+        "gh auth refresh",
         "db at ghe.example.com on threnody · the token no longer works",
     ];
-    let none = ["No machine in this herd has gh logged in"];
+    let none = [
+        "No machine in this herd has gh logged in",
+        "gh auth login",
+        "r asks again",
+    ];
     for (accounts, said) in [(accounts, &blocked[..]), (json!([]), &none[..])] {
         let mut desk = desk(None, "full").await;
         desk.pulls();
@@ -448,4 +453,44 @@ async fn the_last_answer_is_drawn_while_the_next_is_asked_for_and_a_failure_is_s
         }
     }
     assert_eq!(again.len(), 1, "asked at once on the new socket");
+}
+
+#[tokio::test]
+async fn one_an_agent_has_checked_out_is_gone_to_where_it_is() {
+    let row = |panes: Value| list(json!([row("needs", 5, "Checked out", json!({ "panes": panes }))]));
+    let (here, there, gone) = ("01JNODE/w1:p1", "01JOTHER/w1:p1", "01JGONE/w1:p1");
+    let open = async |panes: Value| {
+        let (nodes, mut all) = herd();
+        let mut other = pane(there, "beta", Some("codex"), "idle");
+        other["label"] = json!("harbour");
+        all.as_array_mut().unwrap().push(other);
+        let mut desk = Desk::able(nodes, all, None, "full", &[CAP]).await;
+        desk.pulls();
+        desk.listed(row(panes)).await;
+        desk.shows("Checked out").await;
+        desk
+    };
+    let mut one = open(json!([there, gone])).await;
+    let screen = one.screen();
+    assert!(screen.contains("open in harbour on threnody"), "{screen}");
+    one.words("g");
+    assert_eq!(one.app.focused(), Some(there));
+    assert!(!one.screen().contains("Pull requests"), "{}", one.screen());
+
+    let mut two = open(json!([here, there])).await;
+    assert!(two.screen().contains("open in 2 sessions"), "{}", two.screen());
+    two.words("g");
+    assert!(two.screen().contains("Which session"), "{}", two.screen());
+    two.words("harb");
+    two.code(KeyCode::Enter);
+    assert_eq!(two.app.focused(), Some(there));
+
+    let mut none = open(json!([gone])).await;
+    assert!(
+        !none.screen().contains("open in") && !none.screen().contains("g go"),
+        "{}",
+        none.screen()
+    );
+    none.words("g");
+    assert!(none.screen().contains("Pull requests"), "{}", none.screen());
 }

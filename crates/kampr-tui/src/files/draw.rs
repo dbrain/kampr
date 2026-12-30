@@ -43,7 +43,7 @@ impl Files {
         }
         let row = |y: u16| Rect { y, height: 1, ..area };
         self.draw_crumbs(row(area.y), buf, t);
-        self.draw_said(row(area.y + 1), buf, t);
+        self.draw_said(row(area.y + 1), buf, now, t);
         let footer = self.footer(area);
         self.body = Rect {
             y: area.y + 2,
@@ -91,10 +91,13 @@ impl Files {
                 t,
             ),
             Some(Seen::Patch(view)) => view.render(body, buf, t),
-            Some(Seen::Picture(_) | Seen::Review(_)) | None => {}
+            Some(Seen::Picture(_) | Seen::Review(_) | Seen::Pull(_)) | None => {}
         }
         if matches!(self.places.last().map(|place| &place.seen), Some(Seen::Review(_))) {
             self.draw_review(body, buf, t);
+        }
+        if matches!(self.places.last().map(|place| &place.seen), Some(Seen::Pull(_))) {
+            self.draw_pull(body, buf, t);
         }
         if let Some(form) = &self.git.form {
             form.render(body, buf, t);
@@ -158,6 +161,7 @@ impl Files {
             Ask::Changes { which, .. } => which.word().to_owned(),
             Ask::Repo(_) => "changes".into(),
             Ask::Review(_) => "review".into(),
+            Ask::Pull(_) => "pull request".into(),
             _ => String::new(),
         };
         let shown = short(&path, self.home.as_deref());
@@ -229,7 +233,7 @@ impl Files {
         self.spots.extend(spots);
     }
 
-    fn draw_said(&self, area: Rect, buf: &mut Buffer, t: &Theme) {
+    fn draw_said(&self, area: Rect, buf: &mut Buffer, now: i64, t: &Theme) {
         let ground = Style::default().bg(t.bar);
         buf.set_style(area, ground);
         let ways = self.ways;
@@ -253,6 +257,7 @@ impl Files {
                     say(format!(" · {n} to send"));
                 }
             }
+            Some((_, Seen::Pull(_))) => say(self.git.pulling.on.said(now)),
             Some((_, Seen::Review(_))) => {
                 let on = self.of().map(|of| of.branch).unwrap_or_default();
                 match self.draft().comments.len() {
@@ -439,6 +444,14 @@ impl Files {
             }
             Seen::Repo(view) => {
                 let mut hints = vec![open()];
+                let told = self.pulls_here().then_some(&self.git.pulling.on);
+                if told.is_some_and(|on| on.pull.is_some()) {
+                    hints.push(hint("R", "pull request", 'R'));
+                }
+                let told = told.and_then(|on| on.open());
+                if let Some(pull) = told {
+                    hints.push(hint("O", format!("open #{}", pull.number), 'O'));
+                }
                 if self.takes("git.stage") {
                     hints.extend([
                         hint("s", "stage", 's'),
@@ -455,6 +468,7 @@ impl Files {
                         ]);
                         let open = view.repo.pr.as_ref().filter(|pr| pr.state == "open");
                         match open {
+                            _ if told.is_some() => {}
                             Some(pr) => hints.push(hint("O", format!("open #{}", pr.number), 'O')),
                             None if self.takes("git.pr") => hints.push(hint("O", "pull request", 'O')),
                             None => {}
@@ -474,6 +488,21 @@ impl Files {
                 hints
             }
             Seen::Patch(view) => self.patch_hints(view, &place.ask),
+            Seen::Pull(view) if view.reading.is_some() => vec![
+                ("enter", "send it".into(), KeyCode::Enter.into()),
+                ("↑/↓", "read".into(), KeyCode::Down.into()),
+                back(),
+            ],
+            Seen::Pull(_) => vec![
+                ("space", "pick".into(), KeyCode::Char(' ').into()),
+                hint("s", "read and send", 's'),
+                open(),
+                hint("m", "add a word", 'm'),
+                hint("a", "agent", 'a'),
+                hint("O", "on GitHub", 'O'),
+                hint("r", "ask again", 'r'),
+                back(),
+            ],
             Seen::Review(_) => vec![
                 hint("s", "send it", 's'),
                 open(),
