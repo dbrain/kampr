@@ -15,7 +15,7 @@ private const val KEY_VIEW = "sessions.view"
 
 private const val RESTS = 60
 
-enum class ListView(val key: String) { Sessions("sessions"), Machines("machines") }
+enum class ListView(val key: String) { Sessions("sessions"), Machines("machines"), Pulls("pulls") }
 
 // When each session was last looked at, and the three sections that follow from it (docs/36). The
 // hub's visits are merged with this device's own, which are all there is on a hub too old to keep

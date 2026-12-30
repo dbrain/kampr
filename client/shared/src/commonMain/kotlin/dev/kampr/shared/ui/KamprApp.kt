@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.ConnectionStatus
+import dev.kampr.shared.model.ListView
 import dev.kampr.shared.model.TriageItem
 import dev.kampr.shared.model.gone
 import dev.kampr.shared.model.groups
@@ -314,7 +315,10 @@ private fun ScaffoldBody(
     val approvals = state.store.approvals.collectAsState()
     val waiting by remember(state, now) { derivedStateOf { approvals.value.waiting(now()) } }
     val asks = if (state.store.decides) Asks(waiting, herd.nodes, state::decide) else NO_ASKS
-    val listing = with(state.sessions) { HerdListing(view, sections, ::heat, quietOpen, ::show, ::unfoldQuiet) }
+    val side = state.pulls.pulls?.takeIf { state.pullsListed }?.let { SidePulls(it, herd::sessionsOf, state::openPulls) }
+    val listing = with(state.sessions) {
+        HerdListing(if (view == ListView.Pulls && side == null) ListView.Sessions else view, sections, ::heat, quietOpen, ::show, ::unfoldQuiet, side)
+    }
     val news = newsOf(herd, triage, asks)
     val openNews = { state.openAway(now()) }
     // Two independent answers, both required: this origin can carry a WebAuthn RP ID, and this
@@ -428,6 +432,8 @@ private fun ScaffoldBody(
                         search = state.filtering.search,
                         onSearch = state.filtering::useSearch,
                         copies = state.copies,
+                        pulls = state.pullsBeside.takeIf { state.pushesPulls },
+                        onPulls = state::putPullsBeside,
                     )
 
                     Screen.Notifications -> NotificationsScreen(state, herd.panes, onBack = { state.go(Screen.Setup) })

@@ -72,6 +72,34 @@ class PullsAppTest {
         assertEquals(1, app.pulls.pulls?.prs?.size)
     }
 
+    private fun StubNode.watches(): List<String> = received
+        .mapNotNull { (Wire.json.parseToJsonElement(it) as? JsonObject)?.get("t") as? JsonPrimitive }
+        .map { it.content }
+        .filter { it.startsWith("prs.") }
+
+    @Test
+    fun theHubPushesTheListWhileSomebodyCanSeeIt() = connected(caps = """{"manage":true,"prs.list":true,"prs.watch":true}""") { app, node ->
+        until("the watch") { node.watches() == listOf("prs.watch") }
+        assertEquals(false, app.pullsListed)
+        node.push("""{"t":"prs","pulls":{"at":5,"prs":[{"url":"$URL","group":"needs","loud":true}],"accounts":[]}}""")
+        until("the list") { app.pulls.pulls?.prs?.size == 1 }
+        assertEquals(false, app.pullsListed, "no machine is logged in")
+        node.push("""{"t":"prs","pulls":{"at":6,"prs":[],"accounts":[{"host":"github.com","login":"dana"}]}}""")
+        until("the login") { app.pullsListed }
+
+        suspend fun then(what: String, vararg said: String, does: () -> Unit) {
+            val before = node.watches().size
+            does()
+            until(what) { node.watches().drop(before) == said.toList() }
+        }
+        then("a hidden app", "prs.unwatch") { app.store.looked(false) }
+        then("coming back", "prs.watch") { app.store.looked(true) }
+        then("turned off", "prs.unwatch") { app.putPullsBeside(false) }
+        assertEquals(false, app.pullsListed)
+        then("the page itself", "prs.watch") { app.pullsPage(true) }
+        then("leaving it", "prs.unwatch") { app.pullsPage(false) }
+    }
+
     @Test
     fun aReadOnlyDeviceListsAndSaysNothing() = connected(role = "readonly") { app, node ->
         assertEquals(true, app.listsPulls)
@@ -88,6 +116,10 @@ class PullsAppTest {
         for (caps in listOf("""{"manage":true}""", """{"prs.list":true}""")) connected(caps = caps) { app, _ -> assertEquals(false, app.listsPulls, caps) }
         for ((caps, offered) in listOf("""{"manage":true,"prs.one":true}""" to true, """{"manage":true,"prs.list":true}""" to false, """{"prs.one":true}""" to false)) {
             connected(caps = caps) { app, _ -> assertEquals(offered, app.branchPulls.offered, caps) }
+        }
+        connected { app, node ->
+            app.told(node)
+            assertEquals(emptyList(), node.watches().filter { it == "prs.watch" })
         }
     }
 

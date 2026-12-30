@@ -1,6 +1,7 @@
 package dev.kampr.shared.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalUriHandler
@@ -18,7 +19,11 @@ internal fun PullsRoute(state: AppState, herd: Herd, now: Double) {
     val status = LocalConnectionStatus.current
     val browser = LocalUriHandler.current
     val book = state.pulls
-    AskWhileShown(status is ConnectionStatus.Live && LocalLooking.current.shown) { book.ask() }
+    DisposableEffect(state) {
+        state.pullsPage(true)
+        onDispose { state.pullsPage(false) }
+    }
+    AskWhileShown(status is ConnectionStatus.Live && LocalLooking.current.shown && !state.pushesPulls) { book.ask() }
     PullsScreen(
         book,
         herd.nodes.associate { it.id to it.name },

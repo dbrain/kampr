@@ -41,8 +41,11 @@ class PullsBook(
 
     val pulls: Pulls? get() = told?.pulls
 
-    var waiting: Boolean by mutableStateOf(false)
-        private set
+    private var asking: Boolean by mutableStateOf(false)
+    private var awaiting: Boolean by mutableStateOf(false)
+    val waiting: Boolean get() = asking || awaiting
+
+    private var watching = false
 
     var failed: String? by mutableStateOf(null)
         private set
@@ -69,15 +72,31 @@ class PullsBook(
     fun ask(fresh: Boolean = false) {
         val node = hub()
         if (node == null) {
-            waiting = false
+            asking = false
             failed = "this node does not list pull requests"
             return
         }
         if (told?.node != node) told = null
         asks++
-        waiting = true
+        asking = true
         failed = null
         send(ClientMsg.Manage(ManageOp.PullsList(node, fresh), "$LIST$asks"))
+    }
+
+    // The hub pushes the list from now until this is turned off or the socket goes, the first at once.
+    fun watch(on: Boolean) {
+        if (on == watching) return
+        watching = on
+        awaiting = on
+        if (on && told?.node != hub()) told = null
+        send(if (on) ClientMsg.PullsWatch else ClientMsg.PullsUnwatch)
+    }
+
+    fun pushed(pulls: Pulls) {
+        val node = hub() ?: return
+        awaiting = false
+        if (!asking) failed = null
+        keep(ToldPulls(node, pulls.afterSeen()))
     }
 
     fun see(row: PullRequest) {
@@ -108,7 +127,7 @@ class PullsBook(
 
     private fun listed(asked: String, ack: ServerMsg.Managed) {
         if (asked != asks.toString()) return
-        waiting = false
+        asking = false
         val pulls = ack.pulls
         val node = hub()
         if (!ack.ok || pulls == null || node == null) {
@@ -161,7 +180,9 @@ class PullsBook(
     // The socket these went out on is gone, and so are their answers.
     fun dropped() {
         if (waiting) failed = DROPPED
-        waiting = false
+        asking = false
+        awaiting = false
+        watching = false
         unsaved = unsaved + saves.mapValues { DROPPED }
         saves = emptyMap()
         seen -= telling

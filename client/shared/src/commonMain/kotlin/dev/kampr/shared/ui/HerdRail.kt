@@ -120,7 +120,7 @@ fun HerdRail(
         ) {
             val ctx = HerdRowsCtx(HerdLook.Sidebar, now, { null }, folds, onFold, onOpenPane, activePaneId, listing = listing.shown())
             val listed = LocalHerdFilters.current.listed(herd)
-            if (listing.view == ListView.Sessions) RailSections(listed, ctx) else for (group in listed.tree()) RailGroup(group, ctx)
+            if (listing.view == ListView.Machines) for (group in listed.tree()) RailGroup(group, ctx) else RailSections(listed, ctx)
         }
         Box(Modifier.edgeTop()) { NewsTile(news, TILE, newsOpen, onNews) }
         Box(

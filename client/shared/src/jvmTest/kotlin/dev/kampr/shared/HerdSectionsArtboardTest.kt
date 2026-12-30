@@ -25,6 +25,8 @@ import dev.kampr.shared.ui.LocalMosaic
 import dev.kampr.shared.ui.ManageIo
 import dev.kampr.shared.ui.MenuAnchor
 import dev.kampr.shared.ui.News
+import dev.kampr.shared.ui.SidePulls
+import dev.kampr.shared.ui.sessionsOf
 import dev.kampr.shared.util.isoOfUnix
 import dev.kampr.shared.wire.ContainerInfo
 import dev.kampr.shared.wire.NodeInfo
@@ -89,7 +91,7 @@ class HerdSectionsArtboardTest {
         moved(HERD)
         told(VISITED, emptyList())
         show(view)
-    }.let { HerdListing(it.view, it.sections, it::heat) }
+    }.let { HerdListing(it.view, it.sections, it::heat, pulls = SidePulls(PULLS.copy(prs = PULLS.prs.mapIndexed { at, row -> if (at == 0) row.copy(panes = listOf("S/n:4")) else row }), CHECKED_OUT::sessionsOf) {}) }
 
     @Test
     fun everyLayoutInBothViews() {

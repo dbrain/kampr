@@ -255,6 +255,8 @@ object Wire {
 
             "notice" -> ServerMsg.Noticed(obj.decode<Notice>("note") ?: return null)
 
+            "prs" -> ServerMsg.PullsTold(obj.decode<Pulls>("pulls") ?: return null)
+
             "visits" -> ServerMsg.Visits(
                 obj.decode<Map<String, Long>>("at").orEmpty(),
                 obj.decode<List<List<Long>>>("rests")?.filter { it.size == 2 }?.map { (from, to) -> Rest(from, to) },
@@ -383,6 +385,10 @@ object Wire {
         ClientMsg.NoticesWatch -> buildJsonObject { put("t", "notices.watch") }
 
         ClientMsg.NoticesUnwatch -> buildJsonObject { put("t", "notices.unwatch") }
+
+        ClientMsg.PullsWatch -> buildJsonObject { put("t", "prs.watch") }
+
+        ClientMsg.PullsUnwatch -> buildJsonObject { put("t", "prs.unwatch") }
 
         is ClientMsg.DockerWatch -> buildJsonObject {
             put("t", "docker.watch")

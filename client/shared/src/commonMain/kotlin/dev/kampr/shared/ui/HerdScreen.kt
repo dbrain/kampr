@@ -75,7 +75,7 @@ fun HerdPortrait(
                 }
             }
             ViewSwitch(listing, herd.nodes.count { it.isServing }, 40.dp, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-            FilterLine(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+            if (listing.view != ListView.Pulls) FilterLine(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
             val ctx = HerdRowsCtx(HerdLook.Portrait, now, localRtt, folds, onFold, onOpenPane, onArea = onArea, listing = listing.shown())
             HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
             NewsSlot(news, 50.dp, false, onNews, Modifier.fillMaxWidth().edgeTop())
@@ -96,6 +96,11 @@ private fun HerdList(
     modifier: Modifier,
     inset: PaddingValues,
 ) {
+    val side = ctx.listing.pulls
+    if (ctx.listing.view == ListView.Pulls && side != null) {
+        SidePullsList(side, ctx, scroll, modifier, inset)
+        return
+    }
     val groups = listed.tree()
     if (groups.isEmpty()) {
         Box(modifier.fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
@@ -160,10 +165,10 @@ fun HerdLandscape(
                     NewAction(target = LANDSCAPE_TOUCH)
                 }
             }
-            FilterLine(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
+            if (listing.view != ListView.Pulls) FilterLine(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
             val ctx = HerdRowsCtx(HerdLook.Landscape, now, localRtt, folds, onFold, onOpenPane, onArea = onArea, listing = listing.shown())
             val groups = listed.tree()
-            if (listing.view == ListView.Sessions || groups.isEmpty()) {
+            if (listing.view != ListView.Machines || groups.isEmpty()) {
                 HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 10.dp))
             } else {
                 if (herd.stale) StaleHerdNote(connection, Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp))
@@ -273,7 +278,7 @@ fun HerdSidebar(
                     }
                 }
                 ViewSwitch(listing, herd.nodes.count { it.isServing }, HEADER, Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-                FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+                if (listing.view != ListView.Pulls) FilterLine(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
                 val ctx = HerdRowsCtx(HerdLook.Sidebar, now, localRtt, folds, onFold, onOpenPane, activePaneId, onArea, listing.shown())
                 HerdList(herd, listed, connection, ctx, scroll, Modifier.weight(1f), PaddingValues(horizontal = 6.dp))
                 Row(Modifier.fillMaxWidth().edgeTop().padding(bottom = LocalSafeArea.current.bottom).height(SLOT), verticalAlignment = Alignment.CenterVertically) {

@@ -111,6 +111,8 @@ data class Caps(
     val notices: Boolean = false,
     // docs/37: this node answers `prs.list` for its whole herd.
     @SerialName("prs.list") val prsList: Boolean = false,
+    // docs/37 §3: and pushes it after one `prs.watch`; absent, it is asked for.
+    @SerialName("prs.watch") val prsWatch: Boolean = false,
     // docs/37 §8: this node answers `prs.one` for a branch.
     @SerialName("prs.one") val prsOne: Boolean = false,
     // docs/38: this node keeps the automations of its herd.
@@ -1095,6 +1097,8 @@ sealed interface ServerMsg {
 
     data class Noticed(val notice: Notice) : ServerMsg
 
+    data class PullsTold(val pulls: Pulls) : ServerMsg
+
     data class Pong(val n: Int) : ServerMsg
 
     // How many more chunks of a `PasteOpen` the node will take, and that it wants no more of it.
@@ -1211,6 +1215,10 @@ sealed interface ClientMsg {
     data object NoticesWatch : ClientMsg
 
     data object NoticesUnwatch : ClientMsg
+
+    data object PullsWatch : ClientMsg
+
+    data object PullsUnwatch : ClientMsg
 
     data class DockerWatch(val rid: Int, val node: String, val id: String) : ClientMsg
 

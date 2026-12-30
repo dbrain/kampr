@@ -50,6 +50,8 @@ fun AppearanceScreen(
     search: SearchPrefs = SearchPrefs(),
     onSearch: (SearchPrefs) -> Unit = {},
     copies: RemoteCopies? = null,
+    pulls: Boolean? = null,
+    onPulls: (Boolean) -> Unit = {},
 ) {
     val tokens = Kampr.tokens
     BoxWithConstraints(modifier.fillMaxSize().background(tokens.color.bg)) {
@@ -82,6 +84,7 @@ fun AppearanceScreen(
                 CodeFontPicker(onCodeFont, Modifier.width(grid))
                 SearchSettings(search, onSearch, Modifier.width(grid))
                 copies?.let { ClipboardSettings(it, Modifier.width(grid)) }
+                pulls?.let { PullsBeside(it, onPulls, Modifier.width(grid)) }
                 AllThemes.chunked(columns).forEach { row ->
                     Row(Modifier.width(grid), horizontalArrangement = Arrangement.spacedBy(GRID_GAP)) {
                         for (spec in row) {
@@ -95,6 +98,20 @@ fun AppearanceScreen(
                 Box(Modifier.height(20.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun PullsBeside(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val tokens = Kampr.tokens
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LabelText("Pull requests", tokens.type.sectionLabel, tokens.color.mute)
+        Toggle(
+            on,
+            "List them beside Sessions and Machines",
+            "Kept up to date while the app is on screen. They show where a machine in the herd has GitHub's gh logged in.",
+            onChange,
+        )
     }
 }
 

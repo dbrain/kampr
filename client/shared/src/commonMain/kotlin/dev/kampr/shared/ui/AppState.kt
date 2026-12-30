@@ -220,6 +220,7 @@ private const val KEY_CONFIRM = "confirm.risky"
 private const val KEY_LAST_PANE = "pane.last"
 private const val KEY_AGENT_VIEW = "pane.agent.view"
 private const val KEY_FOLDS = "herd.folds"
+private const val KEY_PULLS_BESIDE = "pulls.beside"
 private const val KEY_DISMISSED = "triage.dismissed"
 
 private const val RECENT_ADDRESSES = 5
@@ -332,6 +333,29 @@ class AppState(
     val listsPulls: Boolean get() = store.hello.value?.caps?.let { it.manage && it.prsList } == true
 
     val pulls = PullsBook(prefs, { store.hello.value?.nodeId?.takeIf { listsPulls } }, { !store.readOnly }) { connection.send(it) }
+
+    val pushesPulls: Boolean get() = listsPulls && store.hello.value?.caps?.prsWatch == true
+
+    // Whether they stand beside Sessions and Machines, where a machine has a login to read them with.
+    var pullsBeside: Boolean by mutableStateOf(prefs.get(KEY_PULLS_BESIDE) != "off")
+        private set
+
+    val pullsListed: Boolean get() = pullsBeside && store.hello.value?.caps?.prsWatch != false && pulls.pulls?.accounts?.isNotEmpty() == true
+
+    private var pullsPage = false
+
+    fun putPullsBeside(on: Boolean) {
+        pullsBeside = on
+        prefs.set(KEY_PULLS_BESIDE, if (on) null else "off")
+        watchPulls()
+    }
+
+    fun pullsPage(shown: Boolean) {
+        pullsPage = shown
+        watchPulls()
+    }
+
+    private fun watchPulls() = pulls.watch(store.status.value is ConnectionStatus.Live && pushesPulls && store.looking.value.shown && (pullsBeside || pullsPage))
 
     private val readsPull: Boolean get() = store.hello.value?.caps?.let { it.manage && it.prsOne } == true
 
@@ -1355,6 +1379,7 @@ class AppState(
                     filtering.herd(store.herd.value)
                     answerLinked()
                     notices?.connected(store.hello.value?.caps?.notices == true)
+                    watchPulls()
                 }
             }
         }
@@ -1374,6 +1399,7 @@ class AppState(
             store.looking.collect {
                 if (!it.shown) matches.hidden()
                 looked(it.shown)
+                watchPulls()
             }
         }
         scope.launch { store.visits.collect { sessions.told(it.at, it.rests) } }
@@ -1407,6 +1433,7 @@ class AppState(
         scope.launch { store.acks.collect(filtering::acked) }
         scope.launch { store.acks.collect(away::acked) }
         scope.launch { store.acks.collect(pulls::acked) }
+        scope.launch { store.pulls.collect(pulls::pushed) }
         scope.launch { store.acks.collect(branchPulls::acked) }
         scope.launch { store.acks.collect(autos::acked) }
     }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -33,34 +34,51 @@ class HerdListing(
     val quietOpen: Boolean = false,
     val onView: (ListView) -> Unit = {},
     val onQuiet: (Boolean) -> Unit = {},
+    // Null where they are not listed beside the other two.
+    val pulls: SidePulls? = null,
 )
 
 // A filter that hides what it matched under a fold has found nothing.
 @Composable
-fun HerdListing.shown(): HerdListing = if (LocalHerdFilters.current.filters.any || sections.onlyQuiet) HerdListing(view, sections, heat, true, onView, onQuiet) else this
+fun HerdListing.shown(): HerdListing = if (LocalHerdFilters.current.filters.any || sections.onlyQuiet) HerdListing(view, sections, heat, true, onView, onQuiet, pulls) else this
 
 @Composable
 fun ViewSwitch(listing: HerdListing, machines: Int, height: Dp, modifier: Modifier = Modifier) {
+    val tokens = Kampr.tokens
     Joined(modifier.fillMaxWidth()) {
         ViewCell("Sessions", null, listing.view == ListView.Sessions, height, Modifier.weight(1f)) { listing.onView(ListView.Sessions) }
         ViewCell("Machines", machines, listing.view == ListView.Machines, height, Modifier.weight(1f)) { listing.onView(ListView.Machines) }
+        listing.pulls?.let { side ->
+            val news = side.pulls.prs.count { it.loud }.takeIf { it > 0 }
+            val spoken = listOfNotNull("List pull requests", news?.let { "$it waiting on you" }).joinToString(", ")
+            ViewCell("PRs", news, listing.view == ListView.Pulls, height, Modifier.weight(1f), spoken, tokens.color.blocked) { listing.onView(ListView.Pulls) }
+        }
     }
 }
 
 @Composable
-private fun ViewCell(text: String, count: Int?, active: Boolean, height: Dp, modifier: Modifier, onPick: () -> Unit) {
+private fun ViewCell(
+    text: String,
+    count: Int?,
+    active: Boolean,
+    height: Dp,
+    modifier: Modifier,
+    spoken: String = "List by ${text.lowercase()}",
+    counted: Color = Kampr.tokens.color.mute,
+    onPick: () -> Unit,
+) {
     val tokens = Kampr.tokens
     Row(
         modifier
             .height(height)
             .background(tokens.picked(active))
-            .action("List by ${text.lowercase()}", onPick, RectangleShape, role = Role.Tab, selected = active),
+            .action(spoken, onPick, RectangleShape, role = Role.Tab, selected = active),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         DisableSelection {
             KText(text, tokens.type.buttonSmall, if (active) tokens.color.text else tokens.color.dim)
-            count?.let { KText("$it", tokens.type.micro, tokens.color.mute) }
+            count?.let { KText("$it", tokens.type.micro, counted) }
         }
     }
 }

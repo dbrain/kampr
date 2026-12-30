@@ -54,7 +54,7 @@ private fun pull(repo: String, number: Long, title: String, group: String, why: 
 
 private val DISMISSED = pull("megaport/klaxon", 228, "PLAT-4003: feat(rules) decode OSPF state change traps", "needs", "dismissed", "SKKapalavai", 7 * DAY).copy(loud = true, checks = "pass")
 
-private val PULLS = Pulls(
+internal val PULLS = Pulls(
     at = NOW - 200,
     prs = listOf(
         DISMISSED,
@@ -72,7 +72,7 @@ private val PULLS = Pulls(
     notify = mapOf("megaport" to "named", "acme/noisy" to "muted"),
 )
 
-private val CHECKED_OUT = Herd(
+internal val CHECKED_OUT = Herd(
     nodes = listOf(NodeInfo("A", "comingclean"), NodeInfo("S", "claude-sandbox")),
     panes = listOf(PaneInfo(id = "S/n:4", nodeId = "S", label = "ospf traps"), PaneInfo(id = "A/n:1", nodeId = "A", label = "retries")),
 )

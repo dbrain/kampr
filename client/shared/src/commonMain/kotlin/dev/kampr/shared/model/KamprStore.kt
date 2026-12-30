@@ -10,6 +10,7 @@ import dev.kampr.shared.wire.Approval
 import dev.kampr.shared.wire.ManageOp
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
+import dev.kampr.shared.wire.Pulls
 import dev.kampr.shared.wire.Security
 import dev.kampr.shared.wire.ServerMsg
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -106,6 +107,9 @@ class KamprStore {
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = ACK_BACKLOG)
     val notices: SharedFlow<Notice> = _notices.asSharedFlow()
+
+    private val _pulls = MutableSharedFlow<Pulls>(extraBufferCapacity = ACK_BACKLOG)
+    val pulls: SharedFlow<Pulls> = _pulls.asSharedFlow()
 
     private val _holdsLost = MutableSharedFlow<String>(extraBufferCapacity = ACK_BACKLOG)
     val holdsLost: SharedFlow<String> = _holdsLost.asSharedFlow()
@@ -428,6 +432,8 @@ class KamprStore {
             is ServerMsg.Approvals -> _approvals.value = msg.items
 
             is ServerMsg.Noticed -> _notices.tryEmit(msg.notice)
+
+            is ServerMsg.PullsTold -> _pulls.tryEmit(msg.pulls)
 
             // Drawn where the output would have been, on the sheet that asked for it.
             is ServerMsg.Failure -> if (msg.pane?.let { paneStates[it] }?.let { it.refuseFollow(msg.code) || it.refuseSub(msg.code, msg.message) } != true) {

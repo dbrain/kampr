@@ -28,7 +28,9 @@ class PullsBookTest {
     private var hub: String? = HUB
     private var writes = true
 
-    private fun book() = PullsBook(prefs, { hub }, { writes }) { sent += it as ClientMsg.Manage }
+    private val watches = mutableListOf<ClientMsg>()
+
+    private fun book() = PullsBook(prefs, { hub }, { writes }) { if (it is ClientMsg.Manage) sent += it else watches += it }
 
     private fun ok(ask: ClientMsg.Manage, pulls: Pulls? = null) = ServerMsg.Managed(ask.request.op, true, null, rid = ask.rid, pulls = pulls)
 
@@ -62,6 +64,31 @@ class PullsBookTest {
         assertEquals("gh is off", book.failed)
         assertFalse(book.waiting)
         assertEquals(listOf("1"), book.urls())
+    }
+
+    @Test
+    fun aPushedListStandsWhereTheAskedForOneDoes() {
+        val book = book()
+        book.watch(true)
+        book.watch(true)
+        assertTrue(book.waiting)
+        book.pushed(Pulls(prs = listOf(LOUD)))
+        assertFalse(book.waiting)
+        book.see(LOUD)
+        book.pushed(Pulls(prs = listOf(LOUD)))
+        assertEquals(listOf(LOUD.copy(loud = false)), book.pulls?.prs, "from before it was opened")
+        assertEquals(listOf("1"), book().urls(), "kept for the next launch")
+        book.ask(fresh = true)
+        book.pushed(Pulls(prs = listOf(MOVED)))
+        assertTrue(book.waiting, "the press has not been answered")
+        book.dropped()
+        book.watch(false)
+        book.watch(true)
+        assertEquals(listOf<ClientMsg>(ClientMsg.PullsWatch, ClientMsg.PullsWatch), watches, "a new socket is told again")
+        hub = "01JOTHER"
+        book.dropped()
+        book.watch(true)
+        assertNull(book.pulls)
     }
 
     @Test
