@@ -16,6 +16,8 @@ pub mod send;
 pub mod vapid;
 
 pub use batch::{Change, WINDOW, collect, per_target};
-pub use note::{Agent, Ask, Choice, Kind, Notification, TAG_ADOPTION, TAG_BLOCKED, TAG_DONE};
+pub use note::{
+    Action, Agent, Ask, Choice, Kind, Notification, TAG_ADOPTION, TAG_BLOCKED, TAG_DONE, TAG_RULE, Told,
+};
 pub use send::{Outcome, Reach, Sender, SenderError};
 pub use vapid::{Vapid, VapidError, subject_for};

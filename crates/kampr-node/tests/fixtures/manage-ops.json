@@ -395,5 +395,18 @@
       "deploy",
       "api"
     ]
+  },
+  "auto.set": {
+    "t": "manage", "op": "auto.set", "node": "01JNODE",
+    "rule": {
+      "name": "Review it", "on": ["pr.asked"],
+      "when": [{ "field": "repo", "is": "like", "value": "megaport/*" }],
+      "do": [
+        { "act": "notify" },
+        { "act": "run", "node": "01JFAR", "args": ["llm-pr-review", "{url}"], "cwd": "~/src" },
+        { "act": "prompt", "pane": "01JFAR/n:4", "text": "Look at {url}" }
+      ],
+      "enabled": true, "start": "tap", "once": true, "until": 4102444800, "about": "https://github.com/a/b/pull/1"
+    }
   }
 }

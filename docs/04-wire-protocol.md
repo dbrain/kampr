@@ -60,6 +60,8 @@ hostname would buy (findings §3.7).
             "paste.chunk": true,   // a `paste` may come as `paste.open` and chunks
             "herd.order": true,    // it takes the `herd.order` op; a client offers no move without it
             "herd.tags": true,     // it takes the `herd.tags` op; a client offers no machine tags without it
+            "prs.list": true,      // it lists the herd's pull requests (docs/37); a client shows no screen for them without it
+            "autos": true,         // it keeps automations (docs/38); a client shows no screen for them without it
             "herd.visits": true,   // it keeps visits; `false` to an agent, and a client without it keeps its own
             "reflow": true,        // a hub may relay a reflowed watch as a view; see "Relay, and backpressure per hop"
             "docker": true },      // ABSENT without a docker source; see "Docker containers"
@@ -191,6 +193,7 @@ this arrives, so a client must gate on it rather than on the role it was greeted
                "claude": true,             // it starts Claude with no terminal (docs/21); ABSENT when it does not
                "resume": true,             // it answers native.resumable (docs/25); ABSENT on 0.1.153, which keeps sessions and refuses it
                "resumes": 2914387001,      // moves whenever that answer would; opaque. ABSENT with nothing to resume, and from a node before 0.1.195
+               "fired": [{ "id": "01J…", "name": "deploy-done", "at": 1798597119, "fields": { "env": "prod" } }],   // what `kampr fire` said here lately, for a hub's automations (docs/38). ABSENT with nothing
                "ops": ["pane.clear"],      // the manage ops since 0.1.165 it takes, by name; a client offers one only where it is listed. ABSENT from an older node
                "rtt_ms": 0.4, "herdr_version": "0.8.2",
                "build": "0.1.21",          // this node's kampr build — see "Version skew"
@@ -1005,6 +1008,7 @@ rev that names nothing, an id that does not decode — is the one `404`. Past th
     { "path": "b.rs", "abs": "/home/u/dev/kampr/b.rs", "staged": "R", "unstaged": " ", "orig": "a.rs" },
     { "path": "new.txt", "abs": "/home/u/dev/kampr/new.txt", "staged": "?", "unstaged": "?", "orig": null }
   ],
+  "added": 41, "removed": 7,       // the lines of all of those, counted as their diffs show them (docs/33)
   "log": [
     { "sha": "8a50ea5…", "short": "8a50ea5", "subject": "kobup: 0.1.127", "author": "Danny", "when": 1730000000 }
   ],
@@ -1015,7 +1019,7 @@ rev that names nothing, an id that does not decode — is the one `404`. Past th
   "pr": { "number": 7, "url": "https://…", "state": "open", "draft": false } }   // the branch's, by gh; absent when there is none
 ```
 
-- `branches`, `base`, `remote`, `doing`, `pr` and a change's `conflict: true` (absent when it is not in one) are absent
+- `added`, `removed`, `branches`, `base`, `remote`, `doing`, `pr` and a change's `conflict: true` (absent when it is not in one) are absent
   from an older node.
 - `pr` waits 1.5 s for `gh` and is left out of a summary it is too slow for. An answer is kept for a minute, or
   until a push or a pull request made here.
@@ -1279,13 +1283,14 @@ node answers with a URL to open in a browser:
 
 ```
 POST /api/forward   Authorization: Bearer <token>
-{ "node": "01JPEER", "port": 5173 }        // a node or pane id from the herd
+{ "node": "01JPEER", "port": 5173,         // a node or pane id from the herd
+  "path": "/docs?q=1#top" }                // where to land; "/" when absent
 200 { "url": "https://5173-threnody.kampr.oldug.com/_gate/<secret>/_kampr/open?t=<ticket>",
       "host": "5173-threnody.kampr.oldug.com" }
 ```
 
 `403` is a device that may not write, `404` a machine the herd does not hold, `409` a node with no
-forward domain, and `400` port 0. The `/_gate/<secret>` part is present only when the node keeps a
+forward domain, and `400` port 0 or a `path` that does not start with `/` or holds a control character. The `/_gate/<secret>` part is present only when the node keeps a
 gate secret (`kampr gate`). Open the URL as it is: the ticket in it is single-use, expires in 60 s,
 and opens only that host.
 
@@ -1296,7 +1301,7 @@ A **forward host** is `<port>-<machine>.<domain>`. The node routes on `Host` bef
 routes, so a forward host never reaches `/ws`, `/api` or the static app:
 
 - `GET /_kampr/open?t=<ticket>` redeems the ticket, sets `kampr_fwd` (host-only,
-  `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and answers `303` to `/`. The value is a sealed
+  `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and answers `303` to the `path` minted with it. The value is a sealed
   `<key id>.<claims>.<HMAC>` (docs/31 §3), honoured across hub restarts.
 - Any other request carrying a live `kampr_fwd` is proxied to the dev server. The device behind
   the session is re-read on every request, so after a revoke or a demotion the next one is `401`.
@@ -2878,7 +2883,8 @@ at most 32 long and 16 to a pane, kept by the node in `<state dir>/tags.json` fo
 herdr's included; tags of a pane unseen for 7 days are dropped (a herdr that is down does not count
 as its panes unseen). Archiving copies a session's tags into its record, and `pane.tags` on an
 archived id edits the record. `away.digest` is a read of the same standing, and `away.summary` a
-write: both are in [docs/35](./35-while-away.md). A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
+write: both are in [docs/35](./35-while-away.md). `auto.*` and `pane.say` are in [docs/38](./38-automations.md). `prs.logins`, `prs.read`, `prs.news` and `prs.list` are reads, and `prs.notify` and
+`prs.seen` writes, all in [docs/37](./37-pull-requests.md); the last three are answered by the node a client is connected to. A node offers `history.list` and `pane.tags` in `NodeEntry.ops`, and
 `history.search` where output search is on.
 
 ### Muffit sessions

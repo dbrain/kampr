@@ -166,6 +166,9 @@ pub struct ManageOp {
     pub paths: Option<Vec<String>>,
     #[serde(default)]
     pub patch: Option<String>,
+    /// An automation, whole (docs/38).
+    #[serde(default)]
+    pub rule: Option<Value>,
     /// `git.apply`: `index` or `worktree`.
     #[serde(default)]
     pub to: Option<String>,
@@ -326,6 +329,7 @@ pub fn offered(
             "history.list",
             crate::asking::OP,
             "pane.clear",
+            crate::say::OP,
             "pane.tags",
             "worktree.list",
             "worktree.remove",
@@ -338,6 +342,9 @@ pub fn offered(
         (search.output, "history.search"),
         (primary && search.conversations, crate::search::CONVOS),
         (primary && search.files, crate::search::FILES),
+        (primary && git.contains(&"git.pr"), crate::prs::LOGINS),
+        (primary && git.contains(&"git.pr"), crate::prs::READ),
+        (primary && git.contains(&"git.pr"), crate::prs::NEWS),
     ] {
         if on {
             ops.push(op.into());
@@ -348,6 +355,16 @@ pub fn offered(
     }
     ops.sort();
     ops
+}
+
+/// Written for a machine by somebody on another, who cannot know where its home is.
+fn under_home(config: &crate::Config, cwd: &str) -> String {
+    match cwd.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            format!("{}{rest}", config.journal_home().display())
+        }
+        _ => cwd.to_string(),
+    }
 }
 
 fn is_native_op(op: &str) -> bool {
@@ -611,12 +628,13 @@ impl Manager<'_> {
                 let geometry = fleet_geometry(op)?;
                 let tags = crate::tags::checked(op.tags.as_deref().unwrap_or_default())
                     .map_err(ManageError::BadRequest)?;
+                let cwd = op.cwd.as_deref().map(|cwd| under_home(self.config, cwd));
                 let pane = self
                     .fleet
                     .start(
                         &cohort,
                         &job,
-                        op.cwd.as_deref(),
+                        cwd.as_deref(),
                         geometry,
                         op.grant.as_deref().map(|grant| kampr_fleet::Agent {
                             grant,
@@ -1850,6 +1868,10 @@ pub fn measured(op: &str, reply: &Value) -> Vec<(&'static str, Value)> {
         "git.pr" => &["url"],
         "away.digest" => &["agents"],
         crate::away::SUMMARY => &["summary"],
+        crate::prs::LOGINS => &["logins"],
+        crate::prs::READ => &["reads"],
+        crate::prs::NEWS => &["news"],
+        crate::prs::LIST => &["pulls"],
         "history.list" => &["history", "more"],
         "history.search" => &["hits", "total", "scanned_bytes", "stopped"],
         _ => &[],

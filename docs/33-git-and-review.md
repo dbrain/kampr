@@ -53,6 +53,11 @@ that reach a remote or run hooks take as long as they take, off the lane other o
   its base, as one patch answered as a commit's is: agents commit as they go, so the uncommitted changes are often not
   the work. It is measured from the merge-base, so what the base gained since is not in it, and nor is what is not
   committed. Nothing committed since, or no base, is a `404`.
+- `added` and `removed` are the lines of `changes`, summed as the diffs a client opens them as: the staged and the
+  unstaged diff of each file, a conflict against this branch's side, and every line of an untracked text file. So a file
+  staged and edited again counts in both, and a renamed one is all new. A binary file counts nothing, nor does an
+  untracked one past the first 64 MiB of them. Absent from an older node and where git would not count. Two `git diff
+  --numstat`, which on a checkout of 90,000 files and 500 changes add about 25 ms to the 60 of the `status` before them.
 - The summary's `base` names what the branch is measured from (`origin/main`): the default branch of the remote it
   follows, or of `origin`, or of the only remote; `main` or `master` where the clone was not told which that is; the local
   one where there is no remote. It is absent where there is none, and on that branch itself with no remote.
@@ -109,6 +114,11 @@ their own.
   message, and the message does not say which diff each came from.
 - **The quick way in** is "Review changes" in a pane's actions, where its folder is in a repository. The herd does not
   say which panes are in one, so the node is asked with the folder's listing.
+- **The counts in a pane's title bar** (`+2,233 −354`) open the same screen. They are there where the bar has room left
+  for them after everything else it says, on a phone only held sideways, and not with nothing uncommitted or a node that
+  sends no `added`. Only the pane on screen is asked about: on arrival, when its agent's status moves, when somebody
+  comes back to it, and every 10 s while the agent works, or ten times what the last answer took if that is longer. One
+  is asked at a time, and none while the app is hidden or something covers the pane.
 - **A comment on both sides of a change** is about the new lines. One on removed lines says so.
 - **A review with no connection is kept** rather than left in the pane as an unsent reply, and one cannot be sent to
   an agent that is waiting on an answer, which would take it as the answer.

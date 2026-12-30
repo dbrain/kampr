@@ -19,6 +19,8 @@ pub enum Kind {
     /// An agent grant waiting on the operator (docs/28). Each entry's `pane` is the approval's
     /// id, which is what the notification's buttons answer.
     Approval,
+    /// What a rule says (docs/38). No set and no slot: each has a tag, words and buttons of its own.
+    Rule,
 }
 
 /// One tag per kind, so a second notification of the same kind **replaces** the first rather than
@@ -28,6 +30,7 @@ pub const TAG_BLOCKED: &str = "kampr.blocked";
 pub const TAG_DONE: &str = "kampr.done";
 pub const TAG_ADOPTION: &str = "kampr.adoption";
 pub const TAG_APPROVAL: &str = "kampr.approval";
+pub const TAG_RULE: &str = "kampr.rule";
 
 impl Kind {
     pub fn tag(self) -> &'static str {
@@ -36,6 +39,7 @@ impl Kind {
             Self::Done => TAG_DONE,
             Self::Adoption => TAG_ADOPTION,
             Self::Approval => TAG_APPROVAL,
+            Self::Rule => TAG_RULE,
         }
     }
 
@@ -45,13 +49,15 @@ impl Kind {
     /// `Done` asks for 3, because a client with one notification slot renders it as the
     /// blocked one — see the note on `VERSION`. `Adoption` asks for 4 for the same reason: an
     /// Android client before it reads an unknown kind as the blocked one. `Approval` asks for 5
-    /// for the same reason, and because its buttons are what a v5 client added.
+    /// for the same reason, and because its buttons are what a v5 client added. `Rule` asks for 7,
+    /// which is where a client learnt to keep a slot by its tag.
     pub fn min_payload_version(self) -> i64 {
         match self {
             Self::Blocked => 1,
             Self::Done => 3,
             Self::Adoption => 4,
             Self::Approval => 5,
+            Self::Rule => 7,
         }
     }
 }
@@ -162,19 +168,64 @@ pub struct Notification {
     /// that needs more than a press; those open the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<Ask>,
+    /// Where a tap goes when there is no pane: a page of somebody else's, https only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// And when there is neither: one of the app's own screens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// Not `answer`, whose presses an older client sends somewhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<Action>,
+}
+
+/// Something waiting to be allowed, and what a press may say of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Action {
+    pub id: String,
+    pub choices: Vec<Press>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Press {
+    pub key: String,
+    pub label: String,
+}
+
+impl Action {
+    pub fn new(id: &str, choices: impl IntoIterator<Item = (String, String)>) -> Self {
+        let press = |(key, label)| Press { key, label };
+        Self {
+            id: id.into(),
+            choices: choices.into_iter().map(press).collect(),
+        }
+    }
+}
+
+/// What a rule has to say.
+#[derive(Debug, Clone, Default)]
+pub struct Told {
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+    pub pane: Option<String>,
+    pub url: Option<String>,
+    pub screen: Option<String>,
+    pub act: Option<Action>,
 }
 
 /// v2 added [`Notification::alert`] and `count: 0`. v3 added [`Kind`] and the second tag. v4
 /// added [`Kind::Adoption`] and its tag. v5 added [`Kind::Approval`], its tag and
 /// [`Notification::approval`]. v6 added [`Notification::answer`]; an older client ignores it and
-/// opens the app, so no kind asks for 6.
+/// opens the app, so no kind asks for 6. v7 added [`Kind::Rule`], whose tags are its own, and
+/// [`Notification::url`], [`Notification::screen`] and [`Notification::act`].
 ///
 /// **v3 is why a subscription records the payload version it can read.** A client older than it
 /// posts every payload into its one blocked slot whatever the tag says, so a `done` sent to one
 /// would overwrite a live question — the one degradation this feature may not cause. The gate is
 /// in [`crate::Store::push_targets`](../../kampr_auth/struct.Store.html), not here: an old client
 /// is never sent a `done` at all, rather than sent one it renders wrongly.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// A body is a notification's whole content on a locked phone, and a question cut mid-word is
 /// worse than a short one. Push services also cap the encrypted payload at 4096 bytes, which this
@@ -186,6 +237,39 @@ const MAX_BODY: usize = 160;
 const MAX_LINES: usize = 6;
 
 impl Notification {
+    pub fn told(told: Told) -> Self {
+        let lines: Vec<String> = told.body.lines().take(MAX_LINES).map(trim).collect();
+        Self {
+            v: VERSION,
+            kind: Kind::Rule,
+            title: trim(&told.title),
+            body: lines.join("\n"),
+            tag: told.tag,
+            count: 1,
+            pane: told.pane,
+            panes: Vec::new(),
+            alert: true,
+            approval: None,
+            answer: None,
+            url: told.url.filter(|url| url.starts_with("https://")),
+            screen: told.screen,
+            act: told.act,
+        }
+    }
+
+    /// Takes down what was said under `tag`.
+    pub fn untold(tag: String) -> Self {
+        Self {
+            count: 0,
+            alert: false,
+            ..Self::told(Told {
+                tag,
+                title: "Taken care of".into(),
+                ..Told::default()
+            })
+        }
+    }
+
     /// **One notification for however many panes changed together.** Three agents finishing a
     /// batch of edits at once is one event to a human, and three notifications racing each other
     /// is how a phone gets muted.
@@ -210,6 +294,7 @@ impl Notification {
             Kind::Done => ("Caught up", "Every finished agent has been seen"),
             Kind::Adoption => ("Adoptions recovered", "Every adopted container is back"),
             Kind::Approval => ("Answered", "No agent is waiting on you"),
+            Kind::Rule => ("Taken care of", ""),
         };
         Self {
             v: VERSION,
@@ -223,6 +308,9 @@ impl Notification {
             alert: false,
             approval: None,
             answer: None,
+            url: None,
+            screen: None,
+            act: None,
         }
     }
 
@@ -257,6 +345,7 @@ impl Notification {
                 first.asked("An agent is waiting on you"),
             ),
             (Kind::Approval, n) => (format!("{} ask", newest_and_count(&panes, n)), lines(&panes)),
+            (Kind::Rule, _) => return None,
         };
         let answer = match panes.len() {
             1 => first.ask.clone().filter(|ask| !ask.options.is_empty()),
@@ -286,6 +375,9 @@ impl Notification {
                 })
                 .collect(),
             alert,
+            url: None,
+            screen: None,
+            act: None,
         })
     }
 }
@@ -783,7 +875,7 @@ mod tests {
         let note = Notification::batch(Kind::Done, vec![agent("w1:p1", "claude", None)]).unwrap();
         let json = serde_json::to_value(&note).unwrap();
         assert_eq!(json["kind"], "done");
-        assert_eq!(json["v"], 6);
+        assert_eq!(json["v"], 7);
         assert_eq!(json["tag"], TAG_DONE);
     }
 }

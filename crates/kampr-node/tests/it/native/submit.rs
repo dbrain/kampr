@@ -257,3 +257,49 @@ async fn an_enter_with_no_id_and_a_pane_with_no_agent_are_left_alone() {
         b.client.others
     );
 }
+
+/// A prompt from no client at all goes only into a box that is free, and nothing is typed into one
+/// that is not.
+#[tokio::test]
+async fn a_prompt_is_put_only_into_a_free_box_and_answered_with_what_it_did() {
+    let mut b = Boxes::start().await;
+    for (mode, draft, state, took) in [
+        ("take", "", "submitted", "look again\r"),
+        ("stuck", "", "unconfirmed", "look again\r\r"),
+        ("take", "half", "", "half"),
+        ("dialog", "", "", ""),
+    ] {
+        let boxed = b.drawn(mode).await;
+        b.client.watch(&boxed.pane, false).await;
+        b.client.shows(&boxed.pane, "\u{276f}").await;
+        if mode == "dialog" {
+            b.client.type_text(&boxed.pane, "x").await;
+            b.client
+                .until("the dialog", |_| (boxed.took() == "x").then_some(()))
+                .await;
+        }
+        if !draft.is_empty() {
+            b.client.type_text(&boxed.pane, draft).await;
+            b.client.shows(&boxed.pane, draft).await;
+        }
+        let ack = b
+            .client
+            .manage(json!({ "op": "pane.say", "at": boxed.pane, "text": "look again" }))
+            .await;
+        assert_eq!(ack["ok"], !state.is_empty(), "{mode} {draft:?}: {ack}");
+        assert_eq!(
+            ack["state"].as_str().unwrap_or_default(),
+            state,
+            "{mode} {draft:?}: {ack}"
+        );
+        b.quiet(Duration::from_millis(500)).await;
+        let took = if mode == "dialog" { "x" } else { took };
+        assert_eq!(boxed.took(), took, "{mode} {draft:?}");
+    }
+    let shell = b.client.create(&["cat"], json!({})).await;
+    let ack = b
+        .client
+        .manage(json!({ "op": "pane.say", "at": shell, "text": "hi" }))
+        .await;
+    assert_eq!(ack["message"], "no agent is in that session", "{ack}");
+}

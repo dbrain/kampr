@@ -233,6 +233,8 @@ they matter only while the agent that asked is still waiting, and a restart drop
    names the approval. Asking again for the same write waits on the same approval.
 2. The hub lists it in an `approvals` frame: every approval to a person's device, its own to an
    agent. It pushes an `approval` notification to every full device, with Allow and Deny on it.
+   The built-in rule `An agent asks permission` decides whether it does (docs/38 §5); the list is
+   the same either way.
 3. A person answers with `approve` (allow, always or deny) from the herd's needs-you list, the
    Agents screen or the notification. Only a full device may.
 4. `kampr mcp` sees its approval settle and sends the write again. An allow permits that exact

@@ -8,6 +8,10 @@ named sessions torn down afterwards. Claims without a measurement behind them sa
 
 ## Four kinds, four slots
 
+**What is in the `blocked`, `done`, `adoption` and `approval` sets is decided by rules** (docs/38), whose built-in ones put them all there. A
+fifth kind, `rule` (payload v7), is what a rule says about anything else: no set, a tag of its own for each thing, and buttons that post to `/api/act`. It is not kept for a
+desktop that connects later.
+
 A node sends four kinds of notification, and they are deliberately **not** one.
 
 | Kind | The event | Tag / Android channel | Interrupts | The body says |

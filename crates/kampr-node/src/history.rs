@@ -20,7 +20,10 @@ const MOST_LISTED: usize = 1000;
 
 /// Ops that change nothing, which a read-only device and any agent's grant may send.
 pub fn reads(op: &str) -> bool {
-    matches!(op, "history.list" | "history.search") || crate::away::reads(op)
+    matches!(op, "history.list" | "history.search")
+        || crate::away::reads(op)
+        || crate::prs::reads(op)
+        || crate::auto::reads(op)
 }
 
 pub fn is_history_op(op: &str) -> bool {

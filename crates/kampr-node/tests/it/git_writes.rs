@@ -618,6 +618,51 @@ async fn a_summary_says_what_is_under_way_and_a_merge_is_finished_by_a_commit() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_summary_counts_the_lines_of_each_change_as_its_own_diff_shows_them() {
+    let w = Work::committed().await;
+    let counted = |summary: &Value| (summary["added"].as_u64(), summary["removed"].as_u64());
+    assert_eq!(counted(&w.summary().await), (Some(0), Some(0)));
+
+    w.put("moved.md", "one\ntwo\nthree\n");
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "second"]);
+    // Staged and then edited again is a diff in each list, both of them read.
+    w.put("notes.md", &lines(&[3]));
+    w.git(&["add", "-A"]);
+    w.put("notes.md", &lines(&[3, 10]));
+    assert_eq!(counted(&w.summary().await), (Some(2), Some(2)));
+
+    // A renamed file is asked for by the name it has now, where all of it is new.
+    w.git(&["mv", "moved.md", "here.md"]);
+    assert_eq!(counted(&w.summary().await), (Some(5), Some(2)));
+
+    w.put("new/a file.txt", "one\ntwo");
+    w.put("new/empty.txt", "");
+    std::fs::write(w.root.join("new/picture"), b"\x00\n\n").expect("a file");
+    std::os::unix::fs::symlink("nowhere", w.root.join("new/dangling")).expect("a link");
+    assert_eq!(counted(&w.summary().await), (Some(7), Some(2)));
+
+    w.git(&["reset", "-q", "--hard"]);
+    w.git(&["clean", "-qfd"]);
+    w.git(&["switch", "-q", "-c", "topic"]);
+    w.put("moved.md", "theirs\n");
+    w.git(&["commit", "-qam", "theirs"]);
+    w.git(&["switch", "-q", "main"]);
+    w.put("moved.md", "ours\n");
+    w.git(&["commit", "-qam", "ours"]);
+    let merge = Command::new("git")
+        .current_dir(&w.root)
+        .args(["merge", "-q", "topic"])
+        .env_clear()
+        .envs(w.env.iter().cloned())
+        .output()
+        .expect("git");
+    assert!(!merge.status.success());
+    // Three markers and their line, against this branch's side.
+    assert_eq!(counted(&w.summary().await), (Some(4), Some(0)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_diff_is_read_without_whitespace_and_with_more_around_it() {
     let w = Work::committed().await;
     w.put("notes.md", &lines(&[10]).replace("line 2\n", "  line 2\n"));

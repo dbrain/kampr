@@ -53,6 +53,25 @@ impl Desks {
         rx
     }
 
+    pub fn any(&self) -> bool {
+        self.open
+            .lock()
+            .unwrap()
+            .values()
+            .any(|desk| !desk.notes.is_closed())
+    }
+
+    /// One notification that is no part of a set, so nothing of it is kept for whoever opens later.
+    pub async fn tell(&self, store: &Store, subject: &str, note: &Notification) {
+        let desks: Vec<Desk> = self.open.lock().unwrap().values().cloned().collect();
+        for desk in desks {
+            let pressable = note.act.is_none() || desk.device.role == Role::Full;
+            if pressable && desk.may_see(store, note.kind, subject).await {
+                let _ = desk.notes.send(note.clone());
+            }
+        }
+    }
+
     pub async fn deliver(&self, store: &Store, change: &Change) {
         self.standing
             .lock()

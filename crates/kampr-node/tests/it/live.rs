@@ -5198,6 +5198,8 @@ async fn every_client_op_lands_on_a_real_herd() {
         // The hub's own, driven in `mesh::order`.
         "herd.order",
         "herd.tags",
+        // Driven through a hub in `autos`.
+        "auto.set",
         // Driven in tests of their own here and in `native::{worktrees,clear,arrange}`.
         "worktree.list",
         "worktree.remove",

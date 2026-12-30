@@ -4,7 +4,6 @@
 use crate::sessions::SessionNode;
 use crate::state::Node;
 use crate::wake;
-use crate::wire::Wire;
 use kampr_core::conversation::InputState;
 use kampr_core::provider::{AgentStatus, Input};
 use kampr_core::registry::{SUBMIT_GAP, Source, Written};
@@ -27,13 +26,15 @@ const ASKED: &str = "a question is up, so it was not submitted";
 pub struct Submit {
     node: Arc<Node>,
     session: Arc<SessionNode>,
-    wire: Arc<Wire>,
+    tell: Tell,
     pane: String,
     local: String,
     agent: String,
     reader: Option<ComposerReader>,
-    id: String,
 }
+
+/// Told once what became of the Enter, and why where it did not go.
+pub type Tell = Box<dyn Fn(InputState, Option<String>) + Send + Sync>;
 
 /// The Enter as it went, or did not.
 struct Entered {
@@ -61,25 +62,39 @@ impl Submit {
     pub fn of(
         node: &Arc<Node>,
         session: &Arc<SessionNode>,
-        wire: &Arc<Wire>,
         pane: &str,
         local: &str,
-        input: &Input,
-        id: Option<&str>,
+        tell: Tell,
     ) -> Option<Arc<Self>> {
-        let id = id.filter(|_| matches!(input, Input::Bytes(bytes) if bytes == b"\r"))?;
         session.native_of(local)?;
         let agent = node.herd().pane(pane)?.agent.clone()?;
         Some(Arc::new(Self {
             reader: node.journals().composer(Some(&agent)),
             node: node.clone(),
             session: session.clone(),
-            wire: wire.clone(),
+            tell,
             pane: pane.to_string(),
             local: local.to_string(),
             agent,
-            id: id.to_string(),
         }))
+    }
+
+    /// Types `text` where the box is empty and nothing is being asked, which is looked at as the write's
+    /// turn comes. Whether it was typed.
+    pub async fn typed(self: &Arc<Self>, text: Input) -> anyhow::Result<bool> {
+        let (went, typed) = oneshot::channel();
+        let submit = self.clone();
+        let registry = &self.session.registry;
+        let written = registry.send_when(&self.local, text, Source::Reply, move |_| {
+            let go = matches!(submit.look(), Look::Box(held) if held.trim().is_empty());
+            let _ = went.send(go);
+            go
+        });
+        match written.await {
+            Written::Done(written) => written?,
+            Written::Held(write) => write.await??,
+        }
+        Ok(typed.await.unwrap_or(false))
     }
 
     /// Writes the Enter in the pane's turn and leaves the watching to itself, so nothing typed
@@ -106,8 +121,7 @@ impl Submit {
                 Look::Question => (InputState::Refused, Some(ASKED.to_string())),
                 _ => (self.settled(entered).await, None),
             };
-            let frame = crate::conversations::input(&self.pane, self.id.clone(), state, why);
-            self.wire.send(&frame);
+            (self.tell)(state, why);
         });
         written
     }

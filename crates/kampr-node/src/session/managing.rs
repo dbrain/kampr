@@ -68,6 +68,7 @@ pub(super) async fn run(
             beside_herdr(crate::git::write(node.sessions.git().clone(), op).await?)
         }
         name if crate::away::is_away_op(name) => beside_herdr(crate::away::run(node, session, op).await?),
+        name if crate::prs::is_op(name) => beside_herdr(crate::prs::run(node, op).await?),
         _ => manager.run(op).await?,
     };
     // A session is named rather than addressed, so its name is the id; everything
@@ -112,7 +113,7 @@ pub(super) async fn run(
 }
 
 /// The ack of an op answered off the loop, run here or on the peer it names.
-pub(super) async fn served(
+pub(crate) async fn served(
     node: &Node,
     device: &str,
     op: &ManageOp,

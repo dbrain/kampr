@@ -212,6 +212,7 @@ fn same_node(a: &NodeEntry, b: &NodeEntry) -> bool {
         && a.addrs == b.addrs
         && a.ports == b.ports
         && a.tags == b.tags
+        && a.fired == b.fired
 }
 
 fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
@@ -225,6 +226,7 @@ fn same(a: &PaneEntry, b: &PaneEntry) -> bool {
         && a.label == b.label
         && a.agent == b.agent
         && a.agent_status == b.agent_status
+        && a.ask == b.ask
         && a.cols == b.cols
         && a.rows == b.rows
         && a.scrollback_rows == b.scrollback_rows
@@ -433,6 +435,22 @@ mod tests {
         assert_eq!(changed, ["01J/w1:p1"]);
     }
 
+    #[test]
+    fn a_blocked_pane_asking_something_else_is_a_change() {
+        let asking = |id: &str| {
+            let mut asking = model(&[("w1:p1", 74)]);
+            asking.panes[0].ask = Some(kampr_core::wire::PaneAsk {
+                id: id.into(),
+                kind: kampr_core::wire::PendingKind::Permission,
+                text: "Bash: make".into(),
+                options: Vec::new(),
+            });
+            asking
+        };
+        assert!(asking("2").diff(&asking("1")).is_some());
+        assert!(asking("1").diff(&asking("1")).is_none());
+    }
+
     /// A viewer joining or leaving is a change to the pane like any other: a client that is told
     /// once and never again would show a stale "someone else is here" for the life of the session.
     #[test]
@@ -549,6 +567,7 @@ mod tests {
                 claude: None,
                 resume: None,
                 resumes: None,
+                fired: Vec::new(),
                 herdr: None,
                 rtt_ms: None,
                 herdr_version: None,

@@ -1937,6 +1937,7 @@ mod tests {
             ("git.push", deadline::GIT),
             ("away.digest", deadline::SLOW),
             ("away.summary", deadline::SLOW),
+            ("prs.read", deadline::SLOW),
         ] {
             let (requests, _rx) = mpsc::channel(1);
             let link = link(requests);

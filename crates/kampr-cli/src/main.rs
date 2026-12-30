@@ -224,6 +224,17 @@ enum Command {
         #[arg(long)]
         socket: std::path::PathBuf,
     },
+    /// Say that something has happened, for the automations on this machine's hub to act on
+    Fire {
+        /// What happened, as a rule's condition names it: `deploy-done`
+        name: String,
+        /// Fields a rule can filter on or put in a command: `env=prod`
+        #[arg(value_name = "FIELD=VALUE")]
+        fields: Vec<String>,
+        /// The node's hooks socket
+        #[arg(long, env = "KAMPR_HOOK_SOCKET", default_value = "default")]
+        socket: std::path::PathBuf,
+    },
     /// Serve the herd to an agent over MCP on stdio: `claude mcp add --scope user kampr -- kampr mcp`
     Mcp {
         #[command(flatten)]
@@ -369,6 +380,7 @@ fn main() -> Result<()> {
             hook::run(&socket);
             Ok(())
         }
+        Some(Command::Fire { name, fields, socket }) => hook::fire(&socket, &name, &fields),
         Some(Command::New {
             dirs,
             detached,
@@ -594,6 +606,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Keep { .. }
         | Command::Hook { .. }
+        | Command::Fire { .. }
         | Command::Hosted { .. }
         | Command::New { .. }
         | Command::Ls { .. }

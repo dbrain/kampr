@@ -9,12 +9,15 @@ use kampr_journal::attach::{Between, Reading};
 use serde::Serialize;
 
 mod child;
+mod counts;
+mod github;
 mod pr;
 mod remote;
 mod standing;
 mod tools;
 mod write;
 
+pub(crate) use github::{Github, Login};
 pub use pr::Pr;
 pub use standing::Branch;
 pub use tools::Tools;
@@ -392,6 +395,11 @@ pub struct RepoSummary {
     #[serde(flatten)]
     pub head: Head,
     pub changes: Vec<RepoChange>,
+    /// The lines of `changes`, and absent where git would not count them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
     pub log: Vec<RepoCommit>,
     pub branches: Vec<Branch>,
     /// What the branch is measured from, by the name git shortens it to.
@@ -408,7 +416,7 @@ pub struct RepoSummary {
 pub fn summary(tools: &Arc<Tools>, dir: &Path) -> Result<RepoSummary, GitError> {
     let status = status(dir, true)?;
     let root = PathBuf::from(&status.head.root);
-    let changes = status
+    let changes: Vec<RepoChange> = status
         .changes
         .into_iter()
         .take(MAX_CHANGES)
@@ -421,6 +429,7 @@ pub fn summary(tools: &Arc<Tools>, dir: &Path) -> Result<RepoSummary, GitError> 
             orig: c.orig,
         })
         .collect();
+    let (added, removed) = counts::of(&root, &changes).ok().unzip();
     // A repository with no commits has no log, and that is not a failure of the summary.
     let log = run_text(
         &root,
@@ -445,6 +454,8 @@ pub fn summary(tools: &Arc<Tools>, dir: &Path) -> Result<RepoSummary, GitError> 
     Ok(RepoSummary {
         head: status.head,
         changes,
+        added,
+        removed,
         log,
         branches: standing::branches(&root),
         base: standing::base(&root),

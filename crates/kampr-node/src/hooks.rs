@@ -1,4 +1,5 @@
 mod card;
+mod fire;
 mod install;
 pub mod launch;
 mod listen;
@@ -12,7 +13,7 @@ use crate::sessions::Sessions;
 pub use card::plan_text;
 use card::{Card, Pressed};
 use kampr_core::provider::AgentStatus;
-use kampr_core::wire::{HooksScope, HooksState, PendingSource, ServerMsg};
+use kampr_core::wire::{FiredEntry, HooksScope, HooksState, PendingSource, ServerMsg};
 use kampr_journal::claude::notified;
 use route::{Proc, Routed};
 use serde_json::{Value, json};
@@ -51,6 +52,7 @@ struct State {
     decided: HashMap<String, String>,
     recent: VecDeque<(std::time::Instant, u64)>,
     facts: HashMap<String, Facts>,
+    fired: VecDeque<FiredEntry>,
     next: u64,
 }
 
@@ -617,6 +619,9 @@ impl Hooks {
     }
 
     async fn handle(self: Arc<Self>, pid: Option<u32>, event: Value, stream: tokio::net::UnixStream) {
+        if event["hook_event_name"] == fire::EVENT {
+            return self.fire(&event, stream).await;
+        }
         let session = event["session_id"].as_str().map(str::to_string);
         let Some(pane) = self.clone().route(session.as_deref(), pid).await else {
             return;

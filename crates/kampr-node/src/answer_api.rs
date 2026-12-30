@@ -73,6 +73,36 @@ pub(crate) async fn approve(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Pressed {
+    id: String,
+    key: String,
+}
+
+/// A button on what an automation said (docs/38).
+pub(crate) async fn act(
+    State(node): State<Arc<Node>>,
+    auth: Authenticated,
+    Json(body): Json<Pressed>,
+) -> Response {
+    if let Some(response) = auth.refused_unless_admin(&node, "api.act") {
+        return response;
+    }
+    record(
+        &node,
+        &auth,
+        "act",
+        None,
+        json!({ "id": body.id, "key": body.key, "notification": true }),
+    );
+    // On its own, so a phone that hangs up does not leave it half done.
+    let pressed = tokio::spawn(async move { node.auto.press(&node, &body.id, &body.key).await });
+    match pressed.await.unwrap_or_else(|_| Err("it broke off".into())) {
+        Ok(pane) => private_json(json!({ "acted": true, "pane": pane })),
+        Err(why) => refuse(StatusCode::CONFLICT, &why),
+    }
+}
+
 fn record(node: &Node, auth: &Authenticated, verb: &str, pane: Option<&str>, detail: Value) {
     let mut entry = Entry::new(verb)
         .device(&auth.device.id, &auth.device.name, auth.device.role.as_str())

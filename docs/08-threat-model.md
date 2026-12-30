@@ -353,6 +353,9 @@ That is what made a printed pairing code dangerous, and it is covered in
 A read-only device that reaches a hub reads every pane on **every peer**, not just the hub's own.
 "Half-trusted" scales with the herd.
 
+It can also list the herd's pull requests (docs/37): titles, repositories and people from every GitHub login on every
+machine, private repositories included. An agent's grant can too. Neither is ever sent a token.
+
 ### 3.8 An agent device
 
 `kampr mcp` (docs/28) runs as an `agent` device. It writes to terminals as a `full` one does, on
@@ -376,6 +379,8 @@ socket, and opening the app checks nothing. What was worth keeping is kept anoth
 
 - **What is agreed to is on the notification.** The button exists only where the agent said what it
   asks through an API and the body holds all of it. A question read off a screen still opens the app.
+- **Being told is a rule's to decide, and answering is not** (docs/38 §5). A rule that is off or too
+  narrow leaves the agent waiting until it lapses, which is a refusal. Agents cannot write rules.
 - **A press is for one question.** It carries the question's id, so a stale notification cannot
   approve the next request.
 - **It is the device's own.** The press goes over HTTP with the device's token, only a `full` device
@@ -415,6 +420,16 @@ request. The signing keys rotate daily in `<state dir>/forward-keys.json`, and d
 ends every forward at once.
 
 ---
+
+### 3.10 Somebody whose words set off an automation
+
+A rule (docs/38) starts commands and types prompts on any machine in the herd with nobody watching, and what sets it off can be a stranger: anyone who can ask the operator for a review.
+
+- Only a full device writes, runs or allows a rule. An agent's grant never covers it, in any mode, and neither does `pane.say`.
+- What a stranger chose reaches a command as one argument, never through a shell, never as an option when it is the whole argument, and only from fields that cannot hold a sentence. A pull request's title is not one of them.
+- An agent told to read a pull request still reads what a stranger wrote in it. **That is not defended**: such a rule should name its repositories or authors and run where little can be reached.
+- Anything running as the kampr user can `kampr fire`, and so set off a rule that listens for it. It cannot write the rule.
+- A rule runs at most so many times a day, does not set off another unless that one says so, and is written down before it starts.
 
 ## 4. What each rung of the ladder does and does not protect against
 

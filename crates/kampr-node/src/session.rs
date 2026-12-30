@@ -2411,7 +2411,15 @@ impl Session {
         let source = if typed { Source::Terminal } else { Source::Reply };
         let reader = (!typed).then(|| self.boot_hold_reader(pane)).flatten();
         let id = id.as_deref().filter(|_| !typed);
-        let submit = Submit::of(&self.node, &session, &self.wire, pane, &local, &input, id);
+        let submit = id
+            .filter(|_| matches!(&input, Input::Bytes(bytes) if bytes == b"\r"))
+            .and_then(|id| {
+                let (wire, at, id) = (self.wire.clone(), pane.to_string(), id.to_string());
+                let tell = move |state, why| {
+                    wire.send(&crate::conversations::input(&at, id.clone(), state, why));
+                };
+                Submit::of(&self.node, &session, pane, &local, Box::new(tell))
+            });
         let input = Parked { input, submit };
         match reader {
             Some((listening, agent)) => {
@@ -3045,6 +3053,25 @@ impl Session {
             );
             return;
         }
+        // What a rule may do is anything, so writing one is not something a grant can cover.
+        if self.device.role == Role::Agent
+            && ((crate::auto::is_op(&op.op) && !crate::auto::reads(&op.op)) || op.op == crate::say::OP)
+        {
+            self.audit_refused(
+                "manage",
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                json!({ "op": op.op }),
+            );
+            self.refuse(
+                &op.op,
+                op.at.as_deref(),
+                ErrorCode::NotWriter,
+                "that is the operator's to do, not an agent's",
+                rid.as_ref(),
+            );
+            return;
+        }
         if op.op == crate::copy::LOOK || op.op == crate::copy::OP {
             self.copy(op, raw, rid);
             return;
@@ -3069,6 +3096,16 @@ impl Session {
             let (node, asked) = (self.node.clone(), op.clone());
             self.answer_later(op, rid, async move {
                 crate::mcp_install::served(&node, &asked, raw).await
+            });
+            return;
+        }
+        if crate::auto::is_op(&op.op) || op.op == crate::say::OP {
+            let (node, asked) = (self.node.clone(), op.clone());
+            self.answer_later(op, rid, async move {
+                match asked.op == crate::say::OP {
+                    true => crate::say::served(&node, &asked, raw).await,
+                    false => crate::auto::served(&node, &asked, raw).await,
+                }
             });
             return;
         }
@@ -3699,6 +3736,8 @@ fn hello(node: &Node, device: &Device, caller: Caller) -> Value {
     value["caps"]["paste.chunk"] = json!(true);
     value["caps"]["herd.order"] = json!(true);
     value["caps"]["herd.tags"] = json!(true);
+    value["caps"][crate::prs::LIST] = json!(true);
+    value["caps"][crate::auto::CAP] = json!(true);
     if node.primary().muffit.is_some() {
         value["caps"]["muffit"] = json!(true);
     }

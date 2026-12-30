@@ -1,0 +1,90 @@
+//! docs/37's ops: the pull requests every `gh` in the herd can see, as one list. A machine answers
+//! `prs.logins` and `prs.read` for itself; the node a client is on asks them all for `prs.list`.
+
+mod choose;
+mod facts;
+mod happened;
+mod hub;
+mod read;
+mod rules;
+mod store;
+
+use crate::git::Tools;
+use crate::manage::{ManageError, ManageOp};
+use crate::state::Node;
+pub(crate) use hub::Board;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use store::Level;
+
+pub const LOGINS: &str = "prs.logins";
+pub const READ: &str = "prs.read";
+pub const NEWS: &str = "prs.news";
+pub const LIST: &str = "prs.list";
+const NOTIFY: &str = "prs.notify";
+const SEEN: &str = "prs.seen";
+
+/// Tokens on one machine, which nobody has many of.
+const MOST: usize = 32;
+
+/// Changes nothing, so a read-only device and any agent's grant may send it.
+pub fn reads(op: &str) -> bool {
+    matches!(op, LOGINS | READ | NEWS | LIST)
+}
+
+pub fn is_op(op: &str) -> bool {
+    reads(op) || matches!(op, NOTIFY | SEEN)
+}
+
+/// What this machine's own `gh` says.
+async fn here(tools: Arc<Tools>, op: Value) -> Result<Value, String> {
+    let work = move || match op["op"].as_str() {
+        Some(LOGINS) => read::logins(&tools).map(|logins| json!({ "logins": logins })),
+        name => {
+            let ids: Vec<String> = serde_json::from_value(op["args"].clone()).unwrap_or_default();
+            if ids.is_empty() || ids.len() > MOST {
+                return Err("that needs `args`, ids prs.logins gave".into());
+            }
+            match name {
+                Some(NEWS) => read::news(&tools, &ids).map(|news| json!({ "news": news })),
+                _ => read::read(&tools, &ids).map(|reads| json!({ "reads": reads })),
+            }
+        }
+    };
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err("reading GitHub broke off".into()))
+}
+
+pub(crate) async fn run(node: &Node, op: &ManageOp) -> Result<Value, ManageError> {
+    let store = &node.prs.store;
+    let changed = match op.op.as_str() {
+        LIST => {
+            let pulls = node.prs.list(node, op.mode.as_deref() == Some("fresh")).await;
+            return Ok(json!({ "pulls": pulls }));
+        }
+        NOTIFY => {
+            let level = match op.mode.as_deref() {
+                None => Ok(None),
+                Some("named") => Ok(Some(Level::Named)),
+                Some("list") => Ok(Some(Level::List)),
+                Some("muted") => Ok(Some(Level::Muted)),
+                Some(other) => Err(format!("{other:?} is not named, list or muted")),
+            };
+            level.and_then(|level| store.set(op.name.as_deref().unwrap_or_default(), level))
+        }
+        SEEN => {
+            let urls = op.args.as_deref().unwrap_or_default();
+            let kept = store.look(urls, kampr_auth::now());
+            node.auto.looked(node, urls);
+            kept
+        }
+        name => {
+            let asked = json!({ "op": name, "args": op.args });
+            return here(node.sessions.git().clone(), asked)
+                .await
+                .map_err(ManageError::BadRequest);
+        }
+    };
+    changed.map(|()| json!({})).map_err(ManageError::BadRequest)
+}

@@ -17,7 +17,8 @@ pub fn of(op: &str) -> Option<Duration> {
         "worktree.list" | "worktree.create" | "worktree.open" | "worktree.remove" | "layout.apply"
         | "docker.stop" | "docker.restart" | "docker.shell" | "docker.adopt" | "docker.release"
         | "mcp.install" | "git.stage" | "git.unstage" | "git.discard" | "git.apply" | "away.digest"
-        | "away.summary" | "file.copy" | "file.stat" => Some(SLOW),
+        | "away.summary" | "prs.logins" | "prs.news" | "auto.about" | "auto.try" | "auto.now"
+        | "auto.run" | "pane.say" | "prs.read" | "prs.list" | "file.copy" | "file.stat" => Some(SLOW),
         _ => None,
     }
 }

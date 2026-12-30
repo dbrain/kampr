@@ -256,6 +256,19 @@ pub struct NodeEntry {
     /// `#tag` filter matches every session on a machine carrying it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// docs/38: what `kampr fire` said on this machine lately, newest last. A hub's automations act on
+    /// each `id` once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fired: Vec<FiredEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiredEntry {
+    pub id: String,
+    pub name: String,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fields: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -228,7 +228,7 @@ async fn a_node_says_which_of_these_it_takes() {
     let ops: Vec<&Value> = ops
         .filter(|op| {
             !op.as_str()
-                .is_some_and(|op| op.starts_with("git.") || op == "away.summary")
+                .is_some_and(|op| op.starts_with("git.") || op.starts_with("prs.") || op == "away.summary")
         })
         .collect();
     assert_eq!(
@@ -242,6 +242,7 @@ async fn a_node_says_which_of_these_it_takes() {
             "native.swap",
             "pane.answer",
             "pane.clear",
+            "pane.say",
             "pane.tags",
             "search.convos",
             "search.files",

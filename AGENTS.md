@@ -36,6 +36,8 @@ first.** Several deliberate conventions here look like defects without it.
 | What every agent did while nobody was looking, and the summary a small model writes on request (built) | [`docs/35`](./docs/35-while-away.md) |
 | Pictures a program draws in a Kampr session (kitty graphics), on every client (built) | [`docs/32`](./docs/32-terminal-images.md) |
 | Staging, committing, pushing and pull requests from a client, and sending review comments to an agent (built) | [`docs/33`](./docs/33-git-and-review.md) |
+| Pull requests across every GitHub login in the herd, and what is worth a notification (list built) | [`docs/37`](./docs/37-pull-requests.md) |
+| Rules: when something happens, notify, run a command or prompt an agent; what can be listened to (built) | [`docs/38`](./docs/38-automations.md) |
 | What happens when a program in a pane copies, and what a tap, long press or double click takes (built) | [`docs/34`](./docs/34-clipboard.md) |
 
 `docs/01`, `02`, `05` and `06` are history, not status.

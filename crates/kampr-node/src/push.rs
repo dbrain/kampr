@@ -2,13 +2,16 @@ mod desks;
 
 use crate::approvals::Approvals;
 use crate::asking;
+use crate::auto::{Engine, catalog};
 use crate::herd::HerdModel;
 use crate::pending;
 use crate::sessions::Sessions;
 use kampr_auth::Store;
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::{Approval, PaneAsk, PaneEntry};
-use kampr_push::{Agent, Ask, Change, Choice, Kind, Outcome, Reach, Sender, Vapid};
+use kampr_push::{
+    Agent, Ask, Change, Choice, Kind, Notification, Outcome, Reach, Sender, TAG_RULE, Told, Vapid,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -43,13 +46,15 @@ struct Feeds {
 }
 
 impl Feeds {
-    fn of(&self, kind: Kind) -> &mpsc::Sender<Change> {
-        match kind {
+    /// `None` is what goes straight out, being no set.
+    fn of(&self, kind: Kind) -> Option<&mpsc::Sender<Change>> {
+        Some(match kind {
             Kind::Blocked => &self.blocked,
             Kind::Done => &self.done,
             Kind::Adoption => &self.adoption,
             Kind::Approval => &self.approval,
-        }
+            Kind::Rule => return None,
+        })
     }
 }
 
@@ -140,18 +145,60 @@ impl Push {
         }
         let mut sent = 0;
         for (target, note) in kampr_push::per_target(change, &eligible) {
-            match sender.send(&target, &note).await {
-                Outcome::Delivered => {
-                    sent += 1;
-                    let _ = store.mark_push_sent(&target.id, now).await;
-                }
-                Outcome::Gone => {
-                    let _ = store.forget_push_endpoint(&target.endpoint).await;
-                }
-                Outcome::Failed => {}
-            }
+            sent += usize::from(posted(sender, store, &target, &note).await);
         }
         sent
+    }
+
+    /// What a rule says, to every device that has not muted `subject`. One with buttons is for those
+    /// whose press would be taken.
+    pub(crate) async fn tell(&self, store: &Store, subject: &str, told: Told) {
+        self.out(store, subject, Notification::told(told)).await;
+    }
+
+    pub(crate) async fn untell(&self, store: &Store, tag: String) {
+        self.out(store, TAG_RULE, Notification::untold(tag)).await;
+    }
+
+    async fn out(&self, store: &Store, subject: &str, note: Notification) {
+        self.desks.tell(store, subject, &note).await;
+        let Some(sender) = &self.sender else { return };
+        let needs = Kind::Rule.min_payload_version();
+        let mut targets = match store.push_targets(subject, kampr_auth::now(), needs).await {
+            Ok(targets) => targets,
+            Err(e) => return warn!(error = %e, "could not read push targets"),
+        };
+        if note.act.is_some() {
+            persons_only(store, &mut targets).await;
+        }
+        let each = targets.iter().map(|target| posted(sender, store, target, &note));
+        futures_util::future::join_all(each).await;
+    }
+
+    /// Whether a rule's words would reach anybody.
+    pub(crate) async fn heard(&self, store: &Store) -> bool {
+        let needs = Kind::Rule.min_payload_version();
+        let subscribed = store.push_targets(TAG_RULE, kampr_auth::now(), needs).await;
+        self.desks.any() || (self.sender.is_some() && subscribed.is_ok_and(|to| !to.is_empty()))
+    }
+}
+
+async fn posted(
+    sender: &Sender,
+    store: &Store,
+    target: &kampr_auth::PushSubscription,
+    note: &Notification,
+) -> bool {
+    match sender.send(target, note).await {
+        Outcome::Delivered => {
+            let _ = store.mark_push_sent(&target.id, kampr_auth::now()).await;
+            true
+        }
+        Outcome::Gone => {
+            let _ = store.forget_push_endpoint(&target.endpoint).await;
+            false
+        }
+        Outcome::Failed => false,
     }
 }
 
@@ -195,6 +242,7 @@ struct PushCtx {
     sessions: Arc<Sessions>,
     hooks: Arc<crate::hooks::Hooks>,
     approvals: Arc<Approvals>,
+    autos: Arc<Engine>,
     herd: watch::Receiver<Arc<HerdModel>>,
     queues: Queues,
 }
@@ -209,6 +257,7 @@ pub fn start(
     sessions: Arc<Sessions>,
     hooks: Arc<crate::hooks::Hooks>,
     approvals: Arc<Approvals>,
+    autos: Arc<Engine>,
     herd: watch::Receiver<Arc<HerdModel>>,
 ) -> (Arc<Push>, Vec<tokio::task::JoinHandle<()>>) {
     // Absent rather than offered and failing: a node whose sender would not build cannot push, and
@@ -233,6 +282,7 @@ pub fn start(
         sessions,
         hooks,
         approvals,
+        autos,
         herd,
         queues,
     };
@@ -247,12 +297,18 @@ async fn run(ctx: PushCtx) {
         sessions,
         hooks,
         approvals,
+        autos,
         herd,
         queues,
     } = ctx;
     let feeds = push.changes.clone().expect("a live push channel has a feed");
-    let asking = tokio::spawn(watch_approvals(approvals, herd.clone(), feeds.approval.clone()));
-    let watcher = tokio::spawn(watch_herd(herd, sessions, hooks, feeds));
+    let asking = tokio::spawn(watch_approvals(
+        approvals,
+        autos.clone(),
+        herd.clone(),
+        feeds.approval.clone(),
+    ));
+    let watcher = tokio::spawn(watch_herd(herd, sessions, hooks, autos, feeds));
     // A window per kind, not one: a `done` landing beside a `blocked` must not hold the question
     // back, and none may be folded into another's payload.
     let quiet = tokio::spawn(pipeline(push.clone(), store.clone(), queues.done));
@@ -299,25 +355,35 @@ async fn watch_herd(
     mut herd: watch::Receiver<Arc<HerdModel>>,
     sessions: Arc<Sessions>,
     hooks: Arc<crate::hooks::Hooks>,
+    autos: Arc<Engine>,
     out: Feeds,
 ) {
+    let mut rules = autos.subscribe();
     let mut previously: HashMap<Kind, HashMap<String, Option<String>>> = HashMap::new();
     // The question each blocked pane was last known to be asking: between two of them the pane
     // stands blocked on nothing for a moment.
     let mut last_asked: HashMap<String, String> = HashMap::new();
     loop {
-        if herd.changed().await.is_err() {
+        let moved = tokio::select! {
+            moved = herd.changed() => moved,
+            moved = rules.changed() => moved,
+        };
+        if moved.is_err() {
             return;
         }
         let model = herd.borrow_and_update().clone();
         for kind in [Kind::Blocked, Kind::Done, Kind::Adoption] {
             let seen = previously.entry(kind).or_default();
             let now: HashMap<String, Option<String>> = match kind {
-                Kind::Adoption => failing_adoptions(&model).map(|a| (a.pane, None)).collect(),
+                Kind::Adoption => failing_adoptions(&model)
+                    .filter(|a| autos.shows_adoption(&model, &a.pane))
+                    .map(|a| (a.pane, None))
+                    .collect(),
                 kind => model
                     .panes
                     .iter()
                     .filter(|p| p.agent_status == status_for(kind))
+                    .filter(|p| autos.shows(trigger_for(kind), &model, p))
                     .map(|p| (p.id.clone(), standing(kind, p).map(|ask| ask.id.clone())))
                     .collect(),
             };
@@ -349,7 +415,7 @@ async fn watch_herd(
             let cleared: HashSet<String> = seen.keys().filter(|p| !now.contains_key(*p)).cloned().collect();
             let mut outstanding = Vec::with_capacity(now.len());
             if kind == Kind::Adoption {
-                outstanding.extend(failing_adoptions(&model));
+                outstanding.extend(failing_adoptions(&model).filter(|a| now.contains_key(&a.pane)));
             }
             for pane in model
                 .panes
@@ -381,7 +447,8 @@ async fn watch_herd(
             // re-derives the same change against the same baseline and offers it again. The
             // queued changes in front of it are the older news, and they are about to drain
             // anyway.
-            match out.of(kind).try_send(Change {
+            let Some(out) = out.of(kind) else { continue };
+            match out.try_send(Change {
                 kind,
                 outstanding,
                 fresh,
@@ -444,10 +511,18 @@ fn answerable(ask: &PaneAsk) -> Ask {
     }
 }
 
+/// What a rule names the set a kind is of.
+fn trigger_for(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Blocked => catalog::BLOCKED,
+        _ => catalog::DONE,
+    }
+}
+
 fn status_for(kind: Kind) -> AgentStatus {
     match kind {
         Kind::Blocked => AgentStatus::Blocked,
-        Kind::Done | Kind::Adoption | Kind::Approval => AgentStatus::Done,
+        Kind::Done | Kind::Adoption | Kind::Approval | Kind::Rule => AgentStatus::Done,
     }
 }
 
@@ -470,7 +545,7 @@ async fn detail_for(
             None => question_for(sessions, hooks, &pane.id, pane.agent.as_deref()).await,
         },
         Kind::Done => pane.cwd.as_deref().map(|cwd| home_relative(cwd, home())),
-        Kind::Adoption | Kind::Approval => None,
+        Kind::Adoption | Kind::Approval | Kind::Rule => None,
     }
 }
 
@@ -479,13 +554,15 @@ async fn detail_for(
 /// its own watch.
 async fn watch_approvals(
     approvals: Arc<Approvals>,
+    autos: Arc<Engine>,
     herd: watch::Receiver<Arc<HerdModel>>,
     out: mpsc::Sender<Change>,
 ) {
-    let mut changed = approvals.subscribe();
+    let (mut changed, mut rules) = (approvals.subscribe(), autos.subscribe());
     let mut seen = HashSet::new();
     loop {
-        let pending = approvals.pending(kampr_auth::now());
+        let mut pending = approvals.pending(kampr_auth::now());
+        pending.retain(|a| autos.shows_ask(&herd.borrow(), a));
         if let Some(change) = approval_change(&seen, &pending, &herd.borrow())
             && out.try_send(change).is_ok()
         {
@@ -495,6 +572,7 @@ async fn watch_approvals(
         // every so often as well.
         tokio::select! {
             moved = changed.changed() => if moved.is_err() { return },
+            moved = rules.changed() => if moved.is_err() { return },
             () = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
         }
     }
@@ -773,6 +851,7 @@ mod tests {
             node.subscribe_herd(),
             node.sessions.clone(),
             node.hooks.clone(),
+            node.auto.clone(),
             feeds,
         ));
         let report = |fields: &str| format!("printf '\\033]7501;{fields}\\007'; sleep 1; ");
@@ -843,18 +922,30 @@ mod tests {
         done: mpsc::Receiver<Change>,
         adoption: mpsc::Receiver<Change>,
         task: tokio::task::JoinHandle<()>,
+        autos: Arc<Engine>,
+        _state: tempfile::TempDir,
     }
 
     fn watching(depth: usize) -> Watched {
         let (feeds, queues) = feeds(depth);
         let (herd, herd_rx) = watch::channel(Arc::new(HerdModel::default()));
-        let task = tokio::spawn(watch_herd(herd_rx, sessions(), crate::hooks::unserved(), feeds));
+        let state = tempfile::tempdir().expect("a state directory");
+        let autos = Engine::open(state.path());
+        let task = tokio::spawn(watch_herd(
+            herd_rx,
+            sessions(),
+            crate::hooks::unserved(),
+            autos.clone(),
+            feeds,
+        ));
         Watched {
             herd,
             blocked: queues.blocked,
             done: queues.done,
             adoption: queues.adoption,
             task,
+            autos,
+            _state: state,
         }
     }
 
@@ -992,6 +1083,22 @@ mod tests {
             count, 1,
             "three rebuilds of one blocked pane are one notification"
         );
+    }
+
+    #[tokio::test]
+    async fn a_rule_decides_who_is_in_a_set_and_changing_it_is_news_at_once() {
+        let mut watched = watching(16);
+        watched.autos.switched("blocked", false);
+        watched.herd.send_replace(Arc::new(blocked_herd(&["w1:p1"])));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(watched.blocked.try_recv().is_err(), "told against the rules");
+        watched.autos.switched("blocked", true);
+        let told = next(&mut watched.blocked, "the rule was switched on").await;
+        assert_eq!(told.fresh.len(), 1);
+        watched.autos.switched("blocked", false);
+        let told = next(&mut watched.blocked, "the rule was switched off").await;
+        watched.task.abort();
+        assert_eq!((told.outstanding.len(), told.cleared.len()), (0, 1));
     }
 
     /// The falling edge, which nothing used to send. A pane answered anywhere — at the desk, in

@@ -135,6 +135,7 @@ pub fn router(node: Arc<Node>) -> Router {
         )
         .route("/api/answer", post(crate::answer_api::answer))
         .route("/api/approve", post(crate::answer_api::approve))
+        .route("/api/act", post(crate::answer_api::act))
         .route("/api/push", get(push_state))
         .route("/api/push/subscribe", post(push_subscribe))
         .route("/api/push/unsubscribe", post(push_unsubscribe))

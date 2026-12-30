@@ -55,6 +55,8 @@ pub struct Node {
     pub convo_warmth: Arc<crate::warm::ConvoWarmth>,
     pub clipboards: Arc<crate::clipboard::Clipboards>,
     pub(crate) away: Arc<crate::away::Memory>,
+    pub(crate) prs: crate::prs::Board,
+    pub(crate) auto: Arc<crate::auto::Engine>,
     /// Controllers held open on the operator's behalf by `pane.size`. Empty on every node that has
     /// never been asked to reshape a pane, which is nearly all of them.
     pub holds: Arc<crate::holds::PaneHolds>,
@@ -156,12 +158,14 @@ impl Node {
             },
         )));
         let approvals = Arc::new(crate::approvals::Approvals::default());
+        let auto = crate::auto::Engine::open(state_dir);
         let (push, mut push_tasks) = crate::push::start(
             load_vapid(&config, state_dir, auth.tier()),
             auth.store().clone(),
             sessions.clone(),
             hooks.clone(),
             approvals.clone(),
+            auto.clone(),
             herd.subscribe(),
         );
         tasks.append(&mut push_tasks);
@@ -186,6 +190,8 @@ impl Node {
             convo_warmth: Arc::new(crate::warm::ConvoWarmth::default()),
             clipboards: Arc::default(),
             away: Arc::default(),
+            prs: crate::prs::Board::open(state_dir),
+            auto,
             holds: Arc::new(crate::holds::PaneHolds::default()),
             hooks,
             auth,
@@ -223,6 +229,10 @@ impl Node {
             .lock()
             .unwrap()
             .push(tokio::spawn(crate::away::prepare(Arc::downgrade(&node))));
+        node.tasks.lock().unwrap().extend([
+            tokio::spawn(crate::auto::follow(Arc::downgrade(&node))),
+            tokio::spawn(crate::auto::follow_pulls(Arc::downgrade(&node))),
+        ]);
         if let Some(task) = crate::adopt::follow(&node) {
             node.tasks.lock().unwrap().push(task);
         }
@@ -500,7 +510,7 @@ async fn refresh_herd(
         let available = update.borrow_and_update().clone();
         let scan = listening.borrow_and_update().clone();
         hooked.borrow_and_update();
-        let asking = hooks.standing();
+        let asking = (hooks.standing(), hooks.fired());
         let mut model = build_model(
             &sessions,
             &journal,
@@ -511,6 +521,10 @@ async fn refresh_herd(
             &hooks,
         )
         .await;
+        let own = sessions.primary().node_id.clone();
+        if let Some(node) = model.nodes.iter_mut().find(|node| node.id == own) {
+            node.fired.clone_from(&asking.1);
+        }
         // One herd, whatever host a pane is on. A peer's own nodes arrive already marked `peer`
         // and stamped with the link's measured round trip, so a pane two hops away *looks* two
         // hops away rather than quietly lagging.
@@ -574,9 +588,12 @@ async fn refresh_herd(
 async fn asked_elsewhere(
     hooks: &crate::hooks::Hooks,
     hooked: &mut watch::Receiver<u64>,
-    before: &std::collections::HashMap<String, String>,
+    before: &(
+        std::collections::HashMap<String, String>,
+        Vec<kampr_core::wire::FiredEntry>,
+    ),
 ) {
-    while hooks.standing() == *before {
+    while hooks.standing() == before.0 && hooks.fired() == before.1 {
         moved(hooked).await;
     }
 }
@@ -973,6 +990,7 @@ async fn build_model(
             claude: session.claude.as_ref().map(|_| true),
             resume: session.native.as_ref().map(|_| true),
             resumes: resumes(&session).await,
+            fired: Vec::new(),
             herdr: Some(session.provider.enabled()),
             // **Not a call of its own.** The provider's sweep round-trips this herdr already, so
             // the number is read rather than asked for — one `ping` per session per rebuild was

@@ -205,6 +205,7 @@ fn unmet(id: &str, name: &str, parent: &str) -> NodeEntry {
         claude: None,
         resume: None,
         resumes: None,
+        fired: Vec::new(),
         herdr: Some(false),
         rtt_ms: None,
         herdr_version: None,

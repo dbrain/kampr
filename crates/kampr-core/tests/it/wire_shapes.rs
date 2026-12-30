@@ -188,6 +188,7 @@ fn node() -> NodeEntry {
         claude: Some(true),
         resume: Some(true),
         resumes: Some(1),
+        fired: Vec::new(),
         herdr: Some(true),
         rtt_ms: Some(1.5),
         herdr_version: Some("0.9.1".into()),

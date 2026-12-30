@@ -368,3 +368,72 @@ async fn an_agents_token_reaches_no_file_but_by_a_copy() {
     let (status, _) = api(&f, f.client.token(), "GET", &path, None).await;
     assert!(status.contains("200"), "a person's own device: {status}");
 }
+
+async fn hub_op(f: &mut Fixture, op: &str, more: Value) -> Value {
+    let mut sent = more;
+    sent["op"] = json!(op);
+    sent["node"] = json!(f.herd.c.h.node.node_id());
+    f.client.manage(sent).await
+}
+
+/// How many approvals the newest note about them says are waiting.
+fn told(client: &Client) -> u64 {
+    let mut notes = client.others.iter().rev().filter(|m| m["t"] == "notice");
+    let newest = notes.find(|m| m["note"]["kind"] == "approval");
+    newest.and_then(|m| m["note"]["count"].as_u64()).unwrap_or(0)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_decides_whether_an_approval_is_told_and_never_whether_it_waits() {
+    let mut f = Fixture::start().await;
+    let peer = f.herd.peer_id().to_string();
+    let mut agent = connect(&f.herd, Role::Agent).await;
+    mode(&f, "ask_each").await;
+    f.client.send(json!({ "t": "notices.watch" })).await;
+
+    let ran = tempfile::tempdir().unwrap();
+    let heard = ran.path().join("heard");
+    let line = format!("echo heard >> {}", heard.display());
+    let hears = json!({
+        "name": "Hears it", "on": ["agent.asks"], "start": "auto",
+        "when": [{ "field": "action", "is": "is", "value": "start" }],
+        "do": [{ "act": "run", "node": peer, "args": ["sh", "-c", line] }],
+    });
+    let ack = hub_op(&mut f, "auto.set", json!({ "rule": hears })).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    let builtin = |enabled: bool, action: &str| {
+        json!({ "rule": {
+            "id": "asks", "name": "An agent asks permission", "on": ["agent.asks"], "enabled": enabled,
+            "when": [{ "field": "action", "is": "is", "value": action }],
+            "do": [{ "act": "notify" }],
+        } })
+    };
+
+    for (enabled, action) in [(false, "start"), (true, "read")] {
+        let ack = hub_op(&mut f, "auto.set", builtin(enabled, action)).await;
+        assert_eq!(ack["ok"], true, "{ack}");
+        let line = format!("echo {enabled}");
+        let id = asked(&start(&mut agent, &peer, &line, None).await);
+        approval(&mut f.client, &id, "pending").await;
+        tokio::time::sleep(kampr_push::WINDOW * 2).await;
+        f.client
+            .manage(json!({ "op": "auto.list", "node": f.herd.c.h.node.node_id() }))
+            .await;
+        assert_eq!(told(&f.client), 0, "enabled {enabled}, only {action}");
+    }
+    f.client
+        .until("the other rule's run", |_| {
+            std::fs::read_to_string(&heard)
+                .ok()
+                .filter(|s| s.lines().count() == 2)
+        })
+        .await;
+
+    let ack = hub_op(&mut f, "auto.set", builtin(true, "start")).await;
+    assert_eq!(ack["ok"], true, "{ack}");
+    f.client
+        .until("what already waits, once a rule tells it", |c| {
+            (told(c) == 2).then_some(())
+        })
+        .await;
+}
