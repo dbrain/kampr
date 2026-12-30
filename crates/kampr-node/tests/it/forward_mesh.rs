@@ -196,13 +196,17 @@ async fn at(
 }
 
 async fn mint(herd: &impl Hub, token: &str, node: &str, port: u16) -> Reply {
+    ask(herd, token, json!({ "node": node, "port": port })).await
+}
+
+async fn ask(herd: &impl Hub, token: &str, body: Value) -> Reply {
     let bearer = format!("Bearer {token}");
     raw::send(
         &herd.hub().origin,
         "POST",
         "/api/forward",
         &[("Authorization", &bearer), ("Content-Type", "application/json")],
-        json!({ "node": node, "port": port }).to_string().as_bytes(),
+        body.to_string().as_bytes(),
     )
     .await
 }
@@ -212,10 +216,8 @@ struct Opened {
     cookie: String,
 }
 
-/// Mints a forward and walks the URL it names the way a browser would, after Caddy has taken the
-/// gate tail off.
-async fn open(herd: &impl Hub, token: &str, node: &str, port: u16) -> Opened {
-    let minted = mint(herd, token, node, port).await;
+/// Walks the URL a mint named the way a browser would, after Caddy has taken the gate tail off.
+async fn walk(herd: &impl Hub, minted: &Reply, headers: &[(&str, &str)]) -> (String, Reply) {
     assert_eq!(minted.status, 200, "{}", minted.text());
     let url = minted.json()["url"].as_str().expect("a url").to_string();
     let rest = url.strip_prefix("http://").expect("the origin's scheme");
@@ -225,8 +227,14 @@ async fn open(herd: &impl Hub, token: &str, node: &str, port: u16) -> Opened {
     let path = path
         .strip_prefix(&gated)
         .unwrap_or_else(|| panic!("the gate tail leads: {url}"));
-    let landed = at(herd, &host, "GET", &format!("/{path}"), &[], "").await;
+    let landed = at(herd, &host, "GET", &format!("/{path}"), headers, "").await;
     assert_eq!(landed.status, 303, "{}", landed.text());
+    (host, landed)
+}
+
+async fn open(herd: &impl Hub, token: &str, node: &str, port: u16) -> Opened {
+    let minted = mint(herd, token, node, port).await;
+    let (host, landed) = walk(herd, &minted, &[]).await;
     assert_eq!(landed.header("location"), Some("/"));
     let set = landed.header("set-cookie").expect("a session cookie").to_string();
     for attribute in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=86400"] {
@@ -304,6 +312,70 @@ async fn a_peers_loopback_port_answers_at_its_own_host_through_the_hub() {
     )
     .await;
     assert_eq!(moved.header("location"), Some("/next"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_lands_on_the_path_it_named_and_on_no_other_host() {
+    let herd = herd().await;
+    let token = herd.c.h.token_for(Role::Full).await;
+    let hub = herd.c.h.node.node_id().to_string();
+    let cases = [
+        ("/somedir", "/somedir", None),
+        ("/somedir/?a=1&t=x#top", "/somedir/?a=1&t=x", Some("top")),
+        (
+            "/a%20b/%C3%A9%2Fc%3F?q=%26+%23",
+            "/a%20b/%C3%A9%2Fc%3F?q=%26+%23",
+            None,
+        ),
+        ("/?q=1", "/?q=1", None),
+        ("/#/route?x=1", "/", Some("/route?x=1")),
+        ("/café?q=é", "/caf%C3%A9?q=%C3%A9", None),
+        ("//evil.example/x", "//evil.example/x", None),
+        ("/\\evil.example/x", "//evil.example/x", None),
+        (
+            "/x?next=https://evil.example/",
+            "/x?next=https://evil.example/",
+            None,
+        ),
+    ];
+    for node in [herd.peer_id(), hub] {
+        let port = dev_server().await;
+        let mut cookie = None;
+        for (asked, reached, fragment) in cases {
+            let minted = ask(
+                &herd,
+                &token,
+                json!({ "node": node, "port": port, "path": asked }),
+            )
+            .await;
+            let held: Vec<(&str, &str)> = cookie.as_deref().map(|c| ("Cookie", c)).into_iter().collect();
+            let (host, landed) = walk(&herd, &minted, &held).await;
+            let base = url::Url::parse(&format!("https://{host}/_kampr/open")).expect("a base");
+            let went = base
+                .join(landed.header("location").expect("a location"))
+                .expect("a url");
+            assert_eq!(went.host_str(), Some(host.as_str()), "{asked}");
+            assert_eq!(went.fragment(), fragment, "{asked}");
+            let set = landed.header("set-cookie").expect("a session cookie");
+            let session = set.split(';').next().expect("a pair").to_string();
+            let sent = &went[url::Position::BeforePath..url::Position::AfterQuery];
+            let reply = at(&herd, &host, "GET", sent, &[("Cookie", &session)], "").await;
+            assert_eq!(reply.json()["path"], reached, "{asked}");
+            cookie = Some(session);
+        }
+    }
+    for refused in [
+        "",
+        "somedir",
+        "https://evil.example/",
+        "\\\\evil.example",
+        "/\t/evil.example",
+        "/a\r\nSet-Cookie: a=b",
+    ] {
+        let body = json!({ "node": herd.peer_id(), "port": 5173, "path": refused });
+        let reply = ask(&herd, &token, body).await;
+        assert_eq!(reply.status, 400, "{refused:?}: {}", reply.text());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

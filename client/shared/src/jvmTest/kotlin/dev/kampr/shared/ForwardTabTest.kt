@@ -1,6 +1,7 @@
 package dev.kampr.shared
 
 import androidx.compose.ui.platform.UriHandler
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.model.KamprStore
 import dev.kampr.shared.platform.MemoryPrefs
 import dev.kampr.shared.platform.ReservedTab
@@ -65,7 +66,7 @@ class ForwardTabTest {
         val tab = Tab()
         val browser = Fallback()
         withForwards(200, { tab }) { forwards, _ ->
-            forwards.open("01JB", 5173, browser)
+            forwards.open(ForwardTarget("01JB", 5173), browser)
             runBlocking { until("the tab to be pointed at the forward") { tab.went.isNotEmpty() } }
             assertEquals(listOf(MINTED), tab.went.toList())
             assertTrue(browser.opened.isEmpty(), "a second tab was opened: ${browser.opened}")
@@ -78,7 +79,7 @@ class ForwardTabTest {
         val tab = Tab()
         val browser = Fallback()
         withForwards(403, { tab }) { forwards, app ->
-            forwards.open("01JB", 5173, browser)
+            forwards.open(ForwardTarget("01JB", 5173), browser)
             runBlocking { until("the tab to close") { tab.closed } }
             assertTrue(tab.went.isEmpty())
             assertTrue(browser.opened.isEmpty())
@@ -91,7 +92,7 @@ class ForwardTabTest {
     fun whereNoTabCanBeTakenTheForwardOpensTheWayEveryOtherLinkDoes() {
         val browser = Fallback()
         withForwards(200, { null }) { forwards, _ ->
-            forwards.open("01JB", 5173, browser)
+            forwards.open(ForwardTarget("01JB", 5173), browser)
             runBlocking { until("the browser to open the forward") { browser.opened.isNotEmpty() } }
             assertEquals(listOf(MINTED), browser.opened.toList())
         }

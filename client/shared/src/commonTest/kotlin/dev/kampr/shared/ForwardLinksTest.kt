@@ -36,7 +36,25 @@ class ForwardLinksTest {
             "file:///home/u/index.html" to null,
             "/home/u/src/main.rs" to null,
         )
-        for ((link, port) in table) assertEquals(port?.let { ForwardTarget(PEER.id, it) }, forwardOf(link, PEER.id, NODES, null), link)
+        for ((link, port) in table) {
+            val target = forwardOf(link, PEER.id, NODES, null)
+            assertEquals(port?.let { PEER.id to it }, target?.let { it.nodeId to it.port }, link)
+        }
+    }
+
+    @Test
+    fun aLinkKeepsItsPathQueryAndFragmentAsTheyWerePrinted() {
+        val table = listOf(
+            "http://localhost:5173" to "/",
+            "http://localhost:5173/" to "/",
+            "https://192.168.1.9:8008/somedir" to "/somedir",
+            "http://localhost:5173/a%20b/%2Fc/?x=1&u=http://d/#top" to "/a%20b/%2Fc/?x=1&u=http://d/#top",
+            "http://localhost:5173?q=1" to "/?q=1",
+            "http://localhost:5173#/route" to "/#/route",
+            "http://user@localhost:5173/@scope/x" to "/@scope/x",
+            "http://localhost:5173//evil.example/" to "//evil.example/",
+        )
+        for ((link, path) in table) assertEquals(path, forwardOf(link, PEER.id, NODES, null)?.path, link)
     }
 
     @Test

@@ -11,7 +11,8 @@ private fun hostAndPort(authority: String): Pair<String, String?> {
     return authority.substring(0, hostEnd) to rest.takeIf { it.startsWith(":") }?.drop(1)
 }
 
-data class ForwardTarget(val nodeId: String, val port: Int)
+// `path` is the path, query and fragment to land on, as the link had them.
+data class ForwardTarget(val nodeId: String, val port: Int, val path: String = "/")
 
 // A dev server prints the address it listens on: loopback, which only reaches it from the machine
 // that printed it, or one of that machine's LAN addresses, which a phone off the LAN cannot reach
@@ -20,8 +21,10 @@ data class ForwardTarget(val nodeId: String, val port: Int)
 fun forwardOf(link: String, printedOn: String, nodes: List<NodeInfo>, endpointHost: String?): ForwardTarget? {
     val scheme = link.substringBefore("://", "").lowercase()
     if (scheme != "http" && scheme != "https") return null
-    val authority = link.substringAfter("://").takeWhile { it != '/' && it != '?' && it != '#' }.substringAfterLast('@')
-    val (host, port) = hostAndPort(authority)
+    val rest = link.substringAfter("://")
+    val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
+    val tail = rest.substring(authority.length)
+    val (host, port) = hostAndPort(authority.substringAfterLast('@'))
     if (port.isNullOrEmpty() || port.any { !it.isDigit() } || port.length > 5) return null
     val number = port.toInt().takeIf { it in 1..65535 } ?: return null
     val bare = host.lowercase().removePrefix("[").removeSuffix("]")
@@ -30,7 +33,7 @@ fun forwardOf(link: String, printedOn: String, nodes: List<NodeInfo>, endpointHo
         else -> nodes.firstOrNull { node -> node.addrs.any { it.lowercase() == bare } }?.id ?: return null
     }
     if (runsOn(endpointHost, nodes.firstOrNull { it.id == machine })) return null
-    return ForwardTarget(machine, number)
+    return ForwardTarget(machine, number, if (tail.startsWith("/")) tail else "/$tail")
 }
 
 // Reaching the node over loopback puts this client on the machine that node calls local. A phone

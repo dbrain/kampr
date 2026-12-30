@@ -17,6 +17,7 @@ pub struct Pass {
     pub host: String,
     pub machine: String,
     pub port: u16,
+    pub landing: String,
 }
 
 #[derive(Default)]
@@ -73,6 +74,7 @@ mod tests {
             host: host.into(),
             machine: "01A".into(),
             port: 5173,
+            landing: "/".into(),
         }
     }
 

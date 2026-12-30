@@ -1,5 +1,6 @@
 package dev.kampr.shared
 
+import dev.kampr.shared.model.ForwardTarget
 import dev.kampr.shared.net.Endpoint
 import dev.kampr.shared.net.ForwardApi
 import dev.kampr.shared.net.Forwarded
@@ -31,7 +32,7 @@ class ForwardRouteTest {
 
     @Test
     fun aForwardIsAskedOfTheConnectedNodeWithTheDeviceTokenAndAnswersWithTheUrlItMinted() = withNode(200, """{"url":"$MINTED"}""") { node, api ->
-        val got = runBlocking { api.open("01JB", 5173) }
+        val got = runBlocking { api.open(ForwardTarget("01JB", 5173, "/a%20b?x=1&y=%2F#top")) }
         assertEquals(Forwarded.Opened(MINTED), got)
         val asked = node.asked.single()
         assertEquals("POST", asked.method)
@@ -42,6 +43,7 @@ class ForwardRouteTest {
         val sent = Json.parseToJsonElement(asked.body).jsonObject
         assertEquals("01JB", sent["node"]?.jsonPrimitive?.content)
         assertEquals(5173, sent["port"]?.jsonPrimitive?.int)
+        assertEquals("/a%20b?x=1&y=%2F#top", sent["path"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -55,7 +57,7 @@ class ForwardRouteTest {
         )
         for ((status, words) in table) {
             withNode(status, if (status == 200) "{}" else "") { _, api ->
-                val got = runBlocking { api.open("01JB", 5173) }
+                val got = runBlocking { api.open(ForwardTarget("01JB", 5173)) }
                 assertTrue(got is Forwarded.Refused, "$status opened $got")
                 assertContains(got.reason, words, message = "$status")
             }
@@ -66,7 +68,7 @@ class ForwardRouteTest {
     fun aNodeThatIsNotThereIsAReasonRatherThanAnException() {
         val client = createHttpClient()
         val got = try {
-            runBlocking { ForwardApi(client, Endpoint("http://127.0.0.1:${portWithNothingOnIt()}", "kmp_live")).open("01JB", 5173) }
+            runBlocking { ForwardApi(client, Endpoint("http://127.0.0.1:${portWithNothingOnIt()}", "kmp_live")).open(ForwardTarget("01JB", 5173)) }
         } finally {
             client.close()
         }

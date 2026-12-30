@@ -87,11 +87,11 @@ fn relative(location: &str, port: u16) -> Option<String> {
         .flat_map(|scheme| hosts.iter().map(move |h| format!("{scheme}://{h}:{port}")));
     origins.find_map(|origin| {
         let rest = location.strip_prefix(&origin)?;
-        Some(if rest.is_empty() {
-            "/".to_string()
-        } else {
-            rest.to_string()
-        })
+        match rest.chars().next() {
+            None | Some('?' | '#') => Some(format!("/{rest}")),
+            Some('/') => Some(super::landing::on_this_host(rest)),
+            _ => None,
+        }
     })
 }
 
@@ -206,5 +206,11 @@ mod tests {
         assert_eq!(relative("https://localhost:5173/x", 5173).as_deref(), Some("/x"));
         assert_eq!(relative("http://localhost:5174/a", 5173), None);
         assert_eq!(relative("https://example.com/", 5173), None);
+        assert_eq!(relative("http://localhost:51730/a", 5173), None);
+        assert_eq!(
+            relative("http://localhost:5173//evil.example/", 5173).as_deref(),
+            Some("/.//evil.example/")
+        );
+        assert_eq!(relative("http://localhost:5173?q", 5173).as_deref(), Some("/?q"));
     }
 }

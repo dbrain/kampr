@@ -15,13 +15,25 @@ const LOOPBACK: [&str; 4] = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"];
 pub struct Target {
     pub node: String,
     pub port: u16,
+    /// The path, query and fragment to land on, as the link had them.
+    pub path: String,
+}
+
+impl Target {
+    pub fn front_page(node: impl Into<String>, port: u16) -> Self {
+        Self {
+            node: node.into(),
+            port,
+            path: "/".into(),
+        }
+    }
 }
 
 /// The address the node minted. It carries a one-shot ticket good for a minute, so it is opened
 /// straight away and never kept.
 pub async fn open(session: &Session, target: &Target) -> Result<String, PairError> {
     let api = Api::new(session, TIMEOUT)?;
-    let asked = json!({ "node": target.node, "port": target.port });
+    let asked = json!({ "node": target.node, "port": target.port, "path": target.path });
     let answer = api
         .json(api.request(Method::POST, "/api/forward").json(&asked))
         .await?;
@@ -59,7 +71,12 @@ pub fn target(link: &str, printed_on: &str, nodes: &[NodeEntry]) -> Option<Targe
             nodes.iter().find(holds)?.id.clone()
         }
     };
-    Some(Target { node, port })
+    let tail = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+    let path = match tail.starts_with('/') {
+        true => tail.to_string(),
+        false => format!("/{tail}"),
+    };
+    Some(Target { node, port, path })
 }
 
 /// Reaching a node over loopback puts this client on the machine that node calls local.
@@ -95,13 +112,18 @@ mod tests {
     #[test]
     fn a_link_names_a_port_on_a_machine_of_the_herd_or_nothing() {
         for (link, want) in [
-            ("http://localhost:5173/", Some(("B", 5173))),
-            ("https://LOCALHOST:8443/app?x=1#top", Some(("B", 8443))),
-            ("http://[::1]:8080/", Some(("B", 8080))),
-            ("http://0.0.0.0:4321?q", Some(("B", 4321))),
-            ("http://user@localhost:9000/", Some(("B", 9000))),
-            ("http://192.168.1.6:3000/", Some(("A", 3000))),
-            ("https://[fd00::9]:8443/", Some(("B", 8443))),
+            ("http://localhost:5173/", Some(("B", 5173, "/"))),
+            ("http://localhost:5173", Some(("B", 5173, "/"))),
+            (
+                "https://LOCALHOST:8443/a%2Fb/?x=1&u=http://c/#top",
+                Some(("B", 8443, "/a%2Fb/?x=1&u=http://c/#top")),
+            ),
+            ("http://localhost:5173#/route", Some(("B", 5173, "/#/route"))),
+            ("http://[::1]:8080/", Some(("B", 8080, "/"))),
+            ("http://0.0.0.0:4321?q", Some(("B", 4321, "/?q"))),
+            ("http://user@localhost:9000/", Some(("B", 9000, "/"))),
+            ("https://192.168.1.6:8008/somedir", Some(("A", 8008, "/somedir"))),
+            ("https://[fd00::9]:8443/", Some(("B", 8443, "/"))),
             ("http://localhost/", None),
             ("http://localhost:/", None),
             ("http://localhost:0/", None),
@@ -113,7 +135,7 @@ mod tests {
             ("localhost:5173", None),
         ] {
             let got = target(link, "B", &nodes());
-            let got = got.as_ref().map(|t| (t.node.as_str(), t.port));
+            let got = got.as_ref().map(|t| (t.node.as_str(), t.port, t.path.as_str()));
             assert_eq!(got, want, "{link}");
         }
     }

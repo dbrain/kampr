@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -210,15 +211,15 @@ class ForwardUiTest {
 
     @Test
     fun aLocalhostLinkOpensThroughTheForwardOnlyWhenItWasPrintedOnAnotherMachine() {
-        data class Case(val pane: String, val link: String, val forward: Boolean, val expected: String, val asks: Boolean)
+        data class Case(val pane: String, val link: String, val forward: Boolean, val expected: String, val path: String?)
         val table = listOf(
-            Case(PEER_PANE, "http://localhost:5173/src/App.tsx", true, MINTED, true),
-            Case(PEER_PANE, "http://127.0.0.1:5173/", true, MINTED, true),
-            Case(LOCAL_PANE, "http://192.168.1.9:5173/", true, MINTED, true),
-            Case(PEER_PANE, "http://192.168.1.50:5173/", true, "http://192.168.1.50:5173/", false),
-            Case(PEER_PANE, "https://example.com/docs", true, "https://example.com/docs", false),
-            Case(PEER_PANE, "http://localhost:5173/", false, "http://localhost:5173/", false),
-            Case(LOCAL_PANE, "http://localhost:8790/", true, "http://localhost:8790/", false),
+            Case(PEER_PANE, "http://localhost:5173/src/App.tsx?a=%2F&b#L4", true, MINTED, "/src/App.tsx?a=%2F&b#L4"),
+            Case(PEER_PANE, "http://127.0.0.1:5173", true, MINTED, "/"),
+            Case(LOCAL_PANE, "https://192.168.1.9:5173/somedir", true, MINTED, "/somedir"),
+            Case(PEER_PANE, "http://192.168.1.50:5173/", true, "http://192.168.1.50:5173/", null),
+            Case(PEER_PANE, "https://example.com/docs", true, "https://example.com/docs", null),
+            Case(PEER_PANE, "http://localhost:5173/", false, "http://localhost:5173/", null),
+            Case(LOCAL_PANE, "http://localhost:8790/", true, "http://localhost:8790/", null),
         )
         for (case in table) {
             withApp(forward = case.forward, surfaces = LinkSurfaces(case.link)) { app, node, browser ->
@@ -227,8 +228,9 @@ class ForwardUiTest {
                 onNodeWithContentDescription("the printed link").performClick()
                 opened(browser, case.expected)
                 assertEquals(listOf(case.expected), browser.opened.toList(), "$case")
-                assertEquals(case.asks, node.asked.any { it.path == "/api/forward" }, "$case")
-                if (case.asks) assertContains(node.asked.single { it.path == "/api/forward" }.body, "\"node\":\"01JB\"")
+                val asked = node.asked.filter { it.path == "/api/forward" }.map { Json.parseToJsonElement(it.body) }
+                val want = case.path?.let { Json.parseToJsonElement("""{"node":"01JB","port":5173,"path":"$it"}""") }
+                assertEquals(listOfNotNull(want), asked, "$case")
             }
         }
     }

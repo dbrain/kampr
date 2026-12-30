@@ -1,5 +1,6 @@
 package dev.kampr.shared.net
 
+import dev.kampr.shared.model.ForwardTarget
 import io.ktor.client.HttpClient
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -16,7 +17,7 @@ sealed interface Forwarded {
 }
 
 @Serializable
-private class ForwardBody(val node: String, val port: Int)
+private class ForwardBody(val node: String, val port: Int, val path: String)
 
 @Serializable
 private class ForwardAnswer(val url: String = "")
@@ -28,12 +29,13 @@ private val json = Json {
 
 // docs/31 §3: the URL carries a one-shot ticket, so it is opened straight away and never kept.
 class ForwardApi(private val client: HttpClient, private val endpoint: Endpoint) {
-    suspend fun open(node: String, port: Int): Forwarded {
+    suspend fun open(target: ForwardTarget): Forwarded {
+        val port = target.port
         val response = try {
             client.post("${endpoint.httpBase}/api/forward") {
                 authorized(endpoint)
                 contentType(ContentType.Application.Json)
-                setBody(json.encodeToString(ForwardBody.serializer(), ForwardBody(node, port)))
+                setBody(json.encodeToString(ForwardBody.serializer(), ForwardBody(target.nodeId, port, target.path)))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

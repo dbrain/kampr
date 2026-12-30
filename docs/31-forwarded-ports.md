@@ -15,8 +15,8 @@ each such port at a name of its own and carries the traffic down that link.
   opens through the forward instead of failing. So does a link to any machine's own LAN address
   (`vite --host` prints one), wherever it was printed.
 
-Tapping any of these opens `https://<port>-<machine>.kampr.oldug.com/` in the browser, and the dev
-server answers as if the phone were on that machine. WebSockets cross too, so hot reload works.
+Tapping any of these opens `https://<port>-<machine>.kampr.oldug.com/` in the browser, on the path,
+query and fragment the link named, and the dev server answers as if the phone were on that machine. WebSockets cross too, so hot reload works.
 
 Nothing is forwarded until somebody taps. Listing a port opens nothing.
 
@@ -52,13 +52,16 @@ Nothing is forwarded until somebody taps. Listing a port opens nothing.
    `/_gate/<secret>/<path>` sets the cookie and redirects to `/<path>`. A cookie for the whole
    domain was rejected, because every other service under it would receive the secret.
 2. **A forward ticket (the hub).** Only a device that may write can open a forward.
-   `POST /api/forward {node, port}` takes the bearer token and answers with a URL that carries a
-   one-shot ticket. The ticket is valid for 60 s and bound to the forward's host. The hub keeps the
+   `POST /api/forward {node, port, path}` takes the bearer token and answers with a URL that carries a
+   one-shot ticket. The ticket is valid for 60 s and bound to the forward's host and the path to land
+   on. The path stays on the hub rather than in the URL, because Caddy decodes the unlock tail. The hub keeps the
    gate secret (`<config dir>/gate`), so when it has one, the URL goes through the unlock tail:
    `https://5173-threnody.kampr.oldug.com/_gate/<secret>/_kampr/open?t=<ticket>`. Clients need no
    gate logic of their own.
 3. **A forward session (the hub).** `/_kampr/open` redeems the ticket, sets `kampr_fwd`
-   (host-only, `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and redirects to `/`. The cookie
+   (host-only, `Max-Age=86400; Secure; HttpOnly; SameSite=Lax`) and redirects to the ticket's path, `/`
+   when none was asked for. It is always a path on this host: `//host` goes out as `/.//host`, and
+   anything that does not start with `/` or holds a control character is refused at the mint. The cookie
    is sealed, not remembered: an HMAC-SHA256 over the host, machine, port, issue time and the
    *digest* of the device token, so a restarted hub still honours it and the cookie is not a bearer
    credential. Every proxied request authenticates the device token behind it again, so **revoking

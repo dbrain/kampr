@@ -3,6 +3,7 @@
 
 mod dial;
 pub mod label;
+mod landing;
 mod passes;
 pub mod peer;
 mod proxy;
@@ -145,6 +146,9 @@ async fn serve(node: &Node, host: &str, request: Request) -> Response {
         let Some(pass) = node.forwards.passes.redeem(ticket, host) else {
             return locked();
         };
+        let Ok(landing) = HeaderValue::from_str(&pass.landing) else {
+            return refuse(StatusCode::BAD_REQUEST, "no such path");
+        };
         let now = kampr_auth::now();
         let claims = Claims {
             token_digest: kampr_auth::secret::digest(&pass.token),
@@ -163,7 +167,7 @@ async fn serve(node: &Node, host: &str, request: Request) -> Response {
         return (
             StatusCode::SEE_OTHER,
             [
-                (LOCATION, HeaderValue::from_static("/")),
+                (LOCATION, landing),
                 (SET_COOKIE, set_session(&sealed)),
                 (CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
@@ -192,6 +196,12 @@ async fn serve(node: &Node, host: &str, request: Request) -> Response {
 pub struct Mint {
     node: String,
     port: u16,
+    #[serde(default = "front_page")]
+    path: String,
+}
+
+fn front_page() -> String {
+    "/".into()
 }
 
 fn gate(node: &Node) -> Option<String> {
@@ -219,6 +229,12 @@ pub async fn mint(
     if asked.port == 0 {
         return refuse(StatusCode::BAD_REQUEST, "no such port");
     }
+    let Some(landing) = landing::landing(&asked.path) else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "a path starts with / and holds no control characters",
+        );
+    };
     let herd = node.herd();
     let machine = label::machine_in(&herd.nodes, &asked.node);
     let labels = label::labels(&herd.nodes);
@@ -234,6 +250,7 @@ pub async fn mint(
         host: host.clone(),
         machine: machine.to_string(),
         port: asked.port,
+        landing,
     };
     let Ok(ticket) = node.forwards.passes.ticket(pass) else {
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, "no randomness for a ticket");

@@ -23,7 +23,12 @@ interface Forwards {
     // Where a link printed on `nodeId` should be opened through, or null to open it as it is.
     fun targetOf(nodeId: String, link: String): ForwardTarget? = null
 
-    fun open(nodeId: String, port: Int, browser: UriHandler) = Unit
+    fun open(target: ForwardTarget, browser: UriHandler) = Unit
+
+    fun openLink(nodeId: String, link: String, browser: UriHandler) {
+        val target = targetOf(nodeId, link) ?: return browser.openUri(link)
+        open(target, browser)
+    }
 }
 
 private object NoForwards : Forwards
@@ -41,14 +46,13 @@ internal class AppForwards(
 
     override fun targetOf(nodeId: String, link: String): ForwardTarget? = if (enabled) forwardOf(link, nodeId, state.store.herd.value.nodes, state.endpoint?.host) else null
 
-    override fun open(nodeId: String, port: Int, browser: UriHandler) {
+    override fun open(target: ForwardTarget, browser: UriHandler) {
         if (!enabled) return
         val tab = reserve()
-        state.forward(nodeId, port, { url -> if (tab != null) tab.go(url) else browser.openUri(url) }, { tab?.close() })
+        state.forward(target, { url -> if (tab != null) tab.go(url) else browser.openUri(url) }, { tab?.close() })
     }
 }
 
-// The forward lands on `/`: the URL the node mints already carries a path of its own, the ticket's.
 @Composable
 private fun ForwardedLinks(info: PaneInfo?, content: @Composable () -> Unit) {
     val forwards = LocalForwards.current
@@ -57,10 +61,7 @@ private fun ForwardedLinks(info: PaneInfo?, content: @Composable () -> Unit) {
     if (nodeId == null || !forwards.enabled) return content()
     val handler = remember(nodeId, forwards, browser) {
         object : UriHandler {
-            override fun openUri(uri: String) {
-                val target = forwards.targetOf(nodeId, uri) ?: return browser.openUri(uri)
-                forwards.open(target.nodeId, target.port, browser)
-            }
+            override fun openUri(uri: String) = forwards.openLink(nodeId, uri, browser)
         }
     }
     CompositionLocalProvider(LocalUriHandler provides handler, content = content)
