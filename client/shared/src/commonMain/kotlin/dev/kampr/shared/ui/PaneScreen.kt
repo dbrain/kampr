@@ -96,12 +96,6 @@ private val ROOMY_BAR: Dp = 600.dp
 // still the answer to why they are looking at an empty one now.
 private fun streamFault(pane: PaneState, info: PaneInfo?): String? = (info?.detail ?: pane.refusal)?.takeUnless { pane.painted || !info.paints }
 
-// Beside the title, where its coming and going moves no control. Only the terminal holds a pane.
-@Composable
-private fun HoldMark(pane: PaneState, info: PaneInfo?, surfaces: PaneSurfaces, shown: PaneView, height: Dp) {
-    if (info.paints && shown != PaneView.Conversation) surfaces.Zoom(pane, Modifier.height(height))
-}
-
 // What the agent is doing, before the pane's name on a line whose badges have their own room.
 @Composable
 fun LineMark(info: PaneInfo?) {
@@ -200,7 +194,7 @@ private fun placeOf(info: PaneInfo?): String {
 
 @Composable
 private fun LineControls(paneId: String, views: List<PaneView>, shown: PaneView, onView: (PaneView) -> Unit, width: Dp, height: Dp, radius: Dp) {
-    if (views.isEmpty() && !LocalManage.current.enabled) return
+    if (views.isEmpty() && !LocalManage.current.looks) return
     Joined(radius = radius) {
         ViewButtons(views, shown, onView, width, height)
         NewButton(paneId, width, height)
@@ -285,7 +279,7 @@ fun PaneScreenMobile(
                 if (landscape) {
                     BackAction(backLabel, onBack, target = LANDSCAPE_TOUCH)
                     LineRoom(listOfNotNull(tabs) + changes + paneExtras(pane, info, readOnly, gone, shown), Modifier.weight(1f).height(LANDSCAPE_TOUCH)) {
-                        LineName(info, paneName(named, pane), presence) { HoldMark(pane, info, surfaces, shown, LANDSCAPE_TOUCH) }
+                        LineName(info, paneName(named, pane), presence)
                     }
                     LineControls(pane.id, views, phoneView, onView, 38.dp, LANDSCAPE_TOUCH, tokens.radii.md)
                 } else {
@@ -315,7 +309,6 @@ fun PaneScreenMobile(
                             )
                             KText(paneName(named, pane), tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f, fill = false).asHeading())
                             WatchersTag(presence.others, glyph = 13.dp, standalone = true)
-                            HoldMark(pane, info, surfaces, shown, LANDSCAPE_TOUCH)
                         }
                     }
                     for (extra in changes) extra.draw()
@@ -370,13 +363,12 @@ fun PaneScreenMobile(
 }
 
 @Composable
-private fun LineName(info: PaneInfo?, name: String, presence: WatchPresence, held: @Composable () -> Unit) {
+private fun LineName(info: PaneInfo?, name: String, presence: WatchPresence) {
     val tokens = Kampr.tokens
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         LineMark(info)
         KText(name, tokens.type.bodyStrong, tokens.color.text, Modifier.weight(1f, fill = false).asHeading())
         WatchersTag(presence.others, glyph = 13.dp, standalone = true)
-        held()
     }
 }
 
@@ -499,7 +491,7 @@ fun PaneScreenDesktop(
                     listOfNotNull(tabExtra(tab, pane.id, onTab, onSideBySide)) + repoExtras(info, PANE_LINE) + paneExtras(pane, info, readOnly, gone, shown),
                     Modifier.weight(1f).height(PANE_LINE),
                     place = place.takeIf { it.isNotEmpty() }?.let { { KText(it, tokens.type.captionSmall, tokens.color.mute, overflow = ELIDE_MIDDLE) } },
-                ) { LineName(info, paneName(named, pane), presence) { HoldMark(pane, info, surfaces, shown, POINTER_TOUCH) } }
+                ) { LineName(info, paneName(named, pane), presence) }
                 LineControls(pane.id, if (info.switches) PaneView.entries else emptyList(), shown, onView, 36.dp, PANE_LINE, 0.dp)
             }
             gone?.let { GoneStrip(it, Modifier.fillMaxWidth()) }

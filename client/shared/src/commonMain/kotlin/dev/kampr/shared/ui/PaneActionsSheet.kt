@@ -71,6 +71,8 @@ fun PaneActionsSheet(
     onAsk: (ManageOp, rid: String) -> Unit = { op, _ -> onManage(op) },
     start: ActionStart? = null,
     onAutomate: (() -> Unit)? = null,
+    // False on a device that may change nothing, which is offered the rows that only look.
+    manages: Boolean = true,
 ) {
     val compact = breakpoint != Breakpoint.Portrait
     var refusal by remember { mutableStateOf<String?>(null) }
@@ -118,7 +120,7 @@ fun PaneActionsSheet(
     }
 
     val back = { step = null }
-    val scopes = paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, onReview, onAutomate, tools)
+    val scopes = if (!manages) listOf(lookScope(pane, { step = it }, onDismiss, onFind, tools)) else paneScopes(pane, panes, snapshot, desk, headless, ops, handing, ::send, { step = it }, onDismiss, onFind, onFiles, onReview, onAutomate, tools)
     BottomSheet(breakpoint, onDismiss, wideWidth = if (step == null && scopes.size > 1) SHEET_WIDE_WIDTH else DIALOG_WIDTH) {
         when (val at = step) {
             is ActionStep.Rename -> RenamePage(at.kind, if (at.at == pane.id) paneTitle(pane) else at.name, at.name, at.clearable, compact, back, onDismiss) { send(ManageOp.Rename(at.at, it)) }
@@ -206,6 +208,26 @@ private fun Note(text: String) {
     KText(text, tokens.type.captionSmall, tokens.color.mute, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 3)
 }
 
+private fun lookScope(pane: PaneInfo, ask: (ActionStep) -> Unit, onDismiss: () -> Unit, onFind: (() -> Unit)?, tools: @Composable () -> Unit): Scope = {
+    SheetSection("This ${pane.kind}")
+    if (!pane.isMuffit) {
+        onFind?.let { FindRow(pane.kind, onDismiss, it) }
+        tools()
+    }
+    ProgramsRow(pane, ask)
+}
+
+@Composable
+private fun FindRow(kind: String, onDismiss: () -> Unit, onFind: () -> Unit) = MenuRow(
+    "Find in scrollback",
+    {
+        onDismiss()
+        onFind()
+    },
+    KamprIcons.search,
+    label = "Search this $kind's whole scrollback",
+)
+
 // The pane (or session), its tab and its workspace: one group each, so which thing a command acts
 // on is said once by the group rather than by every row.
 private fun paneScopes(
@@ -238,7 +260,7 @@ private fun paneScopes(
             // A search of the pane's *whole* scrollback, which is a different question from
             // anything on this screen: what a client holds is a window on the history, and the
             // node asks herdr for the rest (probe #511).
-            MenuRow("Find in scrollback", leaving(it), KamprIcons.search, label = "Search this $kind's whole scrollback")
+            FindRow(kind, onDismiss, it)
         }
         onFiles?.let {
             MenuRow("Browse files", leaving(it), KamprIcons.folder, label = "Browse the files where this $kind is working")
@@ -362,9 +384,14 @@ private fun FocusRow(kind: String, name: String, at: String, ask: (ActionStep) -
 }
 
 @Composable
-private fun RunningRows(pane: PaneInfo, ask: (ActionStep) -> Unit, onDismiss: () -> Unit) {
+private fun ProgramsRow(pane: PaneInfo, ask: (ActionStep) -> Unit) {
     val programs = pane.program.orEmpty().size
-    if (programs > 0) MenuRow("Programs", { ask(ActionStep.Programs) }, KamprIcons.shell, label = "Show the $programs programs", detail = programs.toString())
+    if (programs > 0) MenuRow("Programs", { ask(ActionStep.Programs) }, KamprIcons.shell, label = if (programs == 1) "Show the program" else "Show the $programs programs", detail = programs.toString())
+}
+
+@Composable
+private fun RunningRows(pane: PaneInfo, ask: (ActionStep) -> Unit, onDismiss: () -> Unit) {
+    ProgramsRow(pane, ask)
     PanePorts(pane, onDismiss)
 }
 

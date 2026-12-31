@@ -142,7 +142,7 @@ that is smaller."*
 So below the desk line the same setting defaults **on** as `pane.size` mode **`grow`**: the view
 sends its own grid and the node takes the pane to `max(pane, view)` in each dimension, or claims
 nothing when the pane already has at least the view both ways. Everything else in this ADR is
-unchanged — it is the same lease, the same restore, the same held mark on the zoom control and the
+unchanged — it is the same lease, the same restore, the same held mark on the zoom row and the
 same per-pane switch that turns it off.
 
 - **The node owns the `max`**, because the node is where the pane's honest geometry is:
@@ -216,15 +216,14 @@ reads is worse than none.
 So: **the switch is the consent, and it is on the panel the confirmation is already on.** The
 resize panel carries a "match this view" toggle that states what it costs, and it is stored per
 pane per device alongside `zoom` and `view` — which means an operator who turns it off has turned it
-off, and an operator who never opens the panel gets the default their screen size chose. The pane's
-own header says while it is on that the pane is being held at this view's size — the zoom control
-reads `held`, and it is the control that opens the panel the switch is on — which is the answer to
-*"a geometry change they did not ask for and cannot find the switch for"*.
+off, and an operator who never opens the panel gets the default their screen size chose.
 
-**The terminal client is the exception.** A desk always matches the pane it shows, so the hold is
-its steady state, and a standing `holding 120x40` over the pane's last row was chrome covering the
-shell prompt for as long as kampr was open. It says so in the size menu (`prefix shift+n`, `r`),
-which is also where the switch is.
+**A hold is said where its switch is, and nowhere standing (amended 2026-12-31).** The header used to
+read `held` while a hold was on. A desk matches nearly every pane it shows, so that was its steady
+state, and the operator asked for it gone: *"remove held in general please / just put it in the zoom
+area - same as TUI"*. The Zoom row of the pane's actions reads `held` and opens the panel the switch
+is on. The terminal client says it in the size menu (`prefix shift+n`, `r`), which is where its
+switch is.
 
 ## Consequences
 

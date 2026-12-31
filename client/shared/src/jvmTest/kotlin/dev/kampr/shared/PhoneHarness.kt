@@ -53,8 +53,6 @@ object BlankSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Unit
 }
 
 // `LocalManage` defaults to refusing, and a header without the + and the ... is not the header the

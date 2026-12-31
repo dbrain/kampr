@@ -24,7 +24,6 @@ import dev.kampr.shared.wire.Cursor
 import dev.kampr.shared.wire.PaneInfo
 import dev.kampr.shared.wire.PanePrefs
 import dev.kampr.shared.wire.ServerMsg
-import dev.kampr.terminal.view.ZoomButton
 import java.io.File
 import kotlin.test.Test
 
@@ -48,14 +47,12 @@ private object HeaderManage : ManageIo {
     override fun openActions(paneId: String) = Unit
 }
 
-private class HeaderZoom(private val session: PaneSession) : PaneSurfaces by FallbackSurfaces {
+private object HeaderSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Unit
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = ZoomButton(session, modifier)
 }
 
 private class HeaderLook(val name: String, val status: String, val quiet: Boolean = false, val stale: Boolean = false, val unsent: Int = 0, val readOnly: Boolean = false)
@@ -102,7 +99,7 @@ class HeaderWidthsArtboardTest {
                     density = Density(2.5f),
                 ) {
                     CompositionLocalProvider(LocalPaneIo provides HeaderIo(info), LocalManage provides HeaderManage) {
-                        PaneScreenMobile(headerPane(look), info, PaneView.Terminal, HeaderZoom(PaneSession(HEADER_PANE)), screen.landscape, look.readOnly, onBack = {}, onView = {})
+                        PaneScreenMobile(headerPane(look), info, PaneView.Terminal, HeaderSurfaces, screen.landscape, look.readOnly, onBack = {}, onView = {})
                     }
                 }
             }

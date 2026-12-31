@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,7 @@ import dev.kampr.shared.ui.RoleNotice
 import dev.kampr.shared.ui.Sheet
 import dev.kampr.shared.wire.NodeInfo
 import dev.kampr.shared.wire.PaneInfo
+import dev.kampr.shared.wire.ProgramRow
 import dev.kampr.shared.wire.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,9 +90,6 @@ private class Surfaces : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(1.dp))
 }
 
 // Exactly what `AppManage` does, so the test gates on the same value the app gates on.
@@ -182,6 +181,7 @@ class RoleChangeTest {
         waitForIdle()
         assertEquals(1, onAllNodesWithContentDescription(NEW).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithContentDescription(READ_ONLY).fetchSemanticsNodes().size)
+        onNodeWithContentDescription(ACTIONS).assertExists()
 
         store.take(DEMOTED)
         waitForIdle()
@@ -191,6 +191,7 @@ class RoleChangeTest {
             "the New action survived a demotion, so it is present-and-failing",
         )
         onNodeWithContentDescription(READ_ONLY).assertExists()
+        onNodeWithContentDescription(ACTIONS).assertExists()
         // It appears without the operator having done anything, which is what the live region is
         // for — the same convention the watch notice and the error strip already use.
         onNodeWithContentDescription(store.roleNote.orEmpty(), substring = true).assertExists()
@@ -233,8 +234,42 @@ class RoleChangeTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun aReadOnlyDeviceOpensThePanesActionsAndIsOfferedOnlyWhatLooks() = runComposeUiTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = KamprStore()
+        store.take(HELLO_MANAGE)
+        store.take(DEMOTED)
+        val app = AppState(scope, store, MemoryPrefs(), null)
+        val running = INFO.copy(program = listOf(ProgramRow("test", "working")), tabId = "01JNODE/w1:t1")
+        val herd = Herd(nodes = listOf(NodeInfo("01JNODE", "stub", "local")), panes = listOf(running), known = true)
+        try {
+            setContent {
+                CompositionLocalProvider(LocalTokens provides tokens()) {
+                    Box(Modifier.size(411.dp, 914.dp)) { ManageLayer(app, herd, Breakpoint.Portrait) }
+                }
+            }
+            waitForIdle()
+            for (writes in listOf(Sheet.New("01JNODE", PANE), Sheet.Menu(PANE, null))) {
+                app.openSheet(writes)
+                assertNull(app.sheet, "$writes opened on a read-only device")
+            }
+            app.openSheet(Sheet.Actions(PANE))
+            waitForIdle()
+            for (write in listOf("Rename", "Close this", "Focus this", "Make this pane fill")) {
+                assertEquals(0, onAllNodesWithContentDescription(write, substring = true).fetchSemanticsNodes().size, write)
+            }
+            onNodeWithContentDescription("Show the program").performClick()
+            waitForIdle()
+            onNodeWithContentDescription("test, working", substring = true).assertExists()
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
+private const val ACTIONS = "Show pane actions"
 private const val NEW = "Start something new from this pane"
 private const val READ_ONLY = "This device is read-only — it cannot type into the pane"
 

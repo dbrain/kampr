@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 //
 // Only a phone's tabs, and never under a pane, what happened, pull requests or a rule: every row of height there is
 // theirs, and their own header already leads out. The desk has nothing down there — the sidebar says what a
-// status strip used to, and a held pane says so in its own header.
+// status strip used to, and a held pane says so in its actions.
 internal fun bottomChrome(breakpoint: Breakpoint, screen: Screen): Boolean = breakpoint != Breakpoint.Desktop &&
     when (screen) {
         is Screen.Pane, Screen.Away, Screen.Pulls, is Screen.Automate, is Screen.RuleEditor -> false

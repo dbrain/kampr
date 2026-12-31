@@ -40,11 +40,6 @@ interface PaneSurfaces {
     @Composable
     fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier)
 
-    // The zoom lives in the pane's actions. The header draws this only while the view holds the pane,
-    // because a hold must be said there on the control that releases it (ADR 0013).
-    @Composable
-    fun Zoom(pane: PaneState, modifier: Modifier)
-
     // Chips in the pane actions sheet for what only the surface on screen can do. `onUsed` closes
     // the sheet, which has to be out of the way of whatever the chip starts.
     @Composable

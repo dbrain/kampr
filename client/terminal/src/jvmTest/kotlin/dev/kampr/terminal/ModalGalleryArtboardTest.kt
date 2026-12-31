@@ -131,9 +131,6 @@ private class GallerySurfaces(private val session: PaneSession) : PaneSurfaces b
             modifier = modifier.onSizeChanged { session.keyRowHeight = it.height.toFloat() },
         )
     }
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = dev.kampr.terminal.view.ZoomButton(session, modifier)
 }
 
 @OptIn(ExperimentalTestApi::class)

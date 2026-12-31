@@ -49,8 +49,6 @@ private val INFO = PaneInfo(
     hasConversation = true,
 )
 
-private const val ZOOM_PROBE = "Zoom probe"
-
 private class ChromeProbe : PaneSurfaces by FallbackSurfaces {
     var chrome: Dp? = null
 
@@ -65,9 +63,6 @@ private class ChromeProbe : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(40.dp).named(ZOOM_PROBE))
 }
 
 private fun tokens() = themeOf("soft").on(Ground.Dark).let { spec ->
@@ -136,22 +131,12 @@ class PaneChromeTest {
         onNodeWithContentDescription("Terminal view").assertExists()
         onNodeWithContentDescription("Conversation view").assertExists()
     }
-
-    // The zoom goes with the surface it zooms. Only the terminal draws the sheet it opens, so on
-    // the transcript it did nothing at all — and then the sheet was already up when you switched
-    // back to the pane it belongs to.
-    @Test
-    fun landscapeCarriesTheZoomOnTheTerminalAndNotOnTheTranscript() = runComposeUiTest {
-        val probe = ChromeProbe()
-        screen(probe, 914.dp, 411.dp, landscape = true, view = PaneView.Terminal)
-        onNodeWithContentDescription(ZOOM_PROBE).assertExists()
-    }
 }
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.assertChromeCovered(probe: ChromeProbe) {
     val inset = assertNotNull(probe.chrome, "the terminal was never told what the chrome takes")
-    val bottom = listOf("Back to the herd", "Terminal view", "Conversation view", ZOOM_PROBE)
+    val bottom = listOf("Back to the herd", "Terminal view", "Conversation view")
         .flatMap { onAllNodesWithContentDescription(it).fetchSemanticsNodes() }
         .maxOf { it.boundsInRoot.bottom }
     val insetPx = with(density) { inset.toPx() }

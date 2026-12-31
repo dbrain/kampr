@@ -70,9 +70,6 @@ private class OwedSurfaces : PaneSurfaces by FallbackSurfaces {
         owed = LocalSafeArea.current.bottom
         Box(modifier)
     }
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(40.dp))
 }
 
 private fun app(): Pair<AppState, CoroutineScope> {
@@ -149,7 +146,7 @@ class TheBottomOfTheWindowTest {
         }
     }
 
-    // What the strip said lives in the sidebar, and a held pane says so in its own header.
+    // What the strip said lives in the sidebar, and a held pane says so in its actions.
     @Test
     fun theDeskEndsInWhateverScreenIsOpenAndNotInAStatusStrip() {
         for (open in listOf(false, true)) {

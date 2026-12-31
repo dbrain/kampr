@@ -55,8 +55,6 @@ private object Bare : PaneSurfaces by FallbackSurfaces {
     }
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Unit
 }
 
 private fun pane(

@@ -77,9 +77,6 @@ private class Measured(private val real: TerminalSurfaces = TerminalSurfaces()) 
     override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = real.Conversation(pane, info, modifier)
 
     @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = real.Zoom(pane, modifier)
-
-    @Composable
     override fun Tools(paneId: String, onUsed: () -> Unit) = real.Tools(paneId, onUsed)
 
     @Composable

@@ -68,8 +68,6 @@ private class KeyRowSpy : PaneSurfaces by FallbackSurfaces {
 
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(40.dp))
-
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) {
         keyRow = true
         Box(modifier)

@@ -38,9 +38,6 @@ private object UsageSurfaces : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier)
 }
 
 private fun seam(facts: List<String>): PaneState = KamprStore().run {

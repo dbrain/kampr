@@ -43,7 +43,6 @@ private const val PANE_ID = "01JNODE/w1:p1"
 
 private const val TERMINAL_SURFACE = "Terminal surface probe"
 private const val CONVERSATION_SURFACE = "Conversation surface probe"
-private const val ZOOM = "Zoom probe"
 
 private const val TERMINAL_TAB = "Terminal view"
 private const val CONVERSATION_TAB = "Conversation view"
@@ -70,9 +69,6 @@ private class SurfaceProbe : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(40.dp).named(ZOOM))
 }
 
 private fun tokens() = themeOf("soft").on(Ground.Dark).let { spec ->
@@ -141,7 +137,6 @@ class PaneViewTest {
         assertEquals(0, count(CONVERSATION_TAB), "a shell pane offered a Conversation tab")
         assertEquals(0, count(TERMINAL_TAB), "a one-sided switcher is not a switcher")
         // Everything else in the second row has to survive the switcher going away.
-        onNodeWithContentDescription(ZOOM).assertExists()
         onNodeWithContentDescription("Back to the herd").assertExists()
     }
 
@@ -156,7 +151,6 @@ class PaneViewTest {
     fun aShellPaneIsOfferedNoConversationTabLandscape() = runComposeUiTest {
         mobile(914.dp, 411.dp, landscape = true, view = PaneView.Terminal, conversation = false)
         assertEquals(0, count(CONVERSATION_TAB), "landscape offered a Conversation tab on a shell")
-        onNodeWithContentDescription(ZOOM).assertExists()
     }
 
     // The desktop sidebar opens every pane in Split, so a shell landed in a two-column layout whose
@@ -187,40 +181,6 @@ class PaneViewTest {
         mobile(411.dp, 914.dp, landscape = false, view = PaneView.Conversation, conversation = false)
         assertEquals(0, count(CONVERSATION_SURFACE), "a shell pane rendered a transcript view")
         onNodeWithContentDescription(TERMINAL_SURFACE).assertIsDisplayed()
-    }
-
-    // The desktop layout is the one a browser lands in, and the only one that carries no key row
-    // — so nothing else on it can reach the zoom. Its header did not offer one at all.
-    @Test
-    fun theDesktopPaneOffersTheSameZoomThePhoneDoes() = runComposeUiTest {
-        desktop(view = PaneView.Terminal, conversation = false)
-        onNodeWithContentDescription(ZOOM).assertExists()
-    }
-
-    @Test
-    fun aSplitDesktopPaneKeepsItsZoomBecauseTheTerminalHalfIsStillThere() = runComposeUiTest {
-        desktop(view = PaneView.Split, conversation = true)
-        onNodeWithContentDescription(ZOOM).assertExists()
-    }
-
-    // The zoom sheet is drawn by the terminal surface, so a zoom control on a screen showing only
-    // the transcript is a control that opens nothing.
-    @Test
-    fun aPaneShowingOnlyItsTranscriptOffersNoZoom() = runComposeUiTest {
-        mobile(411.dp, 914.dp, landscape = false, view = PaneView.Conversation, conversation = true)
-        assertEquals(0, count(ZOOM), "a zoom control was offered with no terminal surface to zoom")
-    }
-
-    @Test
-    fun aPaneShowingOnlyItsTranscriptOffersNoZoomInLandscapeEither() = runComposeUiTest {
-        mobile(914.dp, 411.dp, landscape = true, view = PaneView.Conversation, conversation = true)
-        assertEquals(0, count(ZOOM), "a zoom control was offered with no terminal surface to zoom")
-    }
-
-    @Test
-    fun aDesktopPaneShowingOnlyItsTranscriptOffersNoZoom() = runComposeUiTest {
-        desktop(view = PaneView.Conversation, conversation = true)
-        assertEquals(0, count(ZOOM), "a zoom control was offered with no terminal surface to zoom")
     }
 
     // Reported as a mode: "wasm opening a terminal seems to go into observing mode rather than

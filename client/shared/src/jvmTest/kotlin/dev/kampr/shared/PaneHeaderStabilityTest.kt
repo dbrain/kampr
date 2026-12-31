@@ -46,8 +46,6 @@ import kotlin.test.assertTrue
 
 private const val PANE_ID = "01JNODE/w1:p1"
 
-private const val ZOOM = "Zoom probe"
-
 private val INFO = PaneInfo(
     id = PANE_ID,
     nodeId = "01JNODE",
@@ -59,17 +57,6 @@ private val INFO = PaneInfo(
     rows = 40,
     hasConversation = true,
 )
-
-// As a pane this view holds: the hold mark at its real size, there on the terminal alone.
-private object ZoomProbe : PaneSurfaces by FallbackSurfaces {
-    @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(71.dp, 44.dp).named(ZOOM))
-}
 
 // The fonts Kampr ships, not the machine's. `FontFamily.Default` and `.Monospace` resolve through
 // the system font manager, so this measured a header nobody has and measured a different one on
@@ -91,7 +78,7 @@ private class Board(
     val crowded: Boolean = false,
 )
 
-// Every layout that carries both a hold mark and a view switcher, and each of the two phone ones
+// Every layout that carries a view switcher, and each of the two phone ones
 // again at 360 dp with the badges the header was already known to run out of room for — stale and
 // read-only against a blocked agent is what makes the second row wrap. `runComposeUiTest` clamps
 // its content to 1024 dp, which two of these are wider than, so the size has to be the scene's.
@@ -114,7 +101,7 @@ private fun SkikoComposeUiTest.header(board: Board, view: MutableState<PaneView>
                         pane = PaneState(PANE_ID, StyleTable()).also { it.stale = board.crowded },
                         info = INFO,
                         view = view.value,
-                        surfaces = ZoomProbe,
+                        surfaces = BlankSurfaces,
                         readOnly = board.crowded,
                         onView = {},
                         modifier = Modifier.fillMaxSize(),
@@ -124,7 +111,7 @@ private fun SkikoComposeUiTest.header(board: Board, view: MutableState<PaneView>
                         pane = PaneState(PANE_ID, StyleTable()).also { it.stale = board.crowded },
                         info = INFO,
                         view = view.value,
-                        surfaces = ZoomProbe,
+                        surfaces = BlankSurfaces,
                         landscape = board.landscape,
                         readOnly = board.crowded,
                         onBack = {},
@@ -146,7 +133,7 @@ private fun SkikoComposeUiTest.header(board: Board, view: MutableState<PaneView>
 // nothing outside the header is described at all.
 private fun SemanticsNode.collect(into: MutableList<Pair<String, Rect>>) {
     val label = config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
-    if (label != null && label != ZOOM) into += label to boundsInRoot
+    if (label != null) into += label to boundsInRoot
     children.forEach { it.collect(into) }
 }
 
@@ -159,35 +146,23 @@ private fun SkikoComposeUiTest.headerBounds(): List<Pair<String, Rect>> = mutabl
 // place, which is the opposite of the reflow this measures. The rect is compared whole.
 private fun key(label: String) = label.substringBefore(" — ")
 
-@OptIn(ExperimentalTestApi::class)
-private fun SkikoComposeUiTest.zooms(): Int = onAllNodesWithContentDescription(ZOOM).fetchSemanticsNodes().size
-
 // The report: "it hides in conversation mode then shows again in terminal mode and makes the view
-// switcher jump around". The hold mark is the terminal surface's alone, and a header that
-// drops an item must not slide the segment the thumb is resting on out from under it.
+// switcher jump around". Nothing in the header belongs to one view alone.
 @OptIn(ExperimentalTestApi::class)
 class PaneHeaderStabilityTest {
     @Test
-    fun nothingInThePaneHeaderMovesWhenTheHoldMarkLeavesWithTheTerminal() {
+    fun nothingInThePaneHeaderMovesWhenThePaneChangesView() {
         val moved = BOARDS.flatMap { board ->
             var terminal: List<Pair<String, Rect>> = emptyList()
             var conversation: List<Pair<String, Rect>> = emptyList()
-            var offered = 0
-            var withdrawn = -1
             runSkikoComposeUiTest(Size(board.width.value, board.height.value), Density(1f)) {
                 val view = mutableStateOf(PaneView.Terminal)
                 header(board, view)
                 terminal = headerBounds()
-                offered = zooms()
                 view.value = PaneView.Conversation
                 waitForIdle()
                 conversation = headerBounds()
-                withdrawn = zooms()
             }
-            // A header that simply kept the control would hold everything still and still fail the
-            // report: the sheet it opens is drawn by a surface the transcript replaced.
-            assertEquals(1, offered, "${board.name}: the terminal view showed no hold mark")
-            assertEquals(0, withdrawn, "${board.name}: a hold mark survived onto the transcript")
             assertTrue(
                 terminal.map { it.first }.containsAll(listOf("Terminal view", "Conversation view")),
                 "${board.name}: measured a header with no view switcher in it",

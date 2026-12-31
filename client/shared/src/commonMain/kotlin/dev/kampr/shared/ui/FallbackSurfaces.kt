@@ -72,9 +72,6 @@ object FallbackSurfaces : PaneSurfaces {
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Unit
 
     @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Unit
-
-    @Composable
     override fun Tools(paneId: String, onUsed: () -> Unit) = Unit
 
     @Composable

@@ -70,8 +70,6 @@ private object Unpainted : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Unit
 }
 
 private val ROWS = listOf(

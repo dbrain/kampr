@@ -38,6 +38,9 @@ data class MenuAnchor(val x: Dp, val y: Dp)
 // present-and-failing — so every entry point asks this before it draws anything.
 interface ManageIo {
     val enabled: Boolean
+
+    // The pane's actions hold what only looks too, so a device that may change nothing still opens them.
+    val looks: Boolean get() = true
     fun openNew(paneId: String?)
 
     // The in-session sheet: the pane, its tab and its workspace, and the things that only mean
@@ -90,6 +93,7 @@ interface ManageIo {
 
 object NoManage : ManageIo {
     override val enabled: Boolean get() = false
+    override val looks: Boolean get() = false
     override fun openNew(paneId: String?) = Unit
     override fun openActions(paneId: String) = Unit
     override fun openMenu(paneId: String, at: MenuAnchor?) = Unit
@@ -219,11 +223,10 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
     val outcome by state.store.managed.collectAsState()
     val caps by state.store.nodeCaps.collectAsState()
     // A sheet already up when the role moved is a write affordance like any other. `openSheet`
-    // refuses to open one for a read-only device; a demotion has to reach the one already open.
-    if (!state.store.canManage) {
-        LaunchedEffect(Unit) { state.closeSheet() }
-        return
-    }
+    // refuses all but the pane's actions for a read-only device; a demotion has to reach the one
+    // already open.
+    val manages = state.store.canManage
+    if (!manages) LaunchedEffect(Unit) { state.closeSheet() }
     // Not a `Sheet`: the find bar is opened *from* the actions sheet, which closes on the way, and
     // a second entry in that enum would make "which sheet is up" answerable two ways.
     state.findingOn?.let { paneId ->
@@ -247,7 +250,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
             },
         )
     }
-    when (val sheet = state.sheet) {
+    when (val sheet = state.sheet?.takeIf { manages || it is Sheet.Actions }) {
         null -> Unit
 
         is Sheet.New -> {
@@ -304,6 +307,7 @@ fun ManageLayer(state: AppState, herd: Herd, breakpoint: Breakpoint, surfaces: P
                 onAsk = { op, rid -> state.connection.send(ClientMsg.Manage(op, rid)) },
                 start = sheet.start,
                 onAutomate = { state.automate(pane.id) }.takeIf { state.automates },
+                manages = manages,
             )
         }
 

@@ -794,7 +794,7 @@ class AppState(
     }
 
     fun openSheet(which: Sheet) {
-        if (!store.canManage) return
+        if (!store.canManage && which !is Sheet.Actions) return
         // A stale ack from an earlier op would otherwise close the sheet the moment it opened.
         store.clearManaged()
         show(which)

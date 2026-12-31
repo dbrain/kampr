@@ -56,7 +56,6 @@ import kotlin.test.assertTrue
 private const val MUFFIT_ID = "01JNODE/m:s1"
 private const val TERMINAL_SURFACE = "Terminal surface probe"
 private const val CONVERSATION_SURFACE = "Conversation surface probe"
-private const val ZOOM = "Zoom probe"
 private const val TOOLS = "Tools probe"
 private const val NO_PICTURE = "This pane has no picture"
 private const val REFUSED = "stream_unavailable: kampr cannot run herdr"
@@ -81,9 +80,6 @@ private class Probe : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(40.dp).named(ZOOM))
 }
 
 private fun neverPainted(): PaneState = PaneState(MUFFIT_ID, StyleTable()).apply { refusal = REFUSED }
@@ -103,7 +99,6 @@ private fun ComposeUiTest.assertOnlyAConversation(where: String) {
     for (tab in listOf("Terminal view", "Conversation view", "Split view")) {
         assertEquals(0, count(tab), "$where: a muffit session was offered \"$tab\"")
     }
-    assertEquals(0, count(ZOOM), "$where: a muffit session was offered the zoom")
     assertEquals(0, count(NO_PICTURE), "$where: a muffit session was said to have failed to paint")
     assertEquals(0, count(REFUSED), "$where: a muffit session was said to have failed to paint")
     assertEquals(0, onAllNodesWithText(NO_PICTURE).fetchSemanticsNodes().size, "$where: stream notice")

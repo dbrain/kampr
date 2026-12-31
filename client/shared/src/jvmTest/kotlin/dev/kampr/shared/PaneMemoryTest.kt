@@ -140,9 +140,6 @@ private class ProbeSurfaces : PaneSurfaces by FallbackSurfaces {
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = Box(modifier.size(1.dp))
 }
 
 // What the operator picked for a pane, against what the app decides for them. The node stores the

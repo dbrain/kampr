@@ -45,18 +45,6 @@ import kotlin.test.assertEquals
 
 private const val PANE_ID = "01JNODE/w1:p1"
 
-private object Blank : PaneSurfaces by FallbackSurfaces {
-    @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Conversation(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
-
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) {
-        Box(modifier.size(71.dp, 44.dp).named("Zoom"))
-    }
-}
-
 private class Look(
     val name: String,
     val agent: String? = null,
@@ -119,9 +107,9 @@ private fun SkikoComposeUiTest.show(layout: Layout, look: Look) {
         ) {
             Box(Modifier.fillMaxSize()) {
                 if (layout.desktop) {
-                    PaneScreenDesktop(pane(look), info(look.agent), PaneView.Terminal, Blank, look.readOnly, onView = {})
+                    PaneScreenDesktop(pane(look), info(look.agent), PaneView.Terminal, BlankSurfaces, look.readOnly, onView = {})
                 } else {
-                    PaneScreenMobile(pane(look), info(look.agent), PaneView.Terminal, Blank, layout.landscape, look.readOnly, onBack = {}, onView = {})
+                    PaneScreenMobile(pane(look), info(look.agent), PaneView.Terminal, BlankSurfaces, layout.landscape, look.readOnly, onBack = {}, onView = {})
                 }
             }
         }
@@ -232,7 +220,7 @@ class PaneStatusPlacementTest {
                             pane(if (crowded) LOOKS.last() else LOOKS.first()),
                             tab.first(),
                             PaneView.Terminal,
-                            Blank,
+                            BlankSurfaces,
                             crowded,
                             onView = {},
                             tab = if (crowded) tab else emptyList(),

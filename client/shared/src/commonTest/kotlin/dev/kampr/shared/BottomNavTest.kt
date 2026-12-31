@@ -77,7 +77,7 @@ class BottomNavTest {
     }
 
     // The desk ends in whatever screen is open: what its status strip said is in the sidebar, and a
-    // held pane says so in its own header.
+    // held pane says so in its actions.
     @Test
     fun theDeskHasNothingUnderAnyScreen() {
         for (screen in EVERY_SCREEN) assertFalse(bottomChrome(Breakpoint.Desktop, screen), "$screen")

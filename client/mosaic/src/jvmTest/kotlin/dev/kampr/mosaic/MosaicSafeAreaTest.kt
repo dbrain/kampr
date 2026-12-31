@@ -66,9 +66,6 @@ private class ChromeProbe(private val inner: PaneSurfaces = TerminalSurfaces()) 
 
     @Composable
     override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = inner.KeyRow(pane, compact, modifier)
-
-    @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) = inner.Zoom(pane, modifier)
 }
 
 // The switcher's own bar: the back arrow and the trailing cluster sit at the very top of it, and

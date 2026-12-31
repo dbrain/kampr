@@ -212,6 +212,6 @@ fun NewButton(paneId: String, width: Dp = 34.dp, height: Dp = PANE_LINE) {
 @Composable
 fun ActionsButton(paneId: String, width: Dp = 34.dp, height: Dp = PANE_LINE) {
     val manage = LocalManage.current
-    if (!manage.enabled) return
+    if (!manage.looks) return
     LineButton(KamprIcons.ellipsis, "Show pane actions", { manage.openActions(paneId) }, width = width, height = height)
 }

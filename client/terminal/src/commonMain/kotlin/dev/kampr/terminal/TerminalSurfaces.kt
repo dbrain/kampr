@@ -17,8 +17,7 @@ import dev.kampr.terminal.input.InputSink
 import dev.kampr.terminal.input.PaneKeyRow
 import dev.kampr.terminal.view.TerminalMiniature
 import dev.kampr.terminal.view.TerminalView
-import dev.kampr.terminal.view.ZoomButton
-import dev.kampr.terminal.view.zoomLabel
+import dev.kampr.terminal.view.ZoomRow
 
 class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces) : PaneSurfaces by conversation {
     private val sessions = PaneSessions()
@@ -32,11 +31,6 @@ class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces
     override fun Miniature(pane: PaneState, modifier: Modifier) = TerminalMiniature(pane, modifier)
 
     @Composable
-    override fun Zoom(pane: PaneState, modifier: Modifier) {
-        ZoomButton(sessions[pane.id], modifier)
-    }
-
-    @Composable
     override fun Tools(paneId: String, onUsed: () -> Unit) {
         conversation.Tools(paneId, onUsed)
         val session = sessions[paneId]
@@ -45,15 +39,7 @@ class TerminalSurfaces(private val conversation: PaneSurfaces = FallbackSurfaces
             onUsed()
             session.asked = tool
         }
-        MenuRow(
-            "Zoom · ${zoomLabel(session.view.displayZoom)}",
-            {
-                onUsed()
-                session.view.sheetOpen = true
-            },
-            KamprIcons.zoom,
-            label = "Zoom, currently ${zoomLabel(session.view.displayZoom)}",
-        )
+        ZoomRow(session, onUsed)
         MenuRow("Review row by row", { ask(PaneTool.Review) }, KamprIcons.tool, label = "Review this pane row by row")
         if (session.attachable) MenuRow("Attach a file", { ask(PaneTool.Attach) }, KamprIcons.link, label = "Attach a file for this pane")
     }

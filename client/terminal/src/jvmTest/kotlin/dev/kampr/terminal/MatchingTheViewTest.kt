@@ -3,6 +3,7 @@ package dev.kampr.terminal
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +49,7 @@ import dev.kampr.shared.wire.Run
 import dev.kampr.shared.wire.ServerMsg
 import dev.kampr.shared.wire.SizeMode
 import dev.kampr.terminal.view.TerminalView
-import dev.kampr.terminal.view.ZoomButton
+import dev.kampr.terminal.view.ZoomRow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -124,7 +125,7 @@ private class SessionIo(
 }
 
 private val SAYS_HELD = SemanticsMatcher("says the pane is held") {
-    it.config.getOrNull(SemanticsProperties.StateDescription)?.contains("holding this pane") == true
+    it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { said -> "holding this pane" in said } == true
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -177,7 +178,7 @@ private fun ComposeUiTest.terminal(
     size: Pair<Dp, Dp>,
     session: PaneSession? = null,
     status: () -> ConnectionStatus = { ConnectionStatus.Live("full") },
-    header: Boolean = false,
+    actions: Boolean = false,
     safe: () -> SafeArea = { Phone.BARS },
     looking: () -> Looking = { Looking() },
     shown: () -> Boolean = { true },
@@ -197,7 +198,7 @@ private fun ComposeUiTest.terminal(
                         TerminalView(pane, session ?: PaneSession(Phone.PANE), io)
                     }
                 }
-                if (header && session != null) ZoomButton(session, Modifier.align(Alignment.TopEnd))
+                if (actions && session != null) Box(Modifier.align(Alignment.TopEnd).width(240.dp)) { ZoomRow(session) {} }
             }
         }
     }
@@ -288,13 +289,13 @@ class MatchingTheViewTest {
     fun aHoldSomebodyElseTookIsAskedForAgainTheNextTimeTheWindowIsLookedAt() = runComposeUiTest {
         val io = SessionIo()
         var looking by mutableStateOf(Looking())
-        terminal(grid(cols = 40), io, DESK, PaneSession(Phone.PANE), header = true, looking = { looking })
+        terminal(grid(cols = 40), io, DESK, PaneSession(Phone.PANE), actions = true, looking = { looking })
         quiet(1_000)
         assertEquals(1, io.claims.size, "a desk did not claim the pane at all: ${io.claims}")
 
         io.lost.tryEmit(Phone.PANE)
         quiet(1_000)
-        assertFalse(saysHeld(), "the header says held over a pane somebody else took")
+        assertFalse(saysHeld(), "the actions say held over a pane somebody else took")
         assertEquals(1, io.claims.size, "the view took the pane straight back: ${io.claims}")
 
         looking = Looking(shown = true, at = 1)
@@ -435,21 +436,21 @@ class MatchingTheViewTest {
         assertNull(settled(io, SizeMode.Grow), "a pane switched off was grown anyway: ${io.sent}")
     }
 
-    // The price rule 3 charges a claim nobody pressed, on a phone as on a desk: the header says the
-    // pane is held, and the control saying it leads to the switch that lets it go.
+    // The price rule 3 charges a claim nobody pressed, on a phone as on a desk: the actions say the
+    // pane is held, and the row saying it leads to the switch that lets it go.
     @Test
-    fun aGrownPaneSaysSoOnItsHeaderAndTheSwitchLetsItGo() {
+    fun aGrownPaneSaysSoInItsActionsAndTheSwitchLetsItGo() {
         runDesktopComposeUiTest(PHONE.first.value.toInt(), PHONE.second.value.toInt()) {
             val io = SessionIo(growsPanes = true)
             val session = PaneSession(Phone.PANE)
-            terminal(grid(cols = 300, rows = 10), io, PHONE, session, header = true)
+            terminal(grid(cols = 300, rows = 10), io, PHONE, session, actions = true)
             try {
                 waitUntil(timeoutMillis = 3_000) { saysHeld() }
             } catch (_: Throwable) {
                 // Asserted below.
             }
             assertEquals(listOf(true), io.grows, "a phone did not ask to grow the pane: ${io.claims}")
-            assertTrue(saysHeld(), "the pane is grown and its header says nothing about it")
+            assertTrue(saysHeld(), "the pane is grown and its actions say nothing about it")
 
             onNodeWithContentDescription("Zoom, currently", substring = true).performClick()
             waitForIdle()
@@ -458,7 +459,7 @@ class MatchingTheViewTest {
             waitForIdle()
 
             assertTrue(io.releases.any { it == Phone.PANE to false }, "the switch let nothing go: ${io.releases}")
-            assertFalse(saysHeld(), "the header still says held after the operator let go")
+            assertFalse(saysHeld(), "the actions still say held after the operator let go")
         }
     }
 
@@ -471,7 +472,7 @@ class MatchingTheViewTest {
         val io = SessionIo(growsPanes = true)
         val session = PaneSession(Phone.PANE)
         val pane = grid(cols = 300, rows = 10)
-        terminal(pane, io, PHONE, session, header = true)
+        terminal(pane, io, PHONE, session, actions = true)
         quiet(1_000)
         val (_, _, rows) = assertNotNull(io.claims.singleOrNull(), "nothing was grown: ${io.claims}")
 
@@ -481,7 +482,7 @@ class MatchingTheViewTest {
 
         assertEquals(1, io.claims.size, "the pane arriving grown asked again: ${io.claims}")
         assertTrue(io.releases.isEmpty(), "the pane arriving grown let its own hold go: ${io.releases}")
-        assertTrue(saysHeld(), "the header stopped saying the grown pane is held")
+        assertTrue(saysHeld(), "the actions stopped saying the grown pane is held")
     }
 
     // The operator: "keyboard up to type, finish typing and close it, now claude sees the top of
@@ -495,7 +496,7 @@ class MatchingTheViewTest {
         val io = SessionIo(growsPanes = true)
         val pane = grid(cols = 300, rows = 10)
         var bars by mutableStateOf(Phone.BARS)
-        terminal(pane, io, PHONE, PaneSession(Phone.PANE), header = true, safe = { bars })
+        terminal(pane, io, PHONE, PaneSession(Phone.PANE), actions = true, safe = { bars })
         quiet(1_000)
         val (_, _, rows) = assertNotNull(io.claims.singleOrNull(), "nothing was grown: ${io.claims}")
         pane.applyReset(anchoredToTheLastRow(300, rows))
@@ -592,24 +593,24 @@ class MatchingTheViewTest {
     }
 
     // **A hold is said where it is held, and the thing saying it leads to the switch** — rule 3's
-    // price for a claim nobody pressed. The pane's own zoom control carries it, because that is
-    // the control that opens the panel the off switch lives on, and it is in every pane header.
+    // price for a claim nobody pressed. The zoom row of the pane's actions carries it, because
+    // that is what opens the panel the off switch lives on.
     //
     // The mutation that must fail: stop setting the view's matched flag from the claim, and the
-    // header never says a word while the desk is being overridden.
+    // row never says a word while the desk is being overridden.
     @Test
-    fun aHeldPaneSaysSoOnItsOwnHeaderAndThatLeadsToTheOffSwitch() {
+    fun aHeldPaneSaysSoInItsActionsAndThatLeadsToTheOffSwitch() {
         runDesktopComposeUiTest(DESK.first.value.toInt(), DESK.second.value.toInt()) {
             val io = SessionIo()
             val session = PaneSession(Phone.PANE)
-            terminal(grid(cols = 40), io, DESK, session, header = true)
+            terminal(grid(cols = 40), io, DESK, session, actions = true)
             try {
                 waitUntil(timeoutMillis = 3_000) { saysHeld() }
             } catch (_: Throwable) {
                 // Asserted below.
             }
             assertTrue(io.claims.isNotEmpty(), "a desk claimed nothing")
-            assertTrue(saysHeld(), "the pane is held and its header says nothing about it")
+            assertTrue(saysHeld(), "the pane is held and its actions say nothing about it")
 
             onNodeWithContentDescription("Zoom, currently", substring = true).performClick()
             waitForIdle()
@@ -618,7 +619,7 @@ class MatchingTheViewTest {
             waitForIdle()
 
             assertTrue(io.releases.any { it == Phone.PANE to false }, "the switch let nothing go: ${io.releases}")
-            assertFalse(saysHeld(), "the header still says held after the operator let go")
+            assertFalse(saysHeld(), "the actions still say held after the operator let go")
         }
     }
 
@@ -627,7 +628,7 @@ class MatchingTheViewTest {
     @Test
     fun aPaneThatIsNotHeldIsNotSaidToBe() = runComposeUiTest {
         val refused = SessionIo(takes = false)
-        terminal(grid(cols = 40), refused, DESK, PaneSession(Phone.PANE), header = true)
+        terminal(grid(cols = 40), refused, DESK, PaneSession(Phone.PANE), actions = true)
         quiet(1_000)
         assertTrue(refused.claims.isNotEmpty(), "nothing was asked for, so nothing was refused")
         assertFalse(saysHeld(), "a refused claim was said to be a hold")
@@ -637,12 +638,12 @@ class MatchingTheViewTest {
     fun aHoldASocketGaveBackIsNotSaidToBeHeld() = runComposeUiTest {
         val io = SessionIo()
         var status: ConnectionStatus by mutableStateOf(ConnectionStatus.Live("full"))
-        terminal(grid(cols = 40), io, DESK, PaneSession(Phone.PANE), status = { status }, header = true)
+        terminal(grid(cols = 40), io, DESK, PaneSession(Phone.PANE), status = { status }, actions = true)
         quiet(1_000)
         assertTrue(saysHeld(), "nothing was held to begin with")
         status = ConnectionStatus.Offline("the wifi went", 60_000)
         waitForIdle()
-        assertFalse(saysHeld(), "the header says held over a pane the node has already put back")
+        assertFalse(saysHeld(), "the actions say held over a pane the node has already put back")
     }
 
     // The switch is stored per pane per device, and it wins over the size of the screen. An
