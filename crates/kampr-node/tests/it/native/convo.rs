@@ -5,7 +5,7 @@ use super::*;
 use std::io::Write;
 use tokio::time::Instant;
 
-pub(super) const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 /// The node looks at a harness's directories at most this often (`RETRY_EVERY` in `convo.rs`),
@@ -16,7 +16,7 @@ const LOOK_FLOOR: Duration = Duration::from_millis(2_100);
 /// A `claude` that writes a transcript under the project directory its working directory names,
 /// with or without the marker 2.1.239 publishes, and then sits at its box with the tty echoing, keeping
 /// the bytes it is typed in `keys`.
-fn claude_at_its_box(dir: &Path) -> PathBuf {
+pub(crate) fn claude_at_its_box(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("claude");
     let script = r#"#!/bin/sh

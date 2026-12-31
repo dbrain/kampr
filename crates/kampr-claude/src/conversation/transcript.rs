@@ -1,4 +1,5 @@
-use kampr_core::conversation::Update;
+use kampr_core::conversation::{BlockAt, Update};
+use kampr_journal::carried::piece;
 use kampr_journal::claude::ClaudeParser;
 use kampr_journal::{FileJournal, Journal, Page, Role};
 
@@ -61,4 +62,11 @@ pub(super) fn find(machine: &mut Machine, query: String, cap: usize) {
     if let Some(found) = machine.journal.as_ref().map(|j| j.search(&query, cap)) {
         machine.tell(Update::Found { query, found });
     }
+}
+
+pub(super) fn whole(machine: &mut Machine, slot: BlockAt) {
+    let journal = machine.journal.as_ref().filter(|_| slot.sub.is_none());
+    let turn = journal.and_then(|journal| journal.turn(&slot.turn));
+    let part = turn.and_then(|turn| piece(&turn, slot.block, slot.at));
+    machine.tell(Update::Whole(slot, part));
 }

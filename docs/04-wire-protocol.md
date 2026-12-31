@@ -1365,6 +1365,14 @@ node clips the block to the head of the result. `lines` stays the true total eit
 client seeing a total greater than the block's own line count knows the rest is on the host and
 says so rather than implying it has all of it.
 
+**Everything else a turn carries is bounded too**, where the message is built, so the transcript the
+node searches stays whole. A line of a `diff` is cut at 2 KiB and ends `… 498 KB more`; a `diff` is cut at
+32 KiB and its last line is `\ 98 more lines not shown`, which a client draws as a remark; an `md` or
+`code` text is cut at 256 KiB. A page stops at about 1 MiB of turns however few that is, with `more` and
+`cursor` for the rest, and a larger `convo.turn` is sent as several. A turn says which of its blocks were
+cut, and the rest is asked for with [`convo.whole`](#convowhole-convopiece). A mesh link reads messages up to
+16 MiB and ends on a larger one, so a node drops one instead of sending it, and logs that it did.
+
 **A node emits `output` where the result is the point, and always on an error.** Not every call: a
 `Read`'s result is a file the client can fetch whole from the path on the card, and an `Edit`'s is
 the `diff` block beside it, so repeating either spends a page's bytes to tell a reader what it has
@@ -2002,6 +2010,25 @@ what it last held, so after its own word each of `convo.live`, `.state`, `.troub
 `.controls`, `.actions` and `pending` it did not say goes out once at nothing (a terminal's `pending`
 excepted, which its screen or its hooks answer, and a Claude terminal's controls, read off its
 footer). An older node never sends those, so a client drops its tasks with the socket.
+
+### `convo.whole`, `convo.piece`
+
+```text
+client -> node  { "t": "convo.whole", "pane": "01J/w3:p2", "turn": "m9", "block": 1, "at": 0 }
+node -> client  { "t": "convo.piece", "pane": "01J/w3:p2", "turn": "m9", "block": 1, "at": 0, "text": "@@ -1 +1 @@…", "next": 131072 }
+```
+
+A turn with blocks that were cut for their length carries
+`"cut": [{ "block": 1, "bytes": 1048576, "added": 1, "removed": 1 }]`. `block` is an index into its
+`blocks` and `bytes` the length of the whole text. An `md` or `code` block also has `shown`, the bytes of
+the beginning that were sent, before the word on how much is left. A `diff` has `added` and `removed`
+instead, counted over all of it: it is cut inside its lines, so its rest is read from `0` and replaces it.
+
+- A `convo.piece` is at most 128 KiB of the block from `at`, a byte offset. `next` is where to ask from
+  after it, and is absent on the last. A client asks for one when the one before it has arrived.
+- `gone: true` says the node has no such block to give.
+- `sub` on both names a launched conversation, which must be the one that is open.
+- A hub older than this forwards neither, and a node older than this sends no `cut`.
 
 ### `convo.think`, `convo.thought`, `convo.sub.live`
 ```jsonc

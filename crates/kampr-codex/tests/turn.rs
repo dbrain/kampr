@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use kampr_codex::CodexSource;
 use kampr_core::conversation::{
-    Block, Command, Conversation, NewSession, Role, RunState, Source, Steer, Stream, Turn, Update, When,
+    Block, BlockAt, Command, Conversation, NewSession, Role, RunState, Source, Steer, Stream, Turn, Update,
+    When,
 };
 use tokio::sync::mpsc;
 
@@ -238,5 +239,24 @@ async fn creating_with_a_prompt_runs_the_first_turn_to_completion() {
         &|u| matches!(u, Update::Page(page) if has_reply_turns(&page.turns)),
     )
     .await;
+    let page = seen.all().into_iter().find_map(|u| match u {
+        Update::Page(page) if has_reply_turns(&page.turns) => Some(page),
+        _ => None,
+    });
+    let page = page.expect("matched above");
+    for (turn, held) in [(page.turns[0].id.as_str(), true), ("no such turn", false)] {
+        let at = BlockAt {
+            sub: None,
+            turn: turn.into(),
+            block: 0,
+            at: 0,
+        };
+        tx.send(Command::Whole(at.clone())).await.unwrap();
+        seen.until(
+            "the block",
+            &|u| matches!(u, Update::Whole(answered, part) if *answered == at && part.is_some() == held),
+        )
+        .await;
+    }
     drop(tx);
 }

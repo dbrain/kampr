@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use kampr_core::conversation::{
-    Abilities, Ask, AskAbility, AskOption, Billing, Block, Command, Conversation, Emit, Fact, InputAbility,
-    Lifecycle, Live, Notice, Page, Reply, Role, RunState, SessionFacts, Steer, Stream, Trouble, Turn, Update,
-    When,
+    Abilities, Ask, AskAbility, AskOption, Billing, Block, BlockAt, Command, Conversation, Emit, Fact,
+    InputAbility, Lifecycle, Live, Notice, Page, Reply, Role, RunState, SessionFacts, Steer, Stream, Trouble,
+    Turn, Update, When, piece,
 };
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -304,6 +304,7 @@ async fn dispatch(
         },
         Command::Steer(_, None) => true,
         Command::Older { before } => older(pump, thread_id, before, emit).await,
+        Command::Whole(slot) => whole(pump, thread_id, slot, emit).await,
         Command::Answer { ask, reply } => answer(pump, asks, ask, reply, emit).await,
         Command::Find { .. } => emit(Update::Missing("search is not wired in the codex source".into())),
         _ => emit(Update::Missing("not wired in the codex source".into())),
@@ -359,6 +360,29 @@ async fn older(pump: &Pump, thread_id: &str, before: Option<String>, emit: &mut 
         },
         Err(e) => emit(Update::Failed(format!("thread/turns/list: {e}"))),
     }
+}
+
+/// The server keeps the thread, so the turn is looked for back through its pages.
+async fn whole(pump: &Pump, thread_id: &str, slot: BlockAt, emit: &mut Emit) -> bool {
+    let mut params = json!({"threadId": thread_id, "limit": 30});
+    let turn = loop {
+        let Ok(res) = pump.call("thread/turns/list", params.clone()).await else {
+            break None;
+        };
+        let Some(page) = page_from(&res) else { break None };
+        if let Some(turn) = page.turns.into_iter().find(|turn| turn.id == slot.turn) {
+            break Some(turn);
+        }
+        let Some(cursor) = page
+            .cursor
+            .filter(|cursor| page.more && params["cursor"] != **cursor)
+        else {
+            break None;
+        };
+        params["cursor"] = Value::String(cursor);
+    };
+    let part = turn.and_then(|turn| piece(&turn, slot.block, slot.at));
+    emit(Update::Whole(slot, part))
 }
 
 async fn answer(

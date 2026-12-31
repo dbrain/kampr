@@ -1,6 +1,7 @@
 pub mod adapter;
 pub mod agy;
 pub mod attach;
+pub mod carried;
 pub mod claude;
 pub mod codex;
 pub mod composer;

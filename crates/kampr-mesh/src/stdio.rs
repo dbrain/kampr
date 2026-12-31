@@ -2,7 +2,7 @@
 //! command's stdin and stdout (a container's `docker exec`) speaks it from both ends.
 
 use crate::MAX_MESSAGE_BYTES;
-use crate::transport::{Heard, Incoming, Link, Outgoing};
+use crate::transport::{Heard, Incoming, Link, Outgoing, fits};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
@@ -44,6 +44,9 @@ impl<W: AsyncWrite + Unpin + Send + 'static> Outgoing for StdioOut<W> {
         // A newline inside a message would split it in two at the far end; JSON never has one.
         if text.contains('\n') {
             return false;
+        }
+        if !fits(&text) {
+            return true;
         }
         let sent = async {
             writer.write_all(text.as_bytes()).await?;
@@ -130,6 +133,17 @@ mod tests {
         aw.write_all(b"\n{\"t\":\"input\"}\n").await.expect("room");
         assert_eq!(right.incoming.recv().await.as_deref(), Some(r#"{"t":"watch"}"#));
         assert_eq!(right.incoming.recv().await.as_deref(), Some(r#"{"t":"input"}"#));
+    }
+
+    #[tokio::test]
+    async fn a_message_the_far_end_would_not_read_is_dropped_and_the_link_stands() {
+        let (a, b) = tokio::io::duplex(64);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let (mut left, mut right) = (link(ar, aw), link(br, bw));
+        assert!(left.out.send("x".repeat(MAX_MESSAGE_BYTES + 1)).await);
+        assert!(left.out.send("{}".into()).await);
+        assert_eq!(right.incoming.recv().await.as_deref(), Some("{}"));
     }
 
     #[tokio::test]

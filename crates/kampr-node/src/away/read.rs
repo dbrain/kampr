@@ -179,7 +179,7 @@ impl Reader {
     fn turns(&mut self) -> Option<Vec<Turn>> {
         self.journal.poll().ok()?;
         convo::apply_news(&mut self.trouble, self.journal.take_trouble());
-        Some(self.journal.page_before(None, usize::MAX).turns)
+        Some(self.journal.turns())
     }
 }
 

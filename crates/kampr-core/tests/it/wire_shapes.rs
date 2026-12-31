@@ -7,6 +7,7 @@ use kampr_core::conversation::AskField;
 use kampr_core::provider::AgentStatus;
 use kampr_core::wire::*;
 use kampr_core::{ClientMsg, Question, ServerMsg};
+use kampr_journal::carried::{Carried, Cut};
 use kampr_journal::{
     Attachment, Block, CodeRole, EditKeys, Facets, Role as Speaker, ToolState, Turn, TurnKind,
 };
@@ -250,6 +251,32 @@ fn herd() -> (Vec<NodeEntry>, Vec<PaneEntry>) {
     (vec![node()], vec![pane(numbered), pane(confirm)])
 }
 
+fn block_at() -> kampr_core::conversation::BlockAt {
+    kampr_core::conversation::BlockAt {
+        sub: Some("s".into()),
+        turn: "t".into(),
+        block: 1,
+        at: 1,
+    }
+}
+
+fn carried() -> Vec<Carried> {
+    let cut = Cut {
+        block: 1,
+        bytes: 1,
+        shown: Some(1),
+        added: Some(1),
+        removed: Some(1),
+    };
+    let turns = turns().into_iter();
+    turns
+        .map(|turn| Carried {
+            turn,
+            cut: vec![cut.clone()],
+        })
+        .collect()
+}
+
 fn turns() -> Vec<Turn> {
     let attachment = Attachment {
         id: "a".into(),
@@ -410,12 +437,12 @@ fn server() -> Vec<ServerMsg> {
             more: true,
             fresh: true,
             sub: Some("s".into()),
-            turns: turns(),
+            turns: carried(),
         },
         ServerMsg::ConvoTurn {
             pane: pane(),
             sub: Some("s".into()),
-            turns: turns(),
+            turns: carried(),
         },
         ServerMsg::Pending {
             pane: pane(),
@@ -501,6 +528,13 @@ fn server() -> Vec<ServerMsg> {
             id: "live".into(),
             start: true,
             text: "t".into(),
+        },
+        ServerMsg::ConvoPiece {
+            pane: pane(),
+            slot: block_at(),
+            text: "t".into(),
+            next: Some(1),
+            gone: true,
         },
         ServerMsg::ConvoTasks {
             pane: pane(),
@@ -789,6 +823,10 @@ fn client() -> Vec<ClientMsg> {
             sub: Some("s".into()),
             id: "live".into(),
             open: true,
+        },
+        ClientMsg::ConvoWhole {
+            pane: pane(),
+            slot: block_at(),
         },
         ClientMsg::ConvoSuggest {
             pane: pane(),

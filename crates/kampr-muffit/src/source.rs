@@ -148,6 +148,7 @@ async fn commands_to_follow(mut commands: mpsc::Receiver<Command>, outgoing: mps
             Command::Task { id, from } => Some(follow::Command::FollowTask { id, from }),
             Command::Unfollow { id } => Some(follow::Command::Unfollow { id }),
             Command::Think { sub, id, open } => Some(follow::Command::Think { sub, id, open }),
+            Command::Whole(slot) => Some(follow::Command::Whole(slot)),
             Command::Answer { ask, reply } => Some(follow::Command::Answer { ask, reply }),
             Command::Suggest { kind, query } => Some(follow::Command::Suggest { kind, query }),
             Command::Unqueue { msg_id } => Some(follow::Command::Unqueue { msg_id }),
@@ -202,6 +203,7 @@ fn update_of(update: follow::Update) -> Update {
         follow::Update::Live(live) => Update::Live(live),
         follow::Update::SubLive { id, live } => Update::SubLive { id, live },
         follow::Update::Thought { sub, id, start, text } => Update::Thought { sub, id, start, text },
+        follow::Update::Whole(slot, part) => Update::Whole(slot, part),
         follow::Update::Standing => Update::Standing,
         follow::Update::Acted { action, ok, text } => Update::Acted { action, ok, text },
         follow::Update::Said {

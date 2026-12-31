@@ -1,10 +1,11 @@
 use crate::conversation::abilities::Abilities;
 use crate::conversation::ask::Ask;
-use crate::conversation::command::SuggestKind;
+use crate::conversation::command::{BlockAt, SuggestKind};
 use crate::conversation::control::{Action, Control};
 use crate::conversation::facts::{
     ContextUse, Cost, Limits, RunState, SessionFacts, Suggestion, Task, TaskEnd, Trouble,
 };
+use kampr_journal::carried::Piece;
 use kampr_journal::{Composed, ConvoFound, Facets, Page, Turn};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,8 @@ pub enum Update {
         start: bool,
         text: String,
     },
+    /// A part of a block, or `None` where it is no longer held.
+    Whole(BlockAt, Option<Piece>),
     Tasks(Vec<Task>),
     TaskOutput {
         id: String,
@@ -206,6 +209,15 @@ mod tests {
                 start: true,
                 text: "hm".into(),
             },
+            Update::Whole(
+                BlockAt {
+                    sub: None,
+                    turn: "t".into(),
+                    block: 0,
+                    at: 0,
+                },
+                None,
+            ),
             Update::Tasks(Vec::new()),
             Update::TaskOutput {
                 id: "t".into(),

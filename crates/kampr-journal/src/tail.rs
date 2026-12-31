@@ -3,6 +3,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::attach::{MAX_RECORD_BYTES, Origin};
+use crate::carried::newest_that_fit;
 use crate::error::JournalError;
 use crate::live::{self, ScreenReader};
 use crate::model::{Block, Page, Role, TroubleNews, Turn};
@@ -36,7 +37,10 @@ pub trait Journal: Send {
     fn take_trouble(&mut self) -> Vec<TroubleNews> {
         Vec::new()
     }
+    /// `limit` turns, or as many of them as one message holds.
     fn page_before(&self, before: Option<&str>, limit: usize) -> Page;
+    fn turns(&self) -> Vec<Turn>;
+    fn turn(&self, id: &str) -> Option<Turn>;
     /// A turn was stopped and the harness's box now reads `words`: withdraws the newest prompt if
     /// nothing was written after it and they are its words, because a harness that puts a prompt
     /// back in its box leaves no record that it did (#700). The withdrawal shows in the next
@@ -252,12 +256,22 @@ impl Journal for FileJournal {
         };
         let cut = end.saturating_sub(limit);
         let start = opening(turns, cut, end.saturating_sub(limit.saturating_mul(REACH)));
+        let start = end - newest_that_fit(&turns[start..end]);
         let slice = turns[start..end].to_vec();
         Page {
             cursor: slice.first().map(|t| t.id.clone()),
             more: start > 0,
             turns: slice,
         }
+    }
+
+    fn turns(&self) -> Vec<Turn> {
+        self.parser.store().turns().to_vec()
+    }
+
+    fn turn(&self, id: &str) -> Option<Turn> {
+        let store = self.parser.store();
+        store.position(id).map(|at| store.turns()[at].clone())
     }
 
     fn search(&self, query: &str, cap: usize) -> ConvoFound {

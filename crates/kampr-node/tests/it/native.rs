@@ -22,7 +22,7 @@ mod away;
 mod claude;
 mod clear;
 mod clipboard;
-mod convo;
+pub(crate) mod convo;
 mod docker;
 mod grant;
 mod history;

@@ -1,4 +1,4 @@
-use crate::transport::{Heard, Incoming, Link, Outgoing};
+use crate::transport::{Heard, Incoming, Link, Outgoing, fits};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, OnceLock};
@@ -47,7 +47,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     async fn send(&mut self, text: String) -> bool {
-        self.0.send(Frame::text(text)).await.is_ok()
+        !fits(&text) || self.0.send(Frame::text(text)).await.is_ok()
     }
 
     async fn close(&mut self) {

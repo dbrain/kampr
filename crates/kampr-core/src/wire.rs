@@ -2,6 +2,7 @@ use crate::program::{ProgramRecords, ProgramState, ProgramStatus};
 use crate::provider::{AgentStatus, PaneInfo};
 use crate::registry::PaneUpdate;
 use crate::scrollback::ScrollbackDoc;
+use kampr_journal::carried::{Carried, Piece, batches};
 use kampr_journal::{Page, Turn};
 use kampr_term::{Cell, CellAttrs, Color, RowDiff};
 use serde::{Deserialize, Serialize};
@@ -1024,7 +1025,7 @@ pub enum ServerMsg {
         /// one is only ever an answer to a verb such a client cannot send.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sub: Option<String>,
-        turns: Vec<Turn>,
+        turns: Vec<Carried>,
     },
     /// Turns added *or revised*. A tool turn is replaced by id when its result lands, so a client
     /// that appends renders every tool twice.
@@ -1040,7 +1041,7 @@ pub enum ServerMsg {
         /// that has never heard of the field only ever receives the turns it already understood.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sub: Option<String>,
-        turns: Vec<Turn>,
+        turns: Vec<Carried>,
     },
     /// `question: null` is how a prompt clears, so it is serialised as null rather than omitted.
     #[serde(rename = "pending")]
@@ -1164,6 +1165,20 @@ pub enum ServerMsg {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         start: bool,
         text: String,
+    },
+    /// Part of a block that was sent cut, in answer to `convo.whole`. `next` is where the part
+    /// after it begins, absent on the last.
+    #[serde(rename = "convo.piece")]
+    ConvoPiece {
+        pane: String,
+        #[serde(flatten)]
+        slot: crate::conversation::BlockAt,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<usize>,
+        /// The node no longer has it, and `text` is empty.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        gone: bool,
     },
     #[serde(rename = "convo.tasks")]
     ConvoTasks {
@@ -1359,8 +1374,32 @@ impl ServerMsg {
             more: page.more,
             fresh,
             sub: None,
-            turns: page.turns,
+            turns: page.turns.into_iter().map(Carried::from).collect(),
         }
+    }
+
+    pub fn convo_piece(pane: &str, slot: crate::conversation::BlockAt, piece: Option<Piece>) -> Self {
+        let gone = piece.is_none();
+        let (text, next) = piece.map(|p| (p.text, p.next)).unwrap_or_default();
+        Self::ConvoPiece {
+            pane: pane.to_string(),
+            slot,
+            text,
+            next,
+            gone,
+        }
+    }
+
+    /// Turns added or revised, in as many messages as they need.
+    pub fn convo_turns(pane: &str, sub: Option<&str>, turns: Vec<Turn>) -> Vec<Self> {
+        batches(turns)
+            .into_iter()
+            .map(|turns| Self::ConvoTurn {
+                pane: pane.to_string(),
+                sub: sub.map(str::to_string),
+                turns: turns.into_iter().map(Carried::from).collect(),
+            })
+            .collect()
     }
 
     /// A page of a conversation the pane's agent launched. Always `fresh`: it is not a slice of
@@ -1373,7 +1412,7 @@ impl ServerMsg {
             more: page.more,
             fresh: true,
             sub: Some(sub.to_string()),
-            turns: page.turns,
+            turns: page.turns.into_iter().map(Carried::from).collect(),
         }
     }
 }
@@ -1643,6 +1682,13 @@ pub enum ClientMsg {
         sub: Option<String>,
         id: String,
         open: bool,
+    },
+    /// Ask for part of a block a turn's `cut` names, from byte `at` of it.
+    #[serde(rename = "convo.whole")]
+    ConvoWhole {
+        pane: String,
+        #[serde(flatten)]
+        slot: crate::conversation::BlockAt,
     },
     /// Ask the source for its suggestions of a kind, for a prefix.
     #[serde(rename = "convo.suggest")]

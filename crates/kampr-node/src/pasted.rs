@@ -59,6 +59,14 @@ impl Journal for Shown {
         }
     }
 
+    fn turns(&self) -> Vec<Turn> {
+        dress(self.inner.turns(), &self.pastes)
+    }
+
+    fn turn(&self, id: &str) -> Option<Turn> {
+        Some(dress_turn(self.inner.turn(id)?, &self.pastes))
+    }
+
     // Undressed on purpose: what dressing adds is a picture in place of a marker, and the name
     // it searches by is the attachment's own either way.
     fn search(&self, query: &str, cap: usize) -> ConvoFound {

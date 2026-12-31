@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::sources::{daemon, watched};
-use super::{Client, eventually};
+use super::{Client, Harness, eventually, pane};
 use crate::muffit::fake::{Daemon, text};
 
 const WORKER: &str = "s1.s1";
@@ -198,4 +198,38 @@ async fn a_workers_reply_is_never_the_sessions() {
         "{:?}",
         client.frames
     );
+}
+
+#[tokio::test]
+async fn a_message_cut_for_its_length_is_given_whole_to_who_asks() {
+    for whose in [Whose::Session, Whose::Worker] {
+        let fake = daemon().await;
+        let long = "w".repeat(300_000);
+        fake.set_transcript("s1", vec![text(1, "user", "install ripgrep")]);
+        fake.set_transcript(whose.id(), vec![text(1, "user", &long)]);
+        let h = Harness::start(&fake).await;
+        let mut client = h.client().await;
+        let id = pane("s1");
+        client.watch(&id).await;
+        client.convo(&id).await;
+        whose.opened(&fake, &mut client, &id).await;
+        let sub = whose.sub();
+        let mut whole = String::new();
+        let mut at = json!(0);
+        while !at.is_null() {
+            client
+                .send(
+                    json!({ "t": "convo.whole", "pane": id, "sub": sub, "turn": "m1", "block": 0, "at": at }),
+                )
+                .await;
+            let part = client
+                .frame("a part", |f| {
+                    f["t"] == "convo.piece" && f["at"] == at && f["sub"] == sub
+                })
+                .await;
+            whole.push_str(part["text"].as_str().unwrap());
+            at = part["next"].clone();
+        }
+        assert!(whole == long, "{whose:?}: {} bytes", whole.len());
+    }
 }

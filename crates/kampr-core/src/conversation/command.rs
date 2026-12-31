@@ -42,6 +42,17 @@ pub enum SuggestKind {
     Commands,
 }
 
+/// Where in a conversation a part of a block is. `sub` is the launched conversation it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockAt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    pub turn: String,
+    pub block: usize,
+    #[serde(default)]
+    pub at: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Input {
@@ -110,6 +121,8 @@ pub enum Command {
         id: String,
         open: bool,
     },
+    /// The next part of a block that was sent cut.
+    Whole(BlockAt),
     Suggest {
         kind: SuggestKind,
         query: String,

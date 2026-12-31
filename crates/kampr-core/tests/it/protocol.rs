@@ -293,18 +293,21 @@ fn a_revised_turn_travels_as_convo_turn() {
     let v = serde_json::to_value(ServerMsg::ConvoTurn {
         pane: "01J/w3:p2".into(),
         sub: None,
-        turns: vec![Turn {
-            id: "t_812".into(),
-            role: Role_::Assistant,
-            at: None,
-            kind: None,
-            blocks: vec![Block::Tool {
-                name: "Bash".into(),
-                summary: None,
-                lines: None,
-                state: ToolState::Running,
-            }],
-        }],
+        turns: vec![
+            Turn {
+                id: "t_812".into(),
+                role: Role_::Assistant,
+                at: None,
+                kind: None,
+                blocks: vec![Block::Tool {
+                    name: "Bash".into(),
+                    summary: None,
+                    lines: None,
+                    state: ToolState::Running,
+                }],
+            }
+            .into(),
+        ],
     })
     .unwrap();
     assert_eq!(v["t"], "convo.turn");
@@ -484,6 +487,28 @@ fn a_panes_own_page_carries_no_sub_and_looks_exactly_as_it_did() {
     };
     let value = serde_json::to_value(ServerMsg::convo("01J/w1:p1", page, false)).unwrap();
     assert!(value.get("sub").is_none(), "{value}");
+}
+
+#[test]
+fn every_message_that_carries_turns_bounds_a_patch() {
+    let mut turn = Turn::new("t", Role_::Assistant, None);
+    turn.blocks.push(Block::Diff {
+        path: None,
+        text: format!("@@ -1 +1 @@\n-{0}\n+{0}\n", "x".repeat(1_000_000)),
+    });
+    let page = Page {
+        turns: vec![turn.clone()],
+        cursor: None,
+        more: false,
+    };
+    let mut messages = ServerMsg::convo_turns("p", None, vec![turn]);
+    messages.push(ServerMsg::convo("p", page.clone(), true));
+    messages.push(ServerMsg::convo_sub("p", "sub", page));
+    assert_eq!(messages.len(), 3);
+    for message in messages {
+        let sent = serde_json::to_string(&message).unwrap();
+        assert!(sent.len() < 10_000, "{} bytes", sent.len());
+    }
 }
 
 /// A launched conversation's turns travel under its own name, or a client appends a subagent's

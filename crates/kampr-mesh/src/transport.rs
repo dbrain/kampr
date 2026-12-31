@@ -24,6 +24,17 @@ impl Heard {
     }
 }
 
+/// Whether the far end will read this. One past its ceiling ends the whole link there, so it is
+/// dropped here, where it can be named.
+pub(crate) fn fits(text: &str) -> bool {
+    let fits = text.len() <= crate::MAX_MESSAGE_BYTES;
+    if !fits {
+        let head: String = text.chars().take(120).collect();
+        tracing::warn!(bytes = text.len(), %head, "dropped a message larger than a link carries");
+    }
+    fits
+}
+
 /// The half a mesh link writes to.
 ///
 /// Two traits rather than one duplex object because the two halves are driven by different tasks

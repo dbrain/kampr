@@ -91,6 +91,10 @@ async fn a_hub_relays_a_search_of_conversations_and_the_past_one_it_found() {
         .await;
     let page = reader.reply("convo").await;
     assert_eq!(page["turns"][0]["id"], hit["turn"], "{page}");
+    reader
+        .send(json!({ "t": "convo.whole", "pane": pane, "turn": hit["turn"], "block": 0 }))
+        .await;
+    assert_eq!(reader.reply("convo.piece").await["text"], "a relayed question");
 
     let refused = asked(
         &mut reader,

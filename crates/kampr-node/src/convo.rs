@@ -7,6 +7,7 @@ use kampr_core::PaneRegistry;
 use kampr_core::provider::{AgentStatus, Input};
 use kampr_core::registry::{Source, Written};
 use kampr_core::wire::{PaneEntry, ServerMsg};
+use kampr_journal::carried::piece;
 use kampr_journal::{
     Change, Composed, ComposerFeed, ComposerReader, FacetFeed, Facets, Harness, Journal, JournalError,
     PaneProcess, Registry as Journals, Role, SessionKind, SessionMarker, SessionRef, TroubleNews, Turn,
@@ -1288,6 +1289,21 @@ pub async fn pump(
                                 "no such conversation".into()
                             },
                         )) {
+                            return;
+                        }
+                    }
+                    Some(kampr_core::conversation::Command::Whole(slot)) => {
+                        let turn = match &slot.sub {
+                            None => journal.lock().unwrap().as_ref().and_then(|j| j.turn(&slot.turn)),
+                            Some(sub) => followed
+                                .lock()
+                                .unwrap()
+                                .as_ref()
+                                .filter(|(id, _)| id == sub)
+                                .and_then(|(_, j)| j.turn(&slot.turn)),
+                        };
+                        let part = turn.and_then(|turn| piece(&turn, slot.block, slot.at));
+                        if !emit(kampr_core::conversation::Update::Whole(slot, part)) {
                             return;
                         }
                     }

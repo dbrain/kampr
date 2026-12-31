@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
+mod convo;
 mod order;
 mod reflow;
 mod visits;
@@ -169,6 +170,7 @@ impl Running {
     async fn native(home: &Home, name: &str, root: &std::path::Path) -> Self {
         let socket = home.dir.path().join("no-herdr.sock");
         Self::spawn_with(home, name, socket, false, |config| {
+            config.journals.home = home.dir.path().display().to_string();
             config.native.root = root.display().to_string();
             config.native.keeper = kampr_testkit::keeper().display().to_string();
             config.native.launch = "detached".into();
@@ -1945,6 +1947,7 @@ async fn every_conversation_frame_of_a_relayed_pane_reaches_the_client() {
         "convo.live",
         "convo.sub.live",
         "convo.thought",
+        "convo.piece",
         "convo.tasks",
         "convo.task",
         "convo.state",

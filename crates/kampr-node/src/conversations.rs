@@ -2,6 +2,7 @@ use crate::wire::Wire;
 use kampr_core::conversation::ask::Ask;
 use kampr_core::conversation::{Command, InputState, Source, Update};
 use kampr_core::wire::{ErrorCode, PendingKind, PendingOption, PendingSource, ServerMsg};
+use kampr_journal::Turn;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -110,15 +111,17 @@ impl Conversations {
     }
 }
 
+fn send_turns(wire: &Wire, pane: &str, sub: Option<&str>, turns: Vec<Turn>) -> bool {
+    ServerMsg::convo_turns(pane, sub, turns)
+        .iter()
+        .all(|message| wire.send(message))
+}
+
 fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
     match update {
         Update::Page(page) => wire.send(&ServerMsg::convo(pane, page, true)),
         Update::Older(page) => wire.send(&ServerMsg::convo(pane, page, false)),
-        Update::Turns(turns) => wire.send(&ServerMsg::ConvoTurn {
-            pane: pane.into(),
-            sub: None,
-            turns,
-        }),
+        Update::Turns(turns) => send_turns(wire, pane, None, turns),
         Update::Facets(facets) => wire.send(&ServerMsg::ConvoFacets {
             pane: pane.into(),
             facets,
@@ -143,12 +146,9 @@ fn emit(wire: &Wire, pane: &str, update: Update) -> bool {
         }),
         Update::Asks(asks) => wire.send(&pending(pane, &asks)),
         Update::Found { query, found } => wire.send(&crate::convo::found(pane, &query, found)),
+        Update::Whole(slot, piece) => wire.send(&ServerMsg::convo_piece(pane, slot, piece)),
         Update::SubPage { id, page } => wire.send(&ServerMsg::convo_sub(pane, &id, page)),
-        Update::SubTurns { id, turns } => wire.send(&ServerMsg::ConvoTurn {
-            pane: pane.into(),
-            sub: Some(id),
-            turns,
-        }),
+        Update::SubTurns { id, turns } => send_turns(wire, pane, Some(&id), turns),
         Update::Abilities(abilities) => wire.send(&ServerMsg::ConvoAbilities {
             pane: pane.into(),
             abilities,

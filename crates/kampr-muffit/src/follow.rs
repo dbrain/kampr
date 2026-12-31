@@ -9,10 +9,11 @@ use crate::wire::{
 };
 use crate::written;
 use kampr_core::conversation::{
-    Abilities, Action, Billing, ContextUse, Control, ControlKind, ControlOption, Cost, Edge, InputState,
-    LIVE_THOUGHT, Limits, Live as SeamLive, Reply, RunState, SessionFacts, Steer, SuggestKind, Suggestion,
-    Task, TaskEnd, TaskState, Trouble, Words,
+    Abilities, Action, Billing, BlockAt, ContextUse, Control, ControlKind, ControlOption, Cost, Edge,
+    InputState, LIVE_THOUGHT, Limits, Live as SeamLive, Reply, RunState, SessionFacts, Steer, SuggestKind,
+    Suggestion, Task, TaskEnd, TaskState, Trouble, Words,
 };
+use kampr_journal::carried::{Piece, piece};
 use kampr_journal::facet::{Running, Title, TitleSource};
 use kampr_journal::{ConvoFound, Facets, Page, Turn};
 use serde_json::{Value, json};
@@ -93,6 +94,7 @@ pub enum Command {
         id: String,
         open: bool,
     },
+    Whole(BlockAt),
     Answer {
         ask: String,
         reply: Reply,
@@ -177,6 +179,7 @@ pub enum Update {
         state: InputState,
         text: Option<String>,
     },
+    Whole(BlockAt, Option<Piece>),
     Missing(String),
     Failed(String),
 }
@@ -1046,6 +1049,18 @@ impl<E: FnMut(Update) -> bool + Send> State<E> {
                 true
             }
             Command::Think { sub, id, open } => self.think(sub, id, open),
+            Command::Whole(slot) => {
+                let turns = match (&slot.sub, &self.worker) {
+                    (None, _) => self.transcript.turns(&self.workers),
+                    (Some(sub), Some(worker)) if worker.id == *sub => {
+                        worker.transcript.turns(&Workers::default())
+                    }
+                    (Some(_), _) => Vec::new(),
+                };
+                let turn = turns.iter().find(|turn| turn.id == slot.turn);
+                let part = turn.and_then(|turn| piece(turn, slot.block, slot.at));
+                (self.emit)(Update::Whole(slot, part))
+            }
         }
     }
 

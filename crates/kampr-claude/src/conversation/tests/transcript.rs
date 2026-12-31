@@ -1,6 +1,6 @@
 //! History is the transcript on disk, found by the Claude session id the conversation reports.
 
-use kampr_core::conversation::{Command, Update};
+use kampr_core::conversation::{BlockAt, Command, Update};
 
 use super::*;
 
@@ -111,6 +111,30 @@ fn older_pages_back_from_the_cursor_and_find_searches() {
         found.total >= 1 && found.hits[0].text.contains("105"),
         "{found:?}"
     );
+}
+
+#[test]
+fn a_block_is_given_from_the_transcript_and_a_workers_is_not_held() {
+    let mut rig = Rig::allowed(Opts::default());
+    write_transcript(&rig, "s1", &exchanges(2));
+    rig.command(Command::Older { before: None });
+    for (sub, want) in [(None, Some("answer number 2")), (Some("w".to_string()), None)] {
+        rig.clear();
+        let at = BlockAt {
+            sub,
+            turn: "a2".into(),
+            block: 0,
+            at: 0,
+        };
+        rig.command(Command::Whole(at.clone()));
+        let updates = rig.updates();
+        let Some(Update::Whole(answered, part)) = updates.iter().find(|u| matches!(u, Update::Whole(..)))
+        else {
+            panic!("{updates:?}");
+        };
+        assert_eq!(answered, &at);
+        assert_eq!(part.as_ref().map(|p| p.text.as_str()), want);
+    }
 }
 
 #[test]

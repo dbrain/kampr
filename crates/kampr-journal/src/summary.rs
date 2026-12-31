@@ -83,7 +83,7 @@ pub fn clip(text: &str) -> String {
     out
 }
 
-fn floor_boundary(line: &str, mut at: usize) -> usize {
+pub(crate) fn floor_boundary(line: &str, mut at: usize) -> usize {
     if at >= line.len() {
         return line.len();
     }

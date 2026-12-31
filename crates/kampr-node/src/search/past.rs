@@ -5,6 +5,7 @@
 use kampr_core::conversation::{
     Abilities, Command, Conversation, Emit, Ending, NewSession, Refusal, Source, Stored, Update,
 };
+use kampr_journal::carried::piece;
 use kampr_journal::{Journal, Registry, SubRef};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -145,15 +146,27 @@ impl Past {
                 Some(page) => emit(Update::SubPage { id, page }),
                 None => emit(Update::Missing("that conversation is not here".into())),
             },
+            Command::Whole(slot) => {
+                let turn = match &slot.sub {
+                    None => journal.lock().unwrap().turn(&slot.turn),
+                    Some(sub) => self.open_sub(sub).and_then(|sub| sub.turn(&slot.turn)),
+                };
+                let part = turn.and_then(|turn| piece(&turn, slot.block, slot.at));
+                emit(Update::Whole(slot, part))
+            }
             Command::Unfollow { .. } | Command::Refresh(_) => true,
             _ => emit(Update::Missing(read_only().message)),
         }
     }
 
     fn sub(&self, id: &str, before: Option<&str>) -> Option<kampr_journal::Page> {
+        Some(self.open_sub(id)?.page_before(before, SUB_PAGE))
+    }
+
+    fn open_sub(&self, id: &str) -> Option<Box<dyn Journal>> {
         let mut sub = self.journals.open_sub(id, &self.path).ok()?;
         sub.poll().ok()?;
-        Some(sub.page_before(before, SUB_PAGE))
+        Some(sub)
     }
 }
 

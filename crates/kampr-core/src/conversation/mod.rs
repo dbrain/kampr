@@ -18,6 +18,7 @@ pub use edge::*;
 pub use facts::*;
 pub use update::*;
 
+pub use kampr_journal::carried::{Piece, piece};
 pub use kampr_journal::facet::Running;
 /// The turn, block and facet vocabulary a conversation speaks. It is defined in `kampr-journal`,
 /// which keeps the parsers that fill it; this is where the seam names it.
