@@ -123,7 +123,7 @@ codex 0.171.0 carries a 7501 string (#692) and is not driven yet.
 Step 5 is built (2026-11-27): the herd row and the pane header mark `program_error` with the
 warning corner and a "Failed" status (`program_msg` on hover or a long press), a working row and
 header carry a hairline for `program_progress` (a new pane field, the folded working record's
-progress, so a root-only report reaches the client too), and the header's "N programs" status opens a
-Programs sheet listing every record under its parent (an upright phone opens it with a long press on
-its status mark). `ProgramStatusUiTest`, `ProgramLinesTest`; artboards in
+progress, so a root-only report reaches the client too), and the pane actions' Programs row lists
+every record under its parent (an upright phone also opens the list with a long press on its status
+mark). `ProgramStatusUiTest`, `ProgramLinesTest`; artboards in
 `ProgramResumeArtboardTest`.

@@ -7,7 +7,8 @@ each such port at a name of its own and carries the traffic down that link.
 
 ## 1. What the operator sees
 
-- **A port chip on the pane.** A pane whose processes listen on a TCP port shows the port as a chip.
+- **A row in the pane's actions.** A pane whose processes listen on a TCP port has an `Open :<port>` row
+  behind its ⋯.
 - **A Ports list per machine.** One step down from the machine menu, behind a Ports row with
   the count: every port it listens on that answers HTTP, lowest first, with the command behind each, plus the
   machine's addresses.
@@ -68,7 +69,7 @@ Nothing is forwarded until somebody taps. Listing a port opens nothing.
    the token or device, or demoting it, stops the forward on its next request**. A seal lasts 24 h;
    once it is 12 h old the next response carries a fresh one. However often it is renewed, a
    session ends 7 days after the tap that opened it, so a stolen cookie cannot be kept alive
-   forever. Tapping the chip again starts a new one.
+   forever. Tapping the row again starts a new one.
 
    The keys live in `<state dir>/forward-keys.json` (0600). A new one signs every 24 h and a
    retired one is dropped once nothing it signed can still be live, 48 h after it was made, so a

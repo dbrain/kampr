@@ -124,12 +124,11 @@ class ForwardUiTest {
         }
     }
 
-    private fun ComposeUiTest.pressThePort(breakpoint: Breakpoint) {
-        if (breakpoint != Breakpoint.Desktop) {
-            onNodeWithContentDescription("More about this pane", substring = true).performClick()
-            waitForIdle()
-        }
-        onNodeWithContentDescription(OPEN_PEER).performClick()
+    private fun ComposeUiTest.pressThePort() {
+        assertTrue(onAllNodesWithContentDescription(OPEN_PEER).fetchSemanticsNodes().isEmpty(), "the port is on the bar")
+        onNodeWithContentDescription("Show pane actions").performClick()
+        waitForIdle()
+        onNodeWithContentDescription(OPEN_PEER).performScrollTo().performClick()
     }
 
     private fun ComposeUiTest.opened(browser: Browser, url: String) {
@@ -138,12 +137,12 @@ class ForwardUiTest {
     }
 
     @Test
-    fun aPortChipOnAPaneOpensTheForwardTheNodeMintsForThatPanesMachine() {
+    fun aPortInAPanesActionsOpensTheForwardTheNodeMintsForThatPanesMachine() {
         for (breakpoint in listOf(Breakpoint.Portrait, Breakpoint.Desktop)) {
             withApp(breakpoint = breakpoint) { app, node, browser ->
                 app.openPane(PEER_PANE)
                 waitForIdle()
-                pressThePort(breakpoint)
+                pressThePort()
                 opened(browser, MINTED)
                 val asked = node.asked.single { it.path == "/api/forward" }
                 assertEquals("POST", asked.method, "$breakpoint")
@@ -162,6 +161,8 @@ class ForwardUiTest {
         assertTrue(onAllNodesWithContentDescription(OPEN_PEER).fetchSemanticsNodes().isEmpty(), "the machine menu offered a port")
         onNodeWithContentDescription("Close the menu").performClick()
         app.openPane(PEER_PANE)
+        waitForIdle()
+        onNodeWithContentDescription("Show pane actions").performClick()
         waitForIdle()
         assertTrue(onAllNodesWithContentDescription(OPEN_PEER).fetchSemanticsNodes().isEmpty(), "the pane offered a port")
     }
@@ -203,7 +204,7 @@ class ForwardUiTest {
     fun aReadOnlyDeviceIsToldSoAndNothingOpens() = withApp(status = 403) { app, node, browser ->
         app.openPane(PEER_PANE)
         waitForIdle()
-        pressThePort(Breakpoint.Portrait)
+        pressThePort()
         runBlocking { until("the refusal") { onAllNodesWithText("read-only", substring = true).fetchSemanticsNodes().isNotEmpty() } }
         assertEquals(1, node.asked.count { it.path == "/api/forward" })
         assertTrue(browser.opened.isEmpty(), "a refused forward opened ${browser.opened}")

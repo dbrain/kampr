@@ -15,7 +15,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers
 | pane `modes` (docs/26) | wheel, click | wheel | wheel and click: an armed pane hears a click only under an SGR mouse mode, or with no modes reported. muffit is named by the `cmd` stem when herdr gives no `agent` (#699) |
 | pane `program_error`, `program_msg` (docs/24) | Failed mark | no | `✗` on the sidebar row; "✗ failed: msg" after the pane's name in its title |
 | pane `program_progress` | hairline | no | `NN%` after the name, row and title |
-| pane `program[]` | Programs sheet | no | "N programs" after the name; the pane menu's `programs` (`g`) lists them under their parents |
+| pane `program[]` | Programs, in the pane actions | no | "N programs" after the name; the pane menu's `programs` (`g`) lists them under their parents |
 | `convo`, `convo.turn` (with `sub`), `convo.find`, `convo.facets`, `claude.hooks` | yes | yes | unchanged |
 | `convo.composer` `text`, `clear` | yes | yes | unchanged |
 | `convo.composer` `caret`, `keys` | mirror box | no | not built: the TUI's box is its own, never mirrored |

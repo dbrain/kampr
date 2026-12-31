@@ -60,8 +60,7 @@ private val INFO = PaneInfo(
     hasConversation = true,
 )
 
-// The real control is 68 dp wide before its label and 44 dp tall, and the header measures whatever
-// it is handed — a probe narrower than that would reserve a slot the button does not fit in.
+// As a pane this view holds: the hold mark at its real size, there on the terminal alone.
 private object ZoomProbe : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
@@ -164,13 +163,12 @@ private fun key(label: String) = label.substringBefore(" — ")
 private fun SkikoComposeUiTest.zooms(): Int = onAllNodesWithContentDescription(ZOOM).fetchSemanticsNodes().size
 
 // The report: "it hides in conversation mode then shows again in terminal mode and makes the view
-// switcher jump around". The zoom sheet is the terminal surface's, so the control that opens it has
-// nothing to open on a transcript — but a header that drops an item reflows everything elastic
-// beside it, and the segment the thumb is resting on slides out from under it.
+// switcher jump around". The hold mark is the terminal surface's alone, and a header that
+// drops an item must not slide the segment the thumb is resting on out from under it.
 @OptIn(ExperimentalTestApi::class)
 class PaneHeaderStabilityTest {
     @Test
-    fun nothingInThePaneHeaderMovesWhenTheZoomControlLeavesWithTheTerminal() {
+    fun nothingInThePaneHeaderMovesWhenTheHoldMarkLeavesWithTheTerminal() {
         val moved = BOARDS.flatMap { board ->
             var terminal: List<Pair<String, Rect>> = emptyList()
             var conversation: List<Pair<String, Rect>> = emptyList()

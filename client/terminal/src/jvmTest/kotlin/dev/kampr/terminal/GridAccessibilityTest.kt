@@ -52,7 +52,6 @@ import dev.kampr.terminal.input.InputSink
 import dev.kampr.terminal.input.PaneKeyRow
 import dev.kampr.terminal.view.ConfirmSheet
 import dev.kampr.terminal.view.TerminalView
-import dev.kampr.terminal.view.ZoomButton
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -361,18 +360,14 @@ class ScrollbackHonestyTest {
         val session = PaneSession(GRID_PANE)
         setContent {
             Themed(io) {
-                Column {
-                    ZoomButton(session)
-                    TerminalView(scrolledPane(complete = true, capped = true), session, io)
-                }
+                TerminalView(scrolledPane(complete = true, capped = true), session, io)
             }
         }
         onNodeWithContentDescription("history is clipped", substring = true).assertExists()
         onNodeWithText("older output is unreachable").assertExists()
 
         // And in words, for anyone who never scrolls to the top of a 20,000-row ring.
-        onNodeWithContentDescription("Zoom, currently", substring = true)
-            .performSemanticsAction(SemanticsActions.OnClick)
+        session.view.sheetOpen = true
         waitForIdle()
         onNodeWithContentDescription("The scrollback: history is clipped", substring = true).assertExists()
     }

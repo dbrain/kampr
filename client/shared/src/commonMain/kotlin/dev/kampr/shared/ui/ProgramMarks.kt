@@ -54,22 +54,6 @@ fun ProgramFailureBadge(pane: PaneInfo) {
     }
 }
 
-// The records list's way in where statuses are drawn as badges. Where they are composed unseen
-// under one mark, the mark's own long press opens the list instead, and an invisible target here
-// would take the mark's tap.
-@Composable
-fun ProgramsBadge(count: Int, onOpen: () -> Unit) {
-    val tokens = Kampr.tokens
-    val words = "$count programs"
-    if (LocalStatusUnseen.current) {
-        Box(Modifier.named(words))
-        return
-    }
-    Box(Modifier.action("$words, show them", onOpen, RoundedCornerShape(tokens.radii.pill))) {
-        StatusBadge(words, tokens.color.dim, tokens.color.surface, outlined = true)
-    }
-}
-
 // How far a working program says it is, as a hairline along the bottom of whatever it is drawn on,
 // so a row or a header that gains one moves nothing.
 fun Modifier.progressEdge(progress: Int?, tone: Color, inset: Dp = 0.dp): Modifier {

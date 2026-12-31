@@ -24,11 +24,6 @@ import dev.kampr.shared.wire.SizeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
-// Set on an upright phone's single header row, which has no room for the zoom control: there the
-// zoom lives in the pane's actions, and the control shows only while it holds the pane, because a
-// hold must be said in the header on the control that releases it (ADR 0013).
-val LocalZoomGlyph = staticCompositionLocalOf { false }
-
 // No member has a body here: a surface is wrapped by another on every root, and one the wrapper
 // forgot drew nothing in the apps while every test of the surface itself passed.
 interface PaneSurfaces {
@@ -45,7 +40,8 @@ interface PaneSurfaces {
     @Composable
     fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier)
 
-    // The header carries the zoom control, but only the terminal surface knows what the zoom is.
+    // The zoom lives in the pane's actions. The header draws this only while the view holds the pane,
+    // because a hold must be said there on the control that releases it (ADR 0013).
     @Composable
     fun Zoom(pane: PaneState, modifier: Modifier)
 

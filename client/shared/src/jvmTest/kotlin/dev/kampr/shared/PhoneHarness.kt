@@ -17,7 +17,6 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalSafeArea
-import dev.kampr.shared.ui.LocalZoomGlyph
 import dev.kampr.shared.ui.ManageIo
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.ui.SafeArea
@@ -47,7 +46,7 @@ fun Bars(bars: SafeArea = BARS, content: @Composable () -> Unit) {
 }
 
 // A pane screen without the three surfaces it hosts, for the tests that are about the chrome
-// around them. The zoom control is a real 40 dp box because the header measures what it holds.
+// around them. Nothing holds the pane, so there is no hold mark.
 object BlankSurfaces : PaneSurfaces by FallbackSurfaces {
     @Composable override fun Terminal(pane: PaneState, info: PaneInfo?, modifier: Modifier) = Box(modifier)
 
@@ -55,9 +54,7 @@ object BlankSurfaces : PaneSurfaces by FallbackSurfaces {
 
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
 
-    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) {
-        if (!LocalZoomGlyph.current) Box(modifier.size(40.dp))
-    }
+    @Composable override fun Zoom(pane: PaneState, modifier: Modifier) = Unit
 }
 
 // `LocalManage` defaults to refusing, and a header without the + and the ... is not the header the

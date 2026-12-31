@@ -3,6 +3,7 @@ package dev.kampr.shared.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,15 +29,20 @@ fun ProgramsSheet(paneName: String, rows: List<ProgramRow>, breakpoint: Breakpoi
     val compact = breakpoint != Breakpoint.Portrait
     BottomSheet(breakpoint, onDismiss) {
         SheetHeader("Programs", paneName, null, onDismiss, compact = compact)
-        Column(
-            Modifier
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            for (line in programLines(rows)) ProgramLineRow(line)
-        }
+        ProgramList(rows)
+    }
+}
+
+@Composable
+internal fun ColumnScope.ProgramList(rows: List<ProgramRow>) {
+    Column(
+        Modifier
+            .weight(1f, fill = false)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        for (line in programLines(rows)) ProgramLineRow(line)
     }
 }
 

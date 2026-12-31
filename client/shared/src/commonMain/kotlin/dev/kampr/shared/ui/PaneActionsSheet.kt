@@ -41,6 +41,7 @@ private sealed interface ActionStep {
     data class Close(val kind: String, val name: String, val holds: Int, val verb: String, val op: ManageOp) : ActionStep
     data class Focus(val kind: String, val name: String, val at: String) : ActionStep
     data object Beside : ActionStep
+    data object Programs : ActionStep
     data class Hand(val title: String, val name: String, val detail: String, val confirm: String, val op: ManageOp) : ActionStep
 }
 
@@ -159,6 +160,11 @@ fun PaneActionsSheet(
                 onPick = { beside, direction -> send(ManageOp.NativeMove(pane.id, beside, direction)) },
             )
 
+            ActionStep.Programs -> {
+                SheetHeader("Programs", paneTitle(pane), back, onDismiss, compact)
+                ProgramList(pane.program.orEmpty())
+            }
+
             is ActionStep.Focus -> ConfirmPage(
                 title = "Focus at the desk?",
                 subject = at.name,
@@ -242,6 +248,7 @@ private fun paneScopes(
         }
         onAutomate?.let { AutomateRow("this $kind", leaving(it)) }
         if (!pane.isMuffit) tools()
+        RunningRows(pane, ask, onDismiss)
         if (pane.clears(ops)) {
             MenuRow(
                 "Clear",
@@ -273,7 +280,7 @@ private fun paneScopes(
                 MenuRow(action.verb.replaceFirstChar(Char::uppercase), { send(action.op) }, KamprIcons.desk, label = action.spoken)
             }
         } else {
-            // Not "zoom". Kampr's own zoom is one screen away in the pane header, it magnifies the
+            // Not "zoom". Kampr's own zoom is a row of this same sheet, it magnifies the
             // rendered grid, and it is announced as "Zoom, currently 1.6x" — so a second control of
             // the same name is two unrelated things one tap apart. This one is herdr's
             // `pane.zoom`: the pane fills its tab on the machine and its siblings go away, which is
@@ -298,7 +305,7 @@ private fun paneScopes(
         val facts = if (native && !pane.isMuffit) nativeFacts(pane) else emptyList()
         if (facts.isNotEmpty()) Note(facts.joinToString(" · "))
     }
-    if (pane.isHeadlessClaude) return listOf(headlessScope(pane, name, handing, send, ask, onAutomate?.let(::leaving)))
+    if (pane.isHeadlessClaude) return listOf(headlessScope(pane, name, handing, send, ask, onDismiss, onAutomate?.let(::leaving)))
     if (pane.isMuffit) return listOf(own)
     // A Kampr session's tab and workspace are its node's own, so they close and rename as herdr's
     // do, and only herdr's can be put on the desk.
@@ -352,6 +359,13 @@ private fun paneScopes(
 @Composable
 private fun FocusRow(kind: String, name: String, at: String, ask: (ActionStep) -> Unit) {
     MenuRow("Focus at the desk…", { ask(ActionStep.Focus(kind, name, at)) }, KamprIcons.desk, label = "Focus this $kind on the machine's own screen")
+}
+
+@Composable
+private fun RunningRows(pane: PaneInfo, ask: (ActionStep) -> Unit, onDismiss: () -> Unit) {
+    val programs = pane.program.orEmpty().size
+    if (programs > 0) MenuRow("Programs", { ask(ActionStep.Programs) }, KamprIcons.shell, label = "Show the $programs programs", detail = programs.toString())
+    PanePorts(pane, onDismiss)
 }
 
 @Composable
@@ -411,7 +425,7 @@ private fun stopFirst(ack: ServerMsg.Managed, pane: PaneInfo): ActionStep.Hand {
 }
 
 // A Claude with no terminal has no tab, workspace or desk: it moves to a terminal or it ends.
-private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: (ManageOp) -> Unit, ask: (ActionStep) -> Unit, onAutomate: (() -> Unit)?): Scope = {
+private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: (ManageOp) -> Unit, ask: (ActionStep) -> Unit, onDismiss: () -> Unit, onAutomate: (() -> Unit)?): Scope = {
     SheetSection("This conversation")
     MenuRow(
         "Open in terminal",
@@ -422,6 +436,7 @@ private fun headlessScope(pane: PaneInfo, name: String, handing: String?, send: 
         busy = handing == ManageOp.ClaudeToTerminal.OP,
     )
     onAutomate?.let { AutomateRow("this conversation", it) }
+    RunningRows(pane, ask, onDismiss)
     CloseRow(closeStep(pane, desk = false), ask)
 }
 

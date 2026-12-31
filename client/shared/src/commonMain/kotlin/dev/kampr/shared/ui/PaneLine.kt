@@ -57,8 +57,8 @@ class LineExtra(
 )
 
 // Everything on the line but the controls, which stand outside it: whatever arrives or leaves here,
-// they stay where they were. `extras` go from the right, the first against the controls, so one
-// arriving moves none before it, and what does not fit is behind a count at their left.
+// they stay where they were. What is `offered` goes from the right, the first against the controls, so
+// one arriving moves none before it, and what does not fit is behind a count at their left.
 @Composable
 fun LineRoom(
     offered: List<LineExtra>,
@@ -87,16 +87,16 @@ fun LineRoom(
         }
         var shown = fitting(room)
         if (shown.size < extras.size) shown = fitting(room - widthOf("width-more") { MoreExtras(extras) } - gap)
-        val drawn = shown.map { at -> subcompose("extra-$at") { Box { extras[at].draw() } }.single().measure(loose) }
+        val drawn = shown.map { at -> extras[at] to subcompose("extra-$at") { Box { extras[at].draw() } }.single().measure(loose) }
         val hidden = extras.filterIndexed { at, _ -> at !in shown }
         val more = if (hidden.isEmpty()) null else subcompose("more") { MoreExtras(hidden) }.single().measure(loose)
-        val kept = drawn.sumOf { it.width + gap } + (more?.let { it.width + gap } ?: 0)
+        val kept = drawn.sumOf { it.second.width + gap } + (more?.let { it.width + gap } ?: 0)
         var spareRoom = room - kept
         val spared = spares.indices.filter { at ->
             val wants = widthOf("spare-width-$at", spares[at].draw) + gap
             (wants <= spareRoom).also { if (it) spareRoom -= wants }
-        }.map { at -> subcompose("spare-$at") { Box { spares[at].draw() } }.single().measure(loose) }
-        val taken = kept + spared.sumOf { it.width + gap }
+        }.map { at -> spares[at] to subcompose("spare-$at") { Box { spares[at].draw() } }.single().measure(loose) }
+        val taken = kept + spared.sumOf { it.second.width + gap }
         val named = called.measure(Constraints(maxWidth = (constraints.maxWidth - taken).coerceAtLeast(0), maxHeight = height))
         val rest = constraints.maxWidth - taken - named.width - gap * 2
         val placed = place?.takeIf { rest >= LEAST_PLACE.roundToPx() }
@@ -106,17 +106,13 @@ fun LineRoom(
             named.at(0)
             placed?.at(named.width + gap)
             var x = constraints.maxWidth
-            for (extra in drawn) {
+            for ((_, extra) in (drawn + spared).sortedBy { offered.indexOf(it.first) }) {
                 x -= extra.width + gap
                 extra.at(x)
             }
             more?.let {
                 x -= it.width + gap
                 it.at(x)
-            }
-            for (extra in spared) {
-                x -= extra.width + gap
-                extra.at(x)
             }
         }
     }

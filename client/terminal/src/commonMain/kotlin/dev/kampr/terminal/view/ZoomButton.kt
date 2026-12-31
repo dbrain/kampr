@@ -16,28 +16,23 @@ import dev.kampr.shared.ui.Hint
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.ui.KamprIcons
-import dev.kampr.shared.ui.LocalZoomGlyph
 import dev.kampr.shared.ui.action
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.touchable
 import dev.kampr.terminal.PaneSession
 
-// Sits beside the view tabs and carries the same weight as them: a real button with a 44 dp touch
-// target, not a chip bolted onto the end of a tab bar.
+// Rule 3's price for a hold: said wherever it is held, on the one control that opens the panel its
+// off switch is on (ADR 0013). A pane nothing holds has its zoom in the pane's actions alone.
 @Composable
 fun ZoomButton(session: PaneSession, modifier: Modifier = Modifier) {
+    if (!session.view.holdsPane) return
     val tokens = Kampr.tokens
     val shape = RoundedCornerShape(tokens.radii.md)
     val open = session.view.sheetOpen
-    // Rule 3's price for a hold: said wherever it is held, on the one control that opens the panel
-    // its off switch is on. ADR 0013.
-    val held = session.view.holdsPane
     val spoken = "Zoom, currently ${zoomLabel(session.view.displayZoom)}"
-    val glyph = LocalZoomGlyph.current
-    if (glyph && !held) return
     Box(
         modifier
-            .defaultMinSize(minWidth = if (glyph) 36.dp else 68.dp)
+            .defaultMinSize(minWidth = 36.dp)
             .background(if (open) tokens.color.accentSoft else tokens.color.surface, shape)
             .edge(tokens.card, shape)
             .touchable()
@@ -48,25 +43,18 @@ fun ZoomButton(session: PaneSession, modifier: Modifier = Modifier) {
                 selected = open,
                 state = listOfNotNull(
                     "sheet open".takeIf { open },
-                    "holding this pane at this view's size — the desk sees it this shape too".takeIf { held },
-                ).joinToString(", ").ifEmpty { null },
+                    "holding this pane at this view's size — the desk sees it this shape too",
+                ).joinToString(", "),
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
-            Modifier.padding(horizontal = if (glyph) 10.dp else 12.dp),
+            Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconGlyph(KamprIcons.zoom, 15.dp, if (open) tokens.color.accent else tokens.color.dim)
-            if (!glyph) {
-                KText(
-                    zoomLabel(session.view.displayZoom),
-                    tokens.type.key,
-                    if (open) tokens.color.accent else tokens.color.dim,
-                )
-            }
-            if (held) KText("held", tokens.type.key, tokens.color.working)
+            KText("held", tokens.type.key, tokens.color.working)
         }
         Hint(spoken)
     }

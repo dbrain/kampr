@@ -54,8 +54,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import dev.kampr.shared.model.AgentStatus
 import dev.kampr.shared.model.PaneGone
 import dev.kampr.shared.model.PaneState
@@ -70,7 +68,6 @@ import dev.kampr.shared.platform.rememberDropArea
 import dev.kampr.shared.theme.BorderSpec
 import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.ActionsButton
-import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.GlyphAction
 import dev.kampr.shared.ui.IconGlyph
 import dev.kampr.shared.ui.Joined
@@ -91,21 +88,18 @@ import dev.kampr.shared.ui.PaneIo
 import dev.kampr.shared.ui.PaneManageAction
 import dev.kampr.shared.ui.PaneSurfaces
 import dev.kampr.shared.ui.PaneView
-import dev.kampr.shared.ui.ProgramsSheet
 import dev.kampr.shared.ui.StatusMark
 import dev.kampr.shared.ui.StreamNotice
 import dev.kampr.shared.ui.Surface
 import dev.kampr.shared.ui.ViewButtons
 import dev.kampr.shared.ui.WatchNotice
 import dev.kampr.shared.ui.WatchersTag
-import dev.kampr.shared.ui.WholeWindow
 import dev.kampr.shared.ui.announce
 import dev.kampr.shared.ui.asHeading
 import dev.kampr.shared.ui.edge
 import dev.kampr.shared.ui.named
 import dev.kampr.shared.ui.paneActions
 import dev.kampr.shared.ui.paneExtras
-import dev.kampr.shared.ui.portExtra
 import dev.kampr.shared.ui.progressEdge
 import dev.kampr.shared.ui.readingOrder
 import dev.kampr.shared.ui.rememberWatchPresence
@@ -188,7 +182,6 @@ fun MosaicCell(
         info.talks && view == PaneView.Conversation -> PaneView.Conversation
         else -> PaneView.Terminal
     }
-    var programsOpen by remember(pane.id) { mutableStateOf(false) }
     val offline = node != null && !node.serves(info)
     val held = drag?.held == pane.id
     val presence = rememberWatchPresence(pane.id, info)
@@ -261,7 +254,7 @@ fun MosaicCell(
         }
 
         CellHeader(
-            pane, info, node, paneExtras(pane, info, base.readOnly, gone, shown) { programsOpen = true }, presence, focused, shown, onView, onRemove, menu, drag, place, onDrop, onMove,
+            pane, info, node, paneExtras(pane, info, base.readOnly, gone, shown), presence, focused, shown, onView, onRemove, menu, drag, place, onDrop, onMove,
             Modifier.align(Alignment.TopStart).height(header),
         )
 
@@ -272,11 +265,6 @@ fun MosaicCell(
                 presence,
                 Modifier.align(Alignment.TopEnd).padding(top = header + 6.dp, end = 10.dp),
             )
-        }
-    }
-    if (programsOpen) {
-        Popup(popupPositionProvider = WholeWindow, onDismissRequest = { programsOpen = false }, properties = PopupProperties(focusable = true)) {
-            ProgramsSheet(info?.let(::paneTitle) ?: pane.id.substringAfter('/'), info?.program.orEmpty(), Breakpoint.Desktop) { programsOpen = false }
         }
     }
 }
@@ -322,7 +310,7 @@ private fun CellHeader(
         val views = if (info.talks && info.paints) listOf(PaneView.Terminal, PaneView.Conversation) else emptyList()
         Row(Modifier.fillMaxSize().padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             LineRoom(
-                listOfNotNull(portExtra(info)) + extras + listOfNotNull(latency),
+                extras + listOfNotNull(latency),
                 Modifier.weight(1f).fillMaxHeight(),
                 place = { KText(cellPlace(info, node, pane), tokens.type.captionSmall, tokens.color.mute) },
             ) {

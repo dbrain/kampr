@@ -126,9 +126,9 @@ class ZoomSheetRoomTest {
                     pane, ROOM_INFO, PaneView.Terminal, surfaces, landscape, false,
                     onBack = {}, onView = {}, modifier = Modifier.fillMaxSize(),
                 )
-                // An upright phone's header has no zoom control; there it is a row of the pane's
-                // actions sheet, which the app root composes and this test stands in for.
-                if (!landscape) Box(Modifier.size(1.dp)) { surfaces.Tools(pane.id) {} }
+                // The zoom is a row of the pane's actions sheet, which the app root composes and this
+                // test stands in for.
+                Box(Modifier.size(1.dp)) { surfaces.Tools(pane.id) {} }
             }
         }
         waitForIdle()

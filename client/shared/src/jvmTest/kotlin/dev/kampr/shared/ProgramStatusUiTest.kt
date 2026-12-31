@@ -14,15 +14,18 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.kampr.shared.model.PaneState
 import dev.kampr.shared.model.StyleTable
 import dev.kampr.shared.theme.LocalTokens
+import dev.kampr.shared.ui.Breakpoint
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalCovered
 import dev.kampr.shared.ui.LocalManage
+import dev.kampr.shared.ui.PaneActionsSheet
 import dev.kampr.shared.ui.PaneRow
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -95,6 +98,13 @@ private fun ComposeUiTest.header(info: PaneInfo, layout: Chrome, view: PaneView 
 }
 
 @OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.actions(info: PaneInfo) = setContent {
+    CompositionLocalProvider(LocalTokens provides phoneTokens()) {
+        Box(Modifier.fillMaxSize()) { PaneActionsSheet(Breakpoint.Portrait, info, null, {}, {}) }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.rows(info: PaneInfo) = setContent {
     CompositionLocalProvider(LocalTokens provides phoneTokens(), LocalManage provides AllowManage) {
         androidx.compose.foundation.layout.Column {
@@ -161,12 +171,28 @@ class ProgramStatusUiTest {
     }
 
     @Test
-    fun theRecordsAreListedFromTheStatusOnADesk() = runComposeUiTest {
-        header(pane(status = "working", records = RECORDS), Chrome.Desktop)
-        assertEquals(0, count("ci · Slow rules, error, 3 failed"))
-        onNodeWithContentDescription("2 programs", substring = true).performClick()
-        assertEquals(1, count("ci, working, 40%"))
-        assertEquals(1, count("ci · Slow rules, error, 3 failed"))
+    fun theRecordsAreListedFromThePanesActions() {
+        val native = pane(status = "working", records = RECORDS)
+        for (listed in listOf(native, native.copy(id = "01JNODE/c:c1", agent = "claude", provider = null))) {
+            runComposeUiTest {
+                actions(listed)
+                assertEquals(0, count("ci · Slow rules, error, 3 failed"))
+                onNodeWithContentDescription("Show the 2 programs", substring = true).performScrollTo().performClick()
+                waitForIdle()
+                assertEquals(1, count("ci, working, 40%"), listed.id)
+                assertEquals(1, count("ci · Slow rules, error, 3 failed"), listed.id)
+            }
+        }
+    }
+
+    @Test
+    fun noHeaderSpendsRoomOnThem() {
+        for (layout in Chrome.entries) {
+            runComposeUiTest {
+                header(pane(status = "working", records = RECORDS), layout)
+                assertEquals(0, count("2 programs"), "$layout")
+            }
+        }
     }
 
     @Test
@@ -181,28 +207,22 @@ class ProgramStatusUiTest {
     @Test
     fun thePaneStandsDownUnderTheList() {
         val talks = pane(status = "working", records = RECORDS).copy(converses = true)
-        for (layout in Chrome.entries) {
-            for (view in if (layout == Chrome.Desktop) PaneView.entries else listOf(PaneView.Terminal, PaneView.Conversation)) {
-                runComposeUiTest {
-                    header(talks, layout, view)
-                    waitForIdle()
-                    assertEquals(false, Bare.covered, "$layout $view")
-                    if (layout == Chrome.Portrait) {
-                        onNodeWithContentDescription("This agent is working", substring = true).performTouchInput { longClick() }
-                    } else {
-                        onNodeWithContentDescription("2 programs", substring = true).performClick()
-                    }
-                    waitForIdle()
-                    assertEquals(1, count("ci, working, 40%"), "$layout $view")
-                    assertEquals(true, Bare.covered, "$layout $view still takes the keyboard and the files")
-                }
+        for (view in listOf(PaneView.Terminal, PaneView.Conversation)) {
+            runComposeUiTest {
+                header(talks, Chrome.Portrait, view)
+                waitForIdle()
+                assertEquals(false, Bare.covered, "$view")
+                onNodeWithContentDescription("This agent is working", substring = true).performTouchInput { longClick() }
+                waitForIdle()
+                assertEquals(1, count("ci, working, 40%"), "$view")
+                assertEquals(true, Bare.covered, "$view still takes the keyboard and the files")
             }
         }
     }
 
     @Test
     fun aPaneWithOnlyARootOffersNoList() = runComposeUiTest {
-        header(pane(status = "working"), Chrome.Desktop)
+        actions(pane(status = "working"))
         assertEquals(0, count("programs"))
     }
 }

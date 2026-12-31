@@ -21,15 +21,22 @@ import dev.kampr.shared.wire.PaneInfo
 
 private fun openLabel(port: Int, machine: String) = "Open port $port on $machine"
 
-// One chip per port the pane's processes listen on. Nothing is forwarded until one is pressed.
+// One row per port the pane's processes listen on. Nothing is forwarded until one is pressed.
 @Composable
-fun PortChips(info: PaneInfo?) {
+fun PanePorts(info: PaneInfo, close: () -> Unit) {
     val forwards = LocalForwards.current
     val browser = LocalUriHandler.current
-    if (info == null || info.ports.isEmpty() || !forwards.enabled) return
-    val machine = forwards.nameOf(info.nodeId)
+    if (!forwards.enabled) return
     for (port in info.ports) {
-        Chip(":$port", selected = false, onClick = { forwards.open(ForwardTarget(info.nodeId, port), browser) }, label = openLabel(port, machine))
+        MenuRow(
+            "Open :$port",
+            {
+                close()
+                forwards.open(ForwardTarget(info.nodeId, port), browser)
+            },
+            KamprIcons.open,
+            label = openLabel(port, forwards.nameOf(info.nodeId)),
+        )
     }
 }
 

@@ -1298,7 +1298,7 @@ gate secret (`kampr gate`). Open the URL as it is: the ticket in it is single-us
 and opens only that host.
 
 **`caps.forward`** on a client's `hello` says the node mints forwards. With it absent, a client
-shows no port chips and opens `localhost` links as they are.
+offers no ports and opens `localhost` links as they are.
 
 A **forward host** is `<port>-<machine>.<domain>`. The node routes on `Host` before any of its own
 routes, so a forward host never reaches `/ws`, `/api` or the static app:

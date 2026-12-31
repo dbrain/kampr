@@ -65,6 +65,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val PANE_ID = "01JNODE/w1:p1"
 private const val CWD = "/home/dbrain/dev/kampr/client"
@@ -199,6 +200,21 @@ class ChangesLineTest {
         val without = widths.associateWith { warned(it, Repo(AttachmentBytes.Failed("no", missing = true))) }
         assertEquals(setOf(true, false), without.values.toSet())
         assertEquals(without, widths.associateWith { warned(it, Repo()) })
+    }
+
+    @Test
+    fun theyStandAgainstTheViewButtonsWhateverElseArrives() {
+        for (bar in listOf(DESKTOP, LANDSCAPE)) {
+            on(bar) { stage ->
+                fun rightEdge() = onAllNodes(hasContentDescription("Review changes", substring = true)).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.right
+                val quiet = rightEdge()
+                val controls = onNode(hasContentDescription("Terminal view")).fetchSemanticsNode().boundsInRoot.left
+                assertTrue(controls - quiet <= 16f, "a gap of ${controls - quiet} before the view buttons")
+                stage.stale = true
+                mainClock.advanceTimeBy(200)
+                assertEquals(quiet, rightEdge(), "a warning moved them")
+            }
+        }
     }
 
     @Test

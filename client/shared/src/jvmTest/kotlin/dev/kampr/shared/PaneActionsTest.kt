@@ -52,7 +52,7 @@ private fun Sheet(sent: MutableList<ManageOp>) {
 //
 // It is herdr's `pane.zoom` — the pane fills its tab on the machine and its siblings are hidden —
 // and it works (probe #265). What it is not is Kampr's own zoom, which is the magnification of the
-// rendered grid and lives one screen away in the pane header, announced as "Zoom, currently 1.6x".
+// rendered grid and is a row the terminal adds to this same sheet, announced as "Zoom, currently 1.6x".
 // Two unrelated controls with one name, and the sheet's "at the desk" was the whole of the
 // disambiguation. This test is about the name, because the name was the defect.
 @OptIn(ExperimentalTestApi::class)
@@ -70,7 +70,7 @@ class PaneActionsTest {
             0,
             spoken.size + written.size,
             "the actions sheet says \"zoom\" ${spoken.size + written.size} times, " +
-                "and the only zoom this app has is the one in the pane header",
+                "and the only zoom this app has is the row the terminal adds",
         )
     }
 

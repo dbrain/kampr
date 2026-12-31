@@ -30,7 +30,6 @@ import dev.kampr.shared.theme.TypeScale
 import dev.kampr.shared.theme.themeOf
 import dev.kampr.shared.ui.FallbackSurfaces
 import dev.kampr.shared.ui.LocalManage
-import dev.kampr.shared.ui.LocalZoomGlyph
 import dev.kampr.shared.ui.PANE_LINE
 import dev.kampr.shared.ui.PaneScreenDesktop
 import dev.kampr.shared.ui.PaneScreenMobile
@@ -54,7 +53,7 @@ private object Blank : PaneSurfaces by FallbackSurfaces {
     @Composable override fun KeyRow(pane: PaneState, compact: Boolean, modifier: Modifier) = Box(modifier)
 
     @Composable override fun Zoom(pane: PaneState, modifier: Modifier) {
-        if (!LocalZoomGlyph.current) Box(modifier.size(71.dp, 44.dp).named("Zoom"))
+        Box(modifier.size(71.dp, 44.dp).named("Zoom"))
     }
 }
 
