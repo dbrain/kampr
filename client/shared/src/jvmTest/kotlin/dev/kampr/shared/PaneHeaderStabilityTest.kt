@@ -91,7 +91,7 @@ private class Board(
     val crowded: Boolean = false,
 )
 
-// Every layout that carries both a zoom control and a view switcher, and each of the two phone ones
+// Every layout that carries both a hold mark and a view switcher, and each of the two phone ones
 // again at 360 dp with the badges the header was already known to run out of room for — stale and
 // read-only against a blocked agent is what makes the second row wrap. `runComposeUiTest` clamps
 // its content to 1024 dp, which two of these are wider than, so the size has to be the scene's.
@@ -186,8 +186,8 @@ class PaneHeaderStabilityTest {
             }
             // A header that simply kept the control would hold everything still and still fail the
             // report: the sheet it opens is drawn by a surface the transcript replaced.
-            assertEquals(1, offered, "${board.name}: the terminal view offered no zoom control")
-            assertEquals(0, withdrawn, "${board.name}: a zoom control survived onto the transcript")
+            assertEquals(1, offered, "${board.name}: the terminal view showed no hold mark")
+            assertEquals(0, withdrawn, "${board.name}: a hold mark survived onto the transcript")
             assertTrue(
                 terminal.map { it.first }.containsAll(listOf("Terminal view", "Conversation view")),
                 "${board.name}: measured a header with no view switcher in it",

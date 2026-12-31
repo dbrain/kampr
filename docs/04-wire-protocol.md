@@ -384,8 +384,8 @@ true` and `program_msg`.
   while the root is all there is.
 - The client marks `program_error` with the warning corner on the herd row and a "Failed" status in
   the pane header (`program_msg` on hover or a long press), draws `program_progress` as a hairline
-  along the bottom of the row and the header, and lists `program` in a Programs sheet opened from the
-  header's "N programs" status (an upright phone's status mark, on a long press).
+  along the bottom of the row and the header, and lists `program` under Programs in the pane's
+  actions (and on a long press of an upright phone's status mark).
 
 ### `styles` — append-only style table, per connection
 ```jsonc

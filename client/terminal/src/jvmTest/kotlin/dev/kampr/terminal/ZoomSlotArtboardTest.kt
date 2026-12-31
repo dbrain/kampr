@@ -69,8 +69,8 @@ private class Board(
     val crowded: Boolean = false,
 )
 
-// Cropped to the chrome: the surfaces are blank, and what is being looked at is whether the header
-// reads the same in both views or has a hole in it where the control used to be.
+// Cropped to the chrome: the surfaces are blank, and what is being looked at is the hold mark beside
+// the title on the terminal, and no hole where it was on the transcript.
 private val BOARDS = listOf(
     Board("zoom-slot-portrait", 411.dp, 190.dp, 2f),
     Board("zoom-slot-portrait-crowded", 360.dp, 190.dp, 3f, crowded = true),
@@ -81,7 +81,7 @@ private val BOARDS = listOf(
 
 class ZoomSlotArtboardTest {
     @Test
-    fun theHeaderRendersInBothViewsOnEveryLayoutThatCarriesAZoomControl() {
+    fun theHeaderOfAHeldPaneRendersInBothViewsOnEveryLayout() {
         for (board in BOARDS) {
             for (view in listOf(PaneView.Terminal, PaneView.Conversation)) {
                 val suffix = if (view == PaneView.Conversation) "conversation" else "terminal"
@@ -94,7 +94,7 @@ class ZoomSlotArtboardTest {
                     density = Density(board.density),
                 ) {
                     val pane = PaneState(PANE, StyleTable())
-                    val surfaces = RealZoom(PaneSession(PANE))
+                    val surfaces = RealZoom(PaneSession(PANE).also { it.view.sizeHeld = true })
                     CompositionLocalProvider(LocalPaneIo provides Io, LocalManage provides Manage) {
                         if (board.desktop) {
                             PaneScreenDesktop(pane, INFO, view, surfaces, board.crowded, onView = {})
