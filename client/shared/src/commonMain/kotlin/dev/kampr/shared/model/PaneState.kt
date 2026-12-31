@@ -233,6 +233,7 @@ class SubConversation(val handle: String) {
     var live by mutableStateOf<LiveTurn?>(null)
         private set
     val thoughts = Thoughts()
+    val wholes = Wholes(turns)
 
     internal fun apply(live: LiveTurn) {
         this.live = live.takeUnless { it.withdrawn }
@@ -243,11 +244,13 @@ class SubConversation(val handle: String) {
         sends.dropped()
         live = null
         thoughts.clear()
+        wholes.clear()
     }
 
     internal fun released(): Boolean {
         live = null
         thoughts.clear()
+        wholes.clear()
         turns.clear()
         cursor = null
         more = false
@@ -270,7 +273,10 @@ class SubConversation(val handle: String) {
 
     fun apply(msg: ServerMsg.Convo) {
         mergeTurns(turns, msg.turns)
-        if (msg.fresh) thoughts.reopened()
+        if (msg.fresh) {
+            thoughts.reopened()
+            wholes.reopened()
+        }
         cursor = msg.cursor
         more = msg.more
         loaded = true
@@ -332,7 +338,7 @@ fun mergeTurns(into: MutableList<Turn>, page: List<Turn>, unanchored: Unanchored
             waiting += turn
             continue
         }
-        into[at] = turn
+        into[at] = turn.keeping(into[at])
         after = at
         if (waiting.isNotEmpty()) {
             into.addAll(at, waiting)
@@ -752,6 +758,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         abilities = msg.abilities
         openings++
         thoughts.reopened()
+        wholes.reopened()
         convoRevision++
     }
 
@@ -769,6 +776,12 @@ class PaneState(val id: String, val styles: StyleTable) {
     }
 
     val thoughts = Thoughts()
+    val wholes = Wholes(turns)
+
+    fun applyPiece(msg: ServerMsg.ConvoPiece) {
+        (if (msg.sub == null) wholes else subs[msg.sub]?.wholes)?.apply(msg)
+        convoRevision++
+    }
 
     fun applyThought(msg: ServerMsg.ConvoThought) {
         (if (msg.sub == null) thoughts else subs[msg.sub]?.thoughts)?.apply(msg)
@@ -866,6 +879,7 @@ class PaneState(val id: String, val styles: StyleTable) {
         // for the reason `facets` is, and a reconnect republishes them.
         live = null
         thoughts.clear()
+        wholes.clear()
         // A worker is kept: its reply box stands on it, half typed, and muffit always says its list.
         tasks.removeAll { it.kind != "worker" }
         runState = null

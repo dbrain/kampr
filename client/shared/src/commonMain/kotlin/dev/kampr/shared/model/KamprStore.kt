@@ -401,6 +401,8 @@ class KamprStore {
 
             is ServerMsg.ConvoThought -> pane(msg.pane).applyThought(msg)
 
+            is ServerMsg.ConvoPiece -> pane(msg.pane).applyPiece(msg)
+
             is ServerMsg.ConvoTasks -> pane(msg.pane).applyTasks(msg)
 
             is ServerMsg.ConvoTask -> pane(msg.pane).applyTaskOutput(msg)

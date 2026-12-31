@@ -503,12 +503,34 @@ data class Attachment(
     val name: String? = null,
 )
 
+// A block the node sent part of, which `convo.whole` asks for the rest of. `shown` is how many bytes
+// of its beginning are held, and null on a patch, which is cut inside its lines too. `whole` and
+// `grown` are this client's own: all of the rest has come, or some of it.
+@Serializable
+data class BlockCut(
+    val turn: String = "",
+    val block: Int,
+    val bytes: Long,
+    val shown: Long? = null,
+    val added: Int? = null,
+    val removed: Int? = null,
+    val whole: Boolean = false,
+    val grown: Boolean = false,
+)
+
+val Block.cut: BlockCut? get() = when (this) {
+    is Block.Md -> cut
+    is Block.Code -> cut
+    is Block.Diff -> cut
+    else -> null
+}
+
 @Serializable(with = BlockSerializer::class)
 sealed interface Block {
-    data class Md(val text: String, val att: Attachment? = null) : Block
-    data class Code(val lang: String?, val text: String, val role: String? = null) : Block
+    data class Md(val text: String, val att: Attachment? = null, val cut: BlockCut? = null) : Block
+    data class Code(val lang: String?, val text: String, val role: String? = null, val cut: BlockCut? = null) : Block
     data class Tool(val name: String, val summary: String?, val lines: Int?, val state: String?) : Block
-    data class Diff(val path: String?, val text: String) : Block
+    data class Diff(val path: String?, val text: String, val cut: BlockCut? = null) : Block
 
     // A conversation this turn launched, offered for opening rather than spoken here. It rides
     // beside the tool card that started it, and its own turns are deliberately not inlined: a
@@ -539,7 +561,24 @@ data class Turn(
     val at: String? = null,
     val blocks: List<Block> = emptyList(),
     val kind: String? = null,
-)
+    val cut: List<BlockCut> = emptyList(),
+) {
+    // Each cut on the block it is of, which is where whatever draws the block looks for it.
+    internal fun marked(): Turn {
+        if (cut.isEmpty()) return this
+        val cuts = cut.associateBy { it.block }
+        val marked = blocks.mapIndexed { at, block ->
+            val cut = cuts[at]?.copy(turn = id, whole = false, grown = false)
+            when (block) {
+                is Block.Md -> block.copy(cut = cut)
+                is Block.Code -> block.copy(cut = cut)
+                is Block.Diff -> block.copy(cut = cut)
+                else -> block
+            }
+        }
+        return copy(blocks = marked, cut = emptyList())
+    }
+}
 
 // What the harness wrote down about the session, normalised across the three Kampr serves.
 //
@@ -1136,6 +1175,18 @@ sealed interface ServerMsg {
         val text: String,
     ) : ServerMsg
 
+    // Part of a cut block, from byte `at`. `next` is where the one after begins, null on the last.
+    data class ConvoPiece(
+        val pane: String,
+        val sub: String?,
+        val turn: String,
+        val block: Int,
+        val at: Long,
+        val text: String,
+        val next: Long?,
+        val gone: Boolean = false,
+    ) : ServerMsg
+
     data class ConvoTasks(val pane: String, val tasks: List<Task>) : ServerMsg
 
     // A watched task's output, as it arrives. `ended` is null while it runs and names the end
@@ -1282,6 +1333,8 @@ sealed interface ClientMsg {
     data class ConvoSub(val pane: String, val id: String, val before: String? = null) : ClientMsg
 
     data class ConvoThink(val pane: String, val sub: String?, val id: String, val open: Boolean) : ClientMsg
+
+    data class ConvoWhole(val pane: String, val sub: String?, val turn: String, val block: Int, val at: Long) : ClientMsg
 
     data class ConvoSay(val pane: String, val sub: String, val text: String, val id: String) : ClientMsg
 

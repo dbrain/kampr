@@ -654,11 +654,12 @@ private fun PaneConversation(pane: PaneState, info: PaneInfo?, modifier: Modifie
     }
 
     val thinking = rememberThoughtReader(pane.thoughts, pane.id)
+    val wholes = rememberWholeReader(pane.wholes, pane.id)
     FollowThought(pane.thoughts, rows.size, leading, trailing, sending.size, plan) {
         if (following && plan == null) listState.requestScrollToItem(rows.lastIndex + leading + trailing + sending.size, END_OF_THE_ITEM)
     }
 
-    CompositionLocalProvider(LocalOpenSub provides openSub, LocalThoughts provides thinking) {
+    CompositionLocalProvider(LocalOpenSub provides openSub, LocalThoughts provides thinking, LocalWholes provides wholes) {
         BoxWithConstraints(modifier.dropArea(dropped)) {
             SideEffect { breakpoint = breakpointOf(maxWidth, maxHeight) }
             // The reply box keeps its room over the line above it: a rotated phone with its keys up has

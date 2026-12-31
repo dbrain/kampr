@@ -118,8 +118,13 @@ fun ToolCard(
                 }
                 for (block in detail) {
                     when (block) {
-                        is Block.Code -> CodeCard(block.lang, block.text, query)
-                        is Block.Diff -> DiffCard(block.path, block.text, query, attachments = attachments)
+                        is Block.Code -> {
+                            CodeCard(block.lang, block.text, query)
+                            MoreOf(block.cut)
+                        }
+
+                        is Block.Diff -> DiffCard(block.path, block.text, query, attachments = attachments, cut = block.cut)
+
                         else -> Unit
                     }
                 }

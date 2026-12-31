@@ -120,14 +120,14 @@ object Wire {
                 pane = obj.str("pane") ?: return null,
                 cursor = obj.str("cursor"),
                 more = obj.bool("more") ?: false,
-                turns = obj.decodeList<Turn>("turns"),
+                turns = obj.decodeList<Turn>("turns").map(Turn::marked),
                 fresh = obj.bool("fresh") ?: false,
                 sub = obj.str("sub"),
             )
 
             "convo.turn" -> ServerMsg.ConvoTurn(
                 pane = obj.str("pane") ?: return null,
-                turns = obj.decodeList<Turn>("turns").ifEmpty { listOfNotNull(obj.decode<Turn>("turn")) },
+                turns = obj.decodeList<Turn>("turns").ifEmpty { listOfNotNull(obj.decode<Turn>("turn")) }.map(Turn::marked),
                 sub = obj.str("sub"),
             )
 
@@ -297,6 +297,17 @@ object Wire {
                 id = obj.str("id") ?: return null,
                 start = obj.bool("start") ?: false,
                 text = obj.str("text").orEmpty(),
+            )
+
+            "convo.piece" -> ServerMsg.ConvoPiece(
+                pane = obj.str("pane") ?: return null,
+                sub = obj.str("sub"),
+                turn = obj.str("turn") ?: return null,
+                block = obj.int("block") ?: return null,
+                at = obj.long("at") ?: return null,
+                text = obj.str("text").orEmpty(),
+                next = obj.long("next"),
+                gone = obj.bool("gone") ?: false,
             )
 
             "convo.tasks" -> ServerMsg.ConvoTasks(
@@ -489,6 +500,15 @@ object Wire {
             msg.sub?.let { put("sub", it) }
             put("id", msg.id)
             put("open", msg.open)
+        }
+
+        is ClientMsg.ConvoWhole -> buildJsonObject {
+            put("t", "convo.whole")
+            put("pane", msg.pane)
+            msg.sub?.let { put("sub", it) }
+            put("turn", msg.turn)
+            put("block", msg.block)
+            put("at", msg.at)
         }
 
         is ClientMsg.ConvoSay -> buildJsonObject {

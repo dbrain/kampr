@@ -45,7 +45,8 @@ private class Reader(private val lines: List<String>) {
                 line.startsWith("@@") -> hunk(line)
                 HEADERS.any(line::startsWith) || isFileHeader(at) -> settle()
                 line.startsWith("*** ") -> note(line.removePrefix("*** "))
-                line.startsWith('\\') -> Unit
+                line.startsWith("\\ No newline") -> Unit
+                line.startsWith('\\') -> note(line.drop(1).trim())
                 isBody(line) && (line.isNotEmpty() || rows.isNotEmpty()) -> body(line)
                 line.isNotEmpty() -> note(line)
             }

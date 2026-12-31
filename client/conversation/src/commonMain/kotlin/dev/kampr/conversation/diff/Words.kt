@@ -81,3 +81,28 @@ private fun wordsOf(text: String): List<Word> {
     }
     return out
 }
+
+// Past this a line is not read across but searched for what changed in it: a JSON file on one line.
+private const val LONGEST_LINE = 4_000
+private const val AROUND = 200
+
+// A line too long to draw, as what changed in it and a little either side. The patch still copies whole.
+internal fun focused(text: String, beside: String?): Pair<String, String?> {
+    if (text.length <= LONGEST_LINE && (beside == null || beside.length <= LONGEST_LINE)) return text to beside
+    if (beside == null) return text.window(0, text.length) to null
+    val shorter = minOf(text.length, beside.length)
+    var head = 0
+    while (head < shorter && text[head] == beside[head]) head++
+    var tail = 0
+    while (tail < shorter - head && text[text.lastIndex - tail] == beside[beside.lastIndex - tail]) tail++
+    val from = (head - AROUND).coerceAtLeast(0)
+    val kept = (tail - AROUND).coerceAtLeast(0)
+    return text.window(from, text.length - kept) to beside.window(from, beside.length - kept)
+}
+
+private fun String.window(from: Int, to: Int): String {
+    val end = minOf(to, from + LONGEST_LINE)
+    val before = if (from > 0) "… " else ""
+    val after = if (end < length) " … ${length - end} more characters" else ""
+    return before + substring(from, end) + after
+}

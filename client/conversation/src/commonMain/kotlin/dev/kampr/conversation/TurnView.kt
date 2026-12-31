@@ -22,6 +22,7 @@ import dev.kampr.shared.theme.Kampr
 import dev.kampr.shared.ui.KText
 import dev.kampr.shared.wire.Attachment
 import dev.kampr.shared.wire.Block
+import dev.kampr.shared.wire.BlockCut
 import dev.kampr.shared.wire.Turn
 
 // How much of a header a turn carries. An ask is a block of its own and wears the whole thing; a
@@ -39,7 +40,10 @@ fun Turn.isVisible(): Boolean = blocks.isNotEmpty()
 sealed interface Piece {
     data class Prose(val text: String) : Piece
     data class Fence(val lang: String?, val text: String) : Piece
-    data class Patch(val path: String?, val text: String) : Piece
+    data class Patch(val path: String?, val text: String, val cut: BlockCut? = null) : Piece
+
+    // That the message or the code above it goes on.
+    data class More(val cut: BlockCut) : Piece
     data class Call(
         val tool: Block.Tool,
         val detail: List<Block>,
@@ -200,6 +204,7 @@ fun groupBlocks(blocks: List<Block>, pictures: Boolean = false): List<Piece> {
                     // than in place of it, which is what makes a fetch that fails degrade to what
                     // is on the screen today instead of to an empty frame (#233).
                     out += Piece.Prose(block.text)
+                    block.cut?.let { out += Piece.More(it) }
                     if (pictures) for (shot in picturesIn(block.text)) out += Piece.Picture(shot)
                     for (path in rowsIn(block.text, pictures = !pictures)) out += Piece.Row(path)
                 }
@@ -208,11 +213,12 @@ fun groupBlocks(blocks: List<Block>, pictures: Boolean = false): List<Piece> {
 
             is Block.Code -> {
                 out += Piece.Fence(block.lang, block.text)
+                block.cut?.let { out += Piece.More(it) }
                 index++
             }
 
             is Block.Diff -> {
-                out += Piece.Patch(block.path, block.text)
+                out += Piece.Patch(block.path, block.text, block.cut)
                 index++
             }
 
@@ -366,7 +372,9 @@ private fun PieceView(
 
         is Piece.Fence -> CodeCard(piece.lang, piece.text, query, near = near)
 
-        is Piece.Patch -> DiffCard(piece.path, piece.text, query, attachments = attachments)
+        is Piece.Patch -> DiffCard(piece.path, piece.text, query, attachments = attachments, cut = piece.cut)
+
+        is Piece.More -> MoreOf(piece.cut)
 
         is Piece.Launch -> SubCard(piece.sub)
 

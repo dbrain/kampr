@@ -49,7 +49,7 @@ fun toolKind(name: String): ToolKind = when (name.lowercase().replace("_", "").r
 fun toolVerb(tool: Block.Tool): String = toolKind(tool.name).verb?.takeIf { tool.state == "done" } ?: tool.name
 
 fun diffTally(detail: List<Block>): DiffCounts? {
-    val counts = detail.filterIsInstance<Block.Diff>().map { diffCounts(it.text) }
+    val counts = detail.filterIsInstance<Block.Diff>().map { it.cut.counts() ?: diffCounts(it.text) }
     if (counts.isEmpty()) return null
     return DiffCounts(counts.sumOf { it.added }, counts.sumOf { it.removed })
 }

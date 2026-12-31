@@ -154,9 +154,10 @@ private fun Words(line: PatchRow.Line, look: DiffLook, wrap: Boolean, modifier: 
 }
 
 private fun wordsOf(line: PatchRow.Line, look: DiffLook): AnnotatedString {
-    val shown = drawn(line.text)
+    val (text, beside) = focused(line.text, line.beside)
+    val shown = drawn(text)
     val inked = highlight(shown.ifEmpty { " " }, look.lang, look.palette)
-    val changed = line.beside?.let { changedIn(shown, drawn(it)) }.orEmpty()
+    val changed = beside?.let { changedIn(shown, drawn(it)) }.orEmpty()
     val marked = if (changed.isEmpty()) {
         inked
     } else {

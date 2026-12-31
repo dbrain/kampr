@@ -82,6 +82,22 @@ class PatchTest {
     }
 
     @Test
+    fun aLineTooLongToDrawIsShownWhereItChanged() {
+        val pad = "x".repeat(50_000)
+        val (was, became) = focused("$pad one $pad", "$pad two $pad")
+        assertEquals("… " + "x".repeat(199) + " one " + "x".repeat(199) + " … 49801 more characters", was)
+        assertEquals(was.replace("one", "two"), became)
+        assertEquals("short" to "x", focused("short", "x"))
+        val (alone, none) = focused(pad, null)
+        assertEquals("x".repeat(4_000) + " … 46000 more characters" to null, alone to none)
+    }
+
+    @Test
+    fun whatANodeLeftOutOfAPatchIsSaid() {
+        assertEquals(listOf("@ ", "1 _ -a", "# 98 more lines not shown"), lines("@@ -1,50 +1,50 @@\n-a\n\\ 98 more lines not shown\n"))
+    }
+
+    @Test
     fun anEnvelopeNamesItsFilesAndItsHunksHaveNoNumbers() {
         val patch = "*** Begin Patch\n*** Update File: a.rs\n@@ fn go()\n x\n-a\n+b\n*** Add File: c.rs\n+new\n*** End Patch"
         assertEquals(listOf("# Update File: a.rs", "@ fn go()", "_ _  x", "_ _ -a", "_ _ +b", "# Add File: c.rs", "_ _ +new"), lines(patch))

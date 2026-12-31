@@ -178,6 +178,7 @@ fun SubConversationView(
     }
 
     val thinking = rememberThoughtReader(state?.thoughts, pane.id, sub.id)
+    val wholes = rememberWholeReader(state?.wholes, pane.id, sub.id)
 
     ConversationColumn(modifier.fillMaxSize().background(tokens.color.bg), bar = {
         DisableSelection {
@@ -244,7 +245,7 @@ fun SubConversationView(
                         }
                     }
                     itemsIndexed(rows, key = { _, row -> row.key }) { at, row ->
-                        CompositionLocalProvider(LocalThoughts provides thinking) {
+                        CompositionLocalProvider(LocalThoughts provides thinking, LocalWholes provides wholes) {
                             TranscriptRowView(
                                 rows, at, stamps.getOrNull(at), "", expanded, toggle,
                                 attachments = attachments, now = now, agent = agent, clock = clock,
