@@ -25,6 +25,11 @@ pub enum Spot {
     Path(String),
     Launch(Launch),
     Attachment(String),
+    /// The rest of a block that was sent cut.
+    More {
+        turn: String,
+        block: usize,
+    },
 }
 
 /// What is left for the app to do about a press.
@@ -180,6 +185,10 @@ impl Transcript {
             Spot::Path(path) => return Pressed::Path(path.clone()),
             Spot::Launch(launch) => return Pressed::Launch(launch.clone()),
             Spot::Attachment(id) => return Pressed::Attachment(id.clone()),
+            Spot::More { turn, block } => {
+                self.want(turn, *block);
+                return Pressed::Moved;
+            }
         };
         let row = self.laid.as_ref().and_then(|laid| {
             laid.pieces
@@ -228,7 +237,7 @@ impl Transcript {
             Spot::Code(text) => text.trim_end_matches('\n').to_string(),
             Spot::Url(text) | Spot::Path(text) => text.clone(),
             Spot::Launch(launch) => launch.head.clone(),
-            Spot::Attachment(_) => return None,
+            Spot::Attachment(_) | Spot::More { .. } => return None,
             Spot::Fold(key) => match key.strip_prefix("run:") {
                 Some(first) => {
                     let turns = self.reading_order();

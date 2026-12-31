@@ -241,6 +241,7 @@ impl Declared {
             ConvoUpdate::Live(_)
             | ConvoUpdate::SubLive { .. }
             | ConvoUpdate::Thought { .. }
+            | ConvoUpdate::Piece(_)
             | ConvoUpdate::Acted { .. }
             | ConvoUpdate::Said { .. }
             | ConvoUpdate::Input { .. } => {}

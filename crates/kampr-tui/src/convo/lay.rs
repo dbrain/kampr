@@ -3,9 +3,11 @@
 use super::blocks;
 use super::ink::{Ink, Mark, Row, cols, wrap};
 use super::markdown::markdown;
-use super::parts::{self, Call, Part, Said, Step, calls, exchange, has, many, parts, steps};
+use super::paint::size;
+use super::parts::{self, Call, Part, Said, Step, calls, exchange, has, many, part_key, parts, steps};
 use super::stamps::{span, when};
 use super::thoughts::Thoughts;
+use super::whole::{Cut, Stands};
 use super::{Block, LIVE, OUTPUT, Spot, Turn, clip, declared, headline};
 use crate::files::place_in;
 use crate::image::Attachment;
@@ -417,10 +419,6 @@ fn opens_quiet(step: &Step<'_, '_>) -> bool {
     }
 }
 
-pub(super) fn part_key(turn: &Turn, index: usize) -> String {
-    format!("{}#{index}", turn.id)
-}
-
 fn lay_parts(turn: &Turn, at: &Laying<'_>, typed: bool, out: &mut Vec<Piece>) {
     for (index, part) in parts(turn).into_iter().enumerate() {
         let calm = matches!(part, Part::Call(_) | Part::Thought { .. });
@@ -428,19 +426,28 @@ fn lay_parts(turn: &Turn, at: &Laying<'_>, typed: bool, out: &mut Vec<Piece>) {
             out.push(Piece::blank());
         }
         match part {
-            Part::Prose(text) => markdown(text, typed, at, out),
+            Part::Prose(text, cut) => {
+                markdown(text, typed, at, out);
+                more(turn, cut, at, out);
+            }
             Part::Attach(text, att) => attachment(text, att.header(), at, out),
-            Part::Code(lang, text) => lay_code(lang, text, at, out),
-            Part::Patch(path, text) => lay_patch(path, text, at, out),
+            Part::Code(lang, text, cut) => {
+                lay_code(lang, text, at, out);
+                more(turn, cut, at, out);
+            }
+            Part::Patch(path, text, cut) => {
+                lay_patch(path, text, cut, at, out);
+                more(turn, cut, at, out);
+            }
             Part::Launch(block) => launch(block, at, out),
             Part::Thought { id, tokens, running } => thought(turn, id, tokens, running, at, out),
             Part::Plan { state, text, said } => plan(part_key(turn, index), state, text, said, at, out),
-            Part::Call(call) => lay_call(part_key(turn, index), &call, at, out),
+            Part::Call(call) => lay_call(turn, part_key(turn, index), &call, at, out),
         }
     }
 }
 
-fn lay_call(key: String, call: &Call<'_>, at: &Laying<'_>, out: &mut Vec<Piece>) {
+fn lay_call(turn: &Turn, key: String, call: &Call<'_>, at: &Laying<'_>, out: &mut Vec<Piece>) {
     let theme = at.theme;
     let (mark, ink) = match call.state {
         "running" => ("◐ ", theme.working),
@@ -491,9 +498,12 @@ fn lay_call(key: String, call: &Call<'_>, at: &Laying<'_>, out: &mut Vec<Piece>)
         for block in &call.detail {
             match block {
                 Block::Code { lang, text, .. } => lay_code(lang.as_deref(), text, at, out),
-                Block::Diff { path, text } => lay_patch(path.as_deref(), text, at, out),
+                Block::Diff { path, text, cut } => {
+                    lay_patch(path.as_deref(), text, cut.as_ref(), at, out);
+                }
                 _ => {}
             }
+            more(turn, block.cut(), at, out);
         }
         if let Some(output) = call.output {
             lay_code(Some(OUTPUT), output, at, out);
@@ -571,12 +581,40 @@ pub(super) fn lay_code(lang: Option<&str>, text: &str, at: &Laying<'_>, out: &mu
     blocks::lay(blocks::code(lang, text, at.theme), at, out);
 }
 
-fn lay_patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut Vec<Piece>) {
+/// Under a block that is not all here: how much of it is, and the press that brings the rest.
+fn more(turn: &Turn, cut: Option<&Cut>, at: &Laying<'_>, out: &mut Vec<Piece>) {
+    let Some(cut) = cut.filter(|cut| cut.stands != Stands::Whole) else {
+        return;
+    };
+    let whole = size(cut.bytes);
+    let mut row = Row::starting("  ", at.mute());
+    match cut.stands {
+        Stands::Gone => row.push("the rest of this is no longer held", at.mute(), None),
+        Stands::Wanted | Stands::Asked => {
+            row.push(&format!("loading {} of {whole}", size(cut.at())), at.mute(), None)
+        }
+        _ => {
+            if let Some(shown) = cut.shown {
+                row.push(&format!("{} of {whole} · ", size(shown)), at.mute(), None);
+            }
+            row.push("show more", Style::default().fg(at.theme.accent), None);
+            let spot = Spot::More {
+                turn: turn.id.clone(),
+                block: cut.block,
+            };
+            out.push(Piece::whole(row, spot));
+            return;
+        }
+    }
+    out.push(Piece::row(row));
+}
+
+fn lay_patch(path: Option<&str>, text: &str, cut: Option<&Cut>, at: &Laying<'_>, out: &mut Vec<Piece>) {
     let mut head = Row::starting("  diff", at.mute().add_modifier(Modifier::BOLD));
     if let Some(path) = path {
         head.push(&format!(" · {path}"), at.dim(), None);
     }
-    let (added, removed) = blocks::tally(text);
+    let (added, removed) = blocks::tally(text, cut);
     head.push(&format!("  +{added}"), Style::default().fg(at.theme.done), None);
     head.push(
         &format!(" −{removed}"),

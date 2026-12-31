@@ -176,7 +176,10 @@ impl App {
     pub(super) fn touch(&mut self, pane: &str, spot: &Spot) {
         match self.convo.press(pane, spot) {
             Pressed::Nothing => {}
-            Pressed::Moved => self.teardown(),
+            Pressed::Moved => {
+                self.ask_rest(pane);
+                self.teardown();
+            }
             Pressed::Think { id, open } => {
                 let sub = self.convo.reading(pane).map(str::to_string);
                 if !self.client.convo_think(pane, sub.as_deref(), &id, open) {
@@ -229,6 +232,34 @@ impl App {
             Some(id) => self.await_file(pane, &id, save),
             None => self.note("this device is read-only"),
         }
+    }
+
+    /// The next part of each cut block the reader has opened.
+    pub(super) fn ask_rest(&mut self, pane: &str) {
+        for rest in self.convo.rest(pane) {
+            self.client
+                .convo_whole(pane, rest.sub.as_deref(), &rest.turn, rest.block, rest.at);
+        }
+    }
+
+    pub(super) fn rest_follows(&mut self, event: &Event) {
+        let pane = match event {
+            Event::ConvoUpdate {
+                pane,
+                update: ConvoUpdate::Abilities(_),
+            } => {
+                self.convo.ask_again(pane);
+                pane
+            }
+            Event::ConvoUpdate {
+                pane,
+                update: ConvoUpdate::Piece(_),
+            }
+            | Event::ConvoTurn { pane, .. } => pane,
+            Event::Convo(page) => &page.pane,
+            _ => return,
+        };
+        self.ask_rest(pane);
     }
 
     /// The node forgets which thoughts are open with each opening of their conversation.

@@ -27,6 +27,7 @@ pub(crate) mod stamps;
 mod strip;
 mod table;
 mod thoughts;
+mod whole;
 mod worker;
 
 pub use composer::{Answering, Composer, Typed, box_of};
@@ -56,6 +57,7 @@ use stamps::running_for;
 pub(crate) use stamps::when;
 use std::collections::{HashMap, HashSet};
 use strip::{hooking, prompt, waiting};
+use whole::Cut;
 
 /// The node's reserved id for the message a harness is still writing. It is scraped off the
 /// pane's screen — hard-wrapped, markdown rendered away, clipped at the top once it outgrows the
@@ -105,6 +107,8 @@ pub(super) enum Block {
         text: String,
         #[serde(default)]
         att: Option<Att>,
+        #[serde(skip)]
+        cut: Option<Cut>,
     },
     Code {
         #[serde(default)]
@@ -116,6 +120,8 @@ pub(super) enum Block {
         /// never heard of renders as the code block it already renders instead of failing a page.
         #[serde(default)]
         role: Option<String>,
+        #[serde(skip)]
+        cut: Option<Cut>,
     },
     Tool {
         #[serde(default)]
@@ -132,6 +138,8 @@ pub(super) enum Block {
         path: Option<String>,
         #[serde(default)]
         text: String,
+        #[serde(skip)]
+        cut: Option<Cut>,
     },
     /// A conversation this turn **launched**, offered for opening rather than spoken here. Its
     /// own turns are deliberately not inlined: drawing them under this turn would be saying the
@@ -171,6 +179,9 @@ struct Turn {
     kind: Option<String>,
     #[serde(default)]
     blocks: Vec<Block>,
+    /// Which blocks were sent cut, until [`Turn::marked`] puts each on its block.
+    #[serde(default)]
+    cut: Vec<Cut>,
 }
 
 impl Turn {
@@ -209,7 +220,7 @@ impl Turn {
         self.blocks
             .iter()
             .map(|block| match block {
-                Block::Md { text, att: None } => text.clone(),
+                Block::Md { text, att: None, .. } => text.clone(),
                 Block::Md { att: Some(att), .. } => [att.name.clone(), att.mime.clone()]
                     .into_iter()
                     .flatten()
@@ -220,7 +231,7 @@ impl Turn {
                     Some(summary) => format!("{name} {summary}"),
                     None => name.clone(),
                 },
-                Block::Diff { path, text } => match path {
+                Block::Diff { path, text, .. } => match path {
                     Some(path) => format!("{path}\n{text}"),
                     None => text.clone(),
                 },
@@ -362,7 +373,7 @@ impl Transcript {
                 waiting.push(turn);
                 continue;
             };
-            self.turns[at] = turn;
+            self.turns[at] = turn.keeping(&mut self.turns[at]);
             after = Some(at);
             if !waiting.is_empty() {
                 let held = waiting.len();
@@ -385,7 +396,7 @@ impl Transcript {
     fn revise(&mut self, turns: Vec<Turn>) {
         for turn in turns {
             match self.at(&turn.id) {
-                Some(at) => self.turns[at] = turn,
+                Some(at) => self.turns[at] = turn.keeping(&mut self.turns[at]),
                 None => self.turns.push(turn),
             }
         }
@@ -568,7 +579,9 @@ impl Convo {
                         blocks: vec![Block::Md {
                             text: prompt.text.clone(),
                             att: None,
+                            cut: None,
                         }],
+                        cut: Vec::new(),
                     })
                     .collect();
                 // `kind` is an open string and the node only ever sends a word it measured, so an
@@ -1118,7 +1131,8 @@ fn outstanding(running: &[Launched], theme: &Theme) -> Line<'static> {
 fn decode(turns: &[Value]) -> Vec<Turn> {
     turns
         .iter()
-        .filter_map(|turn| serde_json::from_value(turn.clone()).ok())
+        .filter_map(|turn| serde_json::from_value::<Turn>(turn.clone()).ok())
+        .map(Turn::marked)
         .collect()
 }
 

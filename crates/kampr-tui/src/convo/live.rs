@@ -34,6 +34,7 @@ fn turn(live: &Live) -> Option<Turn> {
         blocks.push(Block::Md {
             text: live.text.clone(),
             att: None,
+            cut: None,
         });
     }
     blocks.extend(live.tools.iter().map(|tool| Block::Tool {
@@ -48,6 +49,7 @@ fn turn(live: &Live) -> Option<Turn> {
         at: None,
         kind: None,
         blocks,
+        cut: Vec::new(),
     })
 }
 
@@ -67,6 +69,7 @@ impl Convo {
                     held.touch();
                 }
             }
+            ConvoUpdate::Piece(piece) => self.piece(pane, piece),
             _ => {}
         }
     }

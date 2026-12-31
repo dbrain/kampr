@@ -1,16 +1,17 @@
 //! A transcript's turns as a reader takes them (`Exchange.kt`, `TurnView.kt`): what was asked, the
 //! whole reply to it, and inside that each call with everything that came of it.
 
+use super::whole::Cut;
 use super::{Block, LIVE, OUTPUT, PLAN, Turn};
 
 /// Under this a folded run would hide as many rows as it costs.
 const RUN_MIN: usize = 3;
 
 pub(super) enum Part<'a> {
-    Prose(&'a str),
+    Prose(&'a str, Option<&'a Cut>),
     Attach(&'a str, &'a super::Att),
-    Code(Option<&'a str>, &'a str),
-    Patch(Option<&'a str>, &'a str),
+    Code(Option<&'a str>, &'a str, Option<&'a Cut>),
+    Patch(Option<&'a str>, &'a str, Option<&'a Cut>),
     Launch(&'a Block),
     Thought {
         id: Option<&'a str>,
@@ -48,7 +49,7 @@ impl Call<'_> {
         self.detail
             .iter()
             .filter_map(|b| match b {
-                Block::Diff { text, .. } => Some(super::blocks::tally(text)),
+                Block::Diff { text, cut, .. } => Some(super::blocks::tally(text, cut.as_ref())),
                 _ => None,
             })
             .fold((0, 0), |(a, r), (x, y)| (a + x, r + y))
@@ -154,14 +155,23 @@ pub(super) fn parts(turn: &Turn) -> Vec<Part<'_>> {
                     None => Part::Call(call),
                 }
             }
-            Block::Md { text, att: None } => Part::Prose(text),
-            Block::Md { text, att: Some(att) } => Part::Attach(text, att),
-            Block::Code { text, role, .. } if role.as_deref() == Some(PLAN) => Part::Prose(text),
-            Block::Code { lang, text, role } => match role.as_deref() == Some(OUTPUT) {
-                true => Part::Code(Some(OUTPUT), text),
-                false => Part::Code(lang.as_deref(), text),
+            Block::Md { text, att: None, cut } => Part::Prose(text, cut.as_ref()),
+            Block::Md {
+                text, att: Some(att), ..
+            } => Part::Attach(text, att),
+            Block::Code { text, role, cut, .. } if role.as_deref() == Some(PLAN) => {
+                Part::Prose(text, cut.as_ref())
+            }
+            Block::Code {
+                lang,
+                text,
+                role,
+                cut,
+            } => match role.as_deref() == Some(OUTPUT) {
+                true => Part::Code(Some(OUTPUT), text, cut.as_ref()),
+                false => Part::Code(lang.as_deref(), text, cut.as_ref()),
             },
-            Block::Diff { path, text } => Part::Patch(path.as_deref(), text),
+            Block::Diff { path, text, cut } => Part::Patch(path.as_deref(), text, cut.as_ref()),
             Block::Sub { .. } => Part::Launch(block),
             Block::Think { id, tokens, running } => Part::Thought {
                 id: id.as_deref(),
@@ -230,6 +240,11 @@ fn calls_only(turn: &Turn) -> usize {
     calls
 }
 
+/// What a part's fold is kept under.
+pub(super) fn part_key(turn: &Turn, index: usize) -> String {
+    format!("{}#{index}", turn.id)
+}
+
 pub(super) fn calls<'a>(turns: &[&'a Turn]) -> Vec<Call<'a>> {
     let parts = turns.iter().flat_map(|t| parts(t));
     parts
@@ -274,7 +289,7 @@ pub(super) fn spoken(turn: &Turn) -> Vec<&str> {
     turn.blocks
         .iter()
         .filter_map(|b| match b {
-            Block::Md { text, att: None } if !text.trim().is_empty() => Some(text.trim()),
+            Block::Md { text, att: None, .. } if !text.trim().is_empty() => Some(text.trim()),
             _ => None,
         })
         .collect()

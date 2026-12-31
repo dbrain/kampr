@@ -3,6 +3,7 @@
 //! `parse` takes git's own output, a bare unified diff, hunks with no header at all and Codex's
 //! `*** Begin Patch` envelope. `lay` gives a file's rows at a width, `header` its one-line heading.
 
+mod focus;
 mod intra;
 mod parse;
 mod partial;
@@ -11,6 +12,7 @@ mod render;
 mod view;
 mod within;
 
+pub use focus::focus;
 pub use parse::{deleted, message, parse};
 pub use partial::{Holds, Part, by_file, partial};
 pub use pick::{Target, lossy};

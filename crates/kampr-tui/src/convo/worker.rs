@@ -208,7 +208,9 @@ impl Convo {
                 blocks: vec![Block::Md {
                     text: s.text.clone(),
                     att: None,
+                    cut: None,
                 }],
+                cut: Vec::new(),
             })
             .collect();
         reading.held.touch();

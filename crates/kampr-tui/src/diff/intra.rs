@@ -19,7 +19,7 @@ pub(super) fn mark(lines: &mut [Line]) {
     }
 }
 
-fn run(lines: &[Line], from: usize, kind: Kind) -> usize {
+pub(super) fn run(lines: &[Line], from: usize, kind: Kind) -> usize {
     lines[from..].iter().take_while(|l| l.kind == kind).count()
 }
 

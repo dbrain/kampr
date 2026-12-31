@@ -309,6 +309,92 @@ async fn a_thoughts_words_are_asked_for_when_it_is_opened_and_again_with_each_op
 }
 
 #[tokio::test]
+async fn a_cut_edit_comes_a_part_at_a_time_and_only_while_it_is_open() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    let long = "z".repeat(9_000);
+    let patch = format!("@@ -1 +1 @@\n-{long} was {long}\n+{long} became {long}\n");
+    let mut edit = turn(
+        "m9",
+        "assistant",
+        None,
+        json!([
+        { "b": "tool", "name": "Edit", "summary": "/x/l.json", "state": "done" },
+        { "b": "diff", "path": "/x/l.json", "text": "@@ -1 +1 @@\n-z… 18 KB more\n" }]),
+    );
+    edit["cut"] = json!([{ "block": 1, "bytes": patch.len(), "added": 7, "removed": 5 }]);
+    let sent = json!({ "t": "convo.turn", "pane": PANE, "turns": [edit] });
+    told(&conn, &mut app, &mut events, vec![sent.clone()]).await;
+    let screen = painted(&mut app, 100, 24);
+    assert!(screen.contains("+7") && screen.contains("−5"), "{screen}");
+
+    let whole = |at: usize| json!({ "t": "convo.whole", "pane": PANE, "turn": "m9", "block": 1, "at": at });
+    let piece = |at: usize, end: usize| {
+        let next = (end < patch.len()).then_some(end);
+        json!({ "t": "convo.piece", "pane": PANE, "turn": "m9", "block": 1, "at": at,
+                "text": &patch[at..end], "next": next })
+    };
+    click(&mut app, &screen, "Edited");
+    assert_eq!(conn.sent("convo.whole").await, whole(0));
+    let screen = painted(&mut app, 100, 24);
+    assert!(screen.contains("loading"), "{screen}");
+
+    click(&mut app, &screen, "Edited");
+    told(&conn, &mut app, &mut events, vec![piece(0, 9_000)]).await;
+    let screen = painted(&mut app, 100, 24);
+    click(&mut app, &screen, "Edited");
+    assert_eq!(
+        conn.sent("convo.whole").await,
+        whole(9_000),
+        "nothing was asked while it was shut"
+    );
+    told(
+        &conn,
+        &mut app,
+        &mut events,
+        vec![piece(9_000, patch.len()), sent],
+    )
+    .await;
+    let screen = painted(&mut app, 100, 24);
+    assert!(
+        screen.contains(" became z") && screen.contains("more bytes"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("loading") && !screen.contains("KB more"),
+        "{screen}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_message_goes_on_when_it_is_asked_to() {
+    let mut fake = Fake::start().await;
+    let client = Arc::new(fake.client());
+    let mut events = client.events();
+    let mut conn = fake.accept().await;
+    let mut app = opened(&mut conn, &mut events, &client).await;
+    let mut said = turn("m9", "assistant", None, md("The start of it… 1 KB more"));
+    said["cut"] = json!([{ "block": 0, "bytes": 3072, "shown": 2048 }]);
+    let sent = json!({ "t": "convo.turn", "pane": PANE, "turns": [said] });
+    told(&conn, &mut app, &mut events, vec![sent]).await;
+    let screen = painted(&mut app, 100, 24);
+    assert!(screen.contains("2 kB of 3 kB"), "{screen}");
+    click(&mut app, &screen, "show more");
+    assert_eq!(
+        conn.sent("convo.whole").await,
+        json!({ "t": "convo.whole", "pane": PANE, "turn": "m9", "block": 0, "at": 2048 })
+    );
+    let rest = json!({ "t": "convo.piece", "pane": PANE, "turn": "m9", "block": 0, "at": 2048, "text": " and the end" });
+    told(&conn, &mut app, &mut events, vec![rest]).await;
+    let screen = painted(&mut app, 100, 24);
+    assert!(screen.contains("The start of it and the end"), "{screen}");
+    assert!(!screen.contains("3 kB"), "{screen}");
+}
+
+#[tokio::test]
 async fn a_workers_message_is_drawn_as_it_is_written_and_only_while_it_is_open() {
     let mut fake = Fake::start().await;
     let client = Arc::new(fake.client());

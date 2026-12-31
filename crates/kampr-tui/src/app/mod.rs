@@ -927,6 +927,7 @@ impl App {
                 self.convo.absorb(event);
                 self.absorb_declared(event);
                 self.ask_thoughts_again(event);
+                self.rest_follows(event);
             }
             Event::ConvoHeard { .. } => self.absorb_declared(event),
             Event::Convo(_)
@@ -938,6 +939,7 @@ impl App {
                 self.convo.absorb(event);
                 self.settle_answers();
                 self.ask_thoughts_again(event);
+                self.rest_follows(event);
                 // **The walk to a hit is pages arriving one at a time.** A turn forty back is in
                 // a page this client has never held, and asking for the next one only as the last
                 // lands is what keeps the walk bounded by the transcript rather than by a loop.

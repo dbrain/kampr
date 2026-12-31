@@ -51,6 +51,7 @@ Tests: `kampr-tui/tests/conversation/{declared,headless,programs,reading,workers
 | `convo.steer` | interrupt only | no | `alt+k` interrupt; every other declared steer from the session sheet (`rename`, `aside` ask for words); `stoptask` from the tasks sheet |
 | `convo.set`, `convo.act` | yes | no | session sheet |
 | `convo.follow` | yes | no | tasks sheet; `↑`/`↓` and `pgup`/`pgdn` scroll the output |
+| `convo.whole` | yes | no | the patch of an edit when its row is opened, a part at a time while it stays open; `show more` under any other block that was cut |
 | `convo.think` | yes | no | a thought opened or shut; leaving a launched conversation shuts its live one |
 | `convo.say` | yes | no | the reply box while a launched conversation is open, under `workers`; see [workers](#talking-to-a-worker) |
 | `convo.suggest` | yes | no | as the box changes: `/` with `slash`, `@` with `mention` |

@@ -125,6 +125,20 @@ pub struct Control {
     pub confirm: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Piece {
+    pub sub: Option<String>,
+    pub turn: String,
+    pub block: usize,
+    pub at: u64,
+    pub text: String,
+    /// Where the next part begins. Absent on the last.
+    pub next: Option<u64>,
+    /// The node has no such block to give.
+    pub gone: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConvoUpdate {
     Abilities(Abilities),
@@ -142,6 +156,8 @@ pub enum ConvoUpdate {
         start: bool,
         text: String,
     },
+    /// Part of a block that was sent cut.
+    Piece(Piece),
     Tasks(Vec<Task>),
     Task {
         id: String,
@@ -206,6 +222,7 @@ pub fn decode(t: &str, message: &Value) -> Option<(String, ConvoUpdate)> {
             start: message["start"].as_bool().unwrap_or_default(),
             text: text(message, "text").unwrap_or_default(),
         },
+        "convo.piece" => ConvoUpdate::Piece(Piece::deserialize(message).ok()?),
         "convo.tasks" => ConvoUpdate::Tasks(field(message, "tasks")?),
         "convo.task" => ConvoUpdate::Task {
             id: text(message, "id")?,
@@ -271,6 +288,15 @@ impl Client {
     /// Opens or closes the words of a thinking, answered by [`ConvoUpdate::Thought`].
     pub fn convo_think(&self, pane: &str, sub: Option<&str>, id: &str, open: bool) -> bool {
         let mut message = json!({ "t": "convo.think", "pane": pane, "id": id, "open": open });
+        if let Some(sub) = sub {
+            message["sub"] = json!(sub);
+        }
+        self.send(message)
+    }
+
+    /// Asks for part of a block that was sent cut, answered by [`ConvoUpdate::Piece`].
+    pub fn convo_whole(&self, pane: &str, sub: Option<&str>, turn: &str, block: usize, at: u64) -> bool {
+        let mut message = json!({ "t": "convo.whole", "pane": pane, "turn": turn, "block": block, "at": at });
         if let Some(sub) = sub {
             message["sub"] = json!(sub);
         }

@@ -1,6 +1,7 @@
 //! A block of code or a patch as rows, coloured by [`syntax`] and drawn by [`diff`].
 
 use super::ink::cols;
+use super::whole::Cut;
 use super::{Laying, Piece};
 use crate::diff::{self, Look, Mode};
 use crate::syntax::{self, Fold, Scanner};
@@ -39,6 +40,7 @@ pub(super) fn patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut V
     {
         file.path = path.to_string();
     }
+    files.iter_mut().for_each(diff::focus);
     let many = files.len() > 1;
     for file in &files {
         let head = many.then(|| diff::header(file, diff::Mark::default(), width, at.theme));
@@ -53,7 +55,10 @@ pub(super) fn patch(path: Option<&str>, text: &str, at: &Laying<'_>, out: &mut V
 }
 
 /// Lines added and removed.
-pub(super) fn tally(text: &str) -> (usize, usize) {
+pub(super) fn tally(text: &str, cut: Option<&Cut>) -> (usize, usize) {
+    if let Some(tally) = cut.and_then(Cut::tally) {
+        return tally;
+    }
     diff::parse(text)
         .iter()
         .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed))
