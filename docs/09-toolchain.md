@@ -35,7 +35,7 @@ which is [#233](03-probe-log.md) exactly. **Move the binary and the server toget
 
 | | | |
 |---|---|---|
-| JDK | **27** | `jvmToolchain(27)` in every module, so the desktop app's runtime can load a JEP 483 AOT cache, which `client/install-desktop.sh` trains. Android bytecode stays at `JvmTarget.JVM_21`. Gradle can provision it — see the note on `foojay` below |
+| JDK | **27** | `jvmToolchain(27)` in every module, so the desktop app's runtime can load a JEP 483 AOT cache, which `client/install-desktop.sh` trains. Android bytecode stays at `JvmTarget.JVM_21`. `gradle/gradle-daemon-jvm.properties` runs Gradle itself on it too, whatever `JAVA_HOME` says, because Android lint refuses an older JVM (`./gradlew updateDaemonJvm --jvm-version=N` rewrites it). Gradle can provision it — see the note on `foojay` below |
 | Gradle | **9.9.3**, via the wrapper | Never invoke a system `gradle`. A `GRADLE_HOME` on your `PATH` **silently overrides the wrapper**, so every command here goes through `env -u GRADLE_HOME ./gradlew` — which is what the `Makefile` does and why |
 | Kotlin | 2.5.0 | Compose Multiplatform 1.13 needs 2.4.20 or later for wasm; JDK 27 needs 2.5. Warnings are errors, in every module, and 2.5 warns on an unused return value: write `val _ =` where ignoring one is meant |
 | Compose Multiplatform | 1.13.0 | |
