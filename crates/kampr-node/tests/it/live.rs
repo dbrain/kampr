@@ -9257,19 +9257,25 @@ async fn a_paste_into_claude_is_bracketed_so_it_becomes_the_picture() {
         }),
     )
     .await;
-    let answer = until(&mut socket, "pasted", 10).await;
-    assert_eq!(answer["id"], "c2", "{answer}");
-    let path = answer["path"].as_str().expect("a path").to_string();
     // A harness with no transcript yet is one the node holds input for (#535), so the newline
-    // that ends the shell's `read` waits until the path is on its line.
+    // that ends the shell's `read` waits until the path is on its line. The node types before it
+    // answers, so the pane's echo and the answer come in either order.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut landed = false;
-    while tokio::time::Instant::now() < deadline && !landed {
-        if let Some(message) = recv(&mut socket, Duration::from_secs(3)).await {
-            landed = matches!(message["t"].as_str(), Some("grid.patch" | "grid.reset"))
-                && message.to_string().contains("clshot-");
+    let mut answer = None;
+    while tokio::time::Instant::now() < deadline && !(landed && answer.is_some()) {
+        let Some(message) = recv(&mut socket, Duration::from_secs(3)).await else {
+            continue;
+        };
+        match message["t"].as_str() {
+            Some("pasted") => answer = Some(message),
+            Some("grid.patch" | "grid.reset") => landed |= message.to_string().contains("clshot-"),
+            _ => {}
         }
     }
+    let answer = answer.expect("the paste was never answered");
+    assert_eq!(answer["id"], "c2", "{answer}");
+    let path = answer["path"].as_str().expect("a path").to_string();
     assert!(landed, "the path never reached the pane's line");
     h._session
         .call("pane.send_text", json!({ "pane_id": local, "text": "\n" }))
