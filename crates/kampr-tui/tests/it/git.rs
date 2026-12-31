@@ -142,8 +142,7 @@ impl Desk {
             Machine::start(&home.path().canonicalize().expect("a path")).await;
         let api = Api::new(&session, Duration::from_secs(20)).expect("a client");
         let real_client = Client::start(session);
-        let mut greeted = real_client.events();
-        until(&mut greeted, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+        shell::knows_the_herd(&real_client).await;
         let id = real_client.state().herd.nodes[0].id.clone();
         let asked = id.clone();
         let mut fake = Fake::serving(move |path| passed_on(&api, path, &asked)).await;

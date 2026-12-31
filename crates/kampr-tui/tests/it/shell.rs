@@ -240,6 +240,18 @@ pub(crate) async fn until<T>(
     panic!("the event never arrived");
 }
 
+/// Waits out a real node's greeting by what the client holds: one that dials as it is made may have
+/// heard it before anybody can subscribe.
+pub(crate) async fn knows_the_herd(client: &Client) {
+    tokio::time::timeout(BEAT, async {
+        while client.state().herd.nodes.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the node never greeted the client");
+}
+
 pub(crate) fn node(id: &str, name: &str, online: bool) -> Value {
     json!({ "id": id, "name": name, "kind": "local", "online": online })
 }

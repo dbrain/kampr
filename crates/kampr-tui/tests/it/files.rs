@@ -135,8 +135,7 @@ impl Desk {
         let Machine { node, session } = Machine::start(&base).await;
         let images = Images::with(&session, None, caps, None);
         let client = Arc::new(Client::start(session));
-        let mut events = client.events();
-        until(&mut events, |e| matches!(e, Event::Prefs { .. }).then_some(())).await;
+        shell::knows_the_herd(&client).await;
         let saves = base.join("saves");
         std::fs::create_dir_all(&saves).expect("saves");
         let mut app = App::new(client, Options::default(), images);
