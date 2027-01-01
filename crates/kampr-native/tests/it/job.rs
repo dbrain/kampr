@@ -164,8 +164,8 @@ async fn a_session_carries_the_hook_environment_the_node_sets() {
     ];
     let provider = NativeProvider::new(config).expect("a provider");
     let script = format!(
-        "printf 'KAMPR_BIN=%s KAMPR_HOOK_SOCKET=%s' \"$KAMPR_BIN\" \"$KAMPR_HOOK_SOCKET\" > '{}'; sleep 30",
-        out.display()
+        "printf 'KAMPR_BIN=%s KAMPR_HOOK_SOCKET=%s' \"$KAMPR_BIN\" \"$KAMPR_HOOK_SOCKET\" > '{out}.tmp'; mv '{out}.tmp' '{out}'; sleep 30",
+        out = out.display()
     );
     let _pane = provider
         .create(NewSession {
