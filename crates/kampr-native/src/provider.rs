@@ -610,9 +610,23 @@ impl NativeProvider {
         crate::graphics::store::read(&self.inner.pictures(session.id()), image)
     }
 
+    /// Test-visible: how many times this session's process tree has been walked.
+    pub fn walks(&self, pane: &str) -> u64 {
+        self.followed(pane)
+            .map_or(0, |live| live.walks.load(Ordering::Relaxed))
+    }
+
+    fn followed(&self, pane: &str) -> Option<Arc<Live>> {
+        let id = pane.strip_prefix(PREFIX)?;
+        self.inner.lives.lock().unwrap().get(id).cloned()
+    }
+
     /// The keeper's child and everything below it, because a harness started from a shell is a
     /// grandchild and the marker is keyed on its pid, not the shell's.
     pub fn pane_processes(&self, pane: &str) -> Vec<PaneProcess> {
+        if let Some(live) = self.followed(pane) {
+            live.walks.fetch_add(1, Ordering::Relaxed);
+        }
         self.running_child(pane)
             .map(|child| {
                 procs::descendants(&kampr_proc::here(), child)

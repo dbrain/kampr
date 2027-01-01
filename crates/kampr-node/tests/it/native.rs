@@ -40,6 +40,7 @@ pub(crate) mod searched;
 mod shells;
 mod structure;
 mod submit;
+mod walks;
 mod worktrees;
 mod worktrees_held;
 

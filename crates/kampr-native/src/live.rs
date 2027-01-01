@@ -66,6 +66,7 @@ pub(crate) struct Live {
     pulses: Pulses,
     alarm: Alarm,
     jobs: AtomicU64,
+    pub walks: AtomicU64,
     #[cfg(test)]
     looks: AtomicU64,
     stop: AtomicBool,
@@ -215,6 +216,7 @@ impl Live {
             pulses: Pulses::default(),
             alarm: Alarm::new().expect("an alarm"),
             jobs: AtomicU64::new(0),
+            walks: AtomicU64::new(0),
             #[cfg(test)]
             looks: AtomicU64::new(0),
             stop: AtomicBool::new(false),
