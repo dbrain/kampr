@@ -31,6 +31,7 @@ first.** Several deliberate conventions here look like defects without it.
 | What the terminal client draws and sends of the wire, against the web client, and its keys | [`docs/27`](./docs/27-tui-parity.md) |
 | An MCP server so agents run things on other nodes without ssh, and the grants and approvals that govern it (built) | [`docs/28`](./docs/28-mcp.md) |
 | Mounting a node's files on the machine an agent runs on (ideas, parked) | [`docs/29`](./docs/29-mounts.md) |
+| Running agents in a container with no LAN and no credentials until granted, and what persists (design, parked) | [`docs/39`](./docs/39-sandboxes.md) |
 | Ended sessions kept on disk and searchable, list filters and focus, tags (built) | [`docs/30`](./docs/30-history-and-filters.md) |
 | Reaching a dev server on another machine's localhost from a phone through the hub (built) | [`docs/31`](./docs/31-forwarded-ports.md) |
 | What every agent did while nobody was looking, and the summary a small model writes on request (built) | [`docs/35`](./docs/35-while-away.md) |
