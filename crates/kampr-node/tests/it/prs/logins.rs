@@ -61,7 +61,14 @@ async fn a_login_made_just_now_is_seen_by_whoever_presses_refresh_and_not_asked_
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert!(searches(&desk) >= 10, "the watch never read");
+    let calls = |of: &Machine| std::fs::read_to_string(of.at("calls")).unwrap_or_default();
+    assert!(
+        searches(&desk) >= 10,
+        "the watch never read: {} searches\nthe hub's gh was asked\n{}the peer's\n{}",
+        searches(&desk),
+        calls(&desk.hub),
+        calls(&desk.peer),
+    );
     assert_eq!(
         (desk.hub.asked("organizations"), desk.peer.asked("organizations")),
         (1, 1)
