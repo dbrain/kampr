@@ -121,6 +121,36 @@ fn a_link_that_drops_does_not_make_its_panes_news_again() {
 }
 
 #[test]
+fn a_machine_that_leaves_the_herd_while_it_is_down_is_not_waited_for() {
+    let up = || node("a", "local");
+    let down = || NodeEntry {
+        online: false,
+        reachable: Some(false),
+        ..node("b", "local")
+    };
+    let both = herd(vec![up(), node("b", "local")], vec![]);
+    let mut seen = Seen::new(&both);
+    seen.after(Duration::from_secs(30), &both);
+    let cut = herd(vec![up(), down()], vec![]);
+    seen.then(&cut);
+    assert!(seen.watch.due().is_some(), "waited for while it is there");
+
+    let without = herd(vec![up()], vec![]);
+    assert_eq!(seen.after(GONE_FOR, &without), [""; 0]);
+    assert_eq!(
+        seen.watch.due(),
+        None,
+        "a deadline no look clears is a loop that never sleeps"
+    );
+
+    assert_eq!(
+        seen.then(&cut).len(),
+        1,
+        "back in the herd, and down all this time"
+    );
+}
+
+#[test]
 fn a_run_ends_once_however_short_it_was() {
     let run = |state: &str, code| {
         let fleet: FleetEntry = serde_json::from_value(serde_json::json!({

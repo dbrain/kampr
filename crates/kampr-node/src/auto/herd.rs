@@ -35,6 +35,9 @@ struct Held {
 }
 
 struct Machine {
+    /// In the herd as last looked at. Only a look at it there can say it is offline, so the time to
+    /// say so is waited for only then.
+    listed: bool,
     known_from: Instant,
     down: Option<Instant>,
     /// Said to be offline, so its return is news too.
@@ -214,7 +217,7 @@ impl Watch {
 
     /// When the herd has to be looked at again though nothing in it moved.
     pub fn due(&self) -> Option<Instant> {
-        let waiting = self.machines.values().filter(|m| !m.said);
+        let waiting = self.machines.values().filter(|m| m.listed && !m.said);
         let gone = waiting.filter_map(|m| Some(m.down? + GONE_FOR)).min();
         let sessions = self.sessions.due(|id| there(&self.machines, id));
         gone.into_iter().chain(sessions).min()
@@ -224,6 +227,7 @@ impl Watch {
         let mut facts = Vec::new();
         for machine in self.machines.values_mut() {
             machine.serving = false;
+            machine.listed = false;
         }
         for node in &model.nodes {
             let known = self.machine(node, now, &mut facts);
@@ -275,6 +279,7 @@ impl Watch {
             _ => PEER_SETTLING,
         };
         let machine = self.machines.entry(node.id.clone()).or_insert(Machine {
+            listed: true,
             known_from: now + settling,
             down: None,
             said: !serving,
@@ -282,6 +287,7 @@ impl Watch {
             settled: now + settling,
         });
         machine.serving = serving;
+        machine.listed = true;
         if serving && machine.down.is_some() {
             machine.settled = now + settling;
         }
