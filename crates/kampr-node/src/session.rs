@@ -1311,10 +1311,8 @@ impl Session {
             self.conversations.open(&convo, pane, &self.wire).await;
             return Some(convo.pane);
         }
-        let for_identity = self.node.journals();
-        let for_marker = self.node.journals();
-        let identity_session = session.clone();
-        let marker_session = session.clone();
+        let looking = self.node.journals();
+        let looked_at = session.clone();
         let held = self
             .held
             .entry(pane.to_string())
@@ -1325,8 +1323,7 @@ impl Session {
             journals: self.node.journals(),
             panes: session.registry.clone(),
             herd: self.node.subscribe_herd(),
-            identity: Box::new(move |local| convo::identity(&for_identity, &identity_session, local)),
-            describe: Box::new(move |local| convo::marker_of(&for_marker, &marker_session, local)),
+            look: Box::new(move |local| convo::look(&looking, &looked_at, local)),
             wire: self.wire.clone(),
             global: pane.to_string(),
             local: local.to_string(),

@@ -13,6 +13,7 @@ use kampr_journal::{
     PaneProcess, Registry as Journals, Role, SessionKind, SessionMarker, SessionRef, TroubleNews, Turn,
     Watch,
 };
+use looks::{Looked, Looks};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -22,6 +23,7 @@ use tracing::debug;
 use wake::{Dirs, Paced, Tail};
 
 mod hooked;
+mod looks;
 mod shells;
 pub(crate) mod wake;
 
@@ -211,17 +213,37 @@ pub struct Identity {
 /// them on **pid** rather than on a name, so a pane ble.sh lets herdr describe only as `bash`
 /// (#297) is still identified exactly.
 ///
-/// Cheap enough for the pump's own loop, which is where it runs: the marker file is opened by pid
-/// rather than searched for, and only a hit goes on to scan the project directories. Measured on
-/// this machine at **34 us on a hit and 1.7 us on a miss**, against a loop that turns at most five
-/// times a second per watched pane — and a miss is every pane that is not an agent.
+/// The marker file is opened by pid rather than searched for, but finding the pids is a walk of the
+/// pane's process tree, so a caller that wants the identity too takes both from one [`look`].
 pub fn marker_of(journals: &Journals, session: &SessionNode, local: &str) -> Option<SessionMarker> {
     journals.marker(&session.pane_processes(local))
 }
 
+pub fn look(journals: &Journals, session: &SessionNode, local: &str) -> Looked {
+    let marker = marker_of(journals, session, local);
+    Looked {
+        identity: Identity {
+            announced: announced(session, local, marker.as_ref()),
+            harness: session.agent_harness(local),
+        },
+        marker,
+    }
+}
+
 pub fn identity(journals: &Journals, session: &SessionNode, local: &str) -> Identity {
+    look(journals, session, local).identity
+}
+
+/// Herdr's own announcement first where there is one — it is the harness speaking through the host
+/// that owns the pane — and the marker underneath it, which is every case herdr has not spoken
+/// about yet and (today) every case at all.
+pub(crate) fn announced(
+    session: &SessionNode,
+    local: &str,
+    marker: Option<&SessionMarker>,
+) -> Option<SessionRef> {
     let snapshot = session.provider.snapshot();
-    let announced = snapshot
+    snapshot
         .pane(local)
         .and_then(|p| p.agent_session.as_ref())
         .map(|session| SessionRef {
@@ -231,15 +253,8 @@ pub fn identity(journals: &Journals, session: &SessionNode, local: &str) -> Iden
                 _ => SessionKind::Id,
             },
             value: session.value.clone(),
-        });
-    Identity {
-        // Herdr's own announcement first where there is one — it is the harness speaking through
-        // the host that owns the pane — and the marker underneath it, which is every case herdr
-        // has not spoken about yet and (today) every case at all.
-        announced: announced
-            .or_else(|| marker_of(journals, session, local).map(|m| SessionRef::id(m.agent, m.session))),
-        harness: session.agent_harness(local),
-    }
+        })
+        .or_else(|| marker.map(|m| SessionRef::id(m.agent.clone(), m.session.clone())))
 }
 
 /// A page of turns running backwards from `before`, or from the newest turn when it is `None`.
@@ -338,12 +353,7 @@ impl Handle {
     }
 }
 
-type Look = Box<dyn Fn(&str) -> Identity + Send>;
-
-/// The session marker, asked for separately from [`Identity`] and deliberately so: it carries what
-/// *describes* a session rather than what identifies one, and putting it where the pump compares
-/// would tear a conversation down every time the harness went from busy to idle.
-type Describe = Box<dyn Fn(&str) -> Option<SessionMarker> + Send>;
+type Look = Box<dyn Fn(&str) -> Looked + Send>;
 
 pub struct ConvoCtx {
     pub journals: Arc<Journals>,
@@ -352,8 +362,7 @@ pub struct ConvoCtx {
     pub state_dir: PathBuf,
     pub panes: Arc<PaneRegistry>,
     pub herd: watch::Receiver<Arc<HerdModel>>,
-    pub identity: Look,
-    pub describe: Describe,
+    pub look: Look,
     pub wire: Arc<Wire>,
     pub global: String,
     pub local: String,
@@ -499,8 +508,7 @@ pub async fn pump(
         state_dir,
         panes,
         mut herd,
-        identity,
-        describe,
+        look: looking,
         wire,
         global,
         local,
@@ -511,6 +519,7 @@ pub async fn pump(
         hooks,
     } = ctx;
     let journal = warm.lock().unwrap().journal.clone();
+    let mut looks = Looks::new(looking);
     let mut hook_moved = hooks.subscribe();
     let mut installs = hooks.subscribe_installs();
     let mut heard = hooks.heard();
@@ -584,7 +593,7 @@ pub async fn pump(
     let mut stopped: Option<Instant> = None;
     let mut mode_out: Option<&'static str> = None;
     loop {
-        let now = pane_of(&herd, &herd_pane, &identity, &local);
+        let now = pane_of(&herd, &herd_pane, &mut looks, &local);
         if now.agent != declared && stops_by_escape(now.agent.as_deref()) {
             declared = now.agent.clone();
             if !emit(kampr_core::conversation::Update::Abilities(terminal_abilities(
@@ -818,7 +827,7 @@ pub async fn pump(
                             &mut emit,
                             &path,
                             now.agent.as_deref(),
-                            describe(&local),
+                            looks.marker(),
                         )
                         .await
                     {
@@ -844,7 +853,7 @@ pub async fn pump(
                     &mut emit,
                     &path,
                     now.agent.as_deref(),
-                    describe(&local),
+                    looks.marker(),
                 )
                 .await
             {
@@ -924,7 +933,7 @@ pub async fn pump(
                         && let Some(moved) = refold(
                             &warm,
                             &path,
-                            describe(&local),
+                            looks.marker(),
                             waiting(&panes, &local, queued),
                             screen_seen,
                         )
@@ -1000,7 +1009,7 @@ pub async fn pump(
                 && let Some(moved) = refold(
                     &warm,
                     &path,
-                    describe(&local),
+                    looks.marker(),
                     waiting(&panes, &local, queued),
                     screen_seen,
                 )
@@ -1150,7 +1159,7 @@ pub async fn pump(
         }
 
         if now.agent.as_deref() == Some("claude") {
-            let marker = describe(&local);
+            let marker = looks.marker();
             let claude = marker.as_ref().map(|m| m.pid);
             let project = marker
                 .and_then(|m| m.cwd)
@@ -1201,6 +1210,7 @@ pub async fn pump(
             _ = switched(&followed, following.as_deref()) => follow.owe(),
             _ = tokio::time::sleep_until(follow_at) => follow.owe(),
             _ = dirs.changed() => {
+                looks.forget();
                 look.owe();
                 screen_facets.owe();
                 follow.owe();
@@ -1219,6 +1229,7 @@ pub async fn pump(
             }
             _ = wake::until(owed) => {}
             _ = tokio::time::sleep_until(resolve_at) => {}
+            _ = wake::until(looks.again_at()) => {}
             moved = hook_moved.changed() => {
                 if moved.is_err() {
                     return;
@@ -1624,16 +1635,13 @@ fn writer(transcript: Option<&Path>, now: &Handle) -> Option<shells::Writer> {
     })
 }
 
-fn pane_of(herd: &watch::Receiver<Arc<HerdModel>>, global: &str, look: &Look, local: &str) -> Handle {
+fn pane_of(herd: &watch::Receiver<Arc<HerdModel>>, global: &str, looks: &mut Looks, local: &str) -> Handle {
     let (agent, cwd) = herd
         .borrow()
         .pane(global)
         .map(|p| (p.agent.clone(), p.cwd.clone()))
         .unwrap_or_default();
-    let identity = match agent.is_some() {
-        true => look(local),
-        false => Identity::default(),
-    };
+    let identity = looks.turn(local, agent.as_deref(), cwd.as_deref());
     Handle {
         agent,
         cwd,

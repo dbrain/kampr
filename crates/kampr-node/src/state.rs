@@ -785,6 +785,7 @@ impl Conversations {
         journals: &Journals,
         session: &SessionNode,
         info: &PaneInfo,
+        marker: Option<&SessionMarker>,
         live: &mut HashSet<ConversationKey>,
         watched: &mut Watched,
     ) -> Option<PathBuf> {
@@ -792,7 +793,7 @@ impl Conversations {
             return None;
         }
         watched.extend(journals.watched(info.agent.as_deref(), info.cwd.as_deref().map(Path::new)));
-        let mut announced = crate::convo::identity(journals, session, &info.pane_id).announced;
+        let mut announced = crate::convo::announced(session, &info.pane_id, marker);
         // The herd model's half of the stickiness the pump applies: a harness that names its
         // session only from the environment its tools carry (pi) reads nothing between tools, and
         // re-resolving by directory would latch onto whoever ran last in it. Keep the session the
@@ -1056,14 +1057,19 @@ async fn build_model(
                 continue;
             }
             live_panes.insert(format!("{}/{}", session.node_id, info.pane_id));
-            let transcript = conversations.resolves(journals, &session, &info, &mut live, &mut watched);
+            // The harness's own name for the session, off the marker it writes by pid (#311).
+            let marker = journals.marker(&processes);
+            let transcript = conversations.resolves(
+                journals,
+                &session,
+                &info,
+                marker.as_ref(),
+                &mut live,
+                &mut watched,
+            );
             let muffit = info.muffit.is_some() || tui.is_some();
             let has_conversation = transcript.is_some() || muffit;
             let watchers = session.registry.watcher_count(&info.pane_id);
-            // The harness's own name for the session, off the marker it writes by pid (#311) —
-            // 34 us on a hit and 1.7 us on a pane that is not an agent, which is what makes it
-            // affordable once per pane per rebuild.
-            let marker = journals.marker(&processes);
             watched.extend(marker.as_ref().and_then(|m| m.record.clone()));
             // And the name the session actually goes by, off the transcript the pane is already
             // known to be on — folded from the byte the last rebuild reached rather than read
