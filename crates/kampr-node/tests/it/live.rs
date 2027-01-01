@@ -4555,9 +4555,8 @@ async fn a_command_left_running_in_the_background_is_named_on_the_wire_until_it_
             .append(true)
             .open(&transcript)
             .unwrap();
-        for record in records {
-            std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
-        }
+        let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
+        std::io::Write::write_all(&mut file, lines.as_bytes()).unwrap();
     };
 
     append(&[
