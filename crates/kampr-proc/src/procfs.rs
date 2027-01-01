@@ -1,6 +1,30 @@
 use crate::{Start, Table, pairs};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+/// A `/proc` file says it is empty, and `std::fs::read` takes one that does at 32 bytes a call.
+fn slurp(path: &Path) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let (mut bytes, mut at) = (vec![0; 1024], 0);
+    loop {
+        match file.read(&mut bytes[at..]) {
+            Ok(0) => break,
+            Ok(n) => at += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+        if at == bytes.len() {
+            bytes.resize(at * 2, 0);
+        }
+    }
+    bytes.truncate(at);
+    Some(bytes)
+}
+
+fn text(path: &Path) -> Option<String> {
+    String::from_utf8(slurp(path)?).ok()
+}
 
 /// Linux's table, at a root a test can lay out by hand.
 #[derive(Debug, Clone)]
@@ -26,7 +50,7 @@ impl Procfs {
     /// The fields after `comm`, read past its closing paren so a process named `a) b` cannot
     /// shift the count: index 0 is field 3.
     fn stat(&self, pid: u32) -> Option<Vec<String>> {
-        let stat = std::fs::read_to_string(self.dir(pid).join("stat")).ok()?;
+        let stat = text(&self.dir(pid).join("stat"))?;
         let fields = &stat[stat.rfind(") ")? + 2..];
         Some(fields.split_whitespace().map(str::to_string).collect())
     }
@@ -36,7 +60,7 @@ impl Procfs {
     /// never the `/proc/<pid>` directory's mtime, which is when the dentry was last instantiated.
     fn started(&self, ticks: &str) -> Option<SystemTime> {
         let ticks = ticks.parse::<f64>().ok()?;
-        let uptime = std::fs::read_to_string(self.root.join("uptime")).ok()?;
+        let uptime = text(&self.root.join("uptime"))?;
         let uptime = uptime.split_whitespace().next()?.parse::<f64>().ok()?;
         let hz = match unsafe { libc::sysconf(libc::_SC_CLK_TCK) } {
             hz if hz > 0 => hz as f64,
@@ -56,7 +80,7 @@ impl Table for Procfs {
         };
         let mut pids: Vec<u32> = threads
             .flatten()
-            .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok())
+            .filter_map(|thread| text(&thread.path().join("children")))
             .flat_map(|text| {
                 text.split_ascii_whitespace()
                     .filter_map(|pid| pid.parse::<u32>().ok())
@@ -73,7 +97,7 @@ impl Table for Procfs {
     }
 
     fn argv(&self, pid: u32) -> Option<Vec<String>> {
-        let raw = std::fs::read(self.dir(pid).join("cmdline")).ok()?;
+        let raw = slurp(&self.dir(pid).join("cmdline"))?;
         let argv: Vec<String> = raw
             .split(|byte| *byte == 0)
             .filter(|arg| !arg.is_empty())
@@ -83,7 +107,7 @@ impl Table for Procfs {
     }
 
     fn comm(&self, pid: u32) -> Option<String> {
-        let comm = std::fs::read_to_string(self.dir(pid).join("comm")).ok()?;
+        let comm = text(&self.dir(pid).join("comm"))?;
         Some(comm.trim_end().to_string())
     }
 
@@ -110,7 +134,7 @@ impl Table for Procfs {
     }
 
     fn environ(&self, pid: u32) -> Option<Vec<(String, String)>> {
-        let raw = std::fs::read(self.dir(pid).join("environ")).ok()?;
+        let raw = slurp(&self.dir(pid).join("environ"))?;
         Some(pairs(raw.split(|b| *b == 0).map(<[u8]>::to_vec)))
     }
 
@@ -138,6 +162,17 @@ mod tests {
         std::fs::write(root.path().join("7").join("stat"), stat).expect("stat");
         let procfs = Procfs::at(root.path());
         (root, procfs)
+    }
+
+    #[test]
+    fn a_file_longer_than_one_read_comes_back_whole() {
+        for length in [0, 1, 1023, 1024, 1025, 5000] {
+            let root = tempfile::tempdir().expect("a root");
+            let path = root.path().join("long");
+            let want: Vec<u8> = (0..length).map(|n| (n % 251) as u8).collect();
+            std::fs::write(&path, &want).expect("written");
+            assert_eq!(slurp(&path), Some(want), "{length}");
+        }
     }
 
     #[test]
