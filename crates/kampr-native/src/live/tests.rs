@@ -20,9 +20,13 @@ struct Kept {
 
 impl Kept {
     fn new() -> Self {
+        Self::running("echo up; exec cat")
+    }
+
+    fn running(script: &str) -> Self {
         let root = tempfile::Builder::new().prefix("kl").tempdir_in("/tmp").unwrap();
         let keepers = kampr_testkit::Keepers::under(root.path());
-        let spec = Spec::new(["sh", "-c", "echo up; exec cat"].map(str::to_string).to_vec());
+        let spec = Spec::new(["sh", "-c", script].map(str::to_string).to_vec());
         let dir = kampr_keep::spawn(root.path(), spec, Launch::Detached, &kampr_testkit::keeper()).unwrap();
         Self {
             child: dir.keeper().unwrap().child,
@@ -77,6 +81,21 @@ fn watching(
         open: Box::new(open),
         retaken: RETAKEN,
     }
+}
+
+#[test]
+fn output_that_never_stops_is_not_a_look_at_the_job_each_time() {
+    let kept = Kept::running("while :; do echo up; sleep 0.02; done");
+    let live = kept.live(watching(SessionDir::kept, really_open));
+    until("the first look", || live.looks.load(Ordering::Relaxed) > 0);
+    let before = live.looks.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_secs(2));
+    let looks = live.looks.load(Ordering::Relaxed) - before;
+    live.stop();
+    assert!(
+        (2..=10).contains(&looks),
+        "{looks} looks in two seconds of output"
+    );
 }
 
 fn really_open(pid: u32) -> Option<kampr_watch::Exit> {

@@ -31,6 +31,8 @@ const RETRY: Duration = Duration::from_millis(250);
 const SAFETY_NET: Duration = Duration::from_secs(60);
 /// A shell forks the job after it echoes the line that names it, so the look waits this long.
 const LOOK: Duration = Duration::from_millis(50);
+/// Output that never stops asks for a look each time; what ends or is typed is looked at regardless.
+const LOOK_FLOOR: Duration = Duration::from_millis(250);
 /// A job's leader is a zombie, and still the terminal's foreground, until the shell reaps it and
 /// takes the terminal back.
 const CHASE_STEP: Duration = Duration::from_millis(10);
@@ -64,6 +66,8 @@ pub(crate) struct Live {
     pulses: Pulses,
     alarm: Alarm,
     jobs: AtomicU64,
+    #[cfg(test)]
+    looks: AtomicU64,
     stop: AtomicBool,
     /// Taken when the node starts following, not when its tail thread first reads: the program
     /// can write in between, and what it writes then is asked of this node.
@@ -137,6 +141,7 @@ struct Activity {
     typed_at_report: Option<u64>,
     job: Option<(u32, Option<String>)>,
     look: Option<Instant>,
+    looked: Option<Instant>,
     chase: Option<(u32, Instant)>,
     /// The keeper that died, and when to look whether it has a successor.
     orphan: Option<(u32, Instant)>,
@@ -210,6 +215,8 @@ impl Live {
             pulses: Pulses::default(),
             alarm: Alarm::new().expect("an alarm"),
             jobs: AtomicU64::new(0),
+            #[cfg(test)]
+            looks: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             replay_end,
             intake: Mutex::new(intake),
@@ -512,6 +519,8 @@ impl Live {
     /// does when the shell's prompt lands inside the echo window, and the herd would go on naming
     /// it. Looked for after output or input, and when the job's leader ends.
     fn follow_job(&self) {
+        #[cfg(test)]
+        self.looks.fetch_add(1, Ordering::Relaxed);
         let job = self
             .dir
             .keeper()
@@ -519,6 +528,7 @@ impl Live {
             .map(|fg| (fg.pid, procs::job(&fg)));
         let now = Instant::now();
         let mut activity = self.activity.lock().unwrap();
+        activity.looked = Some(now);
         activity.chase = activity
             .chase
             .filter(|(pid, until)| now < *until && job.as_ref().is_some_and(|(at, _)| at == pid));
@@ -929,7 +939,9 @@ impl Live {
         }
         self.tick();
         // The clock this wakes also takes up the output window's new end.
-        self.look_by(Instant::now() + LOOK);
+        let soon = Instant::now() + LOOK;
+        let looked = self.activity.lock().unwrap().looked;
+        self.look_by(looked.map_or(soon, |at| soon.max(at + LOOK_FLOOR)));
     }
 
     /// Before any frame that shows the cells, so a client that fetches the picture they name finds it.

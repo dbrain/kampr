@@ -22,11 +22,11 @@ use std::collections::HashSet;
 /// that, so the depth that answers both questions is small. What the bound actually buys is the
 /// other direction: a pane running a build has a tree of hundreds under it, and none of it is
 /// what the pane is doing.
-const MAX_DEPTH: usize = 4;
+pub const MAX_DEPTH: usize = 4;
 
 /// The most processes one pane's walk will read. A ceiling, not a target: it is reached only by a
 /// pane whose job has fanned out, and a set that large has stopped identifying anything.
-const MAX_PROCESSES: usize = 64;
+pub const MAX_PROCESSES: usize = 64;
 
 /// A read of one pane's process tree. **Never held across a sweep**: a `children` file goes on
 /// naming a child that has exited until it is reaped, so the only honest walk is a fresh one.

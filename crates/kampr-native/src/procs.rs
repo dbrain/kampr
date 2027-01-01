@@ -41,22 +41,31 @@ pub(crate) fn harness(fg: &Foreground) -> Option<(&'static str, PaneProcess)> {
     if let Some(name) = process::harness_named(&fg.name, &fg.argv) {
         return Some((name, PaneProcess::look_up(fg.pid)));
     }
-    descendants(fg.pid).into_iter().skip(1).find_map(|pid| {
-        let name = process::harness_named(&process::comm(pid)?, &cmdline(pid))?;
-        Some((name, PaneProcess::look_up(pid)))
-    })
+    descendants(&kampr_proc::here(), fg.pid)
+        .into_iter()
+        .skip(1)
+        .find_map(|pid| {
+            let name = process::harness_named(&process::comm(pid)?, &cmdline(pid))?;
+            Some((name, PaneProcess::look_up(pid)))
+        })
 }
 
-pub(crate) fn descendants(root: u32) -> Vec<u32> {
+/// `root` and what is below it, nearest first, no further than [`procfs::below`] looks.
+pub(crate) fn descendants(table: &impl Table, root: u32) -> Vec<u32> {
     let mut found = vec![root];
-    let mut at = 0;
-    while let Some(&pid) = found.get(at) {
-        for child in process::children(pid) {
-            if !found.contains(&child) {
-                found.push(child);
+    let mut level = 0..1;
+    for _ in 0..procfs::MAX_DEPTH {
+        for at in level.clone() {
+            for child in table.children(found[at]) {
+                if found.len() > procfs::MAX_PROCESSES {
+                    return found;
+                }
+                if !found.contains(&child) {
+                    found.push(child);
+                }
             }
         }
-        at += 1;
+        level = level.end..found.len();
     }
     found
 }
@@ -71,9 +80,39 @@ pub(crate) fn cwd(pid: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{foreground, job};
+    use super::{descendants, foreground, job};
+    use kampr_core::procfs::{MAX_DEPTH, MAX_PROCESSES};
+    use kampr_proc::Procfs;
     use std::os::unix::process::CommandExt;
     use std::time::{Duration, Instant};
+
+    fn tree(parents: &[(u32, Vec<u32>)]) -> (tempfile::TempDir, Procfs) {
+        let root = tempfile::tempdir().expect("a root");
+        for (pid, children) in parents {
+            let task = root.path().join(format!("{pid}/task/{pid}"));
+            std::fs::create_dir_all(&task).expect("a pid");
+            let line: String = children.iter().map(|c| format!("{c} ")).collect();
+            std::fs::write(task.join("children"), line).expect("children");
+        }
+        let table = Procfs::at(root.path());
+        (root, table)
+    }
+
+    #[test]
+    fn a_build_below_a_session_is_not_walked_to_its_end() {
+        let chain: Vec<_> = (1..50).map(|pid| (pid, vec![pid + 1])).collect();
+        let (_root, deep) = tree(&chain);
+        assert_eq!(
+            descendants(&deep, 1),
+            (1..=1 + MAX_DEPTH as u32).collect::<Vec<_>>()
+        );
+
+        let (_root, wide) = tree(&[(1, (2..500).collect())]);
+        assert_eq!(descendants(&wide, 1).len(), 1 + MAX_PROCESSES);
+
+        let (_root, forked) = tree(&[(1, vec![2, 3]), (2, vec![4]), (3, vec![5])]);
+        assert_eq!(descendants(&forked, 1), [1, 2, 3, 4, 5], "nearest first");
+    }
 
     /// The job a shell on a terminal is running, asked the way the herd asks it: through the
     /// terminal's foreground group and, for a shell, what is below it.

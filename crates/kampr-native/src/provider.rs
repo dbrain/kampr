@@ -615,7 +615,7 @@ impl NativeProvider {
     pub fn pane_processes(&self, pane: &str) -> Vec<PaneProcess> {
         self.running_child(pane)
             .map(|child| {
-                procs::descendants(child)
+                procs::descendants(&kampr_proc::here(), child)
                     .into_iter()
                     .map(PaneProcess::look_up)
                     .collect()
