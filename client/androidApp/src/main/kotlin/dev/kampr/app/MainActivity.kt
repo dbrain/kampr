@@ -41,7 +41,9 @@ class MainActivity : ComponentActivity() {
         // Set before anything composes, which is the whole contract on it — see `ScrollTrace`.
         scrollTracing = intent?.getBooleanExtra("scrolltrace", false) == true
         keyTracing = intent?.getBooleanExtra("keytrace", false) == true
-        link = linkOf(intent)
+        // A recreated activity is handed the intent that first started it, whose link was already
+        // followed and whose approval was already answered.
+        if (savedInstanceState == null) link = linkOf(intent)
         askForPermissions()
         setContent { if (bench) TerminalBenchApp() else KamprApp(surfaces, link, mosaic) }
     }
