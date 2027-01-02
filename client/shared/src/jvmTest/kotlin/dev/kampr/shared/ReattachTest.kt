@@ -22,6 +22,7 @@ import dev.kampr.shared.ui.AppScaffold
 import dev.kampr.shared.ui.AppState
 import dev.kampr.shared.ui.AuthSurface
 import dev.kampr.shared.ui.Breakpoint
+import dev.kampr.shared.ui.DeepLink
 import dev.kampr.shared.ui.LocalSafeArea
 import dev.kampr.shared.ui.NoMosaic
 import dev.kampr.shared.ui.Screen
@@ -81,6 +82,7 @@ class ReattachTest {
         prefs: MemoryPrefs,
         frame: String,
         breakpoint: MutableState<Breakpoint>,
+        link: DeepLink? = null,
         body: ComposeUiTest.(AppState) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -103,7 +105,7 @@ class ReattachTest {
                                 now = { 0.0 },
                                 auth = AuthSurface(null, emptyList(), null, null, null, {}, {}, {}, {}),
                                 connectionStatus = ConnectionStatus.Live("full"),
-                                deepLink = null,
+                                deepLink = link,
                             )
                         }
                     }
@@ -116,7 +118,7 @@ class ReattachTest {
         }
     }
 
-    private fun launch(prefs: MemoryPrefs, frame: String, breakpoint: Breakpoint, body: ComposeUiTest.(AppState) -> Unit) = launch(prefs, frame, mutableStateOf(breakpoint), body)
+    private fun launch(prefs: MemoryPrefs, frame: String, breakpoint: Breakpoint, body: ComposeUiTest.(AppState) -> Unit) = launch(prefs, frame, mutableStateOf(breakpoint), body = body)
 
     @Test
     fun aFreshDesktopNeverOpensOnAFleetRun() {
@@ -161,6 +163,39 @@ class ReattachTest {
             app.back()
             app.store.feed(FLEET_FIRST_WITH_BLOCKED)
             breakpoint.value = Breakpoint.Landscape
+            waitForIdle()
+            assertEquals(Screen.Herd, app.screen)
+        }
+    }
+
+    @Test
+    fun aLinkIsFollowedOnceAndNotAgainOnARotation() {
+        val links = listOf(
+            DeepLink(pane = AGENT, view = "conversation") to AGENT,
+            DeepLink(view = "terminal") to BLOCKED,
+            DeepLink(screen = "agents") to null,
+        )
+        for ((link, landed) in links) {
+            for (turned in listOf(Breakpoint.Landscape, Breakpoint.Desktop)) {
+                val breakpoint = mutableStateOf(Breakpoint.Portrait)
+                launch(paired(), FLEET_FIRST_WITH_BLOCKED, breakpoint, link) { app ->
+                    assertEquals(landed, opened(app), "$link")
+                    app.openPane(SHELL)
+                    for (next in listOf(turned, Breakpoint.Portrait)) {
+                        breakpoint.value = next
+                        waitForIdle()
+                        assertEquals(SHELL, opened(app), "$link was followed again on turning to $next")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLinkToTheHerdStaysOnItOnADesktop() {
+        val breakpoint = mutableStateOf(Breakpoint.Portrait)
+        launch(paired(), FLEET_FIRST, breakpoint, DeepLink(screen = "herd")) { app ->
+            breakpoint.value = Breakpoint.Desktop
             waitForIdle()
             assertEquals(Screen.Herd, app.screen)
         }

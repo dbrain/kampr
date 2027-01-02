@@ -336,7 +336,13 @@ private fun ScaffoldBody(
     // so the flag lives on the state rather than being threaded through every call site.
     SideEffect { state.compact = breakpoint != Breakpoint.Desktop }
 
-    LaunchedEffect(breakpoint, herd.known, deepLink) {
+    // The sidebar's own order, never the node's: that lists panes as it holds them, and a
+    // fleet run's pty, which is on nobody's desk, is often the newest thing it holds.
+    fun firstPane() = state.store.triage().firstOrNull { it.pane.fleet == null }?.pane
+        ?: herd.groups().firstNotNullOfOrNull { it.panes.firstOrNull() }
+
+    // Not keyed on the breakpoint: a link is followed when it arrives, and a rotation is not one.
+    LaunchedEffect(herd.known, deepLink) {
         val target = screenNamed(deepLink?.screen)
         val view = when (deepLink?.view) {
             "terminal" -> PaneView.Terminal
@@ -344,24 +350,21 @@ private fun ScaffoldBody(
             "split" -> PaneView.Split
             else -> null
         }
-        // The sidebar's own order, never the node's: that lists panes as it holds them, and a
-        // fleet run's pty, which is on nobody's desk, is often the newest thing it holds.
-        val chosen = deepLink?.pane
-            ?.let { needle -> herd.panes.firstOrNull { it.id.contains(needle) || (it.workspace ?: "") == needle } }
-            ?: state.store.triage().firstOrNull { it.pane.fleet == null }?.pane
-            ?: herd.groups().firstNotNullOfOrNull { it.panes.firstOrNull() }
-        when {
-            target != null -> state.visit(target, now())
-
-            (deepLink?.view != null || deepLink?.pane != null) && chosen != null ->
-                state.openPane(chosen.id, view)
-
-            // A view, not a layout: whatever this device last chose for that pane, and the
-            // terminal when it has chosen nothing. Opening every pane in Split made the choice
-            // unkeepable — the next open overwrote it — and is the wrong answer for most panes.
-            breakpoint == Breakpoint.Desktop && state.screen is Screen.Herd && chosen != null ->
-                state.land(chosen.id)
+        if (target != null) {
+            state.visit(target, now())
+        } else if (deepLink?.view != null || deepLink?.pane != null) {
+            val linked = deepLink.pane
+                ?.let { needle -> herd.panes.firstOrNull { it.id.contains(needle) || (it.workspace ?: "") == needle } }
+            (linked ?: firstPane())?.let { state.openPane(it.id, view) }
         }
+    }
+
+    // A view, not a layout: whatever this device last chose for that pane, and the terminal when it
+    // has chosen nothing. Opening every pane in Split made the choice unkeepable — the next open
+    // overwrote it — and is the wrong answer for most panes.
+    LaunchedEffect(breakpoint, herd.known, deepLink) {
+        val asked = screenNamed(deepLink?.screen) == Screen.Herd
+        if (breakpoint == Breakpoint.Desktop && state.screen is Screen.Herd && !asked) firstPane()?.let { state.land(it.id) }
     }
 
     SystemBack(state, breakpoint)
